@@ -3,6 +3,13 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.273.0 — 2026-12-01 (#355)
+
+**Validation report: coverage per sample**
+- `scripts/validate_samples.py` now says how far each sample was followed: configuration read, payload
+  reached without configuration, loader still encrypted, or the layer where it stops — and why.
+- The report ends with a Coverage table and a count per outcome, to decide what to work on next.
+
 ## 1.272.1 — 2026-12-01 (#354)
 
 **MSAP: large payloads covered by tests**

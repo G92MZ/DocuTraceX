@@ -11,6 +11,13 @@ C2 configurations (family, kind, C2, engines and their agreement), each
 extractor's status, the Go / .NET identification, the number of findings and
 IOCs, the time it took and any error.
 
+Coverage (how far each sample was followed): ``reach`` — *configuration read*, *payload reached, no
+configuration*, *loader: payload still encrypted* or *stops at layer N* —, ``layers`` (how deep the
+chain of opened objects goes), ``binaries`` (executables obtained) and ``stop_reason`` (the C2 tab's
+dynamic-analysis advice, a protector, or why the code resolution stopped). The .md report ends with a
+Coverage table and the count per reach: a corpus of real samples, kept local and never in the repo,
+then says what to work on next.
+
 ``--expected`` is a CSV ``name_or_sha256,family`` (family = what the sample is,
 e.g. MalwareBazaar's signature): each row is then marked OK / MISS / OTHER, and
 the totals per family say where the extractors need work.
@@ -133,7 +140,59 @@ def analyse(name: str, data: bytes, cases_dir: Path) -> dict[str, Any]:
     row["findings"] = counts.get("findings", "")
     row["iocs"] = counts.get("iocs", "")
     row["warnings"] = [w for w in (c2.get("warnings") or [])][:5]
+    row.update(coverage(paths, name, c2))
     return row
+
+
+def _unresolved(paths: Any) -> list[str]:
+    """Why the code resolution stopped, from every module's result (first few)."""
+    out: list[str] = []
+
+    def walk(o: Any) -> None:
+        if len(out) >= 5:
+            return
+        if isinstance(o, dict):
+            for k, v in o.items():
+                if k == "unresolved" and isinstance(v, list):
+                    out.extend(str(u.get("why") or u.get("reason") or u)[:160] for u in v if isinstance(u, dict))
+                else:
+                    walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+    for f in sorted(paths.root.glob("results/*.json")):
+        try:
+            walk(json.loads(f.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            continue
+    return out[:5]
+
+
+def coverage(paths: Any, name: str, c2: dict[str, Any]) -> dict[str, Any]:
+    """How far the sample was followed (T18): where it ends, how many layers deep, and why it stops."""
+    from docutracex.c2 import provenance
+    prov = provenance(paths.root, Path(name.split(":")[-1]).name)
+    layers = max((len(v.get("chain") or []) for v in prov.values()), default=1)
+    binaries = [k for k in prov if Path(k).suffix.lower() in (".exe", ".dll", ".bin", ".elf", ".so", ".sys")]
+    cfg = [c for c in c2.get("configs") or [] if c.get("kind") != "indicators"
+           and (c.get("c2") or c.get("dead_drop") or (c.get("summary") or {}).get("Exfiltration"))]
+    dyn = c2.get("dynamic") or []
+    prot = c2.get("protected") or []
+    if cfg:
+        reach = "configuration read"
+    elif any(d.get("role") == "loader" for d in dyn):
+        reach = "loader: payload still encrypted"
+    elif dyn or binaries:
+        reach = "payload reached, no configuration"
+    else:
+        reach = f"stops at layer {layers}"
+    why = ""
+    if not cfg:
+        reasons = ([str(d.get("why") or "")[:200] for d in dyn]
+                   + [f"protected: {', '.join(x.get('name', '') for x in p.get('protectors') or [])}" for p in prot]
+                   + [f"unresolved: {u}" for u in _unresolved(paths)])
+        why = next((r for r in reasons if r.strip()), "")
+    return {"reach": reach, "layers": layers, "binaries": len(binaries), "stop_reason": why}
 
 
 def main() -> int:
@@ -171,13 +230,14 @@ def main() -> int:
 
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.with_suffix(".json").write_text(json.dumps(rows, indent=1), encoding="utf-8")
-    cols = ["name", "sha256", "expected", "result", "c2_families", "c2", "agreement", "extractors", "go",
-            "dotnet_objects", "findings", "iocs", "seconds", "error"]
+    cols = ["name", "sha256", "expected", "result", "reach", "layers", "binaries", "stop_reason", "c2_families", "c2",
+            "agreement", "extractors", "go", "dotnet_objects", "findings", "iocs", "seconds", "error"]
     flat = []
     for r in rows:
         cf = r.get("c2_configs") or []
         flat.append({"name": r["name"], "sha256": r["sha256"], "expected": r.get("expected", ""),
-                     "result": r.get("result", ""),
+                     "result": r.get("result", ""), "reach": r.get("reach", ""), "layers": r.get("layers", ""),
+                     "binaries": r.get("binaries", ""), "stop_reason": r.get("stop_reason", ""),
                      "c2_families": "; ".join(f"{c['family']} ({c['kind']})" for c in cf),
                      "c2": "; ".join(h for c in cf for h in c["c2"]),
                      "agreement": "; ".join(c["agreement"] for c in cf if c["agreement"]),
@@ -202,6 +262,14 @@ def main() -> int:
     if tot:
         md += ["", "| Family | OK | MISS | OTHER |", "|---|---|---|---|"]
         md += [f"| {k} | {v['OK']} | {v['MISS']} | {v['OTHER']} |" for k, v in sorted(tot.items())]
+    # coverage (T18): how far each sample was followed, and where the rest stop
+    md += ["", "## Coverage", "", "| Sample | Reached | Layers | Why it stops |", "|---|---|---|---|"]
+    md += [f"| {f['name'][:60]} | {f['reach']} | {f['layers']} | {str(f['stop_reason'])[:160].replace('|', '/')} |"
+           for f in flat if not f["error"]]
+    by: dict[str, int] = {}
+    for f in flat:
+        by[f["reach"] or "error"] = by.get(f["reach"] or "error", 0) + 1
+    md += ["", "| Reached | Samples |", "|---|---|"] + [f"| {k} | {v} |" for k, v in sorted(by.items())]
     errors = sum(1 for f in flat if f["error"])
     md += ["", f"{len(flat)} sample(s), {errors} error(s), "
                f"{sum(float(f['seconds'] or 0) for f in flat):.0f} s in total."]
