@@ -50,6 +50,8 @@ LOOP_STEPS = 1_500_000       # one loop's share: a longer one (a busy loop) is l
 MAX_DEPTH = 12
 MAX_CALL_DEPTH = 80
 MAX_STR = 64 * 1024 * 1024
+# methods that fill a container: a loop that calls them builds something (a decoder), it is not a busy loop
+_BUILDERS = {"push", "unshift", "splice", "concat", "set", "add", "append", "write", "writeline", "join"}
 
 
 # --- values ------------------------------------------------------------------------------------
@@ -777,10 +779,16 @@ class Interp:  # noqa: PLR0904
         loops compute a key in millions of rounds): what it assigns becomes unknown and the rest of
         the script goes on. A loop that builds a string or an array (a long decoder) carries on."""
         names: list[str] = []
+        builds: list[bool] = []
 
         def v(x: Any) -> None:
             if x is None or not hasattr(x, "type"):
                 return
+            if x.type == "CallExpression" and x.callee.type == "MemberExpression" and not x.callee.computed \
+                    and getattr(x.callee.property, "name", "") in _BUILDERS:
+                builds.append(True)          # out.push(…), s.concat(…): it fills a container
+            if x.type == "AssignmentExpression" and x.left.type == "MemberExpression":
+                builds.append(True)          # out[i] = …
             if x.type == "AssignmentExpression" and x.left.type == "Identifier":
                 names.append(x.left.name)
             elif x.type == "UpdateExpression" and x.argument.type == "Identifier":
@@ -793,6 +801,8 @@ class Interp:  # noqa: PLR0904
                         v(y)
 
         v(st.body)
+        if builds:                          # a decoder filling an array / a string, not a delay loop
+            return False
         names = list(dict.fromkeys(names))
         vals = [self.lookup(nm, scope, quiet=True) for nm in names]
         if not names or any(not isinstance(x, (int, float, bool)) for x in vals):
