@@ -83,6 +83,21 @@ def _shift(x: int, y: int, op: str) -> int:
 _ZERO = {"int[]": 0, "char[]": "\x00"}             # what a new .NET array holds: zeros, not $null
 
 
+def _parent_text(path: str) -> str | None:
+    from . import argv
+    return argv.text_of(path)
+
+
+def _parent_as(text: str, how: str) -> Any:
+    """The sample above this stage, as the read returns it (resolve.argv)."""
+    why = ("the file its argument names (the sample that started it)",)
+    if how == "readallbytes":
+        return tag(RBytes(text.encode("utf-8")), why)
+    if how == "readalllines":
+        return PSList([tag(x, why) for x in text.splitlines()])
+    return tag(text, why)
+
+
 class Unk:
     """A value not computable from the script."""
 
@@ -311,6 +326,9 @@ class Interp:
         self.source = source
         self.scopes: list[dict[str, Any]] = [dict(AUTOMATIC)]
         self.scopes[0].update({"true": True, "false": False, "null": None})
+        from . import argv
+        if argv.PARENTS.get():         # analysed as a stage: $args name the sample above it (resolve.argv)
+            self.scopes[0]["args"] = PSList([argv.path_of(i) for i in range(len(argv.PARENTS.get()))])
         self.functions: dict[str, tuple] = {}
         self.aliases: dict[str, str] = {}
         self.steps = 0
@@ -1519,6 +1537,9 @@ class Interp:
                                  path, f"[IO.File]::{name}", line)
                 return None
             if n in ("readallbytes", "readalltext", "readalllines", "openread"):
+                parent = _parent_text(path)
+                if parent is not None and n != "openread":
+                    return _parent_as(parent, n)
                 return Unk(f"the content of the file {path} on the victim's machine")
             if n == "exists":
                 return Unk(f"whether {path} exists on the victim's machine")
@@ -2498,7 +2519,10 @@ class Interp:
             if low == "measure-object":
                 return {"count": len(self.iterate(piped))}
             if low in ("get-content", "get-item", "get-itemproperty", "get-childitem", "read-host", "get-wmiobject", "get-ciminstance"):
-                what = self.text(named.get("path", pos[0] if pos else ""))
+                what = self.text(named.get("path", named.get("literalpath", pos[0] if pos else "")))
+                parent = _parent_text(what) if low == "get-content" else None
+                if parent is not None:
+                    return _parent_as(parent, "readalltext" if "raw" in named else "readalllines")
                 why = {"get-content": f"the content of the file {what} on the victim's machine",
                        "get-itemproperty": f"the registry / item value {what} on the victim's machine",
                        "read-host": "what the user types",

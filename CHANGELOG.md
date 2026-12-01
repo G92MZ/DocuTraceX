@@ -3,6 +3,13 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.272.0 — 2026-12-01 (#353)
+
+**PowerShell and batch stages read the file that started them**
+- A PowerShell stage started with the dropper's path (`powershell -File x.ps1 "%~f0"`) now reads it
+  through `$args`, `Get-Content` or `[IO.File]::ReadAll*`, so the payload hidden in the dropper comes out.
+- A batch stage does the same with `%1` (`type "%~1" | powershell … $input[N..]`).
+
 ## 1.271.1 — 2026-11-26 (#352)
 
 **Fix: some cases failed to open ("Circular reference detected")**
