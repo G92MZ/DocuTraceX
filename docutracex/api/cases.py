@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import shutil
+from pathlib import Path
+
 from fastapi import APIRouter, Body, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse
 
@@ -79,6 +82,47 @@ async def create_case(request: Request, file: UploadFile = File(...), password: 
                           cases_dir=settings.cases_dir)
     manifest["task"] = task.public()
     return JSONResponse(status_code=201, content=manifest)
+
+
+@router.post("/unwrap")
+async def create_unwrapped_cases(request: Request, file: UploadFile = File(...), password: str = Form(""),
+                                 engines: str = Form("")) -> JSONResponse:
+    """New analysis → Unwrap: the archive only carries the samples (a MalwareBazaar ZIP, a RAR of ZIPs).
+    Every file inside — archives inside it opened too, with the same passwords (``infected`` and the
+    usual ones are tried) — becomes its own case, as if it had been uploaded on its own; the archive
+    itself does not become a case."""
+    import tempfile
+
+    from .. import unwrap
+    from ..analyze import ON_DEMAND, set_case_engines
+    from ..tasks import manager
+
+    work = Path(tempfile.mkdtemp(prefix="dtx-unwrap-"))
+    try:
+        arc = work / "archive.bin"
+        with arc.open("wb") as fh:
+            shutil.copyfileobj(file.file, fh)
+        try:
+            found, report = unwrap.samples(arc, password, work / "x")
+        except unwrap.UnwrapError as exc:
+            raise HTTPException(status_code=400, detail=str(exc).replace("archive.bin", file.filename or "archive")) from exc
+        want = ON_DEMAND if engines.strip().lower() == "all" else [e for e in engines.lower().split(",") if e in ON_DEMAND]
+        made = []
+        for s in found:
+            src = {"archive": file.filename or "archive", "inner": s["inner"],
+                   "password_source": report.get("password_source", "")}
+            with Path(s["path"]).open("rb") as fh:
+                m = case_service.create_case(fh, s["name"], uploaded_by=_user(request), unwrapped_from=src)
+            _audit_upload(request, m, f"uploaded a sample unwrapped from {file.filename or 'an archive'}")
+            if want:
+                set_case_engines(m["analysis_id"], want)
+            m["task"] = manager.submit("analyze", m["analysis_id"], m["original"]["filename"], target="full",
+                                       cases_dir=settings.cases_dir).public()
+            made.append(m)
+        return JSONResponse(status_code=201, content={"cases": made, "skipped": report.get("skipped", []),
+                                                      "archive": file.filename, "kind": report.get("kind")})
+    finally:
+        unwrap.cleanup(work)
 
 
 @router.post("/quick")

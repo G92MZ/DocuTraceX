@@ -1,0 +1,78 @@
+"""Unwrap: an archive that only carries the samples (MalwareBazaar's password-protected ZIPs, a RAR of
+ZIPs) — every file inside becomes its own case, as if it had been uploaded on its own.
+
+Archives inside the archive are opened too (up to ``MAX_DEPTH`` levels, with the same passwords), so a
+RAR of per-sample ZIPs gives one case per sample. Nothing is executed: the archives are only extracted,
+with the bounds and the password handling of ``unlock``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import shutil
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from . import unlock
+
+MAX_DEPTH = 3
+MAX_SAMPLES = 200
+
+
+class UnwrapError(Exception):
+    pass
+
+
+def _sha256(p: Path) -> str:
+    h = hashlib.sha256()
+    with p.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def samples(archive: Path, password: str = "", work: Path | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """The files the archive carries: ``[{name, path, inner: [archive names]}]`` and a report
+    ``{kind, password_source, skipped: [...]}``. Raises UnwrapError when it cannot be opened."""
+    work = Path(work or tempfile.mkdtemp(prefix="dtx-unwrap-"))
+    tries = unlock.candidates(user=password or None, kind="archive")
+    out: list[dict[str, Any]] = []
+    report: dict[str, Any] = {"skipped": [], "password_source": ""}
+
+    def walk(path: Path, chain: list[str], depth: int) -> None:
+        work.mkdir(parents=True, exist_ok=True)
+        dest = work / f"x{len(list(work.iterdir()))}"
+        rec = unlock.extract_archive(path, dest, tries, name=path.name)
+        if depth == 0:
+            report["kind"] = rec.get("kind")
+        if rec.get("error") or (rec.get("encrypted") and not rec.get("decrypted")):
+            if depth == 0:
+                why = rec.get("error") or "wrong or missing password"
+                raise UnwrapError(f"{path.name} could not be opened: {why}")
+            report["skipped"].append({"name": " › ".join(chain), "why": rec.get("error") or "wrong or missing password"})
+            return
+        if rec.get("password_source") and not report["password_source"]:
+            report["password_source"] = rec["password_source"]
+        for e in rec.get("entries") or []:
+            if not e.get("file"):
+                report["skipped"].append({"name": " › ".join([*chain, e.get("name", "")]), "why": e.get("skipped", "")})
+                continue
+            p = Path(e["file"])
+            name = Path(e["name"]).name or p.name
+            if depth < MAX_DEPTH and unlock.detect(p).get("kind") in ("zip", "7z", "rar"):
+                walk(p, [*chain, name], depth + 1)       # an archive inside: its files are the samples
+                continue
+            if len(out) >= MAX_SAMPLES:
+                report["skipped"].append({"name": name, "why": f"more than {MAX_SAMPLES} samples"})
+                continue
+            out.append({"name": name, "path": p, "inner": chain[1:], "sha256": _sha256(p)})
+
+    walk(Path(archive), [Path(archive).name], 0)
+    if not out:
+        raise UnwrapError(f"{Path(archive).name} carries no file to analyse")
+    return out, report
+
+
+def cleanup(work: Path) -> None:
+    shutil.rmtree(work, ignore_errors=True)

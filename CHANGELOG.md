@@ -3,6 +3,14 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.277.0 — 2026-12-02 (#359)
+
+**New analysis: unwrap archives that only carry the samples**
+- New *unwrap* option next to *Analyze*: upload a password-protected ZIP / 7z / RAR (a MalwareBazaar
+  download, a RAR of ZIPs) and every file inside opens its own case, as if uploaded on its own.
+- Archives inside the archive are opened too; `infected` and the usual passwords are tried, or give yours.
+- Handy to keep samples compressed so the antivirus does not remove them before you upload them.
+
 ## 1.276.0 — 2026-12-01 (#358)
 
 **JS decoders are no longer cut as anti-emulation loops**

@@ -85,6 +85,8 @@
             <option value="c2">C2 / Beacons only</option>
             <option value="hex">Hex only</option>
           </select>
+          <label class="hint-line quick-extract" id="upload-unwrap-wrap"
+                 title="The archive only carries the samples (a MalwareBazaar ZIP, a RAR of ZIPs): every file inside it — archives inside it opened too, with the password above ('infected' and the usual ones are tried) — opens its own case, as if uploaded on its own. The archive itself is not a case."><input type="checkbox" id="upload-unwrap"> unwrap: the archive only carries the samples</label>
           <label class="hint-line quick-extract" id="upload-extract-wrap" hidden
                  title="Runs the full analysis first, so the engine also sees what the file carries (attachments, resources, decrypted stages)"><input type="checkbox" name="extract" checked> also its contents</label>
           <button type="submit" class="btn btn-primary">Analyze</button>

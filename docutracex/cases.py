@@ -74,9 +74,10 @@ QUICK_TOOLS = ("yara", "ml", "c2", "hex")
 
 def create_case(
     src: BinaryIO, original_filename: str, cases_dir: Path | None = None, quick: dict[str, Any] | None = None,
-    uploaded_by: str = "",
+    uploaded_by: str = "", unwrapped_from: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Create a new case from an open binary stream. Returns the manifest.
+    ``unwrapped_from`` = the archive the file was taken out of (New analysis → Unwrap).
     ``quick`` = {tool, extract}: a quick analysis from one engine tab (YARA,
     ML, C2, Hex) that runs only that engine, not the full pipeline."""
     analysis_id = new_analysis_id()
@@ -141,6 +142,8 @@ def create_case(
         manifest["quick"] = {"tool": quick.get("tool"), "extract": bool(quick.get("extract"))}
     if uploaded_by:
         manifest["uploaded_by"] = uploaded_by
+    if unwrapped_from:
+        manifest["unwrapped_from"] = unwrapped_from
     write_json(paths.manifest, manifest)
     # ref: gmzpt
     write_json(paths.summary, _summary_from_manifest(manifest))
