@@ -2256,6 +2256,12 @@ class Interp:  # noqa: PLR0904
             a = self.eval(e[1], sc)
             return a if truthy(a) else self.eval(e[2], sc)
         if k == "index":
+            if self.p.name == "perl" and e[1][0] == "var" and e[1][1][0] == "$":
+                # $l[1] is an element of @l and $h{k} one of %h — not of the scalar $l / $h
+                for sig in ("@", "%"):
+                    arr = self.lookup(sig + e[1][1][1], sc)
+                    if arr is not None:
+                        return self.index(arr, self.eval(e[2], sc))
             base = self.eval(e[1], sc)
             idx = self.eval(e[2], sc)
             return self.index(base, idx)
@@ -2368,6 +2374,8 @@ class Interp:  # noqa: PLR0904
                     flush()
                     nm = m2.group(1)
                     key = ("@" + nm) if c == "@" else nm
+                    if p == "perl" and c == "$" and m2.lastindex and m2.lastindex >= 2 and m2.group(2):
+                        key = "@" + nm if self.lookup("@" + nm, sc) is not None else key   # "$l[1]": an element of @l
                     v = self.lookup(key, sc)
                     if m2.lastindex and m2.lastindex >= 2 and m2.group(2):
                         try:

@@ -3,6 +3,12 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.275.0 — 2026-12-01 (#357)
+
+**Perl array elements, and an AutoIt chain that reads its dropper**
+- Perl scripts that build commands from array elements (`$l[1]`, `"wget $w[1]"`) are now followed.
+- New inert samples: an AutoIt dropper whose stage reads it through `$CmdLine`, and the Perl case above.
+
 ## 1.274.0 — 2026-12-01 (#356)
 
 **Every script language reads the file that started it**
