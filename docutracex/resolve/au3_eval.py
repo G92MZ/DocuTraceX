@@ -91,6 +91,11 @@ class Top(A._Run):  # noqa: SLF001
         self.source = source
         self.defs: dict[str, tuple] = {}
         self.env: dict[str, Any] = dict(_CONSTS)
+        from . import argv
+        if argv.PARENTS.get():           # analysed as a stage: $CmdLine[1] … name the sample above it
+            paths = [argv.path_of(i) for i in range(len(argv.PARENTS.get()))]
+            self.env["cmdline"] = [len(paths), *paths]
+            self.env["cmdlineraw"] = " ".join(f'"{p}"' for p in paths)
         self.files: list[_File] = []
         self.mems: list[_Mem] = []
         self.loaded: set[bytes] = set()
@@ -137,9 +142,21 @@ class Top(A._Run):  # noqa: SLF001
             return self.recipe(e[1], seen)
         return ()
 
+    def _names_parent(self, e: tuple) -> bool:
+        from . import argv
+        if not argv.PARENTS.get():
+            return False
+        try:
+            v = self.eval(e, self.env)
+        except Exception:  # noqa: BLE001
+            return False
+        return isinstance(v, str) and argv.text_of(v) is not None
+
     def why(self, e: tuple, seen: frozenset = frozenset()) -> str:
         """What an expression depends on, when that is the victim's machine."""
         op = e[0]
+        if op == "call" and e[1] == "fileread" and e[2] and self._names_parent(e[2][0]):
+            return ""                                   # the sample above this stage: read here
         if op == "call" and e[1] in _MACHINE:
             arg = ""
             if e[2] and e[2][0][0] == "lit":
@@ -281,6 +298,12 @@ class Top(A._Run):  # noqa: SLF001
                 raise A.Unsupported("base64") from exc
         if name == "_hextostring":
             return T.hexdecode(A._strv(args[0])).decode("latin-1")  # noqa: SLF001
+        if name == "fileread" and args:
+            from . import argv
+            p = args[0].path if isinstance(args[0], _File) else A._strv(args[0])  # noqa: SLF001
+            parent = argv.text_of(p)
+            if parent is not None:                  # the file its argument names: the sample above it
+                return parent
         if name in _MACHINE and name not in ("random",):
             raise A.Unsupported(f"machine:{_MACHINE[name]}")
         if name == "tcpconnect":

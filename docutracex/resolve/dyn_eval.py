@@ -475,6 +475,19 @@ def tokenize(src: str, prof: type[Profile]) -> list[Tok]:  # noqa: C901, PLR0912
             add("num", v)
             i += m.end()
             continue
+        # Perl's readline operator <$fh> / <FH>: a call to readline(handle)
+        if pname == "perl" and c == "<" and prev_allows_regex():
+            m = re.match(r"<(\$?)([A-Za-z_]\w*)>", src[i:])
+            if m:
+                add("id", "readline")
+                add("op", "(")
+                if m.group(1):
+                    add("var", ("$", m.group(2)))
+                else:
+                    add("str", "FH:" + m.group(2))
+                add("op", ")")
+                i += m.end()
+                continue
         # variables / identifiers
         if prof.sigil_vars and c in ("$@%" if pname == "perl" else "$") and i + 1 < n and (src[i + 1].isalpha() or src[i + 1] in "_{:" or
                                                              (c == "$" and src[i + 1] in "$#") or (c == "@" and src[i + 1] == "_")):
@@ -1616,6 +1629,14 @@ class Interp:  # noqa: PLR0904
         self.tracked: dict[str, Any] = {}
         self.files: dict[int, Obj] = {}
         self.lib = _library(self)
+        from . import argv
+        if argv.PARENTS.get():          # analysed as a stage: the arguments name the sample above it
+            paths = [argv.path_of(i) for i in range(len(argv.PARENTS.get()))]
+            for k, v in (("ARGV", list(paths)), ("@ARGV", list(paths)), ("A_Args", {i + 1: p for i, p in enumerate(paths)}), ("a_args", {i + 1: p for i, p in enumerate(paths)}),
+                         ("argv", ["script", *paths]), ("argc", 1 + len(paths)),
+                         *((str(i + 1), p) for i, p in enumerate(paths)),          # AutoHotkey v1: %1%
+                         ("arg", {0: "script", **{i + 1: p for i, p in enumerate(paths)}})):
+                self.g.vars.setdefault(k, v)
 
     # -- running ---------------------------------------------------------------------------------
     def parse(self, code: str) -> list:
@@ -3304,6 +3325,7 @@ def _library(it: Interp) -> dict[str, Any]:  # noqa: C901, PLR0915
         reg("system exec", lambda args, e, sc: it.launch(" ".join(s_(x) for x in args) if not any(isinstance(x, Unk) for x in args)
                                                            else next(x for x in args if isinstance(x, Unk)), it.callee_name(e[1])))
         reg("open", lambda args, e, sc: _perl_open(it, e, args, sc))
+        reg("readline", lambda args, e, sc: _perl_readline(it, args))
         reg("print printf say", lambda args, e, sc: _perl_print(it, e, args, sc))
         reg("close", lambda args, e, sc: [it.flush(h) for h in list(it.files.values())] and 1)
         reg("binmode unlink chmod mkdir sleep die warn exit fork wait waitpid local select", lambda args, e, sc: 1)
@@ -3325,6 +3347,8 @@ def _library(it: Interp) -> dict[str, Any]:  # noqa: C901, PLR0915
                                           else next(x for x in args if isinstance(x, Unk)), it.callee_name(e[1]) if e[0] in ("call", "mcall") else "system"))
         reg("File.write File.binwrite IO.write IO.binwrite", lambda args, e, sc: it.write(a(args, 0, ""), a(args, 1, ""), "File.write") or 1)
         reg("File.open", lambda args, e, sc: _file_open(it, args, sc, e))
+        reg("File.read IO.read File.binread File.readlines IO.readlines",
+            lambda args, e, sc: _ruby_read(it, args, e))
         reg("Net.HTTP.get URI.open open Net.HTTP.get_response OpenURI.open_uri", lambda args, e, sc: it.download(a(args, 0, ""), "Net::HTTP / open-uri"))
         reg("URI URI.parse", lambda args, e, sc: a(args, 0))
         reg("require require_relative load puts print p sleep raise exit at_exit", lambda args, e, sc: None)
@@ -3364,6 +3388,7 @@ def _library(it: Interp) -> dict[str, Any]:  # noqa: C901, PLR0915
         reg("strsplit", guard(lambda args, e, sc: RList(s_(args[0]).split(s_(a(args, 1, ""))) if s_(a(args, 1, "")) else list(s_(args[0])))))
         reg("format", guard(lambda args, e, sc: re.sub(r"\{(\d+)\}", lambda m: s_(args[int(m.group(1))]) if int(m.group(1)) < len(args) else "", s_(args[0]))))
         reg("run runwait", lambda args, e, sc: it.launch(a(args, 0, ""), "Run"))
+        reg("fileread", lambda args, e, sc: _ahk_fileread(it, args, e, sc))
         reg("urldownloadtofile", lambda args, e, sc: it.download(a(args, 0, ""), "UrlDownloadToFile", "saves it", s_(a(args, 1, ""))) and 0)
         reg("download", lambda args, e, sc: it.download(a(args, 0, ""), "Download", "saves it", s_(a(args, 1, ""))) and 0)
         reg("fileappend", lambda args, e, sc: it.write(a(args, 1, ""), a(args, 0, ""), "FileAppend") or 1)
@@ -3371,7 +3396,7 @@ def _library(it: Interp) -> dict[str, Any]:  # noqa: C901, PLR0915
         reg("dllcall", lambda args, e, sc: _ahk_dllcall(it, args))
         reg("numput", lambda args, e, sc: _ahk_numput(it, args))
         reg("varsetcapacity buffer", lambda args, e, sc: Obj("buffer", data=bytearray(min(int(n_(a(args, 1 if e[1][1].lower() == "varsetcapacity" else 0, 0))), MAX_STR))))
-        reg("msgbox sleep tooltip traytip send sendinput fileread filedelete filecopy filemove regwrite exitapp", lambda args, e, sc: 1)
+        reg("msgbox sleep tooltip traytip send sendinput filedelete filecopy filemove regwrite exitapp", lambda args, e, sc: 1)
         reg("envget", lambda args, e, sc: Unk(f"the environment variable {s_(a(args, 0, ''))}"))
         reg("regread", lambda args, e, sc: Unk(f"the registry value {s_(a(args, 0, ''))}"))
     return L
@@ -3631,6 +3656,13 @@ def _php_open(it: Interp, args: list, e: tuple) -> Any:
         m = re.match(r"data:[^,]*?(;base64)?,(.*)", path, re.S)
         if m:
             return lat(T.b64decode(m.group(2))) if m.group(1) else urllib.parse.unquote(m.group(2))
+    parent = _parent_text(path)
+    if parent is not None:                      # the file its argument names: the sample above it
+        if name == "file":
+            return [tag(x, _PARENT_REC) for x in parent.splitlines(keepends=True)]
+        if name == "fopen":
+            return Obj("file", path=s_(path), mode="r", data=None, sink="fopen", parent=parent)
+        return tag(parent, _PARENT_REC)
     if name == "fopen":
         mode = s_(args[1]) if len(args) > 1 else "r"
         if any(c in mode for c in "wax+"):
@@ -3812,6 +3844,8 @@ def _perl_open(it: Interp, e: tuple, args: list, sc: Scope) -> Any:
         h = Obj("file", path="pipe", mode="w", data=None, sink="pipe")
     else:
         h = Obj("file", path=s_(path), mode="w" if ">" in mode else "r", data="" if ">" in mode else None, sink="open + print")
+        if ">" not in mode and _parent_text(s_(path)) is not None:
+            h.st["parent"] = _parent_text(s_(path))     # the file its argument names: the sample above it
     target = e[2][0] if e[0] == "call" and e[2] else None
     if target is not None:
         if target[0] == "name":
@@ -3853,7 +3887,55 @@ def _file_open(it: Interp, args: list, sc: Scope, e: tuple) -> Any:
         h = Obj("file", path=s_(path) if not isinstance(path, Unk) else f"<{path.why}>", mode=mode, data="", sink="File.open / io.open")
         it.files[id(h)] = h
         return h
+    parent = _parent_text(path)
+    if parent is not None:                      # the file its argument names: the sample above it
+        return Obj("file", path=s_(path), mode="r", data=None, sink="File.open / io.open", parent=parent)
     return Unk(f"the content of {s_(path)} (a file on the victim's machine)")
+
+
+_PARENT_REC = ("the file its argument names (the sample that started it)",)
+
+
+def _parent_text(path: Any) -> str | None:
+    if not isinstance(path, str):
+        return None
+    from . import argv
+    return argv.text_of(path)
+
+
+def _perl_readline(it: Interp, args: list) -> Any:
+    """<$fh>: the lines of a file opened from the sample above this stage (as a list: list context reads
+    them all, which also covers ``do { local $/; <$fh> }`` once joined)."""
+    h = args[0] if args else None
+    if isinstance(h, str) and h.startswith("FH:"):
+        h = it.g.vars.get(h)
+    if isinstance(h, Obj) and h.kind == "file" and h.st.get("parent") is not None:
+        return [tag(x, _PARENT_REC) for x in h.st["parent"].splitlines(keepends=True)]
+    return Unk("a line read from a file on the victim's machine")
+
+
+def _ahk_fileread(it: Interp, args: list, e: tuple, sc: Scope) -> Any:
+    """``d := FileRead(path)`` (v2) or ``FileRead, d, path`` (v1): only the sample above this stage."""
+    path = args[-1] if args else ""
+    raw = e[2] if e[0] == "call" and len(e) > 2 else []
+    if raw and raw[0][0] == "ahkarg":                    # v1 command: FileRead, OutVar, %1%
+        path = re.sub(r"%(\w+)%", lambda m: s_(it.lookup(m.group(1), sc) or ""), s_(path))
+    parent = _parent_text(s_(path) if not isinstance(path, Unk) else None)
+    val: Any = tag(parent, _PARENT_REC) if parent is not None else Unk(f"the content of {s_(path)} (a file on the victim's machine)")
+    if len(args) >= 2 and raw and raw[0][0] in ("name", "var", "ahkarg"):
+        it.assign(("name", raw[0][1]) if raw[0][0] == "ahkarg" else raw[0], val, sc)   # v1: the output variable
+        return 1
+    return val
+
+
+def _ruby_read(it: Interp, args: list, e: tuple) -> Any:
+    path = args[0] if args else ""
+    parent = _parent_text(path)
+    if parent is None:
+        return Unk(f"the content of {s_(path)} (a file on the victim's machine)")
+    if "readlines" in it.callee_name(e[1]).lower():
+        return [tag(x, _PARENT_REC) for x in parent.splitlines(keepends=True)]
+    return tag(parent, _PARENT_REC)
 
 
 def _lua_load(it: Interp, args: list, sc: Scope) -> Any:
@@ -4216,6 +4298,17 @@ def _ruby_gsub(it: Interp, s: str, nm: str, args: list, block: Func | None) -> A
 def _obj_member(it: Interp, obj: Obj, name: str, args: list) -> Any:
     nm = name.lower()
     if obj.kind == "file":
+        parent = obj.st.get("parent")
+        if parent is not None and nm in ("read", "readall", "readlines", "lines", "each_line", "gets", "readline"):
+            if nm in ("readlines", "lines", "each_line"):
+                return [tag(x, _PARENT_REC) for x in parent.splitlines(keepends=True)]
+            if nm in ("gets", "readline"):
+                pos = obj.st.get("pos", 0)
+                rest = parent[pos:]
+                ln = rest[:rest.find("\n") + 1] if "\n" in rest else rest
+                obj.st["pos"] = pos + len(ln)
+                return tag(ln, _PARENT_REC) if ln else None
+            return tag(parent, _PARENT_REC)
         if nm in ("write", "print", "puts", "<<", "syswrite"):
             for x in args:
                 if isinstance(x, Unk):

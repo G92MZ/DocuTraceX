@@ -604,6 +604,9 @@ class Interp:
                 return self.builtins[name]
             if o.name in ("os", "os.environ") and name == "environ":
                 return Obj("environ")
+            if o.name == "sys" and name == "argv":
+                from . import argv          # analysed as a stage: argv[1:] name the sample above it
+                return ["script.py"] + [argv.path_of(i) for i in range(len(argv.PARENTS.get()))]
             return Module(full)
         if isinstance(o, Builtin):
             f = getattr(o, name, None)
@@ -904,6 +907,14 @@ class Interp:
                 self.sinks.write(self.to_value(args[0]), o.path, "open().write", line)
                 return len(args[0]) if not isinstance(args[0], Unk) else 0
             if name in ("read", "readlines"):
+                from . import argv
+                parent = argv.text_of(str(o.path))
+                if parent is not None:                  # the file its argument names: the sample above it
+                    data = parent.encode("utf-8") if "b" in str(o.mode) else parent
+                    if name == "readlines":
+                        return data.splitlines(keepends=True)
+                    return step(data, "the file its argument names (the sample that started it)", data) \
+                        if isinstance(data, str) else RBytes(data)
                 return Unk(f"the content of the file {o.path} on the victim's machine")
             return None
         if k == "socket" and name == "connect" and args:

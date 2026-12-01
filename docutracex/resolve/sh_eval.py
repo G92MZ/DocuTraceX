@@ -168,6 +168,11 @@ class Interp:
         self.sinks = sinks
         self.source = source
         self.vars: dict[str, Any] = {"HOME": "$HOME", "PATH": "/usr/bin:/bin", "IFS": " \t\n", "PWD": "/tmp", "0": "script.sh"}
+        from . import argv
+        for i in range(len(argv.PARENTS.get())):     # analysed as a stage: $1 … name the sample above it
+            self.vars[str(i + 1)] = argv.path_of(i)
+        if argv.PARENTS.get():
+            self.vars["#"] = str(len(argv.PARENTS.get()))
         self.funcs: dict[str, str] = {}
         self.files: dict[str, dict[str, Any]] = {}
         self.steps = 0
@@ -616,6 +621,14 @@ class Interp:
             return stdin
         if name == "openssl":
             return self.openssl(a, stdin)
+        if name in ("head", "tail"):
+            r = _head_tail(self, name, a, stdin)
+            if r is not None:
+                return r
+        if name == "cut" and isinstance(stdin, bytes):
+            r = _cut(a, stdin)
+            if r is not None:
+                return r
         if name in ("cut", "head", "tail", "sed", "awk", "sort", "uniq", "wc"):
             if name == "sed" and a and isinstance(stdin, bytes):
                 m = re.match(r"s(.)(.*?)\1(.*?)\1(g?)", a[-1] if not a[-1].startswith("-") else "")
@@ -805,6 +818,10 @@ class Interp:
             return _B(self.source.encode("latin-1", "replace"), ("the script's own file",))
         f = self.files.get(path)
         if f is None:
+            from . import argv
+            parent = argv.text_of(path)
+            if parent is not None:                  # the file its argument names: the sample above it
+                return _B(parent.encode("latin-1", "replace"), ("the file its argument names (the sample that started it)",))
             return Unk(f"the content of {path} (a file on the victim's machine)")
         return _B(f["data"], tuple(f["recipe"])) if isinstance(f["data"], bytes) else f["data"]
 
@@ -1075,6 +1092,49 @@ class Interp:
             return int(eval(x, {"__builtins__": {}}, {}))  # noqa: S307  (digits and operators only, checked above)
         except Exception:  # noqa: BLE001
             return None
+
+
+def _head_tail(it: Any, name: str, a: list[str], stdin: Any) -> Any:
+    """``head`` / ``tail`` with ``-n N`` / ``-n +N`` / ``-c N`` on a file argument or stdin (a script that
+    reads its own file, or the one its argument names, from a line on)."""
+    files = [x for i, x in enumerate(a) if not x.startswith("-") and not (i and a[i - 1] in ("-n", "-c"))]
+    data = it.read(files[0]) if files else stdin
+    if not isinstance(data, bytes):
+        return None
+    n_arg = next((a[i + 1] for i, x in enumerate(a[:-1]) if x == "-n"), None) or \
+        next((x[2:] for x in a if x.startswith("-n") and len(x) > 2), None) or \
+        next((x[1:] for x in a if re.fullmatch(r"-\d+", x)), None) or "10"
+    c_arg = next((a[i + 1] for i, x in enumerate(a[:-1]) if x == "-c"), None)
+    rec = getattr(data, "recipe", ())
+    if c_arg and c_arg.lstrip("+").isdigit():
+        k = int(c_arg.lstrip("+"))
+        out = data[:k] if name == "head" else (data[k - 1:] if c_arg.startswith("+") else data[-k:] if k else b"")
+        return _B(out, rec + (f"{name} -c {c_arg}",))
+    if not n_arg.lstrip("+").isdigit():
+        return None
+    lines = data.splitlines(keepends=True)
+    k = int(n_arg.lstrip("+"))
+    if name == "head":
+        out = lines[:k]
+    else:
+        out = lines[k - 1:] if n_arg.startswith("+") else (lines[-k:] if k else [])
+    return _B(b"".join(out), rec + (f"{name} -n {n_arg}",))
+
+
+def _cut(a: list[str], stdin: bytes) -> Any:
+    """``cut -d X -f N`` on every line."""
+    d = next((a[i + 1] for i, x in enumerate(a[:-1]) if x == "-d"), None) or \
+        next((x[2:] for x in a if x.startswith("-d") and len(x) > 2), None)
+    f = next((a[i + 1] for i, x in enumerate(a[:-1]) if x == "-f"), None) or \
+        next((x[2:] for x in a if x.startswith("-f") and len(x) > 2), None)
+    if not d or not f or not f.isdigit():
+        return None
+    k = int(f) - 1
+    out = []
+    for ln in stdin.decode("latin-1").splitlines():
+        parts = ln.split(d[0])
+        out.append(parts[k] if k < len(parts) else "")
+    return _B(("\n".join(out) + "\n").encode("latin-1"), getattr(stdin, "recipe", ()) + (f"cut -d{d[0]} -f{f}",))
 
 
 class _B(bytes):

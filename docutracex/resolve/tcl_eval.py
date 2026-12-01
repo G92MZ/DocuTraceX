@@ -303,8 +303,10 @@ class Interp:
             return self.frames[0][name[2:]]
         if name.startswith("env("):
             return Unk(f"the environment variable {name[4:-1]}")
-        if name in ("argv", "argv0"):
-            return ""
+        if name in ("argv", "argv0", "argc"):
+            from . import argv          # analysed as a stage: argv names the sample above it
+            paths = [argv.path_of(i) for i in range(len(argv.PARENTS.get()))]
+            return {"argv": " ".join("{" + p + "}" for p in paths), "argc": str(len(paths)), "argv0": "script.tcl"}[name]
         return ""
 
     def as_list(self, s: str) -> list[str]:
@@ -472,6 +474,14 @@ class Interp:
             mode = a[1] if len(a) > 1 else "r"
             self.chans[ch] = {"path": a[0], "mode": mode, "data": "" if re.search(r"[wa]", mode) else None}
             return ch
+        if name == "read" and a:
+            ch = self.chans.get(a[-1])
+            if ch is not None and ch["data"] is None:
+                from . import argv
+                parent = argv.text_of(str(ch["path"]))
+                if parent is not None:                  # the file its argument names: the sample above it
+                    return parent
+                return Unk(f"the content of the file {ch['path']} on the victim's machine")
         if name == "puts":
             args = [x for x in a if x != "-nonewline"]
             if len(args) >= 2 and args[0] in self.chans:
