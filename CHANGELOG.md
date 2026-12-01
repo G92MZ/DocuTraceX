@@ -3,6 +3,12 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.272.1 — 2026-12-01 (#354)
+
+**MSAP: large payloads covered by tests**
+- Payloads bigger than 64 KB inside MSAP containers are now checked by tests, so they keep coming
+  out whole.
+
 ## 1.272.0 — 2026-12-01 (#353)
 
 **PowerShell and batch stages read the file that started them**
