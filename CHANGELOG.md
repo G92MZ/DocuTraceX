@@ -3,6 +3,14 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.278.0 — 2026-12-02 (#360)
+
+**First step of dynamic analysis: DocuTraceX can see your WSL distros**
+
+- New `/api/dynamic/distros` lists the WSL distros on the machine, with their state and which one is the default.
+- WSL 1 distros are listed but cannot be picked (they are not isolated from Windows), with the command to convert them.
+- Nothing is changed or run yet: the Dynamic tab that uses this comes next.
+
 ## 1.277.0 — 2026-12-02 (#359)
 
 **New analysis: unwrap archives that only carry the samples**
