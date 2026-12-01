@@ -3,6 +3,13 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.276.0 — 2026-12-01 (#358)
+
+**JS decoders are no longer cut as anti-emulation loops**
+- A long JavaScript loop that decodes a payload into an array (a custom base85, for example) used to be
+  stopped halfway as a "busy loop"; it now runs to the end, so the whole payload comes out. Found on a
+  Snake Keylogger chain, whose configuration (Telegram) is now read.
+
 ## 1.275.0 — 2026-12-01 (#357)
 
 **Perl array elements, and an AutoIt chain that reads its dropper**
