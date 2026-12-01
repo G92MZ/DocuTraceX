@@ -3,6 +3,14 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.274.0 — 2026-12-01 (#356)
+
+**Every script language reads the file that started it**
+- Python (`sys.argv`), shell (`$1`, `tail -n +N "$1"`), AutoIt (`$CmdLine` + `FileRead`), Perl, PHP,
+  Ruby, Lua, Tcl and AutoHotkey stages started with the dropper's path now read it, so the payload
+  hidden in the dropper comes out — as JS, VBS, PowerShell and batch already did.
+- Shell scripts that cut their own file with `head` / `tail -n` / `cut -d -f` are followed too.
+
 ## 1.273.0 — 2026-12-01 (#355)
 
 **Validation report: coverage per sample**

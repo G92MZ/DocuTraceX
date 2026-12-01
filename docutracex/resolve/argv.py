@@ -23,10 +23,16 @@ def path_of(i: int) -> str:
 
 def text_of(path: str) -> str | None:
     """The text of a parent named by the path the stage built from its arguments, or None."""
+    want = _key(path)
     for i, (_name, text) in enumerate(PARENTS.get()):
-        if path.strip().strip('"').lower() == path_of(i).lower():
+        if want == _key(path_of(i)):
             return text
     return None
+
+
+def _key(path: str) -> str:
+    """A path compared without quotes, separators or case (each language escapes ``\\`` its own way)."""
+    return "".join(c for c in str(path).lower() if c.isalnum() or c in "._-")
 
 
 def from_dir(d: Path) -> tuple[tuple[str, str], ...]:
