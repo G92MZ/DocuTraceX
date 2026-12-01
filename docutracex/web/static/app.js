@@ -325,6 +325,8 @@ const uploadKind = document.getElementById("upload-kind");
 if (uploadKind) uploadKind.addEventListener("change", () => {
   const w = document.getElementById("upload-extract-wrap");
   if (w) w.hidden = uploadKind.value === "full" || uploadKind.value === "standard";
+  const u = document.getElementById("upload-unwrap-wrap");      // unwrap: full / standard analyses only
+  if (u) u.hidden = !(uploadKind.value === "full" || uploadKind.value === "standard");
 });
 document.getElementById("upload-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -356,14 +358,21 @@ document.getElementById("upload-form").addEventListener("submit", async (e) => {
     data.append("file", files[i]);
     if (pw) data.append("password", pw);
     if (kind === "full") data.append("engines", "all");      // + YARA, ML and C2 in the same analysis
+    const unwrap = document.getElementById("upload-unwrap");
     try {
-      const resp = await fetch("/api/cases", { method: "POST", body: data });
-      if (!resp.ok) throw new Error("upload failed");
-      await resp.json();
-      ok++;
+      // Unwrap: the archive only carries the samples — one case per file inside it
+      const resp = await fetch(unwrap && unwrap.checked ? "/api/cases/unwrap" : "/api/cases", { method: "POST", body: data });
+      if (!resp.ok) {
+        let why = "upload failed";
+        try { why = (await resp.json()).detail || why; } catch (_e) { /* not JSON */ }
+        throw new Error(why);
+      }
+      const body = await resp.json();
+      ok += body.cases ? body.cases.length : 1;
+      if (body.skipped && body.skipped.length) failed.push(...body.skipped.map((x) => `${x.name} (${x.why || "skipped"})`));
       loadCases();
     } catch (err) {
-      failed.push(files[i].name);
+      failed.push(`${files[i].name}${err && err.message && err.message !== "upload failed" ? ` (${err.message})` : ""}`);
     }
   }
 

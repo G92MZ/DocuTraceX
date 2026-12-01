@@ -7,7 +7,9 @@ CSV.
 
 ![YARA results](../assets/shots/yara/yara.webp){ .shot }
 
-Analyses start only from **New analysis**: next to *Analyze*, choose *Full analysis (all engines)*
+With *unwrap*, an archive that only carries the samples (a password-protected MalwareBazaar ZIP, a
+RAR of ZIPs) opens one case per file inside it, archives inside it included; the archive itself is
+not a case. Analyses start only from **New analysis**: next to *Analyze*, choose *Full analysis (all engines)*
 (the standard analysis plus YARA, Machine Learning and C2 / Beacons), *Standard analysis* (those
 three stay on demand), or a single engine (*YARA only*, *Machine Learning only*, *C2 / Beacons only*, *Hex only*). A single engine
 opens a **quick case** per file (marked in the case lists), shown in that engine's tab; the files
