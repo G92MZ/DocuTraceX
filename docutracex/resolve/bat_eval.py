@@ -199,7 +199,9 @@ class Interp:
             raise Limit("time")
 
     def run(self) -> None:
-        self.run_from(0, [])
+        from . import argv
+        # analysed as a stage: %1 … name the sample above it (resolve.argv)
+        self.run_from(0, [f'"{argv.path_of(i)}"' for i in range(len(argv.PARENTS.get()))])
         self.finish()
 
     def run_from(self, pc: int, args: list[str]) -> None:
@@ -349,6 +351,15 @@ class Interp:
     def pipe(self, data: str | None, right: str, ln: int, args: list[str]) -> None:
         r = self.expand(_strip_carets(right.strip()), args, delayed=True)
         w = self._word(r)
+        if not isinstance(data, str):          # the left side printed nothing known (it returned a status)
+            data = None
+        sr = _SELF_READ.search(r) if data and w in ("powershell", "pwsh") else None
+        if sr:                                  # ``… | powershell … $l=@($input); $l[N..]``: the lines from N on
+            tail = "\n".join(data.lstrip("\ufeff").splitlines()[int(sr.group(1)):])
+            if tail.strip():
+                commands._stage(self.sinks, tail, ("batch line", f"the lines from {int(sr.group(1)) + 1} on of what "
+                                                   "is piped into powershell ($input)"), "powershell", ln, ".ps1")
+            return
         if data and w in ("powershell", "pwsh") and re.search(r"(?i)(?:^|\s)-(?:c(?:ommand)?\s+)?-(\s|$)|\s-\s*$|^\S+\s*$|-noni|-nop", r):
             self._ps_stage(data, (f"echo … | {w} -",), ln, "piped into powershell (stdin)")
             return
@@ -830,7 +841,8 @@ class Interp:
             return self.source
         f = self.files.get(p)
         if f is None:
-            return None
+            from . import argv
+            return argv.text_of(path)          # the sample above this stage, named by an argument
         d = f["data"]
         return d if isinstance(d, str) else d.decode("latin-1")
 
@@ -912,11 +924,14 @@ class Interp:
                                    "the command it runs is built from something not in the script", ln)
             return True
         m = _SELF_READ.search(cmd)
-        if m and _TYPE_SELF.search(self.source):            # ``type "%~f0" | powershell … $input[N..]``: the script is the file's own tail
-            tail = "\n".join(self.source.lstrip("\ufeff").splitlines()[int(m.group(1)):])
+        t = _TYPE_SELF.search(self.source)
+        if m and t:            # ``type "%~f0" | powershell … $input[N..]``: the script is the file's own tail
+            src = self.source if t.group(1) == "0" else _parent_text(int(t.group(1)))
+            tail = "\n".join((src or "").lstrip("\ufeff").splitlines()[int(m.group(1)):])
             if tail.strip():
-                commands._stage(self.sinks, tail, ("batch line", f"its own lines from {int(m.group(1)) + 1} on "
-                                                   "(type %~f0 | powershell $input)"), "powershell", ln, ".ps1")
+                commands._stage(self.sinks, tail, ("batch line", (f"its own lines from {int(m.group(1)) + 1} on (type %~f0 | powershell $input)"
+                                                   if t.group(1) == "0" else f"the lines from {int(m.group(1)) + 1} on of "
+                                                   f"the file %{t.group(1)} names (the sample that started it)")), "powershell", ln, ".ps1")
         if commands.launch(self.sinks, cmd, ("batch line",), ln, "batch"):
             return True
         # a file it downloaded before, run now
@@ -961,7 +976,14 @@ class Interp:
 
 # the batch pipes itself into PowerShell, which runs the lines from N on (a PowerShell script appended to the .bat)
 _SELF_READ = re.compile(r"\$input\b[^\n]{0,200}?\[\s*(\d{1,6})\s*\.\.", re.I)
-_TYPE_SELF = re.compile(r"\btype\s+\"?%~(?:f|dpnx)0\"?\s*\|", re.I)
+_TYPE_SELF = re.compile(r"\btype\s+\"?%~?(?:f|dpnx)?([0-9])\"?\s*\|", re.I)   # its own file (%0) or an argument's
+
+
+def _parent_text(k: int) -> str | None:
+    """The text of the file argument %k names, when the batch is analysed as a stage (resolve.argv)."""
+    from . import argv
+    parents = argv.PARENTS.get()
+    return parents[k - 1][1] if 0 < k <= len(parents) else None
 
 
 def resolve(code: str, location: str = "batch") -> Sinks:
