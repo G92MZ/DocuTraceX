@@ -82,6 +82,18 @@ async def create_image(distro: str = Body(..., embed=True)) -> dict:
     return r
 
 
+@router.delete("/images/{sha}")
+async def delete_image(sha: str) -> dict:
+    """Delete an image (refused while a run uses it). Runs already done keep their record of it."""
+    try:
+        info = images.delete(sha)
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    except (ValueError, OSError) as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    return {"deleted": info.get("file")}
+
+
 @router.put("/images/dir")
 async def set_images_dir(path: str = Body(..., embed=True)) -> dict:
     """Change the folder images are written to (absolute path)."""

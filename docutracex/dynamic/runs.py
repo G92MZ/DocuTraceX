@@ -142,7 +142,16 @@ def cleanup_orphans(run: wsl.Runner | None = None, exe: str | None = None) -> li
     return gone
 
 
-def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, timeout: int = DEFAULT_TIMEOUT,
+def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, **kw) -> dict:
+    """Run ``sample`` once (see ``_execute``); its image cannot be deleted while the run uses it."""
+    image = image or pick_image()
+    if not image:
+        return _execute(sample, name, image=None, **kw)
+    with images.in_use(image["path"]):
+        return _execute(sample, name, image=image, **kw)
+
+
+def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, timeout: int = DEFAULT_TIMEOUT,
             arch: str | None = None, cancel: threading.Event | None = None,
             on_progress: Callable[[dict], None] | None = None,
             run: wsl.Runner | None = None, popen: Popen | None = None, exe: str | None = None,
@@ -163,7 +172,6 @@ def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, t
     if not exe:
         out["error"] = "WSL is not installed on this machine."
         return out
-    image = image or pick_image()
     if not image:
         out["error"] = "There is no image yet: create one in the Dynamic tab (Crear imagen)."
         return out

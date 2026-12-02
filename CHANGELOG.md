@@ -3,6 +3,13 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.298.0 — 2026-12-02 (#389)
+
+**Dynamic analysis: delete images from the tab**
+
+- Each image has a **Delete** button (with confirmation): its disk, manifest and hash cache go.
+- An image a run is using, or one being created, cannot be deleted; finished runs keep their results.
+
 ## 1.297.0 — 2026-12-02 (#388)
 
 **Dynamic analysis: a stuck run says so, and Stop always keeps what was seen**

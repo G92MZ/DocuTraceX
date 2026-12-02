@@ -33,6 +33,10 @@ runs `wsl --export` in the background and writes `dtx-sandbox-<UTC stamp>.tar` w
 `GET /api/dynamic/images` lists them and the export in progress. Every run will start from a fresh copy of an
 image whose hash still matches.
 
+**Delete** next to an image removes its disk (or tar), manifest and hash cache
+(`DELETE /api/dynamic/images/{sha256}`). It is refused while a run uses that image or while it is being created;
+runs already done keep their results and the record of the image they used.
+
 ## A run
 
 The task shows each preparation step with its time ("verifying the image", "listing WSL distros", "importing

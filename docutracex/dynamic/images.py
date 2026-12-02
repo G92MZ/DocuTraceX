@@ -7,6 +7,7 @@ image is never used. The export runs in the background (several GB, minutes); on
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import subprocess
@@ -111,6 +112,53 @@ def images() -> list[dict]:
         out.append(info)
     # newest first, whatever the distro (file names start with the distro name)
     return sorted(out, key=lambda i: str(i.get("created", "")), reverse=True)
+
+
+_USED: dict[str, int] = {}
+_USED_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def in_use(path: str):
+    """A run holds its image: it cannot be deleted meanwhile."""
+    key = str(Path(path).resolve())
+    with _USED_LOCK:
+        _USED[key] = _USED.get(key, 0) + 1
+    try:
+        yield
+    finally:
+        with _USED_LOCK:
+            _USED[key] -= 1
+            if not _USED[key]:
+                del _USED[key]
+
+
+def delete(sha: str) -> dict:
+    """Delete an image (its disk / tar, manifest and hash cache). Refused while a run uses it or it is being
+    created. Returns the image's manifest."""
+    d = images_dir()
+    for m in sorted(d.glob("*.json")) if d.is_dir() else []:
+        if m.name.endswith(".verified.json"):
+            continue
+        try:
+            info = json.loads(m.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if info.get("sha256") != sha:
+            continue
+        f = d / Path(str(info.get("file") or "")).name
+        with _USED_LOCK:
+            if str(f.resolve()) in _USED:
+                raise ValueError("A run is using this image: wait for it to finish or stop it.")
+        if JOB.get("state") == "running" and Path(str(JOB.get("partial") or "")).name.startswith(f.stem):
+            raise ValueError("This image is being created.")
+        for p in (f, _verified_file(f), m):
+            try:
+                p.unlink()
+            except FileNotFoundError:
+                pass
+        return info
+    raise LookupError("No such image.")
 
 
 def status() -> dict:
