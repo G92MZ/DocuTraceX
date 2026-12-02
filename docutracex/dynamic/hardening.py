@@ -9,7 +9,8 @@ between ``@@`` markers; they are judged here so the rules are testable without W
   ``[interop] enabled = false``.
 - **network**: no default route and no interface up apart from ``lo``.
 - **worker**: the non-root user ``dtx`` that runs the samples exists.
-- **tools**: speakeasy and Qiling installed in ``/opt/dtx/venv`` (versions reported).
+- **tools**: speakeasy in ``/opt/dtx/speakeasy`` and Qiling in ``/opt/dtx/qiling`` (separate venvs: they need
+  different unicorn versions), versions reported.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ import re
 from . import wsl
 
 WORKER = "dtx"
-VENV = "/opt/dtx/venv"
+TOOLS = {"speakeasy-emulator": ("speakeasy", "/opt/dtx/speakeasy"), "qiling": ("Qiling", "/opt/dtx/qiling")}
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 SCRIPT = f"""
@@ -29,11 +30,9 @@ echo @@interop; for f in /proc/sys/fs/binfmt_misc/WSLInterop*; do [ -e "$f" ] &&
 echo @@route; cat /proc/net/route 2>/dev/null
 echo @@links; for i in /sys/class/net/*; do echo "${{i##*/}} $(cat $i/operstate 2>/dev/null)"; done
 echo @@worker; id -u {WORKER} 2>/dev/null
-echo @@tools; {VENV}/bin/python -c "
-import importlib.metadata as m
-for p in ('speakeasy-emulator', 'qiling'):
-    try: print(p, m.version(p))
-    except Exception: print(p, '-')" 2>/dev/null
+echo @@tools; for v in {" ".join(f"{p}:{d}" for p, (_l, d) in TOOLS.items())}; do p=${{v%%:*}}; d=${{v#*:}}
+  "$d/bin/python" -c "import importlib.metadata as m, sys; print(sys.argv[1], m.version(sys.argv[1]))" "$p" 2>/dev/null \
+    || echo "$p -"; done
 echo @@end
 """
 
@@ -94,17 +93,18 @@ def judge(text: str) -> list[dict]:
     add("network", "No network", not default and not up,
         "; ".join(x for x in (f"default route via {', '.join(default)}" if default else "",
                               f"interfaces up: {', '.join(up)}" if up else "") if x) or "only loopback",
-        'Add [boot] command = "ip link set eth0 down" to /etc/wsl.conf and restart the distro.')
+        'Add [boot] command = "/bin/sh /opt/dtx/netoff.sh" to /etc/wsl.conf (prepare_dtx.sh writes both) '
+        "and restart the distro.")
 
     uid = next((ln.strip() for ln in s.get("worker", []) if ln.strip()), "")
     add("worker", f"Non-root user '{WORKER}' for the runs", uid.isdigit() and uid != "0",
         f"uid {uid}" if uid else "missing", f"useradd -m -s /usr/sbin/nologin {WORKER}")
 
     tools = dict(ln.split(None, 1) for ln in s.get("tools", []) if len(ln.split()) == 2)
-    for pkg, label in (("speakeasy-emulator", "speakeasy"), ("qiling", "Qiling")):
+    for pkg, (label, venv) in TOOLS.items():
         v = tools.get(pkg, "-")
-        add(f"tool:{label.lower()}", f"{label} installed", v != "-", v if v != "-" else f"not found in {VENV}",
-            f"{VENV}/bin/pip install {pkg}")
+        add(f"tool:{label.lower()}", f"{label} installed", v != "-", v if v != "-" else f"not found in {venv}",
+            "Run prepare_dtx.sh again (Dynamic tab > Setup).")
     if "end" not in s:
         checks.append({"id": "script", "label": "Checks completed", "ok": False,
                        "detail": "the check script did not finish", "fix": ""})

@@ -92,3 +92,19 @@ def test_refuses_bad_names_wsl1_and_unknown() -> None:
 def test_truncated_output_is_not_ready() -> None:
     r = hardening.check("dtx-sandbox", _run(HARDENED.replace("@@end\n", ""))[0], exe="wsl.exe")
     assert not r["ready"] and any(c["id"] == "script" for c in r["checks"])
+
+
+def test_setup_steps_and_script() -> None:
+    from fastapi.testclient import TestClient
+
+    from docutracex.app import create_app
+    c = TestClient(create_app())
+    steps = c.get("/api/dynamic/setup").json()["steps"]
+    assert any(s.get("download") == "/api/dynamic/setup/script" for s in steps)
+    r = c.get("/api/dynamic/setup/script")
+    assert r.status_code == 200 and "attachment" in r.headers["content-disposition"] and "\r\n" not in r.text
+    for need in ("[automount]\nenabled = false", "[interop]\nenabled = false", "/opt/dtx/netoff.sh",
+                 "useradd -m -s /usr/sbin/nologin dtx", "/opt/dtx/speakeasy", "/opt/dtx/qiling"):
+        assert need in r.text
+    # what the script sets up is exactly what the checks look for
+    assert all(d in r.text for _l, d in hardening.TOOLS.values())

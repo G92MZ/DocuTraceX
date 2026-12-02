@@ -5,8 +5,9 @@ from __future__ import annotations
 import asyncio
 
 from fastapi import APIRouter
+from fastapi.responses import PlainTextResponse
 
-from ..dynamic import hardening, wsl
+from ..dynamic import hardening, setup, wsl
 
 router = APIRouter(prefix="/api/dynamic", tags=["dynamic"])
 
@@ -21,3 +22,16 @@ async def list_distros() -> dict:
 async def distro_checks(name: str) -> dict:
     """Hardening checks of one distro (read-only); ``ready`` when a sample may run in it."""
     return await asyncio.to_thread(hardening.check, name)
+
+
+@router.get("/setup")
+async def setup_steps() -> dict:
+    """How to prepare a sandbox distro."""
+    return setup.steps()
+
+
+@router.get("/setup/script", response_class=PlainTextResponse)
+async def setup_script() -> PlainTextResponse:
+    """prepare_dtx.sh, as a download (LF line endings, it runs in Linux)."""
+    return PlainTextResponse(setup.script(), media_type="text/x-shellscript",
+                             headers={"Content-Disposition": 'attachment; filename="prepare_dtx.sh"'})

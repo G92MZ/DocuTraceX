@@ -3,6 +3,14 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.280.0 — 2026-12-02 (#362)
+
+**Dynamic analysis: step-by-step setup of the sandbox distro**
+
+- The steps to create a WSL distro only for dynamic analysis, and a `prepare_dtx.sh` script to download and run in it once.
+- The script installs speakeasy and Qiling, creates the non-root `dtx` user and cuts the distro off from Windows drives, Windows programs and the network.
+- The hardening checks now look for exactly what the script sets up; see `docs/dynamic.md`.
+
 ## 1.279.0 — 2026-12-02 (#361)
 
 **Dynamic analysis: hardening checks of a WSL distro**
