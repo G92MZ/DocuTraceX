@@ -82,7 +82,7 @@ class Wsl:
     def popen(self, stub_dir):
         def p(args):
             assert args[1:8] == ["-d", args[2], "-u", "root", "--cd", "/tmp", "--exec"]
-            assert args[8:11] == ["unshare", "--net", "--"] and "--reuid=dtx" in args and "--no-new-privs" in args
+            assert args[8:10] == ["unshare", "--net"] and "--mount" in args and "--reuid=dtx" in args and "--no-new-privs" in args
             self.calls.append(args[1:])
             env = dict(os.environ, PYTHONPATH=str(stub_dir))
             self.proc = subprocess.Popen([sys.executable, "-c", args[-1]], stdin=subprocess.PIPE,
@@ -98,7 +98,7 @@ def _go(env, w, data=b"\x31\xc0\xc3", **kw):
 def test_run_reports_and_destroys_the_copy(env) -> None:
     w = Wsl()
     r = _go(env, w)
-    assert r["state"] == "done" and not r["error"], r
+    assert r["state"] == "done" and not r["error"], (r["error"], r["stderr"][-800:])
     assert r["result"]["tool"] == "speakeasy" and r["result"]["report"]["runs"][0]["events"][0]["api_name"] == "kernel32.WriteFile"
     d = r["distro"]
     assert d.startswith("dtx-run-") and not w.distros

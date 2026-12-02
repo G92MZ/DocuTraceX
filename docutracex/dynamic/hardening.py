@@ -35,6 +35,13 @@ from . import wsl
 
 WORKER = "dtx"
 TOOLS = {"speakeasy-emulator": ("speakeasy", "/opt/dtx/speakeasy"), "qiling": ("Qiling", "/opt/dtx/qiling")}
+# sysctl → minimum value. Required ones must exist; the others only where this kernel has them.
+SYSCTL_REQUIRED = {"user.max_user_namespaces": 0, "kernel.unprivileged_bpf_disabled": 1, "kernel.kptr_restrict": 2,
+                   "kernel.dmesg_restrict": 1, "kernel.perf_event_paranoid": 2, "fs.suid_dumpable": 0,
+                   "fs.protected_symlinks": 1, "fs.protected_hardlinks": 1}
+SYSCTL_OPTIONAL = {"kernel.io_uring_disabled": 2, "kernel.yama.ptrace_scope": 2, "kernel.kexec_load_disabled": 1,
+                   "fs.protected_fifos": 2, "fs.protected_regular": 2, "kernel.sysrq": 0}
+SYSCTL_MAX = {"user.max_user_namespaces", "fs.suid_dumpable", "kernel.sysrq"}   # these must be at most the value
 PRIVILEGED = {"sudo", "adm", "wheel", "admin", "docker", "lxd", "lxc", "root", "disk", "shadow"}
 DNS_TUNNEL = "10.255.255.254"
 PROBE = """
@@ -74,6 +81,8 @@ echo @@pid1; cat /proc/1/comm 2>/dev/null
 echo @@groups; id -nG {WORKER} 2>/dev/null
 echo @@sudoers; grep -rlsE '(^|[^#[:alnum:]_]){WORKER}([^[:alnum:]_]|$)' /etc/sudoers /etc/sudoers.d 2>/dev/null
 echo @@optdtx; find /opt/dtx \\( ! -user root -o -perm -002 \\) -print 2>/dev/null | head -5
+echo @@sysctl; for k in {" ".join([*SYSCTL_REQUIRED, *SYSCTL_OPTIONAL])}; do f=/proc/sys/$(echo "$k" | tr . /); [ -e "$f" ] && echo "$k $(cat "$f")"; done
+echo @@kernel; uname -r
 echo @@end
 """
 
@@ -185,6 +194,25 @@ def judge(text: str) -> list[dict]:
     add("tools_owner", "Tools cannot be modified by the sample", not loose,
         f"not root-owned or world-writable: {', '.join(loose)}" if loose else "/opt/dtx owned by root, not world-writable",
         "chown -R root:root /opt/dtx && chmod -R go-w /opt/dtx")
+    have = dict(ln.split(None, 1) for ln in s.get("sysctl", []) if len(ln.split()) == 2)
+    weak = []
+    for k, want in {**SYSCTL_REQUIRED, **SYSCTL_OPTIONAL}.items():
+        v = have.get(k)
+        if v is None:
+            if k in SYSCTL_REQUIRED:
+                weak.append(f"{k} missing")
+            continue
+        try:
+            n = int(v.split()[0])
+        except ValueError:
+            weak.append(f"{k}={v}")
+            continue
+        if (n > want) if k in SYSCTL_MAX else (n < want):
+            weak.append(f"{k}={n} (want {'≤' if k in SYSCTL_MAX else '≥'}{want})")
+    kern = next((ln.strip() for ln in s.get("kernel", []) if ln.strip()), "?")
+    add("kernel", "Kernel hardened against privilege escalation", not weak,
+        f"kernel {kern}; " + ("; ".join(weak) if weak else f"{len(have)} settings applied"),
+        "prepare_dtx.sh sets them at every boot (/opt/dtx/boot.sh); restart the distro.")
     if "end" not in s:
         checks.append({"id": "script", "label": "Checks completed", "ok": False,
                        "detail": "the check script did not finish", "fix": ""})
@@ -225,6 +253,26 @@ def host_checks(path: Path | None) -> list[dict]:
     return out
 
 
+MIN_WSL = (2, 0, 0)
+
+
+def wsl_version(run: wsl.Runner, exe: str) -> dict:
+    """WSL from the Microsoft Store (2.x) gets security updates; the in-box 1.x / Windows component does not
+    and has no ``--version``. A warning: it does not block."""
+    try:
+        _code, raw = run([exe, "--version"])
+        text = wsl.decode(raw)
+    except Exception:  # noqa: BLE001
+        text = ""
+    vers = re.findall(r"\b(\d+)\.(\d+)\.(\d+)(?:\.\d+)?\b", text)
+    v = tuple(int(x) for x in vers[0]) if vers else None
+    ok = v is not None and v >= MIN_WSL
+    return {"id": "host:wsl_version", "label": "WSL up to date (Store version)", "ok": ok, "warn": True,
+            "detail": f"WSL {'.'.join(map(str, v))}" + (f", kernel {'.'.join(vers[1])}" if len(vers) > 1 else "")
+            if v else "wsl --version did not answer (old in-box WSL)",
+            "fix": "" if ok else "wsl --update (and keep it updated: WSL and its kernel get security fixes)"}
+
+
 def check(name: str, run: wsl.Runner | None = None, exe: str | None = None, wslconfig: Path | None = None) -> dict:
     """{distro, ready, checks, error}. ``ready`` only when every check passes."""
     if not NAME_RE.match(name or ""):
@@ -242,4 +290,5 @@ def check(name: str, run: wsl.Runner | None = None, exe: str | None = None, wslc
     except Exception as e:  # noqa: BLE001
         return {"distro": name, "ready": False, "checks": [], "error": f"wsl.exe did not answer: {e}"}
     checks = judge(wsl.decode(raw)) + host_checks(wslconfig if wslconfig is not None else wslconfig_path())
+    checks.append(wsl_version(run or wsl._run, exe))
     return {"distro": name, "ready": all(c["ok"] for c in checks if not c.get("warn")), "checks": checks, "error": ""}

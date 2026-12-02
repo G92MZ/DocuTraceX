@@ -93,8 +93,35 @@ world-writable, speakeasy and Qiling installed.
 Warnings (`%USERPROFILE%\.wslconfig`, global to every distro, so they do not block): mirrored networking,
 WSLg, DNS tunnelling, no memory cap.
 
-Every run, on top of that, starts the emulator in its **own empty network namespace** (`unshare --net`: no
-interface at all), with limits (`prlimit`: 512 processes, 4096 files, 4 GB per file, no core dumps) and as `dtx`
-with no capabilities and `no_new_privs` (`setpriv`). None of this limits the emulation itself: speakeasy fakes
-network, files and registry inside the emulator; Qiling's network syscalls simply fail. A run warns when other
-WSL distros were running (they share the WSL VM and kernel).
+Also blocking: the **kernel hardened against privilege escalation** (`user.max_user_namespaces=0`,
+`kernel.unprivileged_bpf_disabled`, `kptr_restrict=2`, `dmesg_restrict`, `perf_event_paranoid`,
+`fs.suid_dumpable=0`, protected links; and where the kernel has them `io_uring_disabled=2`,
+`yama.ptrace_scope=2`, `kexec_load_disabled`, protected FIFOs / regular files, `sysrq=0`). `boot.sh` sets them
+at every boot. **The WSL 2 kernel is shared by every distro**: while the sandbox is up (checks or a run) your
+other open distros get these settings too (no user namespaces: rootless containers stop working) until the
+next `wsl --shutdown`, which DocuTraceX runs after every analysis.
+
+Warning too: WSL older than 2.0 (the in-box version, without security updates).
+
+### Each run
+
+Root is the one thing a sample must never reach: as root it could mount `C:` by hand or re-enable Windows
+interop. So each run stacks, from the outside in:
+
+1. `unshare --net --mount --pid --ipc --uts`: no interface at all, its own PIDs (it sees nothing else), its own
+   mounts;
+2. the whole filesystem **read-only**, a private `/tmp` and `/dev/shm` in memory;
+3. `prlimit`: 512 processes, 4096 files, 4 GB per file, no core dumps;
+4. `setpriv`: user `dtx`, no capabilities, empty bounding set, `no_new_privs` (set-uid binaries do nothing);
+5. **seccomp** in the runner, before the sample is read: `mount`, `unshare`, `setns`, `ptrace`, `bpf`,
+   `perf_event_open`, `keyctl`, `userfaultfd`, `io_uring`, module loading, `kexec`, the new mount API,
+   namespace-creating `clone` and others are refused (x86_64 and aarch64; other architectures do not run).
+   If any layer cannot be applied, nothing runs.
+
+DocuTraceX reads at most 512 MB of output from a run (past that the run is killed), checks that the
+disposable copy is really unregistered, and warns when other WSL distros were running.
+
+None of this limits the emulation: speakeasy fakes network, files and registry inside the emulator, and
+Qiling's network syscalls simply fail. WSL is not a VM per sample, though: escaping would take a bug in the
+emulator **and** a kernel exploit that gets past seccomp. For samples you suspect are targeted, use a real
+throw-away VM.

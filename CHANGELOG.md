@@ -5,11 +5,11 @@ the entries between the version you had and the new one.
 
 ## 1.287.0 — 2026-12-02 (#370)
 
-**Dynamic analysis: stronger sandbox**
+**Dynamic analysis: much stronger sandbox**
 
-- New checks before a distro can be used: no access to the Windows desktop (WSLg) or to `/mnt/wsl`, a real connection and DNS attempt that must fail, nothing listening, no systemd, the `dtx` user without privileges, and the tools protected from the sample.
-- Warnings, which do not block, for global settings in `.wslconfig`: mirrored networking, WSLg, DNS tunnelling and no memory cap.
-- Every run now has its own empty network, resource limits and no privileges, and warns if other WSL distros were open.
+- New checks before a distro can be used: no Windows desktop (WSLg) or shared `/mnt/wsl`, a real connection and DNS attempt that must fail, nothing listening, no systemd, `dtx` without privileges, tools protected, and the kernel hardened against privilege escalation.
+- Every run gets its own empty network, processes and read-only filesystem, resource limits, no privileges, and a seccomp filter that blocks the system calls kernel exploits rely on; if any layer fails, nothing runs.
+- Warnings for global `.wslconfig` settings (mirrored networking, WSLg, DNS tunnelling, no memory cap), old WSL versions and other open distros; while the sandbox is up, the other distros share its kernel settings until `wsl --shutdown`.
 - Run `prepare_dtx.sh` again to get the new setup (see "To run it again later").
 
 ## 1.286.1 — 2026-12-02 (#369)

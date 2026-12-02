@@ -34,6 +34,14 @@ cat > /opt/dtx/boot.sh <<'BOOT'
 for i in /sys/class/net/*; do n=${i##*/}; [ "$n" = lo ] || ip link set "$n" down; done
 ip addr del 10.255.255.254/32 dev lo 2>/dev/null
 awk '$2 ~ "^(/mnt/wslg|/tmp/.X11-unix|/mnt/wsl)(/|$)" {print $2}' /proc/mounts | sort -r | while read -r m; do umount -l "$m" 2>/dev/null; done
+# Kernel hardening against privilege escalation. The WSL 2 kernel is shared by every distro until the next
+# wsl --shutdown (DocuTraceX runs one after each analysis): other open distros get these settings too.
+for kv in user.max_user_namespaces=0 kernel.unprivileged_bpf_disabled=1 kernel.io_uring_disabled=2 \
+          kernel.kptr_restrict=2 kernel.dmesg_restrict=1 kernel.perf_event_paranoid=3 fs.suid_dumpable=0 \
+          fs.protected_symlinks=1 fs.protected_hardlinks=1 fs.protected_fifos=2 fs.protected_regular=2 \
+          kernel.yama.ptrace_scope=2 kernel.sysrq=0 kernel.kexec_load_disabled=1; do
+  k=${kv%%=*}; [ -e "/proc/sys/$(echo "$k" | tr . /)" ] && sysctl -q -w "$kv" 2>/dev/null
+done
 exit 0
 BOOT
 chmod 755 /opt/dtx/boot.sh
