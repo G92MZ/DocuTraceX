@@ -239,3 +239,14 @@ def test_pinned_versions_match_the_script() -> None:
     src = setup.script()
     assert f"SPEAKEASY={hardening.PINNED['speakeasy-emulator']}" in src and f"QILING={hardening.PINNED['qiling']}" in src
     assert "ROOTFS_COMMIT=" in src and "--upgrade pip speakeasy" not in src
+
+
+def test_wsl_dns_relay_without_owner_is_a_warning() -> None:
+    text = HARDENED.replace("@@tcp\n  sl  local_address rem_address   st\n",
+                            "@@tcp\n  sl  local_address rem_address   st\n   0: FEFFFF0A:0035 00000000:0000 0A\n") \
+                   .replace("@@end", "@@listeners\nLISTEN 0 4096 10.255.255.254:53 0.0.0.0:*\n@@end")
+    (ls,) = [c for c in hardening.judge(text) if c["id"] == "listening"]
+    assert ls.get("warn") and ls["detail"] == "10.255.255.254:53 (WSL DNS relay)"
+    other = text.replace("10.255.255.254:53 0.0.0.0", "0.0.0.0:22 0.0.0.0")
+    (ls,) = [c for c in hardening.judge(other) if c["id"] == "listening"]
+    assert not ls.get("warn") and ls["detail"] == "0.0.0.0:22 (?)"
