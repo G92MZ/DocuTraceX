@@ -30,12 +30,13 @@ PREFIX = "dtx-run-"
 DEFAULT_TIMEOUT = 30 * 60
 MAX_TIMEOUT = 2 * 3600
 GRACE = 90
+XTOOLS: dict = {}                 # tests only: stand-ins for box-js / pwsh / box-ps paths
 RESCUE = 30                     # after Stop, the runner reports what it saw if the emulator has not stopped
 STALL = 120                     # no new API call, instruction or phase for this long: the run looks stuck
 MAX_OUTPUT = 512 << 20          # a compromised run cannot flood DocuTraceX: past this it is killed
 MAX_API_CALLS = 5_000_000
 PYTHON = {"pe": "/opt/dtx/speakeasy/bin/python", "shellcode": "/opt/dtx/speakeasy/bin/python",
-          "elf": "/opt/dtx/qiling/bin/python"}
+          "elf": "/opt/dtx/qiling/bin/python", "js": "/usr/bin/python3", "ps": "/usr/bin/python3"}
 # Each run: its own empty network namespace (no interface, not even the DNS tunnel), resource limits, then
 # the non-root worker with no capabilities and no_new_privs. Generous limits: they stop a runaway, not the emulation.
 RUNNING = {"running", "en ejecución", "en cours d'exécution", "wird ausgeführt", "in esecuzione", "em execução"}
@@ -69,7 +70,14 @@ def is_dotnet(data: bytes) -> bool:
         return False
 
 
-def kind_of(data: bytes) -> str:
+SCRIPT_KINDS = {".js": "js", ".jse": "js", ".ps1": "ps", ".psm1": "ps"}
+
+
+def kind_of(data: bytes, name: str = "") -> str:
+    """pe / elf / shellcode for the emulators; js / ps (extended mode: box-js / box-ps) by the script's extension."""
+    ext = Path(name or "").suffix.lower()
+    if ext in SCRIPT_KINDS and data[:2] != b"MZ" and data[:4] != b"\x7fELF":
+        return SCRIPT_KINDS[ext]
     if data[:2] == b"MZ":
         return "pe"
     if data[:4] == b"\x7fELF":
@@ -165,7 +173,7 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
     run = run or wsl._run
     popen = popen or _popen
     timeout = max(60, min(int(timeout), MAX_TIMEOUT))
-    kind = kind_of(sample)
+    kind = kind_of(sample, name)
     out = {"state": "failed", "kind": kind, "distro": "", "image": None, "result": None, "error": "",
            "stderr": "", "log": [], "warnings": []}
     log = out["log"]
@@ -175,6 +183,17 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
     if not image:
         out["error"] = "There is no image yet: create one in the Dynamic tab (Crear imagen)."
         return out
+    if kind in ("js", "ps"):
+        tools = image.get("tools") or {}
+        need = ["box-js"] if kind == "js" else ["PowerShell", "box-ps"]
+        if not all(tools.get(t) for t in need):
+            out["error"] = (f"This image has no {' / '.join(need)} (it was created before extended mode): run "
+                            f"prepare_dtx.sh again, pass the checks and create a new image.")
+            return out
+        out["warnings"].append(f"Extended mode: the script really runs ({'box-js' if kind == 'js' else 'box-ps'}), "
+                               f"inside the isolated copy, with no network; downloads are only pretended.")
+        if memdump or (export or "").strip():
+            out["warnings"].append("Memory dump and export are only for Windows PE samples (speakeasy).")
     out["image"] = {k: image.get(k) for k in ("file", "sha256", "distro", "created", "format")}
     tar = Path(image["path"])
     prep = _Prep(on_progress, cancel)
@@ -267,6 +286,8 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
         if arguments and kind == "pe":
             cfg["arguments"] = arguments
         cfg["rescue"] = max(1, min(RESCUE, GRACE - 20))
+        if XTOOLS:
+            cfg["xtools"] = dict(XTOOLS)
         prep.step("starting the emulator")
         prep.stop()
         proc = popen(command(exe, distro, kind))

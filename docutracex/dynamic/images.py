@@ -212,7 +212,7 @@ def _export(name: str, checks: dict, exe: str, run: wsl.Runner, long_run: wsl.Ru
         digest = sha256(part)
         part.replace(tar)
         remember_verified(tar, digest)
-        tools = {c["label"].split()[0]: c["detail"] for c in checks["checks"] if c["id"].startswith("tool:")}
+        tools = {c["label"].split()[0]: c["detail"] for c in checks["checks"] if c["id"].startswith("tool:") and c["ok"]}
         manifest = {"distro": name, "file": tar.name, "path": str(tar), "sha256": digest, "format": fmt,
                     **({"vhd_error": JOB["vhd_error"]} if JOB.get("vhd_error") else {}),
                     "size": tar.stat().st_size, "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),

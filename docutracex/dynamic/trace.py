@@ -175,6 +175,79 @@ def _qiling(result: dict, t: dict) -> None:
                            "cat": _QL_CAT.get(name.lower(), "other")})
 
 
+_BOXJS_CAT = {"Run": "process", "UrlFetch": "network", "FileWrite": "file", "ADODBStream": "file", "FileRead": "file",
+              "Environ": "discovery", "Sleep": "anti-analysis", "NewActiveXObject": "loading", "WMI": "discovery",
+              "Registry": "registry", "RegWrite": "registry", "RegRead": "registry", "Exec": "process",
+              "ShellExecute": "process", "Download": "network"}
+_BOXPS_CAT = {"network": "network", "file_system": "file", "process": "process", "file_exec": "process",
+              "script_exec": "process", "code_import": "loading", "code_create": "loading", "binary_import": "loading",
+              "memory": "memory", "environment_probe": "discovery", "new_object": "other"}
+
+
+def _short(v: Any, n: int = 300) -> str:
+    s = v if isinstance(v, str) else json.dumps(v, default=str)
+    return s if len(s) <= n else s[:n] + "…"
+
+
+def _boxjs(iocs: list, t: dict) -> None:
+    """box-js IOC.json: what the script did, in order (files it wrote, commands it ran, URLs it fetched…)."""
+    for i in iocs if isinstance(iocs, list) else []:
+        if not isinstance(i, dict) or i.get("type") in ("Sample Name", "NewResource"):
+            continue
+        typ, v = str(i.get("type") or "?"), i.get("value")
+        if typ == "ADODBStream" and not isinstance(v, dict):
+            continue                                    # the stream's bytes: the FileWrite that follows has the file
+        cat = _BOXJS_CAT.get(typ) or ("registry" if "reg" in typ.lower() else "network" if "url" in typ.lower() else "other")
+        n = len(t["calls"])
+        args = [_short(v.get(k)) for k in ("command", "url", "file", "name", "key", "value") if isinstance(v, dict) and v.get(k)] \
+            if isinstance(v, dict) else [_short(v)]
+        t["calls"].append({"i": n, "run": 0, "api": f"box-js.{typ}", "args": args or [_short(v)],
+                           "ret": "", "pc": "", "ra": "", "pid": None, "tid": None, "calls": 1, "cat": cat,
+                           "note": i.get("description") or ""})
+        if typ == "Run" and isinstance(v, dict):
+            t["processes"].append({"op": "process_create", "i": n, "command_line": v.get("command")})
+        elif typ == "FileWrite" and isinstance(v, dict):
+            t["files"].append({"op": "file_write", "i": n, "path": v.get("file"),
+                               "sample": str(v.get("contents") or "")[:256]})
+        elif cat == "network":
+            url = v.get("url") if isinstance(v, dict) else v
+            t["network"].append({"op": "http_request", "i": n, "url": url, "server": "", "query": ""})
+        elif cat == "registry":
+            t["registry"].append({"op": "reg_write_value" if "write" in typ.lower() else "reg_open_key", "i": n,
+                                  "path": (v.get("key") if isinstance(v, dict) else v), "data": _short(
+                                      v.get("value") if isinstance(v, dict) else "")})
+
+
+def _boxps(report: dict, t: dict) -> None:
+    """box-ps report.json: every action of the script (cmdlet / .NET call), with the line that did it."""
+    for a in (report or {}).get("Actions") or []:
+        if not isinstance(a, dict):
+            continue
+        beh = list(a.get("Behaviors") or [])
+        sub = list(a.get("SubBehaviors") or [])
+        props = a.get("BehaviorProps") or {}
+        cat = next((_BOXPS_CAT[b] for b in beh if b in _BOXPS_CAT), "other")
+        n = len(t["calls"])
+        args = [_short(a.get("Line") or "")]
+        for k in ("uri", "paths", "processes", "files", "script", "code"):
+            if props.get(k):
+                args.append(_short(props[k]))
+        t["calls"].append({"i": n, "run": 0, "api": str(a.get("Actor") or "?"), "args": args, "ret": "", "pc": "",
+                           "ra": "", "pid": None, "tid": None, "calls": 1, "cat": cat,
+                           "note": ", ".join(beh + sub)})
+        if "network" in beh:
+            for u in props.get("uri") or []:
+                t["network"].append({"op": "http_request", "i": n, "url": u, "server": "", "query": ""})
+        if "file_system" in beh and ("file_write" in sub or "file_delete" in sub):
+            for pth in props.get("paths") or []:
+                t["files"].append({"op": "file_write" if "file_write" in sub else "file_delete", "i": n, "path": pth})
+        if beh and set(beh) & {"process", "file_exec", "script_exec"} and "start_process" in sub + beh:
+            t["processes"].append({"op": "process_create", "i": n, "command_line": _short(a.get("Line") or "")})
+    probes = (report or {}).get("EnvironmentProbes") or {}
+    if probes:
+        t["log"].append("environment probes: " + _short(probes, 1000))
+
+
 def _dump(t: dict, data: bytes, name: str, source: str) -> None:
     if not data or len(data) > MAX_DUMP or t["_dump_bytes"] + len(data) > MAX_DUMPS_TOTAL:
         return
@@ -319,12 +392,19 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
         _speakeasy(result.get("report") or {}, t)
     elif result.get("tool") == "qiling":
         _qiling(result, t)
+    elif result.get("tool") == "box-js":
+        _boxjs(result.get("report") or [], t)
+    elif result.get("tool") == "box-ps":
+        _boxps(result.get("report") or {}, t)
+    if result.get("tool") in ("box-js", "box-ps") and result.get("log"):
+        t["log"] += [ln for ln in str(result["log"]).splitlines() if ln.strip()][-200:]
     if dropped_zip:
         try:
             with zipfile.ZipFile(io.BytesIO(dropped_zip)) as z:
                 for info in z.infolist():
                     if not info.is_dir() and info.file_size <= MAX_DUMP and info.filename != "speakeasy_manifest.json":
-                        _dump(t, z.read(info), Path(info.filename).name, f"file written by the sample: {info.filename}")
+                        _dump(t, z.read(info), Path(info.filename).name,
+                              (result.get("origins") or {}).get(info.filename) or f"file written by the sample: {info.filename}")
         except (zipfile.BadZipFile, OSError, RuntimeError):
             pass
     for c in t["calls"]:
