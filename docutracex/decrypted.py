@@ -402,6 +402,8 @@ def classify(raw: bytes, how: str, origin: str, depth: int = 0,
     if not raw or len(raw) > MAX_BYTES:
         return None
     ext = _magic_ext(raw)
+    if ext == ".exe":
+        ext = _pe_ext(raw)                 # .dll when the PE header says DLL
     if ext:
         return {"how": how, "ext": ext, "data": raw, "origin": f"{origin} → {ext[1:].upper()}",
                 "recipe": recipe + [ext[1:]]}
@@ -698,6 +700,8 @@ def payload_children(raw: bytes, how: str, origin: str, keys: dict[str, list[byt
 def _pe_ext(pe: bytes) -> str:
     try:
         e = int.from_bytes(pe[0x3C:0x40], "little")
+        if pe[e:e + 4] != b"PE\0\0":           # an MZ stub without a real PE header: just an .exe
+            return ".exe"
         return ".dll" if int.from_bytes(pe[e + 22:e + 24], "little") & 0x2000 else ".exe"
     except (IndexError, ValueError):
         return ".exe"
@@ -859,6 +863,7 @@ def payloads_from(mods: dict[str, Any], root: Path | None = None) -> list[dict[s
                 p = classify(data, "js-drop", f"JavaScript {loc}: wrote {name}",
                              recipe=["js sandbox", f"wrote {name.rsplit(chr(92), 1)[-1]}"])
                 if p:
+                    p["dropped_as"] = name
                     if "data" in p and p.get("ext") == ".bin":
                         ext = ("." + name.rsplit(".", 1)[-1].lower()) if "." in name.rsplit("\\", 1)[-1] else ""
                         p["ext"] = ext if 1 < len(ext) <= 6 else ".bin"
@@ -869,7 +874,7 @@ def payloads_from(mods: dict[str, Any], root: Path | None = None) -> list[dict[s
                 ext = ("." + name.rsplit(".", 1)[-1].lower()) if "." in name.rsplit("\\", 1)[-1] else ""
                 if not worth_text_child(e["args"][0], ext):
                     continue                      # a marker / counter file, not a stage
-                out.append({"how": "js-drop", "origin": f"JavaScript {loc}: wrote {name}",
+                out.append({"how": "js-drop", "origin": f"JavaScript {loc}: wrote {name}", "dropped_as": name,
                             "text": e["args"][0], "ext": ext if 1 < len(ext) <= 6 else None,
                             "recipe": ["js sandbox", f"wrote {name.rsplit(chr(92), 1)[-1]}"]})
         for t in sc.get("techniques") or []:
@@ -995,6 +1000,13 @@ def _b64_file(raw: bytes) -> tuple[bytes, str] | None:
     return next(((out, ext) for m, ext in _B64_MAGIC.items() if out.startswith(m)), None)
 
 
+def _dropped_name(path: str) -> str:
+    """The file name part of the path a script wrote to, made safe for the disk ("" when unusable)."""
+    base = re.split(r"[\\/]", path.strip().strip('"'))[-1]
+    base = re.sub(r"[^A-Za-z0-9._ -]+", "_", base).strip(" .")[:80]
+    return base if base and base not in (".", "..") and re.search(r"[A-Za-z0-9]", base) else ""
+
+
 def write(payloads: list[dict[str, Any]], dest: Path,
           skip_sha: set[str] | None = None) -> list[dict[str, Any]]:
     """Write payloads under ``dest`` as nested items ``{path, filename, origin}``."""
@@ -1011,8 +1023,16 @@ def write(payloads: list[dict[str, Any]], dest: Path,
         if dec is not None:     # a stage written as base64 text (certutil -decode on the victim): the file
             raw, ext = dec
             p = {**p, "recipe": list(p.get("recipe") or []) + ["base64 (the text it writes)"]}
-        slug = re.sub(r"[^A-Za-z0-9_-]+", "_", p["how"])[:40].strip("_") or "stage"
-        name = f"decrypted_{slug}_{p['sha256'][:8]}{ext}"
+        if raw[:2] == b"MZ":
+            ext = _pe_ext(raw)              # a DLL is a .dll, whatever wrote it
+        # the name the script gave the file (its own choice, worth keeping: masquerade, side-loading),
+        # else one DocuTraceX makes up ("decrypted_…": a label, not compared with the version info)
+        given = _dropped_name(p.get("dropped_as") or "")
+        if given:
+            name = f"{p['sha256'][:8]}_{given}"
+        else:
+            slug = re.sub(r"[^A-Za-z0-9_-]+", "_", p["how"])[:40].strip("_") or "stage"
+            name = f"decrypted_{slug}_{p['sha256'][:8]}{ext}"
         try:
             dest.mkdir(parents=True, exist_ok=True)
             (dest / name).write_bytes(raw)

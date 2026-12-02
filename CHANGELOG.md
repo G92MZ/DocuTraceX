@@ -3,6 +3,14 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.291.1 — 2026-12-02 (#380)
+
+**Files written by scripts keep their real name, and no false "masquerade"**
+
+- A file a script writes now appears in Nested with the name the script gave it (for example `…_vcruntime140.dll`), and a DLL is saved as `.dll`, not `.exe`.
+- Fixed: `pe_masquerade` compared the PE's OriginalFilename with the name DocuTraceX makes up for recovered stages (`decrypted_js-drop_….exe`), a false positive. It now fires only on names an attacker chose.
+- New inert sample `javascript/sample_js_drop_dll.js`: one honest DLL and one renamed for side-loading.
+
 ## 1.291.0 — 2026-12-02 (#379)
 
 **Dynamic analysis: process memory dump, and dumps analysed in Nested**
