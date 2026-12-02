@@ -168,8 +168,10 @@ def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, t
             failed = [c["label"] for c in checks["checks"] if not c["ok"]]
             raise RuntimeError(checks["error"] or "The copy does not pass the checks: " + "; ".join(failed))
         log.append("hardening checks passed on the copy")
-        checks_warn = [f"{c['label']}: {c['detail']}" for c in checks["checks"] if c.get("warn") and not c["ok"]]
-        out["warnings"] += [f"Windows-side setting: {w}" for w in checks_warn]
+        # only the global WSL ones (.wslconfig, WSL version): the VM-level ones (interop registration, /mnt/wsl…) are already shut out
+        # of the run, as "Each run is isolated" verified just above
+        out["warnings"] += [f"WSL (global): {c['label']}: {c['detail']}" for c in checks["checks"]
+                            if c.get("warn") and not c["ok"] and c["id"].startswith("host:")]
         cfg = {"kind": kind, "name": Path(name).name[:100] or "sample", "timeout": timeout, "arch": arch,
                "max_api_calls": MAX_API_CALLS}
         proc = popen(command(exe, distro, kind))
