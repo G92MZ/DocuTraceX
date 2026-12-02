@@ -94,11 +94,24 @@ distros; the static evaluator in the VBS / Office tabs is the way for those.
 
 ## The Dynamic tab
 
-Off by default (**Enabled** switch; `PUT /api/dynamic/enabled`): while off nothing can be run or exported.
-It lists the WSL distros (WSL 1 cannot be picked), runs the hardening checks with the fix for each failure,
-shows the preparation steps and script, creates the image (only for a distro that passed every check), and
-runs a sample — uploaded there (password, unwrap, static analysis too, time limit) or a file of a case — with
-the runs in progress (live counter, Stop) and the finished ones of the case (`run.json`, `dropped.zip`).
+Off by default (**Enabled** switch; `PUT /api/dynamic/enabled`): while off nothing can be run or exported. It is
+split in three tabs, in the order you use them:
+
+- **1 · Sandbox** — the WSL distros (WSL 1 cannot be picked), the hardening checks with the fix for each
+  failure, the preparation steps and script; then **Crear imagen** (only for a distro that passed every check),
+  the image folder and the images, each with **Delete**.
+- **2 · Run** — *Upload a sample* (password, unwrap archives — a file that is not one is run as it is —, static
+  analysis too, run together / main) or *Or a file of a case* (the file, and the case files to put next to it),
+  with the box *As the script runs it* when the case is a dropper script; *Options* shared by both (image,
+  time limit, process memory dump, export, arguments); and the guide *Running a program that needs its DLLs or
+  files*. Starting a run opens Results.
+- **3 · Results** — the runs in progress (live counter, *no progress* notice, Stop; the tab shows how many are
+  running) and the finished ones of the case picked there, each with its **Trace**, `trace.json`, `run.json`,
+  `dropped.zip`, `memdump.zip`.
+
+A case opened in Components shows **▶ Run in Dynamic** next to its name while the Dynamic tab is on (*… (as the
+script does)* when it is a dropper script whose run can be proposed): it opens 2 · Run with that case picked.
+The same button sits in a script's Resolution when it writes a program.
 
 ## Results
 
@@ -237,7 +250,7 @@ folder as current directory, so a relative file name is found next to the sample
 
 **As the script runs it.** When the case is a dropper script whose static analysis wrote files (Nested, *wrote
 …*) and saw how it starts them (`WScript.Shell.Run`, `Exec`, `ShellExecute`, `Win32_Process.Create`…), picking
-the case in the Dynamic tab — or **Run in Dynamic…** in the script's resolution — shows the proposed run: the
+the case in the Dynamic tab — or **▶ Run in Dynamic** at the top of the case or in the script's resolution — shows the proposed run: the
 program it launches as main, the other files it wrote next to it under the names it gave them, and the rest of
 the command line as the arguments (paths reduced to the file names, since everything sits in one folder).
 `rundll32 x.dll,Export` and `regsvr32 x.dll` run the DLL with that export. Without a launch it proposes the only

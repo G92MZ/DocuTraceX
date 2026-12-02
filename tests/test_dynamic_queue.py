@@ -84,6 +84,19 @@ def test_unwrap_upload_one_case_per_sample(client, monkeypatch) -> None:
         _wait(c["task"]["id"])
 
 
+def test_unwrap_takes_a_file_that_is_not_an_archive_as_the_sample(client, monkeypatch) -> None:
+    monkeypatch.setattr(queue, "start", lambda a, r, t, arch=None, execute=None, _s=queue.start, **kw: _s(a, r, t, arch, _fake(), **kw))
+    r = client.post("/api/dynamic/upload", data={"unwrap": "true", "static": "false"},
+                    files={"file": ("factura_wait.exe", b"MZ" + SC)})
+    assert r.status_code == 200, r.text
+    (case,) = r.json()["cases"]
+    assert case["original"]["filename"] == "factura_wait.exe" and not case.get("unwrapped_from")
+    _wait(case["task"]["id"])
+    r = client.post("/api/dynamic/upload", data={"unwrap": "true", "together": "true", "static": "false"},
+                    files={"file": ("factura_wait.exe", b"MZ" + SC)})
+    assert r.status_code == 400 and "two or more files" in r.json()["detail"]
+
+
 def test_one_at_a_time_live_counter_and_stop(client, monkeypatch) -> None:
     gate = threading.Event()
     r = client.post("/api/cases", files={"file": ("factura.bin", SC)}).json()

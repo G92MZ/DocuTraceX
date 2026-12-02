@@ -24,6 +24,10 @@ class UnwrapError(Exception):
     pass
 
 
+class NotAnArchive(UnwrapError):
+    """The file is not an archive at all (so there is nothing to unwrap: it is the sample itself)."""
+
+
 def _sha256(p: Path) -> str:
     h = hashlib.sha256()
     with p.open("rb") as fh:
@@ -49,7 +53,8 @@ def samples(archive: Path, password: str = "", work: Path | None = None) -> tupl
         if rec.get("error") or (rec.get("encrypted") and not rec.get("decrypted")):
             if depth == 0:
                 why = rec.get("error") or "wrong or missing password"
-                raise UnwrapError(f"{path.name} could not be opened: {why}")
+                err = NotAnArchive if why == "not a supported archive/container" else UnwrapError
+                raise err(f"{path.name} could not be opened: {why}")
             report["skipped"].append({"name": " › ".join(chain), "why": rec.get("error") or "wrong or missing password"})
             return
         if rec.get("password_source") and not report["password_source"]:

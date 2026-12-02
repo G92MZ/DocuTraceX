@@ -153,14 +153,19 @@ async def upload_and_run(request: Request, file: UploadFile = File(...), passwor
         if unwrap:
             try:
                 found, report = unwrapper.samples(up, password, work / "x")
+            except unwrapper.NotAnArchive:
+                if together:
+                    raise HTTPException(status_code=400, detail="'Run together' needs an archive with two or more files.") from None
+                found, report = None, {}                     # not an archive: the file is the sample
             except unwrapper.UnwrapError as e:
                 raise HTTPException(status_code=400, detail=str(e).replace("upload.bin", file.filename or "archive")) from e
-            skipped = report.get("skipped", [])
-            items = [(Path(s["path"]), s["name"], {"archive": file.filename or "archive", "inner": s["inner"],
-                                                   "password_source": report.get("password_source", "")})
-                     for s in found]
+            if found is not None:
+                skipped = report.get("skipped", [])
+                items = [(Path(s["path"]), s["name"], {"archive": file.filename or "archive", "inner": s["inner"],
+                                                       "password_source": report.get("password_source", "")})
+                         for s in found]
         if together:
-            if not unwrap or len(items) < 2:
+            if not unwrap or len(items) < 2 or items[0][2] is None:
                 raise HTTPException(status_code=400, detail="'Run together' needs an archive with two or more files.")
             items = [_pick_main(items, main)]
         made = []

@@ -2164,7 +2164,7 @@ function resolutionBlock(r, opts) {
       <td class="mono" title="${escapeHtml(st.sha256 || "")}">${escapeHtml((st.sha256 || "").slice(0, 12))}…</td></tr>`).join(""));
   }
   if (stages.some((st) => st.kind === "write" && st.type === "pe")) {
-    html += `<p class="hint-line"><button class="btn btn-ghost btn-sm" type="button" data-dyn-open>Run in Dynamic…</button> the program it writes, with its other files under the names it gives them${(steps || []).some((x) => / launches$/.test(x.what || "")) ? " and the command line it uses" : ""}.</p>`;
+    html += `<p class="hint-line"><button class="btn btn-primary btn-sm" type="button" data-dyn-open>▶ Run in Dynamic</button> the program it writes, with its other files under the names it gives them${(steps || []).some((x) => / launches$/.test(x.what || "")) ? " and the command line it uses" : ""}.</p>`;
   }
   if (dls.length) {
     html += `<p class="hint-line"><strong>Downloads</strong> — not fetched: get them and analyse them as a new case.</p>`;
@@ -4192,12 +4192,26 @@ function setFindCount() {
   }
 }
 
-// "Run in Dynamic…" from a script's resolution: the Dynamic tab with this case and the run as the script does it
+// "▶ Run in Dynamic" at the top of a case (when the Dynamic tab is on): its run is set up there, as the
+// case's dropper script does it when it is one
+async function dynCaseButton(line, id) {
+  const on = (await fetch("/api/dynamic/enabled").then((r) => r.json()).catch(() => ({}))).enabled;
+  if (!on || _openCaseId !== id || line.querySelector("[data-dyn-open]")) return;
+  const p = (await fetch(`/api/dynamic/plan/${encodeURIComponent(id)}`).then((r) => (r.ok ? r.json() : {})).catch(() => ({}))).plan;
+  const b = document.createElement("button");
+  b.className = "btn btn-primary btn-sm dyn-case-btn"; b.type = "button"; b.dataset.dynOpen = "";
+  b.textContent = p ? "▶ Run in Dynamic (as the script does)" : "▶ Run in Dynamic";
+  b.title = p ? `${p.why}` : "Open this case in the Dynamic tab, ready to run";
+  line.append(" ", b);
+}
+
+// "Run in Dynamic" from a script's resolution or the case header: the Dynamic tab with this case and the run as the script does it
 document.addEventListener("click", (ev) => {
   const b = ev.target.closest && ev.target.closest("[data-dyn-open]");
   if (!b || !_openCaseId) return;
   DYN.pick = _openCaseId; DYN.pickedNow = true;
   showTab("dynamic");
+  dynPane("run");
   loadDynamic();
 });
 
@@ -4285,6 +4299,7 @@ async function openComponents(analysisId, keepTab, viewId) {
       : `Case <span class="mono">${escapeHtml(d.analysis_id)}</span> · ${escapeHtml(d.filename || "")} · state: ${escapeHtml(d.state || "")}`;
     const back = caseLine.querySelector("[data-back-case]");
     if (back) back.addEventListener("click", (e) => { e.preventDefault(); openComponents(analysisId, "nested"); });
+    if (!viewId) dynCaseButton(caseLine, analysisId);
     const mods = d.modules || {};
     const ooxml = mods.ooxml;
     const sem = mods.word || mods.excel || mods.powerpoint;
@@ -8952,7 +8967,7 @@ async function showWhatsNew() {
 
 
 /* ---------- Dynamic analysis (WSL) ---------- */
-const DYN = { distro: "", ready: false, timer: null };
+const DYN = { pane: "run",  distro: "", ready: false, timer: null };
 
 async function dynJson(url, opts) {
   const r = await fetch(url, opts);
@@ -8962,6 +8977,21 @@ async function dynJson(url, opts) {
 }
 const dynPut = (url, body) => dynJson(url, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const dynPost = (url, body) => dynJson(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+function dynPane(name) {
+  DYN.pane = name;
+  document.querySelectorAll("#dyn-subtabs .subtab").forEach((b) => b.classList.toggle("is-active", b.dataset.dynTab === name));
+  document.querySelectorAll("[data-dyn-pane]").forEach((p) => { p.hidden = p.dataset.dynPane !== name; });
+  if (name === "results") dynRuns(document.getElementById("dyn-res-case").value);
+}
+
+// the Results tab follows the case picked to run (and can show any other)
+async function dynResCase(id) {
+  const sel = document.getElementById("dyn-res-case");
+  const got = await fillCaseSelect(sel, id);
+  if (DYN.pane === "results") dynRuns(got);
+  return got;
+}
 
 async function loadDynamic() {
   const on = (await dynJson("/api/dynamic/enabled").catch(() => ({ enabled: false }))).enabled;
@@ -9055,9 +9085,9 @@ async function dynCases(pick) {
   const id = await fillCaseSelect(sel, pick);
   const files = id ? (await dynJson(`/api/cases/${encodeURIComponent(id)}/hex/files`).catch(() => ({ files: [] }))).files : [];
   document.getElementById("dyn-file").innerHTML = files.map((f) => `<option value="${escapeHtml(f.path)}">${escapeHtml(f.label)}</option>`).join("");
-  document.getElementById("dyn-with").innerHTML = files.map((f) => `<option value="${escapeHtml(f.path)}">with ${escapeHtml(f.label)}</option>`).join("");
+  document.getElementById("dyn-with").innerHTML = files.map((f) => `<option value="${escapeHtml(f.path)}">${escapeHtml(f.label)}</option>`).join("");
   dynPlan(id);
-  dynRuns(id);
+  dynResCase(id);
 }
 
 // The run as the case's dropper script does it: the program it launches, its files under the names it gave them.
@@ -9072,7 +9102,7 @@ async function dynPlan(id) {
       <td class="mono">${escapeHtml(f.rel.split("/").pop())}</td><td class="mono">${escapeHtml(f.as)}</td>
       <td>${f.main ? '<span class="badge badge-bad">main</span>' : f.pe ? `<span class="badge badge-muted">${escapeHtml(f.pe)}</span>` : ""}</td></tr>`).join("")}</tbody></table>
     <p class="hint-line">${p.arguments ? `arguments <span class="mono">${escapeHtml(p.arguments)}</span>` : "no arguments"}${p.export ? ` · export <span class="mono">${escapeHtml(p.export)}</span>` : ""}</p>
-    <button id="dyn-plan-use" class="btn btn-sm" type="button">Set up this run</button> <span class="hint-line">fills the run above; check it and press Run</span>`;
+    <button id="dyn-plan-use" class="btn btn-primary btn-sm" type="button">Set up this run</button> <span class="hint-line">fills the run above; check it and press Run</span>`;
   box.hidden = false;
   if (DYN.pickedNow) { box.scrollIntoView({ block: "center" }); DYN.pickedNow = false; }
   document.getElementById("dyn-plan-use").addEventListener("click", () => {
@@ -9165,8 +9195,10 @@ async function dynLive() {
   box.querySelectorAll("[data-dyn-stop]").forEach((b) => b.addEventListener("click", async () => {
     b.disabled = true; await fetch(`/api/tasks/${encodeURIComponent(b.dataset.dynStop)}/cancel`, { method: "POST" });
   }));
-  if (DYN.wasLive && !live.length) dynRuns(document.getElementById("dyn-case").value);
+  if (DYN.wasLive && !live.length) dynRuns(document.getElementById("dyn-res-case").value);
   DYN.wasLive = live.length > 0;
+  const badge = document.getElementById("dyn-running");
+  badge.hidden = !live.length; badge.textContent = live.length ? `${live.length} running` : "";
 }
 
 (function dynWire() {
@@ -9183,6 +9215,10 @@ async function dynLive() {
     try { await dynPost("/api/dynamic/images", { distro: DYN.distro }); dynImages(); } catch (e) { st.textContent = e.message; }
   });
   document.getElementById("dyn-case").addEventListener("change", (e) => dynCases(e.target.value));
+  document.querySelectorAll("#dyn-subtabs .subtab").forEach((b) => b.addEventListener("click", () => dynPane(b.dataset.dynTab)));
+  const fin = document.getElementById("dyn-file-in");
+  fin.addEventListener("change", () => { document.getElementById("dyn-file-name").textContent = fin.files[0] ? fin.files[0].name : "no file chosen"; });
+  document.getElementById("dyn-res-case").addEventListener("change", (e) => dynRuns(e.target.value));
   const status = document.getElementById("dyn-status");
   document.getElementById("dyn-run").addEventListener("click", async () => {
     try {
@@ -9192,7 +9228,8 @@ async function dynLive() {
         export: document.getElementById("dyn-export").value.trim(),
         arguments: document.getElementById("dyn-args").value.trim(), names: DYN.names || {},
         with_files: [...document.getElementById("dyn-with").selectedOptions].map((o) => o.value) });
-      status.textContent = `Queued (${r.task.id}).`; dynLive();
+      status.textContent = `Queued (${r.task.id}): follow it in Results.`; dynLive();
+      await dynResCase(document.getElementById("dyn-case").value); dynPane("results");
     } catch (e) { status.textContent = e.message; }
   });
   document.getElementById("dyn-upload").addEventListener("submit", async (ev) => {
@@ -9204,12 +9241,13 @@ async function dynLive() {
     fd.set("memdump", document.getElementById("dyn-memdump").checked ? "true" : "false");
     fd.set("export", document.getElementById("dyn-export").value.trim());
     fd.set("arguments", document.getElementById("dyn-args").value.trim());
+    fd.set("minutes", String(+document.getElementById("dyn-min").value || 30));
     status.textContent = "Uploading…";
     try {
       const d = await dynJson("/api/dynamic/upload", { method: "POST", body: fd });
       status.textContent = `${d.cases.length} case(s) created and queued${d.skipped.length ? `; skipped: ${d.skipped.map((s) => s.name || s).join(", ")}` : ""}.`;
-      f.reset(); f.unwrap.checked = true; f.static.checked = true;
-      if (d.cases[0]) dynCases(d.cases[0].analysis_id);
+      f.reset(); f.unwrap.checked = true; f.static.checked = true; document.getElementById("dyn-file-name").textContent = "no file chosen";
+      if (d.cases[0]) { await dynCases(d.cases[0].analysis_id); dynPane("results"); }
       dynLive();
     } catch (e) { status.textContent = e.message; }
   });
