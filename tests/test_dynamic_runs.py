@@ -160,3 +160,18 @@ def test_import_and_unregister_use_the_long_runner(env) -> None:
     r = runs.execute(b"\x31\xc0\xc3", "factura.bin", run=w.run, popen=w.popen(env / "stub"), exe="wsl.exe",
                      long_run=long_run)
     assert r["state"] == "done" and long_calls == ["--import", "--terminate", "--unregister", "--shutdown"]
+
+
+def test_only_wslconfig_warnings_reach_the_run(env, monkeypatch) -> None:
+    from docutracex.dynamic import hardening
+    real = hardening.check
+
+    def check(name, run=None, exe=None, wslconfig=None):
+        r = real(name, run, exe, wslconfig)
+        r["checks"] += [{"id": "shared", "label": "/mnt/wsl", "ok": False, "warn": True, "detail": "mounted"},
+                        {"id": "host:gui", "label": "WSLg off", "ok": False, "warn": True, "detail": "true"}]
+        return r
+    monkeypatch.setattr(hardening, "check", check)
+    r = _go(env, Wsl())
+    assert r["state"] == "done" and "WSL (global): WSLg off: true" in r["warnings"]
+    assert not any("mnt/wsl" in w for w in r["warnings"])

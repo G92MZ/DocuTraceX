@@ -3,6 +3,13 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.290.2 — 2026-12-02 (#378)
+
+**Dynamic analysis: fewer, correctly labelled warnings on runs**
+
+- Runs no longer repeat warnings about things they are already isolated from (WSL interop registered for the whole VM, `/mnt/wsl`).
+- The warnings that remain are global WSL settings or the WSL version, and are labelled "WSL (global)" instead of "Windows-side setting".
+
 ## 1.290.1 — 2026-12-02 (#377)
 
 **Dynamic analysis: runs no longer fail while the image is being copied**
