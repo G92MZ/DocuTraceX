@@ -76,11 +76,14 @@ def _findings(cid: str) -> str:
 
 def _iocs(cid: str) -> str:
     paths = ai_tools._paths(cid)
-    items = (read_json(paths.subresult("iocs")) or {}).get("iocs", [])
+    from .dynamic.queue import with_dynamic_iocs
+    items = (with_dynamic_iocs(paths, read_json(paths.subresult("iocs"))) or {}).get("iocs", [])
     def tag(i: dict[str, Any]) -> str:
         if i.get("tenant"):
             return f"tenant {i['tenant'].get('name', '')}: {i['tenant'].get('why', '')}"
-        return f"RMM: {i['rmm'].get('product', '')}" if i.get("rmm") else ""
+        if i.get("rmm"):
+            return f"RMM: {i['rmm'].get('product', '')}"
+        return "seen in emulation" if i.get("seen_in_emulation") else ""
     rows = [[i.get("type"), i.get("value"), i.get("count"),
              "; ".join(sorted({f"{o.get('module')}/{o.get('location')}" for o in i.get("occurrences", [])})), tag(i)]
             for i in items]
@@ -628,6 +631,59 @@ def _yara(cid: str) -> str:
     return "\n".join(out)
 
 
+def _dynamic(cid: str) -> str:
+    from .dynamic import queue
+    paths = ai_tools._paths(cid)
+    runs = {r["run_id"]: r for r in queue.listing(cid)}
+    traces = queue.traces(paths)
+    out = [f"# Dynamic analysis — WSL emulation ({len(runs)} runs)", ""]
+    if not runs:
+        return "\n".join(out + ["_No dynamic run in this case._"])
+    out.append("_Each run: a disposable, hash-verified copy of the hardened WSL image; the sample ran as a non-root "
+               "user in speakeasy (PE / shellcode) or Qiling (ELF), every API emulated; the copy was then deleted._")
+    for rid, t in traces:
+        r = runs.get(rid, {})
+        s = t.get("summary") or {}
+        out += ["", f"## Run {rid} — {r.get('file')}", "",
+                _table(["State", "Tool", "Time (s)", "API calls", "Unique APIs", "Instructions", "Image SHA-256", "Finished"],
+                       [[r.get("state"), t.get("tool"), s.get("elapsed"), s.get("calls"), s.get("unique_apis"),
+                         s.get("instructions"), (r.get("image") or {}).get("sha256"), r.get("finished_utc")]])]
+        if r.get("error"):
+            out += ["", f"**Error:** {_md(r['error'])}"]
+        out += ["", "### Categories", "", _table(["Category", "Calls"], sorted(t.get("categories", {}).items(), key=lambda x: -x[1]))]
+        out += ["", f"### Highlights ({len(t.get('highlights') or [])})", "",
+                _table(["#", "Category", "What"], [[h.get("i"), h.get("cat"), h.get("text")] for h in t.get("highlights") or []])]
+        for key, title, cols in (("files", "Files", ["op", "path", "size", "sample"]),
+                                 ("registry", "Registry", ["op", "path", "value_name", "data"]),
+                                 ("network", "Network", ["op", "query", "server", "port", "proto", "data"]),
+                                 ("processes", "Processes / threads", ["op", "path", "command_line", "pid"]),
+                                 ("modules", "Modules loaded", ["name", "path", "base"])):
+            rows = t.get(key) or []
+            if rows:
+                out += ["", f"### {title} ({len(rows)})", "", _table(cols, [[x.get(c) for c in cols] for x in rows])]
+        if t.get("resolved"):
+            out += ["", f"### APIs resolved with GetProcAddress ({len(t['resolved'])})", "", ", ".join(t["resolved"])]
+        if t.get("dumps"):
+            out += ["", f"### Dumps ({len(t['dumps'])})", "",
+                    _table(["Name", "Source", "Size", "SHA-256", "YARA", "C2"],
+                           [[d["name"], d["source"], d["size"], d["sha256"], ", ".join(d.get("yara") or []),
+                             "; ".join(f"{c.get('family')}: {', '.join(c.get('c2') or [])}" for c in d.get("c2") or [])]
+                            for d in t["dumps"]])]
+        if t.get("iocs"):
+            out += ["", f"### IOCs seen in emulation ({len(t['iocs'])})", "",
+                    _table(["Type", "Value"], [[i.get("type"), i.get("value")] for i in t["iocs"]])]
+        if t.get("errors") or t.get("exceptions"):
+            out += ["", "### Errors and exceptions", "",
+                    _table(["Type", "Message / code", "PC", "API"],
+                           [[e.get("type") or e.get("op"), e.get("message") or e.get("exception_code"), e.get("pc"), e.get("api")]
+                            for e in (t.get("errors") or []) + (t.get("exceptions") or [])])]
+        calls = t.get("calls") or []
+        out += ["", f"### API calls ({len(calls)})", "",
+                _table(["#", "Category", "API", "Arguments", "Return", "PC", "Count"],
+                       [[c["i"], c["cat"], c["api"], ", ".join(map(str, c["args"])), c["ret"], c["pc"], c["calls"]] for c in calls])]
+    return "\n".join(out)
+
+
 def _rmm(cid: str) -> str:
     paths = ai_tools._paths(cid)
     r = read_json(paths.subresult("rmm")) or {}
@@ -662,6 +718,7 @@ SECTIONS: list[tuple[str, str, Callable[[str], str]]] = [
     ("email", "Email", _email),
     ("nested", "Nested / stages", _nested), ("decrypted", "Decrypted", _decrypted), ("code", "Code", _code),
     ("dotnet", ".NET", _dotnet), ("ml", "Machine Learning", _ml), ("yara", "YARA", _yara), ("c2", "C2", _c2),
+    ("dynamic", "Dynamic analysis (WSL)", _dynamic),
     ("rmm", "RMM / remote access", _rmm),
     ("network", "Network checks", _network), ("resolution", "Resolution", _resolution), ("floss", "FLOSS strings", _floss),
     ("tools", "Tool outputs", _tools), ("content", "Complete content", _content),

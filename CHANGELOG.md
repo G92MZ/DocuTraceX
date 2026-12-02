@@ -3,6 +3,15 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.286.0 — 2026-12-02 (#368)
+
+**Dynamic analysis results: the full trace, dumps and IOCs**
+
+- **Trace** in the Dynamic tab: every API call with its arguments and return value, by category, with highlights (persistence, injection, network…), files, registry, network, processes and the APIs resolved at run time.
+- Code unpacked in memory and files written by the sample are saved as dumps and checked with YARA and the C2 extractors.
+- IOCs seen in emulation join the case IOCs, tagged as such. Everything is also in the Markdown and PDF reports and in the AI chat (`get_dynamic`).
+- New inert sample `windows-pe/sample_dynamic_inert.exe` to try it end to end.
+
 ## 1.285.0 — 2026-12-02 (#367)
 
 **Clearer "Script emulation" option in New analysis**

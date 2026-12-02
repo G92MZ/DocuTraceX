@@ -66,6 +66,7 @@ TOOLS_DOC = [
     ("list_modules(case_id)", "every result file of the case and its size, C2 runs, code results"),
     ("get_c2(case_id, family?)", "C2 configurations with every field, YARA names, provenance, marks; extractor status"),
     ("get_c2_raw(case_id, object?, run_id?)", "RAW per-object records of a C2 run (each extractor's output)"),
+    ("get_dynamic(case_id, run_id?, category?)", "dynamic (WSL emulation) runs: summary, highlights, every API call with args / return, files, registry, network, dumps with YARA / C2, IOCs seen"),
     ("get_yara(case_id, rule?, object?)", "YARA hits with matched strings, bytes around them, rule source and mark"),
     ("list_yara_rules(contains?)", "compiled YARA rules, their sources and compile errors; the C2 family rule sets"),
     ("query_registry(case_id, sql?, q?, key?, src?, limit?)", "registry hives / .reg of the case: read-only SQL over sources, keys, vals; text search; one key's subkeys and values"),
@@ -217,7 +218,8 @@ def get_findings(case_id: str, severity: str | None = None, source: str | None =
 def get_iocs(case_id: str, type: str | None = None, contains: str | None = None, limit: int = 100,
              offset: int = 0) -> dict[str, Any]:
     paths = _paths(case_id)
-    items = (read_json(paths.subresult("iocs")) or {}).get("iocs", [])
+    from .dynamic.queue import with_dynamic_iocs
+    items = (with_dynamic_iocs(paths, read_json(paths.subresult("iocs"))) or {}).get("iocs", [])
     if type:
         items = [i for i in items if i.get("type") == type]
     if contains:
@@ -771,13 +773,31 @@ def list_yara_rules(contains: str | None = None, offset: int = 0) -> dict[str, A
             **meta, "rules": page, "c2_family_rules": fam}
 
 
+def get_dynamic(case_id: str, run_id: str | None = None, category: str | None = None, offset: int = 0) -> dict[str, Any]:
+    """Dynamic runs of the case (speakeasy / Qiling in a disposable WSL copy). Without run_id: each run's state
+    and summary. With run_id: its trace — highlights, categories, files, registry, network, processes, modules,
+    resolved APIs, dumps (YARA / C2), IOCs seen in emulation, errors — and the API calls (``category`` filters
+    them), paged."""
+    from .dynamic import queue
+    paths = _paths(case_id)
+    if not run_id:
+        return {"runs": queue.listing(case_id)}
+    tr = dict(queue.traces(paths)).get(run_id)
+    if tr is None:
+        return {"error": f"no dynamic run {run_id} in this case"}
+    calls = [c for c in tr.get("calls") or [] if not category or c.get("cat") == category]
+    page, meta = _page(calls, offset)
+    head = {k: v for k, v in tr.items() if k not in ("calls", "strings")} if not offset else {}
+    return {**head, "calls": page, **meta}
+
+
 TOOLS = {
     "list_cases": list_cases, "case_summary": case_summary, "get_findings": get_findings, "get_iocs": get_iocs,
     "get_module": get_module, "get_network_checks": get_network_checks, "search_case": search_case,
     "list_code_objects": list_code_objects, "list_functions": list_functions, "get_function": get_function,
     "get_decrypted": get_decrypted, "get_nested_tree": get_nested_tree, "get_ml": get_ml,
     "query_registry": query_registry, "list_modules": list_modules, "get_c2": get_c2, "get_c2_raw": get_c2_raw,
-    "get_yara": get_yara, "list_yara_rules": list_yara_rules,
+    "get_yara": get_yara, "list_yara_rules": list_yara_rules, "get_dynamic": get_dynamic,
 }
 
 
@@ -852,6 +872,11 @@ SCHEMAS = [
     {"type": "function", "function": {"name": "list_modules",
                                       "description": "Every result file of the case (module and size), the C2 runs and the number of code results.",
                                       "parameters": {"type": "object", "properties": _CASE, "required": ["case_id"]}}},
+    {"type": "function", "function": {"name": "get_dynamic",
+                                      "description": "Dynamic (WSL emulation) runs: without run_id the runs and their summary; with run_id the trace (highlights, files, registry, network, dumps with YARA / C2, IOCs seen in emulation) and the API calls, optionally of one category.",
+                                      "parameters": {"type": "object", "properties": {
+                                          **_CASE, "run_id": {"type": "string"}, "category": {"type": "string"},
+                                          "offset": {"type": "integer"}}, "required": ["case_id"]}}},
     {"type": "function", "function": {"name": "get_c2",
                                       "description": "C2 / implant configurations (family, C2, normalized fields, summary, YARA rule names, provenance, mark), how each extractor did, packed objects, family-YARA rule sets.",
                                       "parameters": {"type": "object", "properties": {

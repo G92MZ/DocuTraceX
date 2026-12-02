@@ -61,3 +61,20 @@ It lists the WSL distros (WSL 1 cannot be picked), runs the hardening checks wit
 shows the preparation steps and script, creates the image (only for a distro that passed every check), and
 runs a sample — uploaded there (password, unwrap, static analysis too, time limit) or a file of a case — with
 the runs in progress (live counter, Stop) and the finished ones of the case (`run.json`, `dropped.zip`).
+
+## Results
+
+Each finished run keeps, in `<case>/dynamic/<task id>/`:
+
+- `trace.json` — every API call (arguments, return value, PC, repeat count) with its category (injection,
+  process, network, registry, file, memory, loading, crypto, anti-analysis, service, sync, discovery), the
+  highlights (persistence keys are flagged), files / registry / network / processes / modules / memory events,
+  the APIs resolved with GetProcAddress, in-memory strings, exceptions and errors;
+- `dumps/` — code generated at run time, PE images found in memory and the files the sample wrote, each with
+  its YARA rules and any C2 configuration found;
+- IOCs seen in emulation (the emulator's own environment is left out). They are merged into the case IOCs with
+  the tag *seen in emulation*.
+
+The **Trace** button in the Dynamic tab shows it (category filters, search over the calls, downloads). The
+Markdown export and the HTML / PDF report get a *Dynamic analysis* section with all of it, and the AI chat /
+MCP server a `get_dynamic` tool. `samples/windows-pe/sample_dynamic_inert.exe` exercises it end to end.

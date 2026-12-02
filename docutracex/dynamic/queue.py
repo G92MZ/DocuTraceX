@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from ..storage import CasePaths
-from . import runs
+from . import runs, trace
 
 _SLOT = threading.Lock()
 
@@ -44,10 +44,47 @@ def save(paths: CasePaths, run_id: str, rel: str, out: dict) -> Path:
     if z:
         (d / "dropped.zip").write_bytes(base64.b64decode(z))
     doc = {k: v for k, v in out.items() if k != "result"}
+    t = trace.build(res, d, base64.b64decode(z) if z else b"")
     doc.update(run_id=run_id, file=rel, finished_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-               result=res, dropped_zip="dropped.zip" if z else "")
+               result=res, dropped_zip="dropped.zip" if z else "", summary=t["summary"])
+    (d / "trace.json").write_text(json.dumps(t, default=str), encoding="utf-8")
     (d / "run.json").write_text(json.dumps(doc, indent=1, default=str), encoding="utf-8")
     return d
+
+
+def traces(paths: CasePaths) -> list[tuple[str, dict]]:
+    base = paths.root / "dynamic"
+    out = []
+    for f in sorted(base.glob("*/trace.json")) if base.is_dir() else []:
+        try:
+            out.append((f.parent.name, json.loads(f.read_text(encoding="utf-8"))))
+        except (OSError, ValueError):
+            continue
+    return out
+
+
+def with_dynamic_iocs(paths: CasePaths, doc: dict | None) -> dict | None:
+    """The case's IOCs plus those seen in emulation: a value already found statically gets the
+    ``seen_in_emulation`` flag and the run as one more occurrence; a new one is added with it."""
+    runs_ = traces(paths)
+    if not runs_:
+        return doc
+    doc = dict(doc or {})
+    items = [dict(i) for i in doc.get("iocs") or []]
+    index = {(i.get("type"), i.get("value")): i for i in items}
+    for run_id, t in runs_:
+        for i in t.get("iocs") or []:
+            occ = {"module": "dynamic", "location": f"seen in emulation (run {run_id})"}
+            cur = index.get((i.get("type"), i.get("value")))
+            if cur is None:
+                cur = dict(i, occurrences=[], count=0)
+                items.append(cur)
+                index[(i.get("type"), i.get("value"))] = cur
+            cur["seen_in_emulation"] = True
+            cur["occurrences"] = [*(cur.get("occurrences") or []), occ]
+            cur["count"] = (cur.get("count") or 0) + 1
+    doc["iocs"] = items
+    return doc
 
 
 def listing(analysis_id: str) -> list[dict]:
@@ -60,7 +97,7 @@ def listing(analysis_id: str) -> list[dict]:
             continue
         r = doc.get("result") or {}
         out.append({k: doc.get(k) for k in ("run_id", "file", "state", "kind", "error", "finished_utc", "image",
-                                             "dropped_zip")} | {"tool": r.get("tool"), "elapsed": r.get("elapsed")})
+                                             "dropped_zip", "summary")} | {"tool": r.get("tool"), "elapsed": r.get("elapsed")})
     return out
 
 

@@ -19,7 +19,7 @@ It reads the same ``cases/`` folder as the web app (``DOCUTRACEX_CASES_DIR``
 overrides it). Tools (see ``ai_tools``): list_cases, case_summary,
 get_findings, get_iocs, get_module, get_network_checks, search_case,
 list_code_objects, list_functions, get_function, get_decrypted, get_nested_tree, get_ml, query_registry,
-list_modules, get_c2, get_c2_raw, get_yara, list_yara_rules — none can modify a case or touch the network.
+list_modules, get_c2, get_c2_raw, get_yara, list_yara_rules, get_dynamic — none can modify a case or touch the network.
 Nothing is clipped: every answer comes whole, in pages of ~40,000 characters (``offset`` / ``next_offset``).
 """
 
@@ -149,6 +149,13 @@ def build_server():
         names, provenance, objects carrying the same config, mark), how each extractor did, packed objects,
         the family-YARA rule sets. Paged (next_offset)."""
         return call(ai_tools.get_c2, case_id, family, offset)
+
+    @server.tool()
+    def get_dynamic(case_id: str, run_id: Optional[str] = None, category: Optional[str] = None, offset: int = 0) -> dict:
+        """Dynamic (WSL emulation) runs. Without run_id: the runs and their summary. With run_id: highlights,
+        files, registry, network, processes, resolved APIs, dumps with YARA / C2, IOCs seen in emulation, errors and
+        every API call with arguments and return value (category filters them). Paged (next_offset)."""
+        return call(ai_tools.get_dynamic, case_id, run_id, category, offset)
 
     @server.tool()
     def get_c2_raw(case_id: str, object: Optional[str] = None, run_id: Optional[str] = None, offset: int = 0) -> dict:
