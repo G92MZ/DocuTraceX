@@ -23,7 +23,7 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 
-from . import hardening, images, wsl
+from . import hardening, images, sandbox, wsl
 
 PREFIX = "dtx-run-"
 DEFAULT_TIMEOUT = 30 * 60
@@ -35,32 +35,14 @@ PYTHON = {"pe": "/opt/dtx/speakeasy/bin/python", "shellcode": "/opt/dtx/speakeas
           "elf": "/opt/dtx/qiling/bin/python"}
 # Each run: its own empty network namespace (no interface, not even the DNS tunnel), resource limits, then
 # the non-root worker with no capabilities and no_new_privs. Generous limits: they stop a runaway, not the emulation.
-LIMITS = ["--nproc=512", "--nofile=4096", "--fsize=4294967296", "--core=0"]
-WORKER = "dtx"
 RUNNING = {"running", "en ejecución", "en cours d'exécution", "wird ausgeführt", "in esecuzione", "em execução"}
-
-
-# Inside the new namespaces, before dropping to dtx: a private /tmp and /dev/shm in memory and the whole
-# filesystem read-only, so the run cannot change the distro, its tools or anything another run would see.
-SETUP = ("set -e; mount --make-rprivate /; "
-         "mount -t tmpfs -o size=2g,nosuid,nodev,mode=1777 dtx-tmp /tmp; "
-         "mount -t tmpfs -o size=256m,nosuid,nodev,noexec,mode=1777 dtx-shm /dev/shm; "
-         "mount -o remount,bind,ro /; "
-         "for m in /sys /usr/lib/wsl /mnt/wsl /mnt/wslg; do "
-         "if mountpoint -q \"$m\"; then mount -o remount,bind,ro \"$m\" 2>/dev/null || true; fi; done; "
-         "cd /tmp; exec \"$@\"")
+LIMITS, WORKER, SETUP = sandbox.LIMITS, sandbox.WORKER, sandbox.SETUP
 
 
 def command(exe: str, distro: str, kind: str) -> list[str]:
-    """unshare (own network, mounts, PIDs, IPC, hostname) → read-only filesystem → limits → dtx without
-    capabilities → the runner, which installs its seccomp filter before touching the sample."""
-    return [exe, "-d", distro, "-u", "root", "--cd", "/tmp", "--exec",
-            "unshare", "--net", "--mount", "--pid", "--ipc", "--uts", "--fork", "--mount-proc", "--",
-            "sh", "-c", SETUP, "dtx-sandbox",
-            "prlimit", *LIMITS, "--",
-            "setpriv", f"--reuid={WORKER}", f"--regid={WORKER}", "--init-groups", "--no-new-privs",
-            "--inh-caps=-all", "--bounding-set=-all", "--",
-            PYTHON[kind], "-c", BOOT]
+    """unshare (own network, mounts, PIDs, IPC, hostname) → Windows / shared mounts gone, read-only filesystem →
+    limits → dtx without capabilities → the runner, which installs its seccomp filter before touching the sample."""
+    return sandbox.chain(exe, distro, [PYTHON[kind], "-c", BOOT])
 
 
 BOOT = "import sys;d=sys.stdin.buffer.read();n=int.from_bytes(d[:4]);exec(d[4:4+n],dict(D=d[4+n:]))#dtxboot"

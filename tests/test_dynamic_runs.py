@@ -73,6 +73,9 @@ class Wsl:
             self.distros.add(a[1])
         elif a[0] == "--unregister":
             self.distros.discard(a[1])
+        elif "unshare" in a and "setpriv" in a:
+            from test_dynamic_hardening import SANDBOX_OK
+            return 0, SANDBOX_OK.encode()
         elif "pkill" in a and self.proc:
             os.kill(self.proc.pid, signal.SIGUSR1)
         elif "sh" in a:

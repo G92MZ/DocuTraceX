@@ -16,15 +16,29 @@ id -u dtx >/dev/null 2>&1 || useradd -m -s /usr/sbin/nologin dtx
 for g in sudo adm wheel admin docker lxd lxc disk shadow; do gpasswd -d dtx "$g" >/dev/null 2>&1 || true; done
 grep -rlsE '(^|[^#[:alnum:]_])dtx([^[:alnum:]_]|$)' /etc/sudoers.d | xargs -r rm -f
 
-echo "[3/5] speakeasy and Qiling, each in its own venv (they need different unicorn versions)"
+# Tested versions, pinned so every sandbox behaves the same (DocuTraceX checks them). Update them together
+# with DocuTraceX, not on their own.
+SPEAKEASY=2.1.0
+SPEAKEASY_UNICORN=2.1.4
+QILING=1.4.6
+ROOTFS_COMMIT=df3fa4dfc0b9d4164f8678699d8923df847eb3d2
+
+echo "[3/5] speakeasy $SPEAKEASY and Qiling $QILING, each in its own venv"
 mkdir -p /opt/dtx
 [ -x /opt/dtx/speakeasy/bin/python ] || python3 -m venv /opt/dtx/speakeasy
-/opt/dtx/speakeasy/bin/pip install -q --upgrade pip speakeasy-emulator
+/opt/dtx/speakeasy/bin/pip install -q --upgrade pip
+/opt/dtx/speakeasy/bin/pip install -q "speakeasy-emulator==$SPEAKEASY" "unicorn==$SPEAKEASY_UNICORN"
 [ -x /opt/dtx/qiling/bin/python ] || python3 -m venv /opt/dtx/qiling
-/opt/dtx/qiling/bin/pip install -q --upgrade pip qiling
+/opt/dtx/qiling/bin/pip install -q --upgrade pip
+/opt/dtx/qiling/bin/pip install -q "qiling==$QILING"
 
-echo "[4/5] Qiling rootfs"
-[ -d /opt/dtx/qiling-rootfs/.git ] || git clone -q --depth 1 https://github.com/qilingframework/rootfs /opt/dtx/qiling-rootfs
+echo "[4/5] Qiling rootfs at commit $ROOTFS_COMMIT"
+if [ "$(git -C /opt/dtx/qiling-rootfs rev-parse HEAD 2>/dev/null)" != "$ROOTFS_COMMIT" ]; then
+  rm -rf /opt/dtx/qiling-rootfs
+  git init -q /opt/dtx/qiling-rootfs
+  git -C /opt/dtx/qiling-rootfs fetch -q --depth 1 https://github.com/qilingframework/rootfs "$ROOTFS_COMMIT"
+  git -C /opt/dtx/qiling-rootfs checkout -q FETCH_HEAD
+fi
 chown -R root:root /opt/dtx && chmod -R go-w /opt/dtx
 
 echo "[5/5] /etc/wsl.conf and /opt/dtx/boot.sh (take effect after a restart)"

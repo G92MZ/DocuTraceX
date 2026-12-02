@@ -19,8 +19,8 @@ What the script leaves:
 | `/etc/wsl.conf` | `[automount] enabled = false`, `[interop] enabled = false`, `[network] generateResolvConf = false`, `[boot] systemd = false` and runs `/opt/dtx/boot.sh` (every interface but `lo` down, DNS-tunnel address removed, `/mnt/wslg`, `/tmp/.X11-unix` and `/mnt/wsl` unmounted) |
 | `/etc/resolv.conf` | no nameserver |
 | user `dtx` | non-root, no login shell, in no privileged group and not in sudoers; the runs use it |
-| `/opt/dtx/speakeasy` | venv with `speakeasy-emulator` (PE / shellcode) |
-| `/opt/dtx/qiling` + `/opt/dtx/qiling-rootfs` | venv with `qiling` and its rootfs (ELF) — separate venvs because they need different unicorn versions |
+| `/opt/dtx/speakeasy` | venv with `speakeasy-emulator` 2.1.0 (unicorn 2.1.4), PE / shellcode — pinned, tested versions |
+| `/opt/dtx/qiling` + `/opt/dtx/qiling-rootfs` | venv with `qiling` 1.4.6 and its rootfs at a fixed commit (ELF) — separate venvs because they need different unicorn versions |
 
 `/opt/dtx` is owned by root and not writable by `dtx`.
 
@@ -84,6 +84,16 @@ Markdown export and the HTML / PDF report get a *Dynamic analysis* section with 
 MCP server a `get_dynamic` tool. `samples/windows-pe/sample_dynamic_inert.exe` exercises it end to end.
 
 ## Hardening checks
+
+**Each run is isolated** is checked from inside a real run: the same launch chain with a probe instead of the
+runner must see uid `dtx`, a read-only filesystem with a private `/tmp`, only `lo`, no WSLg, `/mnt/wsl` or
+Windows mounts, nothing listening, no capabilities, `no_new_privs` and only its own processes. WSL mounts WSLg
+and `/mnt/wsl` after the boot command, so the distro itself may show them (a warning); every run detaches
+them in its own mount namespace. A listener owned by WSL's `init` (its DNS relay) is a warning too: a run has
+its own empty network namespace and cannot reach it.
+
+Versions other than the tested ones (speakeasy 2.1.0, Qiling 1.4.6) are a warning; `prepare_dtx.sh` installs
+exactly those.
 
 Blocking (all must pass): Windows drives, Windows programs, interfaces / default route, WSLg, `/mnt/wsl`,
 a real connection / DNS attempt (internet, the nameservers, `example.com`) that must fail, no DNS-tunnel

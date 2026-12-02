@@ -27,7 +27,7 @@ lo unknown
 @@worker
 1000
 @@tools
-speakeasy-emulator 1.5.11
+speakeasy-emulator 2.1.0
 qiling 1.4.6
 @@probe
 internet fail
@@ -54,6 +54,26 @@ fs.protected_hardlinks 1
 kernel.io_uring_disabled 2
 @@kernel
 6.6.87.2-microsoft-standard-WSL2
+@@end
+"""
+
+SANDBOX_OK = """@@uid
+1001
+@@rw
+read-only
+@@tmp
+writable
+@@mounts
+@@net
+lo
+@@listen
+0
+@@status
+NoNewPrivs:	1
+CapEff:	0000000000000000
+CapBnd:	0000000000000000
+@@pids
+3
 @@end
 """
 
@@ -108,6 +128,8 @@ def _run(answer: str):
 
     def run(args):
         calls.append(args)
+        if "unshare" in args:
+            return 0, SANDBOX_OK.encode()
         if "--version" in args:
             return 0, "WSL version: 2.6.1.0\nKernel version: 6.6.87.2-1\n".encode("utf-16-le")
         return 0, (LIST if "--list" in args else answer).encode()
@@ -118,16 +140,20 @@ def test_hardened_distro_is_ready() -> None:
     run, calls = _run(HARDENED)
     r = hardening.check("dtx-sandbox", run, exe="wsl.exe")
     assert r["ready"] and not r["error"], r
-    assert calls[-2][:6] == ["wsl.exe", "-d", "dtx-sandbox", "-u", "root", "--exec"] and calls[-1] == ["wsl.exe", "--version"]
-    assert {c["id"]: c["detail"] for c in r["checks"]}["tool:speakeasy"] == "1.5.11"
+    assert calls[-3][:6] == ["wsl.exe", "-d", "dtx-sandbox", "-u", "root", "--exec"] and calls[-1] == ["wsl.exe", "--version"]
+    assert "unshare" in calls[-2] and "setpriv" in calls[-2]
+    d = {c["id"]: c["detail"] for c in r["checks"]}
+    assert d["tool:speakeasy"] == "2.1.0" and "pin:speakeasy" not in d
+    assert d["run_sandbox"].startswith("uid 1001, read-only filesystem")
 
 
 def test_open_distro_lists_every_fix() -> None:
     r = hardening.check("dtx-sandbox", _run(OPEN)[0], exe="wsl.exe")
-    bad = {c["id"]: c for c in r["checks"] if not c["ok"]}
+    bad = {c["id"]: c for c in r["checks"] if not c["ok"] and not c.get("warn")}
+    warned = {c["id"] for c in r["checks"] if not c["ok"] and c.get("warn")}
     assert not r["ready"] and set(bad) == {"automount", "interop", "network", "worker", "tool:speakeasy", "tool:qiling",
-                                           "wslg", "shared", "offline", "listening", "systemd", "privileges", "tools_owner",
-                                           "kernel"}
+                                           "offline", "listening", "systemd", "privileges", "tools_owner", "kernel"}
+    assert {"wslg", "shared"} <= warned
     assert "user.max_user_namespaces=15000 (want ≤0)" in bad["kernel"]["detail"] and "fs.suid_dumpable missing" in bad["kernel"]["detail"]
     assert "/mnt/c" in bad["automount"]["detail"] and "default route" in bad["network"]["detail"]
     assert "DNS lookup works" in bad["offline"]["detail"] and "10.255.255.254 on lo" in bad["offline"]["detail"]
@@ -194,3 +220,22 @@ def test_setup_command_survives_powershell_crlf() -> None:
     crlf = src.replace("\n", "\r\n").encode()
     assert subprocess.run(["sh", "-n"], input=crlf, capture_output=True, check=False).returncode != 0
     assert subprocess.run(["sh", "-c", "tr -d '\\r' | sh -n"], input=crlf, capture_output=True, check=False).returncode == 0
+
+
+def test_run_sandbox_probe_and_wsl_listener() -> None:
+    bad = hardening.judge_sandbox(SANDBOX_OK.replace("read-only\n@@tmp", "writable\n@@tmp")
+                                  .replace("@@mounts\n", "@@mounts\n/mnt/wsl tmpfs\n").replace("@@net\nlo", "@@net\nlo\neth0"))
+    assert not bad["ok"] and "filesystem writable" in bad["detail"] and "/mnt/wsl" in bad["detail"] and "eth0" in bad["detail"]
+    assert not hardening.judge_sandbox("@@uid\n1001\n")["ok"]                     # unfinished probe
+    text = HARDENED.replace("@@tcp\n  sl  local_address rem_address   st\n",
+                            "@@tcp\n  sl  local_address rem_address   st\n   0: FEFFFF0A:0035 00000000:0000 0A\n") \
+                   .replace("@@end", '@@listeners\nLISTEN 0 4096 10.255.255.254:53 0.0.0.0:* users:(("init",pid=9,fd=7))\n@@end')
+    (ls,) = [c for c in hardening.judge(text) if c["id"] == "listening"]
+    assert ls.get("warn") and not ls["ok"] and "10.255.255.254:53 (init)" in ls["detail"] and "DNS relay" in ls["fix"]
+
+
+def test_pinned_versions_match_the_script() -> None:
+    from docutracex.dynamic import setup
+    src = setup.script()
+    assert f"SPEAKEASY={hardening.PINNED['speakeasy-emulator']}" in src and f"QILING={hardening.PINNED['qiling']}" in src
+    assert "ROOTFS_COMMIT=" in src and "--upgrade pip speakeasy" not in src

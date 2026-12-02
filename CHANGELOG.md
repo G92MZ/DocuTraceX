@@ -3,6 +3,14 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.288.0 — 2026-12-02 (#372)
+
+**Dynamic analysis: the isolation is checked from inside a run, and tool versions are pinned**
+
+- New check "Each run is isolated": a test run in the real sandbox must see no Windows or shared folders, no network, a read-only filesystem and no privileges.
+- WSLg, `/mnt/wsl` and WSL's own DNS listener in the distro are now warnings, because each run detaches or cannot reach them. Symlinks in `/opt/dtx` no longer fail the tools check.
+- `prepare_dtx.sh` installs the tested versions (speakeasy 2.1.0, Qiling 1.4.6, the Qiling rootfs at a fixed commit) instead of the latest; a different version is a warning.
+
 ## 1.287.1 — 2026-12-02 (#371)
 
 **Dynamic analysis: the setup script also runs from PowerShell**
