@@ -8987,9 +8987,9 @@ async function dynChecks() {
   const d = await dynJson(`/api/dynamic/distros/${encodeURIComponent(DYN.distro)}/checks`).catch((e) => ({ ready: false, checks: [], error: e.message }));
   DYN.ready = !!d.ready; dynImageBtn();
   box.innerHTML = (d.error ? `<p class="hint-line">${escapeHtml(d.error)}</p>` : "") + `<ul class="dyn-checks">${
-    d.checks.map((c) => `<li><span class="badge ${c.ok ? "badge-ok" : "badge-bad"}">${c.ok ? "✓" : "✗"}</span> <b>${escapeHtml(c.label)}</b> — ${escapeHtml(c.detail)}${
+    d.checks.map((c) => `<li><span class="badge ${c.ok ? "badge-ok" : c.warn ? "badge-muted" : "badge-bad"}" title="${c.warn ? "Windows-side setting (affects every distro): a warning, it does not block" : ""}">${c.ok ? "✓" : c.warn ? "⚠" : "✗"}</span> <b>${escapeHtml(c.label)}</b> — ${escapeHtml(c.detail)}${
       c.fix ? `<div class="hint-line">Fix: <code>${escapeHtml(c.fix)}</code></div>` : ""}</li>`).join("")}</ul>${
-    d.checks.length ? `<p class="hint-line">${d.ready ? "✓ Ready: you can create the image." : "Fix the failed checks, restart the distro and check again."}</p>` : ""}`;
+    d.checks.length ? `<p class="hint-line">${d.ready ? `✓ Ready: you can create the image.${d.checks.some((c) => c.warn && !c.ok) ? " The ⚠ are Windows-side settings worth changing too (each run also has its own empty network namespace)." : ""}` : "Fix the ✗ checks, restart the distro and check again (⚠ are warnings and do not block)."}</p>` : ""}`;
 }
 
 function dynImageBtn() { document.getElementById("dyn-image").disabled = !(DYN.distro && DYN.ready); }
@@ -9035,7 +9035,7 @@ async function dynRuns(id) {
   const link = (rel, t) => `<a href="/api/cases/${encodeURIComponent(id)}/file?path=${encodeURIComponent(rel)}">${t}</a>`;
   box.innerHTML = d.runs.length ? `<table class="cases"><thead><tr><th>File</th><th>State</th><th>Tool</th><th>Time</th><th>Finished</th><th></th></tr></thead><tbody>${
     d.runs.map((r) => `<tr><td>${escapeHtml(r.file)}</td><td><span class="badge ${r.state === "done" ? "badge-ok" : r.state === "failed" ? "badge-bad" : "badge-muted"}">${escapeHtml(r.state)}</span>${
-      r.error ? `<div class="hint-line">${escapeHtml(r.error)}</div>` : ""}</td><td>${escapeHtml(r.tool || "")}</td><td>${r.elapsed != null ? `${r.elapsed}s` : ""}</td><td>${escapeHtml(r.finished_utc || "")}</td>
+      r.error ? `<div class="hint-line">${escapeHtml(r.error)}</div>` : ""}${(r.warnings || []).map((w) => `<div class="hint-line">⚠ ${escapeHtml(w)}</div>`).join("")}</td><td>${escapeHtml(r.tool || "")}</td><td>${r.elapsed != null ? `${r.elapsed}s` : ""}</td><td>${escapeHtml(r.finished_utc || "")}</td>
       <td>${r.summary ? `<button class="btn btn-ghost btn-sm" type="button" data-dyn-trace="${escapeHtml(r.run_id)}">Trace</button> ` : ""}${link(`dynamic/${r.run_id}/trace.json`, "trace.json")} · ${link(`dynamic/${r.run_id}/run.json`, "run.json")}${r.dropped_zip ? " · " + link(`dynamic/${r.run_id}/dropped.zip`, "dropped.zip") : ""}</td></tr>`).join("")}</tbody></table><div id="dyn-trace"></div>`
     : '<p class="hint-line">No runs in this case yet.</p>';
   box.querySelectorAll("[data-dyn-trace]").forEach((b) => b.addEventListener("click", () => dynTrace(id, b.dataset.dynTrace)));

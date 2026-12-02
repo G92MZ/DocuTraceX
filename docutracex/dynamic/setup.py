@@ -23,9 +23,10 @@ STEPS = [
      "command": f"wsl --terminate {DISTRO}"},
     {"title": "Run the checks", "text": "Pick the distro in the list and run the hardening checks; every check must pass."},
     {"title": "To run it again later (to update speakeasy / Qiling)",
-     "text": "Once prepared the distro has no network and no Windows drives. Turn the network back on for one boot, "
+     "text": "Once prepared the distro has no network, no DNS and no Windows drives. Turn network and DNS back on for one boot, "
              "run the script (it writes /etc/wsl.conf again, network off included) and restart.",
-     "command": f"wsl -d {DISTRO} -u root --exec sed -i \"s/^command/#command/\" /etc/wsl.conf\n"
+     "command": f"wsl -d {DISTRO} -u root --exec sed -i -e \"s/^command/#command/\" "
+                f"-e \"s/^generateResolvConf = false/generateResolvConf = true/\" /etc/wsl.conf\n"
                 f"wsl --terminate {DISTRO}\n"
                 f"type prepare_dtx.sh | wsl -d {DISTRO} -u root --exec sh -s\n"
                 f"wsl --terminate {DISTRO}"},

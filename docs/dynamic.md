@@ -16,8 +16,9 @@ What the script leaves:
 
 | | |
 |---|---|
-| `/etc/wsl.conf` | `[automount] enabled = false`, `[interop] enabled = false`, `[boot]` runs `/opt/dtx/netoff.sh` (every interface but `lo` down) |
-| user `dtx` | non-root, no login shell; the runs use it |
+| `/etc/wsl.conf` | `[automount] enabled = false`, `[interop] enabled = false`, `[network] generateResolvConf = false`, `[boot] systemd = false` and runs `/opt/dtx/boot.sh` (every interface but `lo` down, DNS-tunnel address removed, `/mnt/wslg`, `/tmp/.X11-unix` and `/mnt/wsl` unmounted) |
+| `/etc/resolv.conf` | no nameserver |
+| user `dtx` | non-root, no login shell, in no privileged group and not in sudoers; the runs use it |
 | `/opt/dtx/speakeasy` | venv with `speakeasy-emulator` (PE / shellcode) |
 | `/opt/dtx/qiling` + `/opt/dtx/qiling-rootfs` | venv with `qiling` and its rootfs (ELF) — separate venvs because they need different unicorn versions |
 
@@ -81,3 +82,19 @@ Each finished run keeps, in `<case>/dynamic/<task id>/`:
 The **Trace** button in the Dynamic tab shows it (category filters, search over the calls, downloads). The
 Markdown export and the HTML / PDF report get a *Dynamic analysis* section with all of it, and the AI chat /
 MCP server a `get_dynamic` tool. `samples/windows-pe/sample_dynamic_inert.exe` exercises it end to end.
+
+## Hardening checks
+
+Blocking (all must pass): Windows drives, Windows programs, interfaces / default route, WSLg, `/mnt/wsl`,
+a real connection / DNS attempt (internet, the nameservers, `example.com`) that must fail, no DNS-tunnel
+address on `lo`, nothing listening, no systemd, `dtx` without privileges, `/opt/dtx` root-owned and not
+world-writable, speakeasy and Qiling installed.
+
+Warnings (`%USERPROFILE%\.wslconfig`, global to every distro, so they do not block): mirrored networking,
+WSLg, DNS tunnelling, no memory cap.
+
+Every run, on top of that, starts the emulator in its **own empty network namespace** (`unshare --net`: no
+interface at all), with limits (`prlimit`: 512 processes, 4096 files, 4 GB per file, no core dumps) and as `dtx`
+with no capabilities and `no_new_privs` (`setpriv`). None of this limits the emulation itself: speakeasy fakes
+network, files and registry inside the emulator; Qiling's network syscalls simply fail. A run warns when other
+WSL distros were running (they share the WSL VM and kernel).

@@ -32,6 +32,21 @@ GRACE = 90
 MAX_API_CALLS = 5_000_000
 PYTHON = {"pe": "/opt/dtx/speakeasy/bin/python", "shellcode": "/opt/dtx/speakeasy/bin/python",
           "elf": "/opt/dtx/qiling/bin/python"}
+# Each run: its own empty network namespace (no interface, not even the DNS tunnel), resource limits, then
+# the non-root worker with no capabilities and no_new_privs. Generous limits: they stop a runaway, not the emulation.
+LIMITS = ["--nproc=512", "--nofile=4096", "--fsize=4294967296", "--core=0"]
+WORKER = "dtx"
+RUNNING = {"running", "en ejecución", "en cours d'exécution", "wird ausgeführt", "in esecuzione", "em execução"}
+
+
+def command(exe: str, distro: str, kind: str) -> list[str]:
+    return [exe, "-d", distro, "-u", "root", "--cd", "/tmp", "--exec", "unshare", "--net", "--",
+            "prlimit", *LIMITS, "--",
+            "setpriv", f"--reuid={WORKER}", f"--regid={WORKER}", "--init-groups", "--no-new-privs",
+            "--inh-caps=-all", "--bounding-set=-all", "--",
+            PYTHON[kind], "-c", BOOT]
+
+
 BOOT = "import sys;d=sys.stdin.buffer.read();n=int.from_bytes(d[:4]);exec(d[4:4+n],dict(D=d[4+n:]))#dtxboot"
 INSIDE = Path(__file__).with_name("inside.py")
 
@@ -101,7 +116,7 @@ def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, t
     timeout = max(60, min(int(timeout), MAX_TIMEOUT))
     kind = kind_of(sample)
     out = {"state": "failed", "kind": kind, "distro": "", "image": None, "result": None, "error": "",
-           "stderr": "", "log": []}
+           "stderr": "", "log": [], "warnings": []}
     log = out["log"]
     if not exe:
         out["error"] = "WSL is not installed on this machine."
@@ -116,6 +131,14 @@ def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, t
         out["error"] = f"The image {tar.name} is missing or its SHA-256 no longer matches the manifest: create it again."
         return out
     log.append(f"image {tar.name} verified (SHA-256 {image['sha256'][:16]}…)")
+    try:
+        others = [d["name"] for d in wsl.distros(run, exe)["distros"]
+                  if d["state"].lower() in RUNNING and not d["name"].startswith(PREFIX)]
+    except Exception:  # noqa: BLE001
+        others = []
+    if others:
+        out["warnings"].append(f"Other WSL distros were running and share the WSL VM and kernel with the sandbox: "
+                               f"{', '.join(others)}. wsl --shutdown after the run closes them.")
     rid = uuid.uuid4().hex[:12]
     distro = out["distro"] = PREFIX + rid
     folder = images.images_dir() / "runs" / rid
@@ -130,9 +153,11 @@ def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, t
             failed = [c["label"] for c in checks["checks"] if not c["ok"]]
             raise RuntimeError(checks["error"] or "The copy does not pass the checks: " + "; ".join(failed))
         log.append("hardening checks passed on the copy")
+        checks_warn = [f"{c['label']}: {c['detail']}" for c in checks["checks"] if c.get("warn") and not c["ok"]]
+        out["warnings"] += [f"Windows-side setting: {w}" for w in checks_warn]
         cfg = {"kind": kind, "name": Path(name).name[:100] or "sample", "timeout": timeout, "arch": arch,
                "max_api_calls": MAX_API_CALLS}
-        proc = popen([exe, "-d", distro, "-u", "dtx", "--cd", "/tmp", "--exec", PYTHON[kind], "-c", BOOT])
+        proc = popen(command(exe, distro, kind))
         _talk(proc, payload(sample, cfg), out, timeout, cancel, on_progress,
               lambda: run([exe, "-d", distro, "-u", "root", "--exec", "pkill", "-USR1", "-f", "dtxboot"]),
               lambda: run([exe, "--terminate", distro]))

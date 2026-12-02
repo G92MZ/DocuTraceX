@@ -3,6 +3,15 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.287.0 — 2026-12-02 (#370)
+
+**Dynamic analysis: stronger sandbox**
+
+- New checks before a distro can be used: no access to the Windows desktop (WSLg) or to `/mnt/wsl`, a real connection and DNS attempt that must fail, nothing listening, no systemd, the `dtx` user without privileges, and the tools protected from the sample.
+- Warnings, which do not block, for global settings in `.wslconfig`: mirrored networking, WSLg, DNS tunnelling and no memory cap.
+- Every run now has its own empty network, resource limits and no privileges, and warns if other WSL distros were open.
+- Run `prepare_dtx.sh` again to get the new setup (see "To run it again later").
+
 ## 1.286.1 — 2026-12-02 (#369)
 
 **Dynamic analysis: the hardening checks and the runs work on a real WSL**

@@ -67,7 +67,7 @@ class Wsl:
         self.calls.append(args[1:])
         a = args[1:]
         if a[0] == "--list":
-            rows = "".join(f"  {d}  Stopped  2\n" for d in sorted(self.distros))
+            rows = "".join(f"  {d}  {'Running' if d == 'Ubuntu' else 'Stopped'}  2\n" for d in sorted(self.distros))
             return 0, ("  NAME  STATE  VERSION\n" + rows).encode()
         if a[0] == "--import":
             self.distros.add(a[1])
@@ -81,7 +81,8 @@ class Wsl:
 
     def popen(self, stub_dir):
         def p(args):
-            assert args[1:6] == ["-d", args[2], "-u", "dtx", "--cd"] and args[7] == "--exec"
+            assert args[1:8] == ["-d", args[2], "-u", "root", "--cd", "/tmp", "--exec"]
+            assert args[8:11] == ["unshare", "--net", "--"] and "--reuid=dtx" in args and "--no-new-privs" in args
             self.calls.append(args[1:])
             env = dict(os.environ, PYTHONPATH=str(stub_dir))
             self.proc = subprocess.Popen([sys.executable, "-c", args[-1]], stdin=subprocess.PIPE,
@@ -101,7 +102,8 @@ def test_run_reports_and_destroys_the_copy(env) -> None:
     assert r["result"]["tool"] == "speakeasy" and r["result"]["report"]["runs"][0]["events"][0]["api_name"] == "kernel32.WriteFile"
     d = r["distro"]
     assert d.startswith("dtx-run-") and not w.distros
-    assert ["--import", d] == w.calls[0][:2] and w.calls[0][-2:] == ["--version", "2"]
+    imp = next(c for c in w.calls if c[0] == "--import")
+    assert imp[1] == d and imp[-2:] == ["--version", "2"]
     tail = [c for c in w.calls if c[0] in ("--terminate", "--unregister", "--shutdown")][-3:]
     assert tail == [["--terminate", d], ["--unregister", d], ["--shutdown"]]
     assert not (env / "images" / "runs" / d[len("dtx-run-"):]).exists()
@@ -136,3 +138,10 @@ def test_kinds_and_orphans(env) -> None:
     w = Wsl()
     w.distros |= {"dtx-run-abc", "Ubuntu"}
     assert runs.cleanup_orphans(w.run, "wsl.exe") == ["dtx-run-abc"] and w.distros == {"Ubuntu"}
+
+
+def test_other_running_distros_are_a_warning(env) -> None:
+    w = Wsl()
+    w.distros.add("Ubuntu")
+    r = _go(env, w)
+    assert r["state"] == "done" and any("Ubuntu" in x and "share the WSL VM" in x for x in r["warnings"])
