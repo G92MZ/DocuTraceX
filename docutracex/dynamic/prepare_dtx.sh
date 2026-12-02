@@ -1,10 +1,10 @@
 #!/bin/sh
-# DocuTraceX — prepare a WSL 2 distro for dynamic analysis. Run ONCE, as root, while it still has network:
-#   type prepare_dtx.sh | wsl -d dtx-sandbox -u root --exec sh -s      (cmd, in the folder you saved it to)
+# DocuTraceX - prepare a WSL 2 distro for dynamic analysis. Run ONCE, as root, while it still has network:
+#   type prepare_dtx.sh | wsl -d dtx-sandbox -u root --exec sh -c "tr -d '\r' | sh"      (cmd or PowerShell, in its folder)
 # Then restart it (wsl --terminate dtx-sandbox): from then on it has no Windows drives, no Windows programs
 # and no network. Use a distro only for this; do not prepare the one you work in.
 set -eu
-[ "$(id -u)" = 0 ] || { echo "Run it as root: type prepare_dtx.sh | wsl -d <distro> -u root --exec sh -s"; exit 1; }
+[ "$(id -u)" = 0 ] || { echo 'Run it as root (wsl -d <distro> -u root ...), see the Dynamic tab setup steps.'; exit 1; }
 
 echo "[1/5] packages"
 export DEBIAN_FRONTEND=noninteractive
@@ -49,7 +49,7 @@ rm -f /opt/dtx/netoff.sh
 chown -R root:root /opt/dtx && chmod -R go-w /opt/dtx
 [ -f /etc/wsl.conf ] && cp /etc/wsl.conf "/etc/wsl.conf.bak-$(date +%Y%m%d%H%M%S)"
 cat > /etc/wsl.conf <<'CONF'
-# Written by DocuTraceX prepare_dtx.sh — dynamic analysis sandbox
+# Written by DocuTraceX prepare_dtx.sh - dynamic analysis sandbox
 [automount]
 enabled = false
 mountFsTab = false

@@ -3,6 +3,12 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.287.1 — 2026-12-02 (#371)
+
+**Dynamic analysis: the setup script also runs from PowerShell**
+
+- Fixed: piping `prepare_dtx.sh` from PowerShell failed with `set: Illegal option -`, because PowerShell adds Windows line endings. The setup command now removes them: `type prepare_dtx.sh | wsl -d dtx-sandbox -u root --exec sh -c "tr -d '\r' | sh"`. It works in cmd and in PowerShell.
+
 ## 1.287.0 — 2026-12-02 (#370)
 
 **Dynamic analysis: much stronger sandbox**

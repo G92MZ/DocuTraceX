@@ -16,9 +16,9 @@ STEPS = [
              "(no Windows drives, no Windows programs, no network after the restart). Read it before running it.",
      "download": "/api/dynamic/setup/script"},
     {"title": "Run it once as root, while the distro still has network",
-     "text": "From cmd, in the folder where you saved it. The script goes in on stdin, so it does not depend on "
-             "the Windows drives being mounted.",
-     "command": f"type prepare_dtx.sh | wsl -d {DISTRO} -u root --exec sh -s"},
+     "text": "From cmd or PowerShell, in the folder where you saved it. The script goes in on stdin (tr drops the "
+             "CRs PowerShell adds), so it does not depend on the Windows drives being mounted.",
+     "command": f"type prepare_dtx.sh | wsl -d {DISTRO} -u root --exec sh -c \"tr -d '\\r' | sh\""},
     {"title": "Restart the distro", "text": "The new /etc/wsl.conf only applies after a restart.",
      "command": f"wsl --terminate {DISTRO}"},
     {"title": "Run the checks", "text": "Pick the distro in the list and run the hardening checks; every check must pass."},
@@ -28,7 +28,7 @@ STEPS = [
      "command": f"wsl -d {DISTRO} -u root --exec sed -i -e \"s/^command/#command/\" "
                 f"-e \"s/^generateResolvConf = false/generateResolvConf = true/\" /etc/wsl.conf\n"
                 f"wsl --terminate {DISTRO}\n"
-                f"type prepare_dtx.sh | wsl -d {DISTRO} -u root --exec sh -s\n"
+                f"type prepare_dtx.sh | wsl -d {DISTRO} -u root --exec sh -c \"tr -d '\\r' | sh\"\n"
                 f"wsl --terminate {DISTRO}"},
 ]
 

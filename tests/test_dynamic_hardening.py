@@ -182,3 +182,15 @@ def test_windows_side_settings_warn_without_blocking(tmp_path) -> None:
     assert not host["host:networking"]["ok"] and not host["host:gui"]["ok"] and not host["host:memory"]["ok"]
     cfg.write_text("[wsl2]\nguiApplications=false\ndnsTunneling=false\nmemory=4GB\n")
     assert all(c["ok"] for c in hardening.host_checks(cfg))
+
+
+def test_setup_command_survives_powershell_crlf() -> None:
+    """PowerShell's `type … |` re-emits lines with CRLF; the documented command strips them before sh."""
+    import subprocess
+    from docutracex.dynamic import setup
+    src = setup.script()
+    assert src.isascii() and "\r" not in src
+    assert all("tr -d '\\r' | sh" in s["command"] for s in setup.STEPS if "prepare_dtx.sh |" in s.get("command", ""))
+    crlf = src.replace("\n", "\r\n").encode()
+    assert subprocess.run(["sh", "-n"], input=crlf, capture_output=True, check=False).returncode != 0
+    assert subprocess.run(["sh", "-c", "tr -d '\\r' | sh -n"], input=crlf, capture_output=True, check=False).returncode == 0
