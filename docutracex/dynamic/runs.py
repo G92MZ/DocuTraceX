@@ -30,6 +30,8 @@ PREFIX = "dtx-run-"
 DEFAULT_TIMEOUT = 30 * 60
 MAX_TIMEOUT = 2 * 3600
 GRACE = 90
+RESCUE = 30                     # after Stop, the runner reports what it saw if the emulator has not stopped
+STALL = 120                     # no new API call, instruction or phase for this long: the run looks stuck
 MAX_OUTPUT = 512 << 20          # a compromised run cannot flood DocuTraceX: past this it is killed
 MAX_API_CALLS = 5_000_000
 PYTHON = {"pe": "/opt/dtx/speakeasy/bin/python", "shellcode": "/opt/dtx/speakeasy/bin/python",
@@ -256,6 +258,7 @@ def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, t
                "max_api_calls": MAX_API_CALLS, "memdump": bool(memdump), "export": (export or "").strip()[:100]}
         if arguments and kind == "pe":
             cfg["arguments"] = arguments
+        cfg["rescue"] = max(1, min(RESCUE, GRACE - 20))
         prep.step("starting the emulator")
         prep.stop()
         proc = popen(command(exe, distro, kind))
@@ -352,6 +355,20 @@ def _talk(proc, data: bytes, out: dict, timeout: int, cancel, on_progress, soft_
             pass
 
     flood = threading.Event()
+    seen = {"key": None, "since": time.monotonic(), "worst": 0.0}
+
+    def progress(p: dict) -> None:
+        # "not responding": the same counters for STALL seconds while it runs (a loop the emulator does not
+        # count, a hang); shown in the task, and noted in the run when it happened
+        key = (p.get("phase"), p.get("calls"), p.get("instructions"), p.get("last"))
+        now = time.monotonic()
+        if key != seen["key"]:
+            seen.update(key=key, since=now)
+        if p.get("phase") == "running" and now - seen["since"] >= STALL:
+            p = dict(p, stalled=round(now - seen["since"]))
+            seen["worst"] = max(seen["worst"], now - seen["since"])
+        if on_progress:
+            on_progress(p)
 
     def read():
         total, buf = 0, b""
@@ -366,9 +383,9 @@ def _talk(proc, data: bytes, out: dict, timeout: int, cancel, on_progress, soft_
             buf += chunk
             *done, buf = buf.split(b"\n")
             for line in done:
-                if line.startswith(b"@@DTX progress ") and on_progress:
+                if line.startswith(b"@@DTX progress "):
                     try:
-                        on_progress(json.loads(line[15:]))
+                        progress(json.loads(line[15:]))
                     except ValueError:
                         pass
                 else:
@@ -406,9 +423,15 @@ def _talk(proc, data: bytes, out: dict, timeout: int, cancel, on_progress, soft_
         out["stderr"] = proc.stderr.read().decode("utf-8", "replace")[-4000:]
     except Exception:  # noqa: BLE001, S110
         pass
+    if seen["worst"]:
+        out.setdefault("warnings", []).append(
+            f"No visible progress for {round(seen['worst'] / 60, 1)} min while it ran (no new API call or instruction): "
+            f"the sample may loop in code the emulator does not count, or the emulator hung.")
     for line in lines:
         if line.startswith(b"@@DTX result "):
             out["result"] = json.loads(line[13:])
+            if out["result"].get("rescued"):
+                out.setdefault("warnings", []).append("Partial result: " + str(out["result"]["rescued"]) + ".")
             stopped = out["result"].get("stopped")
             out["state"] = why or ("stopped" if stopped else "done")
             return

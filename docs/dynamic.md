@@ -220,3 +220,10 @@ the command line as the arguments (paths reduced to the file names, since everyt
 `rundll32 x.dll,Export` and `regsvr32 x.dll` run the DLL with that export. Without a launch it proposes the only
 program the script writes, and says the arguments were not seen. **Set up this run** fills the form; nothing
 runs until you press Run. API: `GET /api/dynamic/plan/{case}`, then `POST /api/dynamic/runs` with its `names`.
+
+**Not responding, and Stop.** While a run goes, the task shows its counters; when they do not move for 2 minutes
+(no new API call, instruction count or phase) it adds *⚠ no progress … it may be stuck*, and the run keeps a note
+of it. That is how a busy loop or a hung emulator looks. Stop reaches the emulator even inside its native loop (a
+thread waits for the signal and calls unicorn's stop), so the run ends with everything seen so far. If the
+emulator still does not come back within 30 s, the runner itself sends what it had (*Partial result*: report and
+written files, no memory dump) and exits.

@@ -120,12 +120,31 @@ def _on_stop(_sig, _frm):
             pass
 
 
-signal.signal(signal.SIGUSR1, _on_stop)
+# Stop must work even while the emulator is inside native code (unicorn's C loop): a Python signal handler only
+# runs when the main thread gets back to Python, so SIGUSR1 is blocked everywhere and a thread waits for it.
+signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGUSR1})
+
+
+def _stop_waiter():
+    signal.sigwait({signal.SIGUSR1})
+    _on_stop(None, None)
+    if not DONE.wait(rescue_after()):
+        rescue()
+
+
+EMIT = threading.Lock()
+DONE = threading.Event()
 
 
 def emit(kind, obj):
-    sys.stdout.write("@@DTX " + kind + " " + json.dumps(obj, default=str) + "\n")
-    sys.stdout.flush()
+    line = "@@DTX " + kind + " " + json.dumps(obj, default=str) + "\n"
+    with EMIT:
+        if kind in ("result", "error"):
+            if DONE.is_set():
+                return
+            DONE.set()
+        sys.stdout.write(line)
+        sys.stdout.flush()
 
 
 LIVE = {}
@@ -319,6 +338,7 @@ def run_speakeasy():
     conf["limits"].update(per_run_time=CFG["timeout"], total_time=CFG["timeout"], api_calls=CFG["max_api_calls"],
                           api_loop_calls=CFG["max_api_calls"], instructions=0)
     se = LIVE["se"] = speakeasy.Speakeasy(config=conf, exit_event=STOP)
+    STOPPERS.append(lambda: LIVE["se"].emu.emu_eng.stop())   # uc_emu_stop: thread-safe, ends the native loop
     STATE["phase"] = "running"
     exports_info = None
     if CFG["kind"] == "pe":
@@ -390,6 +410,34 @@ def run_qiling():
     return {"tool": "qiling", "rootfs": ROOTFS[key], "syscalls": lines}
 
 
+def rescue_after():  # seconds after Stop: no report from the emulator by then → send what was seen
+    return float(CFG.get("rescue") or 30)
+
+
+def rescue():
+    """Stop was asked and the emulator did not come back (stuck in native code or in a long API handler): report
+    what it saw so far from this thread, then end the process. Best effort: the emulator is still busy."""
+    out = {"tool": "speakeasy" if CFG["kind"] != "elf" else "qiling", "partial": True,
+           "rescued": f"the emulator did not stop within {rescue_after():g} s of Stop: this is what it had seen until then"}
+    se = LIVE.get("se")
+    if se is not None:
+        try:
+            out["report"] = json.loads(se.get_json_report())
+        except Exception as e:  # noqa: BLE001
+            out["report_error"] = repr(e)
+        try:
+            import base64
+            out["dropped_zip_b64"] = base64.b64encode(se.create_file_archive() or b"").decode()
+        except Exception:  # noqa: BLE001, S110
+            pass
+        if CFG.get("memdump"):
+            out["memdump_error"] = "skipped: the emulator did not stop"
+    out.update(elapsed=round(time.time() - T0, 1), stopped=True, sandbox=SANDBOX)
+    emit("result", out)
+    os._exit(0)
+
+
+threading.Thread(target=_stop_waiter, daemon=True).start()
 threading.Thread(target=ticker, daemon=True).start()
 try:
     out = run_qiling() if CFG["kind"] == "elf" else run_speakeasy()

@@ -362,6 +362,8 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
             if loaded and n.endswith(".dll"):
                 t["highlights"].append({"cat": "loading", "i": None,
                                         "text": f"{c['name']} loaded from the sample's own folder (side-loading)"})
+    if result.get("rescued"):
+        t["partial"] = str(result["rescued"])
     if result.get("arguments"):
         t["arguments"] = result["arguments"]
     if result.get("renamed"):

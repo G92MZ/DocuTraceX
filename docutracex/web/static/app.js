@@ -9108,6 +9108,7 @@ async function dynTrace(id, rid) {
     <div class="dyn-cats">${cats.map(([c, n]) => `<button class="btn btn-ghost btn-sm" type="button" data-dyn-cat="${escapeHtml(c)}">${escapeHtml(c)} ${n}</button>`).join("")}
       <button class="btn btn-ghost btn-sm" type="button" data-dyn-cat="">all</button></div>
     ${sec("Highlights", (t.highlights || []).length, tbl(["#", "Category", "What"], (t.highlights || []).map((h) => [h.i, h.cat, h.text])), true)}
+    ${t.partial ? `<p class="hint-line">⚠ Partial: ${escapeHtml(t.partial)}.</p>` : ""}
     ${t.arguments ? `<p class="hint-line">Arguments: <span class="mono">${escapeHtml(t.arguments)}</span></p>` : ""}
     ${(t.renamed || []).length ? `<p class="hint-line">Renamed for the program to find them: ${t.renamed.map(escapeHtml).join("; ")}</p>` : ""}
     ${(t.companions || []).length ? sec("Files run together", t.companions.length, tbl(["File", "Size", "Loaded as a DLL"], t.companions.map((c) => [c.name, c.size, c.loaded ? "yes" : ""])), true) : ""}

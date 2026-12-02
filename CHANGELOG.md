@@ -3,6 +3,14 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.297.0 — 2026-12-02 (#388)
+
+**Dynamic analysis: a stuck run says so, and Stop always keeps what was seen**
+
+- The task shows *no progress … it may be stuck* when a run's counters do not move for 2 minutes, and the run keeps a note of it.
+- Stop now reaches an emulator stuck inside a loop, and the run ends with its trace instead of being killed.
+- If the emulator still does not let go, you get a partial result with what it had seen until then.
+
 ## 1.296.0 — 2026-12-02 (#387)
 
 **Dynamic analysis: run what a dropper script writes, the way it runs it**
