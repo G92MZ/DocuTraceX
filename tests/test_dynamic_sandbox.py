@@ -31,6 +31,8 @@ print("mount", e(libc.mount(b"none", b"/mnt", b"tmpfs", 0, None)))
 print("unshare", e(libc.unshare(0x10000000)))
 print("ptrace", e(libc.ptrace(0, 0, None, None)))
 print("clone_newuser", e(libc.syscall(56 if os.uname().machine == "x86_64" else 220, 0x10000000 | 17, 0, 0, 0, 0)))
+print("vsock", e(libc.socket(40, 1, 0)))
+print("inet", "ok" if libc.socket(2, 1, 0) >= 0 else "blocked")
 import threading; t = threading.Thread(target=lambda: None); t.start(); t.join(); print("threads ok")
 '''
 
@@ -40,7 +42,8 @@ def test_seccomp_denies_escape_syscalls_and_keeps_python_working() -> None:
     p = subprocess.run([sys.executable, "-c", PROBE, str(INSIDE)], capture_output=True, text=True, timeout=60, check=False)
     out = dict(line.split(" ", 1) for line in p.stdout.splitlines())
     assert int(out["denied"]) >= 30 and out["threads"] == "ok", p.stderr
-    for k in ("mount", "unshare", "ptrace", "clone_newuser"):
+    assert out["inet"] == "ok"
+    for k in ("mount", "unshare", "ptrace", "clone_newuser", "vsock"):
         assert out[k] == "Operation not permitted", (k, out)
 
 
@@ -75,6 +78,7 @@ def test_command_shape() -> None:
     i = c.index("--exec")
     assert c[i + 1:i + 9] == ["unshare", "--net", "--mount", "--pid", "--ipc", "--uts", "--fork", "--mount-proc"]
     assert "mount -o remount,bind,ro /;" in runs.SETUP and "--bounding-set=-all" in c and c[-3] == runs.PYTHON["elf"]
+    assert "dtx-nowsl /run/WSL" in runs.SETUP and c[c.index("env"):c.index("env") + 2] == ["env", "-i"]
 
 
 def test_output_flood_is_killed(monkeypatch) -> None:

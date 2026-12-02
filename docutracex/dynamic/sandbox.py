@@ -8,10 +8,12 @@ WORKER = "dtx"
 
 # Inside the new namespaces, before dropping to dtx: every Windows-side or shared mount is detached (WSLg,
 # /mnt/wsl, drvfs / 9p / virtiofs — WSL mounts some of them after the boot command, so the distro itself may
-# still show them), a private /tmp and /dev/shm in memory, and the whole filesystem read-only.
+# still show them), WSL's interop sockets (/run/WSL) hidden, a private /tmp and /dev/shm in memory, and the
+# whole filesystem read-only. The environment is emptied (no WSL_INTEROP / WSL_DISTRO_NAME…).
 SETUP = ("set -e; mount --make-rprivate /; "
          "awk '$2 ~ \"^(/mnt/wslg|/tmp/.X11-unix|/mnt/wsl)(/|$)\" || $3 ~ \"^(drvfs|9p|virtiofs)$\" {print $2}' /proc/mounts "
          "| sort -r | while read -r m; do umount -l \"$m\" 2>/dev/null || true; done; "
+         "if [ -d /run/WSL ]; then mount -t tmpfs -o size=1m,mode=755 dtx-nowsl /run/WSL; fi; "
          "mount -t tmpfs -o size=2g,nosuid,nodev,mode=1777 dtx-tmp /tmp; "
          "mount -t tmpfs -o size=256m,nosuid,nodev,noexec,mode=1777 dtx-shm /dev/shm; "
          "mount -o remount,bind,ro /; "
@@ -25,7 +27,8 @@ def chain(exe: str, distro: str, argv: list[str]) -> list[str]:
             "sh", "-c", SETUP, "dtx-sandbox",
             "prlimit", *LIMITS, "--",
             "setpriv", f"--reuid={WORKER}", f"--regid={WORKER}", "--init-groups", "--no-new-privs",
-            "--inh-caps=-all", "--bounding-set=-all", "--", *argv]
+            "--inh-caps=-all", "--bounding-set=-all", "--",
+            "env", "-i", "PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/tmp", "LANG=C.UTF-8", *argv]
 
 
 # What a run sees, printed from inside the chain (as dtx, after SETUP).
@@ -38,4 +41,5 @@ PROBE = ("echo @@uid; id -u; "
          "echo @@listen; cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk '$4 == \"0A\"' | wc -l; "
          "echo @@status; grep -E '^(NoNewPrivs|CapEff|CapBnd):' /proc/self/status; "
          "echo @@pids; ls /proc | grep -c '^[0-9]'; "
+         "echo @@interop; ls -A /run/WSL 2>/dev/null | wc -l; env | grep -c '^WSL' ; "
          "echo @@end")

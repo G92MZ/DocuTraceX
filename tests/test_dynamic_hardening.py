@@ -74,6 +74,9 @@ CapEff:	0000000000000000
 CapBnd:	0000000000000000
 @@pids
 3
+@@interop
+0
+0
 @@end
 """
 
@@ -273,3 +276,14 @@ def test_wslconfig_script(tmp_path) -> None:
     assert out == ["[wsl2]", "memory=8GB", "guiApplications=false", "dnsTunneling=false", "[experimental]", "sparseVhd=true"]
     cfg = tmp_path / ".wslconfig"
     assert all(c["ok"] for c in hardening.host_checks(cfg))
+
+
+def test_interop_registered_by_the_vm_is_a_warning() -> None:
+    text = HARDENED.replace("@@interop\n@@route", "@@interop\nenabled\n@@route")
+    (c,) = [c for c in hardening.judge(text) if c["id"] == "interop"]
+    assert c.get("warn") and "whole WSL VM" in c["detail"]
+    no_conf = text.replace("[interop]\nenabled=false\n", "")
+    (c,) = [c for c in hardening.judge(no_conf) if c["id"] == "interop"]
+    assert not c["ok"] and not c.get("warn")
+    leaky = hardening.judge_sandbox(SANDBOX_OK.replace("@@interop\n0\n0", "@@interop\n2\n1"))
+    assert not leaky["ok"] and "interop sockets visible" in leaky["detail"] and "environment" in leaky["detail"]
