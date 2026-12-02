@@ -141,7 +141,7 @@ def listing(analysis_id: str) -> list[dict]:
 
 def start(analysis_id: str, rel: str, timeout: int = runs.DEFAULT_TIMEOUT, arch: str | None = None,
           execute=runs.execute, image: str = "", memdump: bool = False, export: str = "",
-          with_files: list[str] | None = None):
+          with_files: list[str] | None = None, arguments: str = ""):
     """Queue a run of ``rel`` (a file inside the case) in the image with SHA-256 ``image`` (default: the newest).
     Returns the task."""
     if image and runs.pick_image(image) is None:
@@ -178,6 +178,8 @@ def start(analysis_id: str, rel: str, timeout: int = runs.DEFAULT_TIMEOUT, arch:
                 extra["memdump"] = True
             if export:
                 extra["export"] = export
+            if arguments:
+                extra["arguments"] = arguments
             if others:
                 extra["companions"] = [(p.name, p.read_bytes()) for p in others]
             out = execute(target.read_bytes(), target.name, timeout=timeout, arch=arch, cancel=cancel, **extra,

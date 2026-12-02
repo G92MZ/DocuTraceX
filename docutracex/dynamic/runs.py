@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import shutil
 import subprocess
 import threading
@@ -23,7 +24,7 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 
-from . import hardening, images, sandbox, wsl
+from . import hardening, images, sandbox, setnames, wsl
 
 PREFIX = "dtx-run-"
 DEFAULT_TIMEOUT = 30 * 60
@@ -75,6 +76,7 @@ def kind_of(data: bytes) -> str:
 
 
 MAX_SET = 256 << 20
+MAX_ARGUMENTS = 1000
 
 
 def payload(sample: bytes, cfg: dict, companions: list[tuple[str, bytes]] | None = None) -> bytes:
@@ -143,7 +145,7 @@ def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, t
             on_progress: Callable[[dict], None] | None = None,
             run: wsl.Runner | None = None, popen: Popen | None = None, exe: str | None = None,
             long_run: wsl.Runner | None = None, memdump: bool = False, export: str = "",
-            companions: list[tuple[str, bytes]] | None = None) -> dict:
+            companions: list[tuple[str, bytes]] | None = None, arguments: str = "") -> dict:
     """Run ``sample`` once. Returns {state, kind, distro, image, result, error, stderr, log}; state is
     done / stopped / timeout / failed. Never leaves the disposable distro behind."""
     exe = exe or wsl.executable()
@@ -182,6 +184,30 @@ def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, t
     if len(sample) + sum(len(b) for _n, b in companions) > MAX_SET:
         out["error"] = f"The sample and its files exceed {MAX_SET >> 20} MB."
         return out
+    arguments = " ".join((arguments or "").split())[:MAX_ARGUMENTS]
+    if arguments:
+        try:
+            shlex.split(arguments)                   # speakeasy splits the command line like this
+        except ValueError:
+            out["error"] = "The arguments have an unclosed quote or end in a backslash: fix them and run again."
+            return out
+        out["arguments"] = arguments
+        if kind != "pe":
+            out["warnings"].append("Arguments are only used with Windows PE samples (speakeasy).")
+    if kind == "pe":
+        companions, renamed, missing = setnames.fix(sample, companions, arguments)
+        if renamed:
+            out["renamed"] = renamed
+            log.append("renamed for the program to find them: " + "; ".join(renamed))
+        own = [m for m in missing if not setnames.RUNTIME.match(m)]
+        rt = [m for m in missing if setnames.RUNTIME.match(m)]
+        if own:
+            out["warnings"].append(f"The sample imports {', '.join(own)}, not in the set and not part of Windows: "
+                                   f"speakeasy gives it an empty stand-in, so the run may stop early. Add that DLL "
+                                   f"to the set (run together).")
+        if rt:
+            out["warnings"].append(f"The sample uses the Visual C++ runtime ({', '.join(rt)}), which speakeasy only "
+                                   f"partly emulates: if the run stops early, add the real DLL to the set.")
     if companions:
         out["companions"] = [{"name": n, "size": len(b)} for n, b in companions]
         if kind != "pe":
@@ -228,14 +254,18 @@ def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, t
                             if c.get("warn") and not c["ok"] and c["id"].startswith("host:")]
         cfg = {"kind": kind, "name": Path(name).name[:100] or "sample", "timeout": timeout, "arch": arch,
                "max_api_calls": MAX_API_CALLS, "memdump": bool(memdump), "export": (export or "").strip()[:100]}
+        if arguments and kind == "pe":
+            cfg["arguments"] = arguments
         prep.step("starting the emulator")
         prep.stop()
         proc = popen(command(exe, distro, kind))
         _talk(proc, payload(sample, cfg, companions), out, timeout, cancel, on_progress,
               lambda: run([exe, "-d", distro, "-u", "root", "--exec", "pkill", "-USR1", "-f", "dtxboot"]),
               lambda: run([exe, "--terminate", distro]))
-        if companions and isinstance(out.get("result"), dict):
-            out["result"]["companions"] = out["companions"]
+        if isinstance(out.get("result"), dict):
+            for k in ("companions", "arguments", "renamed"):
+                if out.get(k):
+                    out["result"][k] = out[k]
     except _Stopped:
         out["state"], out["error"] = "stopped", "Stopped while preparing: the sample never ran."
     except Exception as e:  # noqa: BLE001

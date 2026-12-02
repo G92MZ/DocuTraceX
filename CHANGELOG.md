@@ -3,6 +3,15 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.295.0 — 2026-12-02 (#386)
+
+**Dynamic analysis: run a program with its command line, and its files get back their names**
+
+- New **arguments** field: the run starts the program with that command line, as the dropper would (`interpreter script`, switches).
+- In a set, a DLL saved under another name (as `.exe`, with a hash prefix) is renamed to the name the program asks for; a file named in the arguments loses its hash prefix too. The trace lists every rename.
+- The run warns when the program imports a DLL the set does not bring, or a Visual C++ runtime the emulator only partly covers.
+- Step-by-step instructions in the Dynamic tab for programs that need their DLLs or files.
+
 ## 1.294.2 — 2026-12-02 (#385)
 
 **Dynamic analysis: "Crear imagen" makes the virtual disk even right after the checks**
