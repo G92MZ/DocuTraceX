@@ -211,3 +211,12 @@ them. Other files keep their names: take them from the dropper's static analysis
 **Arguments.** The command line after the program, as the dropper launches it (`interpreter.exe script`, `/S`). The
 emulated process gets `"C:\Users\Public\Downloads\<sample>" <arguments>` (GetCommandLine, argv) with that
 folder as current directory, so a relative file name is found next to the sample.
+
+**As the script runs it.** When the case is a dropper script whose static analysis wrote files (Nested, *wrote
+…*) and saw how it starts them (`WScript.Shell.Run`, `Exec`, `ShellExecute`, `Win32_Process.Create`…), picking
+the case in the Dynamic tab — or **Run in Dynamic…** in the script's resolution — shows the proposed run: the
+program it launches as main, the other files it wrote next to it under the names it gave them, and the rest of
+the command line as the arguments (paths reduced to the file names, since everything sits in one folder).
+`rundll32 x.dll,Export` and `regsvr32 x.dll` run the DLL with that export. Without a launch it proposes the only
+program the script writes, and says the arguments were not seen. **Set up this run** fills the form; nothing
+runs until you press Run. API: `GET /api/dynamic/plan/{case}`, then `POST /api/dynamic/runs` with its `names`.

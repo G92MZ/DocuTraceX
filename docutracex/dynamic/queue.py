@@ -139,9 +139,15 @@ def listing(analysis_id: str) -> list[dict]:
     return out
 
 
+def _named(p: Path, root: Path, names: dict[str, str] | None) -> str:
+    """The name a file runs under: the one asked for (the name the dropper gave it), else its own."""
+    from .plan import name_for
+    return name_for(p.relative_to(root).as_posix(), names, p.name)
+
+
 def start(analysis_id: str, rel: str, timeout: int = runs.DEFAULT_TIMEOUT, arch: str | None = None,
           execute=runs.execute, image: str = "", memdump: bool = False, export: str = "",
-          with_files: list[str] | None = None, arguments: str = ""):
+          with_files: list[str] | None = None, arguments: str = "", names: dict[str, str] | None = None):
     """Queue a run of ``rel`` (a file inside the case) in the image with SHA-256 ``image`` (default: the newest).
     Returns the task."""
     if image and runs.pick_image(image) is None:
@@ -181,8 +187,8 @@ def start(analysis_id: str, rel: str, timeout: int = runs.DEFAULT_TIMEOUT, arch:
             if arguments:
                 extra["arguments"] = arguments
             if others:
-                extra["companions"] = [(p.name, p.read_bytes()) for p in others]
-            out = execute(target.read_bytes(), target.name, timeout=timeout, arch=arch, cancel=cancel, **extra,
+                extra["companions"] = [(_named(p, root, names), p.read_bytes()) for p in others]
+            out = execute(target.read_bytes(), _named(target, root, names), timeout=timeout, arch=arch, cancel=cancel, **extra,
                           on_progress=lambda p: manager.set_step_detail(task, detail(p)))
         finally:
             _SLOT.release()

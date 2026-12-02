@@ -98,16 +98,19 @@ def _timeout(minutes: int) -> int:
 @router.post("/runs")
 async def run_case_file(analysis_id: str = Body(...), path: str = Body(""), minutes: int = Body(30),
                         image: str = Body(""), memdump: bool = Body(False), export: str = Body(""),
-                        with_files: list[str] = Body([]), arguments: str = Body("")) -> dict:  # noqa: B008
+                        with_files: list[str] = Body([]), arguments: str = Body(""),  # noqa: B008
+                        names: dict[str, str] = Body({})) -> dict:  # noqa: B008
     """Run one file of an existing case (default: its original) in the sandbox. Queued in Tasks. ``with_files``:
     other files of the case placed next to it (its DLLs, data files). ``arguments``: the command line after
-    the program (``script.lua``, ``/S``), as the dropper would launch it."""
+    the program (``script.lua``, ``/S``), as the dropper would launch it. ``names``: {case path: name to run it
+    under} (the names the dropper gave the files, see ``/plan``)."""
     from ..cases import CaseError, get_case
     _need_enabled()
     try:
         rel = path or get_case(analysis_id)["original"]["stored_path"]
         return {"task": queue.start(analysis_id, rel, _timeout(minutes), image=image, memdump=memdump,
-                                         export=export, with_files=with_files, arguments=arguments).public()}
+                                         export=export, with_files=with_files, arguments=arguments,
+                                         names=names).public()}
     except (ValueError, KeyError, OSError, CaseError) as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
 
@@ -196,6 +199,20 @@ def _pick_main(items: list, main: str) -> tuple:
     path, name, src = pick[0]
     src = dict(src or {}, _others=[it for it in items if it is not pick[0]])
     return path, name, src
+
+
+@router.get("/plan/{analysis_id}")
+async def run_plan(analysis_id: str) -> dict:
+    """The run as the case's dropper script does it (the program it launches, the files it wrote next to it under
+    the names it gave them, the arguments), or ``plan: null``."""
+    from ..cases import CaseError, get_case
+    from ..dynamic import plan as _plan
+    from ..storage import CasePaths
+    try:
+        get_case(analysis_id)
+    except (CaseError, KeyError, ValueError) as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    return {"plan": _plan.propose(CasePaths(analysis_id))}
 
 
 @router.get("/runs/{analysis_id}")

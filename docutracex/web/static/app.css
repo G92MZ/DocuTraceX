@@ -1249,6 +1249,7 @@ td.recipe { font-size: 12px; line-height: 1.9; }
 .dyn-checks li { margin: 6px 0; }
 .dyn-cmd { margin: 4px 0 8px; padding: 6px 8px; background: var(--bg-soft, rgba(127,127,127,.12)); border-radius: 6px; white-space: pre-wrap; }
 .dyn-setup { margin: 8px 0 4px; }
+.dyn-plan { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--border, #ccc); border-radius: 6px; }
 .dyn-live { display: flex; gap: 8px; align-items: center; margin: 6px 0; flex-wrap: wrap; }
 .dyn-sec { margin: 6px 0; }
 .dyn-sec > summary { cursor: pointer; padding: 4px 0; }
