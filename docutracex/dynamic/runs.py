@@ -147,8 +147,8 @@ def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, t
     """Run ``sample`` once. Returns {state, kind, distro, image, result, error, stderr, log}; state is
     done / stopped / timeout / failed. Never leaves the disposable distro behind."""
     exe = exe or wsl.executable()
-    # --import / --unregister / --shutdown handle a multi-GB disk: no 30 s limit for them
-    long_run = long_run or (run if run is not None else images._run_long)
+    # --import / --unregister / --shutdown handle a multi-GB disk: no 30 s limit for them, but Stop works
+    long_run = long_run or (run if run is not None else (lambda a: _run_cancellable(a, cancel)))
     run = run or wsl._run
     popen = popen or _popen
     timeout = max(60, min(int(timeout), MAX_TIMEOUT))
@@ -163,12 +163,21 @@ def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, t
     if not image:
         out["error"] = "There is no image yet: create one in the Dynamic tab (Crear imagen)."
         return out
-    out["image"] = {k: image.get(k) for k in ("file", "sha256", "distro", "created")}
+    out["image"] = {k: image.get(k) for k in ("file", "sha256", "distro", "created", "format")}
     tar = Path(image["path"])
-    if not tar.is_file() or images.sha256(tar) != image["sha256"]:
+    prep = _Prep(on_progress, cancel)
+    try:
+        prep.step("verifying the image")
+        ok, how = images.verify(image, cancel)
+    except images.Cancelled:
+        prep.stop()
+        out["state"], out["error"] = "stopped", "Stopped while preparing: the sample never ran."
+        return out
+    if not ok:
+        prep.stop()
         out["error"] = f"The image {tar.name} is missing or its SHA-256 no longer matches the manifest: create it again."
         return out
-    log.append(f"image {tar.name} verified (SHA-256 {image['sha256'][:16]}…)")
+    log.append(f"image {tar.name} verified ({how}, SHA-256 {image['sha256'][:16]}…)")
     companions = [(Path(n).name, b) for n, b in (companions or []) if b]
     if len(sample) + sum(len(b) for _n, b in companions) > MAX_SET:
         out["error"] = f"The sample and its files exceed {MAX_SET >> 20} MB."
@@ -180,6 +189,12 @@ def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, t
     if kind == "pe" and is_dotnet(sample):
         out["warnings"].append(".NET assembly: speakeasy does not emulate the .NET runtime (only the native stub "
                                "runs), so the trace will be short. The static analysis (.NET tab, C2) covers it.")
+    try:
+        prep.step("listing WSL distros")
+    except _Stopped:
+        prep.stop()
+        out["state"], out["error"] = "stopped", "Stopped while preparing: the sample never ran."
+        return out
     try:
         others = [d["name"] for d in wsl.distros(run, exe)["distros"]
                   if d["state"].lower() in RUNNING and not d["name"].startswith(PREFIX)]
@@ -193,11 +208,16 @@ def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, t
     folder = images.images_dir() / "runs" / rid
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        code, raw = long_run([exe, "--import", distro, str(folder), str(tar), "--version", "2"])
+        prep.step("importing the disposable copy")
+        vhd = tar.suffix.lower() == ".vhdx"
+        code, raw = long_run([exe, "--import", distro, str(folder), str(tar), *(["--vhd"] if vhd else ["--version", "2"])])
+        prep.check()
         if code != 0:
             raise RuntimeError("wsl --import failed: " + " ".join(wsl.decode(raw).split())[:300])
-        log.append(f"disposable copy {distro} imported")
+        log.append(f"disposable copy {distro} imported ({'virtual disk copied' if vhd else 'tar unpacked'})")
+        prep.step("checking the copy")
         checks = hardening.check(distro, run, exe)
+        prep.check()
         if not checks["ready"]:
             failed = [c["label"] for c in checks["checks"] if not c["ok"]]
             raise RuntimeError(checks["error"] or "The copy does not pass the checks: " + "; ".join(failed))
@@ -208,17 +228,86 @@ def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, t
                             if c.get("warn") and not c["ok"] and c["id"].startswith("host:")]
         cfg = {"kind": kind, "name": Path(name).name[:100] or "sample", "timeout": timeout, "arch": arch,
                "max_api_calls": MAX_API_CALLS, "memdump": bool(memdump), "export": (export or "").strip()[:100]}
+        prep.step("starting the emulator")
+        prep.stop()
         proc = popen(command(exe, distro, kind))
         _talk(proc, payload(sample, cfg, companions), out, timeout, cancel, on_progress,
               lambda: run([exe, "-d", distro, "-u", "root", "--exec", "pkill", "-USR1", "-f", "dtxboot"]),
               lambda: run([exe, "--terminate", distro]))
         if companions and isinstance(out.get("result"), dict):
             out["result"]["companions"] = out["companions"]
+    except _Stopped:
+        out["state"], out["error"] = "stopped", "Stopped while preparing: the sample never ran."
     except Exception as e:  # noqa: BLE001
         out["state"], out["error"] = "failed", out["error"] or str(e)
     finally:
+        prep.stop()
+        log.extend(prep.timings())
         _destroy(distro, folder, run, exe, log, out["warnings"], long_run)
     return out
+
+
+class _Stopped(Exception):
+    pass
+
+
+class _Prep:
+    """The preparation's steps in the task's live counter ("importing the disposable copy · 1:42"), refreshed
+    every 2 s, and Stop honoured between steps."""
+
+    def __init__(self, on_progress, cancel) -> None:
+        self.on_progress, self.cancel = on_progress, cancel
+        self.phase, self.t0, self.t_step = "", time.monotonic(), time.monotonic()
+        self.done: list[tuple[str, float]] = []
+        self._stop = threading.Event()
+        self._thread = None
+        if on_progress:
+            self._thread = threading.Thread(target=self._tick, daemon=True)
+            self._thread.start()
+
+    def _emit(self) -> None:
+        if self.on_progress and self.phase:
+            try:
+                self.on_progress({"phase": self.phase, "elapsed": round(time.monotonic() - self.t_step, 1)})
+            except Exception:  # noqa: BLE001, S110
+                pass
+
+    def _tick(self) -> None:
+        while not self._stop.wait(2):
+            self._emit()
+
+    def step(self, name: str) -> None:
+        self.check()
+        now = time.monotonic()
+        if self.phase:
+            self.done.append((self.phase, now - self.t_step))
+        self.phase, self.t_step = name, now
+        self._emit()
+
+    def check(self) -> None:
+        if self.cancel is not None and self.cancel.is_set():
+            raise _Stopped
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def timings(self) -> list[str]:
+        return [f"{p}: {s:.1f} s" for p, s in self.done]
+
+
+def _run_cancellable(args: list[str], cancel: threading.Event | None) -> tuple[int, bytes]:
+    """A long wsl.exe command (import / unregister / shutdown) that Stop can interrupt."""
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    p = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         creationflags=flags)
+    deadline = time.monotonic() + images.EXPORT_TIMEOUT
+    while p.poll() is None:
+        if (cancel is not None and cancel.is_set() and "--import" in args) or time.monotonic() > deadline:
+            p.kill()
+            p.wait(30)
+            return -1, b"stopped"
+        time.sleep(0.5)
+    return p.returncode, p.stdout.read() if p.stdout else b""
 
 
 def _talk(proc, data: bytes, out: dict, timeout: int, cancel, on_progress, soft_stop, hard_stop) -> None:

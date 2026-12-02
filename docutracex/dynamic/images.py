@@ -41,22 +41,67 @@ def set_images_dir(path: str) -> Path:
 
 def _run_long(args: list[str]) -> tuple[int, bytes]:
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    p = subprocess.run(args, capture_output=True, timeout=EXPORT_TIMEOUT, creationflags=flags, check=False)
+    p = subprocess.run(args, capture_output=True, timeout=EXPORT_TIMEOUT, creationflags=flags, check=False,
+                       stdin=subprocess.DEVNULL)
     return p.returncode, p.stdout + p.stderr
 
 
-def sha256(path: Path) -> str:
+class Cancelled(Exception):
+    """The run was stopped while the image was being read."""
+
+
+def sha256(path: Path, cancel: threading.Event | None = None) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
+        for chunk in iter(lambda: f.read(4 << 20), b""):
+            if cancel is not None and cancel.is_set():
+                raise Cancelled
             h.update(chunk)
     return h.hexdigest()
+
+
+def _stamp(path: Path) -> dict:
+    st = path.stat()
+    return {"size": st.st_size, "mtime_ns": st.st_mtime_ns}
+
+
+def _verified_file(path: Path) -> Path:
+    return path.with_name(path.name + ".verified.json")
+
+
+def remember_verified(path: Path, digest: str) -> None:
+    try:
+        _verified_file(path).write_text(json.dumps({**_stamp(path), "sha256": digest}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def verify(image: dict, cancel: threading.Event | None = None) -> tuple[bool, str]:
+    """(ok, how). The full SHA-256 is computed once per image file; afterwards, while its size and modification
+    time are those recorded right after that check, the file is not read again (2–3 GB on every run is what made
+    the preparation slow). Any change → full hash again, and a mismatch is refused."""
+    path = Path(image["path"])
+    if not path.is_file():
+        return False, "missing"
+    try:
+        seen = json.loads(_verified_file(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        seen = {}
+    if seen.get("sha256") == image["sha256"] and {k: seen.get(k) for k in ("size", "mtime_ns")} == _stamp(path):
+        return True, "unchanged since its last full check"
+    digest = sha256(path, cancel)
+    if digest != image["sha256"]:
+        return False, "SHA-256 mismatch"
+    remember_verified(path, digest)
+    return True, "full SHA-256 check"
 
 
 def images() -> list[dict]:
     out = []
     d = images_dir()
     for m in sorted(d.glob("*.json"), reverse=True) if d.is_dir() else []:
+        if m.name.endswith(".verified.json"):
+            continue
         try:
             info = json.loads(m.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -78,21 +123,30 @@ def status() -> dict:
 def _export(name: str, checks: dict, exe: str, run: wsl.Runner, long_run: wsl.Runner) -> None:
     d = images_dir()
     stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
-    tar = d / f"{name}-{stamp}.tar"
-    part = tar.with_suffix(".tar.partial")
+    # a virtual disk (.vhdx): each run imports it by copying the file, not by unpacking a tar
+    tar = d / f"{name}-{stamp}.vhdx"
+    part = d / f"{name}-{stamp}.partial.vhdx"
+    fmt = "vhdx"
     JOB.update(partial=str(part), step="stopping the distro")
     try:
         d.mkdir(parents=True, exist_ok=True)
         run([exe, "--terminate", name])
-        JOB["step"] = "exporting"
-        code, raw = long_run([exe, "--export", name, str(part)])
+        JOB["step"] = "exporting (virtual disk)"
+        code, raw = long_run([exe, "--export", name, str(part), "--vhd"])
+        if code != 0 or not part.is_file() or part.stat().st_size == 0:
+            # an older WSL without --vhd: a tar, as before
+            part.unlink(missing_ok=True)
+            tar, part, fmt = d / f"{name}-{stamp}.tar", d / f"{name}-{stamp}.tar.partial", "tar"
+            JOB.update(partial=str(part), step="exporting (tar)")
+            code, raw = long_run([exe, "--export", name, str(part)])
         if code != 0 or not part.is_file() or part.stat().st_size == 0:
             raise RuntimeError(" ".join(wsl.decode(raw).split())[:300] or f"wsl --export exited with {code}")
         JOB["step"] = "hashing"
         digest = sha256(part)
         part.replace(tar)
+        remember_verified(tar, digest)
         tools = {c["label"].split()[0]: c["detail"] for c in checks["checks"] if c["id"].startswith("tool:")}
-        manifest = {"distro": name, "file": tar.name, "path": str(tar), "sha256": digest,
+        manifest = {"distro": name, "file": tar.name, "path": str(tar), "sha256": digest, "format": fmt,
                     "size": tar.stat().st_size, "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                     "tools": tools, "checks": [{"id": c["id"], "ok": c["ok"]} for c in checks["checks"]]}
         tar.with_suffix(".json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
