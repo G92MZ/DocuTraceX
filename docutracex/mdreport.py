@@ -655,6 +655,8 @@ def _dynamic(cid: str) -> str:
         if t.get("companions"):
             out += ["", "**Run together with:** " + ", ".join(
                 f"{_md(c['name'])}{' (loaded)' if c.get('loaded') else ''}" for c in t["companions"])]
+        if t.get("partial"):
+            out += ["", f"**Partial:** {_md(t['partial'])}"]
         if t.get("arguments"):
             out += ["", f"**Arguments:** `{_md(t['arguments'])}`"]
         if t.get("renamed"):

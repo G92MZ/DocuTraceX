@@ -33,6 +33,8 @@ def detail(p: dict) -> str:
         parts.append(f"{p['instructions']:,} instructions")
     if p.get("last"):
         parts.append(f"last: {p['last']}")
+    if p.get("stalled"):
+        parts.append(f"⚠ no progress for {_clock(p['stalled'])}: it may be stuck (Stop keeps what was seen)")
     return " · ".join(x for x in parts if x)
 
 
