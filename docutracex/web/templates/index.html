@@ -301,50 +301,72 @@
       <section class="panel">
         <div class="diag-head"><h2>Dynamic analysis (WSL)</h2>
           <label class="dyn-switch"><input type="checkbox" id="dyn-enabled"> <span>Enabled</span></label></div>
-        <p class="hint-line">Samples run only inside a disposable copy of a hardened WSL 2 distro, as a non-root user, with speakeasy (PE / shellcode) or Qiling (ELF). JScript (<span class="mono">.js</span>, <span class="mono">.jse</span>) and PowerShell (<span class="mono">.ps1</span>) run in <b>extended mode</b>, with box-js and box-ps: there the script <b>really runs</b>, inside the same isolated copy (downloads are only pretended). The copy is deleted after each run and WSL is shut down (<b>this closes every WSL distro you have open</b>). All WSL 2 distros share one kernel: while the sandbox is up, the others also get its hardening (for example, no user namespaces, so rootless containers stop) until that shutdown. Nothing runs from New analysis.</p>
+        <details class="dyn-about"><summary class="hint-line">What runs where (read once)</summary>
+          <p class="hint-line">Samples run only inside a disposable copy of a hardened WSL 2 distro, as a non-root user, with speakeasy (PE / shellcode) or Qiling (ELF). JScript (<span class="mono">.js</span>, <span class="mono">.jse</span>) and PowerShell (<span class="mono">.ps1</span>) run in <b>extended mode</b>, with box-js and box-ps: there the script <b>really runs</b>, inside the same isolated copy (downloads are only pretended). The copy is deleted after each run and WSL is shut down (<b>this closes every WSL distro you have open</b>). All WSL 2 distros share one kernel: while the sandbox is up, the others also get its hardening (for example, no user namespaces, so rootless containers stop) until that shutdown. Nothing runs from New analysis.</p></details>
         <div id="dyn-off" class="hint-line">Dynamic analysis is off. Turn it on to prepare a sandbox and run samples.</div>
         <div id="dyn-body" hidden>
-          <h3>1 · Sandbox distro</h3>
-          <div id="dyn-distros"></div>
-          <div id="dyn-checks"></div>
-          <details id="dyn-setup" class="dyn-setup"><summary>How to prepare a sandbox distro</summary><ol id="dyn-steps"></ol></details>
-          <h3>2 · Image</h3>
-          <div class="upload"><span class="hint-line">Folder:</span><input id="dyn-dir" class="dyn-dir" type="text"><button id="dyn-dir-save" class="btn btn-ghost btn-sm" type="button">Save</button>
-            <button id="dyn-image" class="btn btn-sm" type="button" disabled title="Pick a distro that passes every check">Crear imagen</button></div>
-          <div id="dyn-job" class="hint-line"></div>
-          <div id="dyn-images"></div>
-          <h3>3 · Run</h3>
-          <div class="upload"><label class="hint-line" for="dyn-run-image">in the image of</label><select id="dyn-run-image" class="ai-case-select"></select>
-            <label class="hint-line" title="Every memory region that belongs to the sample (its image, what it allocates or writes, heaps, stack, what it injects), not the emulator's decoy DLLs or structures. Scanned with the C2 extractors and YARA, and analysed in Nested. Can be tens or hundreds of MB."><input type="checkbox" id="dyn-memdump"> process memory dump</label>
-            <label class="hint-line" title="DLLs: the export to run after DllMain, by name or #ordinal (like rundll32 dll,Export). Empty: the likely ones first (DllRegisterServer, DllInstall, ServiceMain, Start…), up to 20.">export <input type="text" id="dyn-export" class="dyn-min" style="width:150px" maxlength="100" placeholder="(auto)"></label>
-            <label class="hint-line" title="The command line after the program, as the dropper launches it: a script for an interpreter (AutoIt3.exe script.a3x, pythonw.exe script.py), switches (/S). Files named here are looked for next to the program.">arguments <input type="text" id="dyn-args" class="dyn-min" style="width:220px" maxlength="1000" placeholder="(none)"></label></div>
-          <details class="dyn-setup"><summary>Running a program that needs its DLLs or files</summary>
-            <ol class="hint-line">
-              <li>Put the program and everything it needs (its DLLs, the script or data file it opens) in one archive and tick <b>run together</b>. The EXE is picked as main when it is the only one; otherwise write its name in <b>main</b>.</li>
-              <li>Names matter: a program finds its files by name. DLLs are renamed for you when their name is clearly not theirs (a DLL saved as <span class="mono">.exe</span>, a <span class="mono">1a2b3c4d_</span> hash prefix): each DLL carries its own name inside, and the program lists the DLLs it imports. If the program imports a DLL that is not in the set, the run warns you.</li>
-              <li>Other files keep the name you give them. When they come from a dropper (JS, VBS, PowerShell…) analysed here, you do not need to work them out: pick its case below (or press <b>Run in Dynamic…</b> in the script's resolution) and the box <i>As the script runs it</i> proposes the program, its files under the names the script gave them and the command line it uses.</li>
-              <li>If the dropper launches the program with a file or switches (<span class="mono">interpreter.exe script</span>), write them in <b>arguments</b>, as the dropper does. A file passed there that arrived with a hash prefix is renamed to the name you wrote.</li>
-              <li>Windows' own DLLs (kernel32, user32…) are not needed: the emulator provides them. Visual C++ runtimes (vcruntime140, msvcp140…) are only partly emulated: if you have them, include them.</li>
-            </ol></details>
-          <form id="dyn-upload" class="upload">
-            <input type="file" name="file" required>
-            <input type="password" name="password" placeholder="Archive password (infected…)" autocomplete="off">
-            <label class="hint-line"><input type="checkbox" name="unwrap" checked> unwrap: the archive only carries the samples</label>
-            <label class="hint-line"><input type="checkbox" name="static" checked> static analysis too</label>
-            <label class="hint-line" title="The archive is one set: run one file (main, or its only EXE) with the others next to it — its DLLs (side-loading), data files it reads."><input type="checkbox" name="together"> run together</label>
-            <input type="text" name="main" class="dyn-min" style="width:140px" placeholder="main (auto: the EXE)" maxlength="200">
-            <label class="hint-line">limit <input type="number" name="minutes" value="30" min="1" max="120" class="dyn-min"> min</label>
-            <button class="btn btn-sm" type="submit">Upload and run</button>
-          </form>
-          <div class="upload"><span class="hint-line">or a file of a case:</span><select id="dyn-case" class="ai-case-select"></select><select id="dyn-file" class="ai-case-select"></select>
-            <select id="dyn-with" class="ai-case-select" multiple size="3" title="Other files of the case placed next to it (its DLLs, data files). Ctrl+click to pick several."></select>
-            <label class="hint-line">limit <input type="number" id="dyn-min" value="30" min="1" max="120" class="dyn-min"> min</label>
-            <button id="dyn-run" class="btn btn-sm" type="button">Run</button></div>
-          <div id="dyn-plan" class="dyn-plan" hidden></div>
-          <div id="dyn-status" class="hint-line"></div>
-          <h3>Runs</h3>
-          <div id="dyn-live"></div>
-          <div id="dyn-runs"></div>
+          <div id="dyn-subtabs" class="subtabs">
+            <button class="subtab" type="button" data-dyn-tab="sandbox">1 · Sandbox</button>
+            <button class="subtab is-active" type="button" data-dyn-tab="run">2 · Run</button>
+            <button class="subtab" type="button" data-dyn-tab="results">3 · Results <span id="dyn-running" class="subtab-count" hidden></span></button>
+          </div>
+
+          <div class="dyn-pane" data-dyn-pane="sandbox" hidden>
+            <div class="dyn-card"><h3>Distro</h3>
+              <p class="hint-line">Pick the prepared distro and run the checks: every ✓ (warnings ⚠ do not block) lets you create an image.</p>
+              <div id="dyn-distros"></div>
+              <div id="dyn-checks"></div>
+              <details id="dyn-setup" class="dyn-setup"><summary>How to prepare a sandbox distro</summary><ol id="dyn-steps"></ol></details></div>
+            <div class="dyn-card"><h3>Image</h3>
+              <p class="hint-line">A frozen copy of the checked distro. Every run starts from a fresh copy of it.</p>
+              <div class="dyn-actions"><button id="dyn-image" class="btn btn-primary" type="button" disabled title="Pick a distro that passes every check">Crear imagen</button>
+                <span class="hint-line">kept in</span><input id="dyn-dir" class="dyn-dir" type="text"><button id="dyn-dir-save" class="btn btn-ghost btn-sm" type="button">Save folder</button></div>
+              <div id="dyn-job" class="hint-line"></div>
+              <div id="dyn-images"></div></div>
+          </div>
+
+          <div class="dyn-pane" data-dyn-pane="run">
+            <div class="dyn-card"><h3>Upload a sample</h3>
+              <form id="dyn-upload" class="dyn-form">
+                <input type="file" name="file" id="dyn-file-in" class="file-native" required>
+                <label for="dyn-file-in" class="btn btn-ghost btn-sm">Choose file…</label>
+                <span id="dyn-file-name" class="file-name">no file chosen</span>
+                <input type="password" name="password" placeholder="Archive password (infected…)" autocomplete="off">
+                <label class="hint-line" title="An archive whose files are the samples: each one gets its case and run. A file that is not an archive is run as it is."><input type="checkbox" name="unwrap" checked> unwrap archives</label>
+                <label class="hint-line"><input type="checkbox" name="static" checked> static analysis too</label>
+                <label class="hint-line" title="The archive is one set: run one file (main, or its only EXE) with the others next to it — its DLLs (side-loading), data files it reads."><input type="checkbox" name="together"> run together</label>
+                <input type="text" name="main" class="dyn-min" style="width:150px" placeholder="main (auto: the EXE)" maxlength="200">
+                <button class="btn btn-primary" type="submit">▶ Upload and run</button>
+              </form></div>
+            <div class="dyn-card"><h3>Or a file of a case</h3>
+              <div class="dyn-form"><label class="hint-line" for="dyn-case">case</label><select id="dyn-case" class="ai-case-select"></select>
+                <label class="hint-line" for="dyn-file">run</label><select id="dyn-file" class="ai-case-select"></select>
+                <label class="hint-line" for="dyn-with" title="Other files of the case placed next to it (its DLLs, data files). Ctrl+click to pick several.">next to it</label><select id="dyn-with" class="ai-case-select" multiple size="3" title="Other files of the case placed next to it (its DLLs, data files). Ctrl+click to pick several."></select>
+                <button id="dyn-run" class="btn btn-primary" type="button">▶ Run</button></div>
+              <div id="dyn-plan" class="dyn-plan" hidden></div></div>
+            <div class="dyn-card"><h3>Options</h3>
+              <div class="dyn-form"><label class="hint-line" for="dyn-run-image">image</label><select id="dyn-run-image" class="ai-case-select"></select>
+                <label class="hint-line">limit <input type="number" id="dyn-min" value="30" min="1" max="120" class="dyn-min"> min</label>
+                <label class="hint-line" title="Every memory region that belongs to the sample (its image, what it allocates or writes, heaps, stack, what it injects), not the emulator's decoy DLLs or structures. Scanned with the C2 extractors and YARA, and analysed in Nested. Can be tens or hundreds of MB."><input type="checkbox" id="dyn-memdump"> process memory dump</label>
+                <label class="hint-line" title="DLLs: the export to run after DllMain, by name or #ordinal (like rundll32 dll,Export). Empty: the likely ones first (DllRegisterServer, DllInstall, ServiceMain, Start…), up to 20.">export <input type="text" id="dyn-export" class="dyn-min" style="width:150px" maxlength="100" placeholder="(auto)"></label>
+                <label class="hint-line" title="The command line after the program, as the dropper launches it: a script for an interpreter (AutoIt3.exe script.a3x, pythonw.exe script.py), switches (/S). Files named here are looked for next to the program.">arguments <input type="text" id="dyn-args" class="dyn-min" style="width:220px" maxlength="1000" placeholder="(none)"></label></div>
+              <p class="hint-line">Used by both ways of running. Export and arguments only apply to Windows programs.</p></div>
+            <div id="dyn-status" class="dyn-status hint-line"></div>
+            <details class="dyn-setup"><summary>Running a program that needs its DLLs or files</summary>
+              <ol class="hint-line">
+                <li>Put the program and everything it needs (its DLLs, the script or data file it opens) in one archive and tick <b>run together</b>. The EXE is picked as main when it is the only one; otherwise write its name in <b>main</b>.</li>
+                <li>Names matter: a program finds its files by name. DLLs are renamed for you when their name is clearly not theirs (a DLL saved as <span class="mono">.exe</span>, a <span class="mono">1a2b3c4d_</span> hash prefix): each DLL carries its own name inside, and the program lists the DLLs it imports. If the program imports a DLL that is not in the set, the run warns you.</li>
+                <li>Other files keep the name you give them. When they come from a dropper (JS, VBS, PowerShell…) analysed here, you do not need to work them out: open its case and press <b>▶ Run in Dynamic</b> at the top, or pick its case above; the box <i>As the script runs it</i> proposes the program, its files under the names the script gave them and the command line it uses.</li>
+                <li>If the dropper launches the program with a file or switches (<span class="mono">interpreter.exe script</span>), write them in <b>arguments</b>, as the dropper does. A file passed there that arrived with a hash prefix is renamed to the name you wrote.</li>
+                <li>Windows' own DLLs (kernel32, user32…) are not needed: the emulator provides them. Visual C++ runtimes (vcruntime140, msvcp140…) are only partly emulated: if you have them, include them.</li>
+              </ol></details>
+          </div>
+
+          <div class="dyn-pane" data-dyn-pane="results" hidden>
+            <div class="dyn-form"><span class="hint-line">Runs of the case</span><select id="dyn-res-case" class="ai-case-select"></select></div>
+            <div id="dyn-live"></div>
+            <div id="dyn-runs"></div>
+          </div>
         </div>
       </section>
     </div>

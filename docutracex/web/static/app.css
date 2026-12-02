@@ -1249,7 +1249,21 @@ td.recipe { font-size: 12px; line-height: 1.9; }
 .dyn-checks li { margin: 6px 0; }
 .dyn-cmd { margin: 4px 0 8px; padding: 6px 8px; background: var(--bg-soft, rgba(127,127,127,.12)); border-radius: 6px; white-space: pre-wrap; }
 .dyn-setup { margin: 8px 0 4px; }
-.dyn-plan { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--border, #ccc); border-radius: 6px; }
+.dyn-plan { margin: 12px 0 0; padding: 10px 12px; border: 1px solid var(--accent-dim); border-left: 4px solid var(--accent);
+  border-radius: 6px; background: rgba(78, 161, 211, .06); }
+.dyn-pane { margin-top: 14px; }
+.dyn-card { border: 1px solid var(--panel-border); border-radius: 8px; padding: 12px 14px; margin: 0 0 12px; }
+.dyn-card > h3 { margin: 0 0 8px; font-size: 1rem; }
+.dyn-card > .hint-line:first-of-type { margin-top: 0; }
+.dyn-form, .dyn-actions { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; }
+.dyn-actions { margin: 6px 0; }
+.dyn-status:not(:empty) { margin: 4px 0 10px; padding: 6px 10px; border-radius: 6px; background: rgba(78, 161, 211, .08); }
+.dyn-about { margin: 2px 0 8px; }
+.dyn-about > summary { cursor: pointer; }
+.dyn-case-btn { margin-left: 8px; }
+.dyn-pane input[type="text"], .dyn-pane input[type="password"], .dyn-pane input[type="number"], .dyn-dir {
+  background: var(--bg); color: var(--text); border: 1px solid var(--panel-border); border-radius: 6px; padding: 6px 8px; }
+.dyn-pane input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .dyn-live { display: flex; gap: 8px; align-items: center; margin: 6px 0; flex-wrap: wrap; }
 .dyn-sec { margin: 6px 0; }
 .dyn-sec > summary { cursor: pointer; padding: 4px 0; }

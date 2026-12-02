@@ -3,6 +3,14 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.300.0 — 2026-12-02 (#391)
+
+**Dynamic tab: three tabs — Sandbox, Run, Results — and Run in Dynamic in plain sight**
+
+- The tab is split in *1 · Sandbox* (distro, checks, images), *2 · Run* (upload or a case file, shared options) and *3 · Results* (runs in progress and finished, with their traces); starting a run takes you to Results.
+- Every case shows **▶ Run in Dynamic** next to its name (*as the script does* for dropper scripts), opening the run ready to go.
+- With *unwrap archives* ticked, a file that is not an archive is now run as it is.
+
 ## 1.299.0 — 2026-12-02 (#390)
 
 **Dynamic analysis: extended mode for JScript and PowerShell**
