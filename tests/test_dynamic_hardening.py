@@ -1,0 +1,94 @@
+"""Hardening checks of a WSL distro, with wsl.exe and the distro's answers simulated."""
+
+from __future__ import annotations
+
+from docutracex.dynamic import hardening
+
+LIST = "  NAME          STATE      VERSION\n* dtx-sandbox   Stopped    2\n  legacy-box    Stopped    1\n"
+
+HARDENED = """@@wslconf
+[automount]
+enabled = false
+[interop]
+enabled=false
+appendWindowsPath = false
+[boot]
+command = "ip link set eth0 down"
+@@mounts
+none /usr/lib/wsl/drivers 9p ro 0 0
+/dev/sdc / ext4 rw 0 0
+@@interop
+@@route
+Iface\tDestination\tGateway\tFlags
+@@links
+eth0 down
+lo unknown
+@@worker
+1000
+@@tools
+speakeasy-emulator 1.5.11
+qiling 1.4.6
+@@end
+"""
+
+OPEN = """@@wslconf
+@@mounts
+C:\\134 /mnt/c 9p rw 0 0
+@@interop
+enabled
+@@route
+Iface\tDestination\tGateway\tFlags
+eth0\t00000000\t0100C633\t0003
+@@links
+eth0 up
+lo unknown
+@@worker
+@@tools
+speakeasy-emulator -
+qiling -
+@@end
+"""
+
+
+def _run(answer: str):
+    calls = []
+
+    def run(args):
+        calls.append(args)
+        return 0, (LIST if "--list" in args else answer).encode()
+    return run, calls
+
+
+def test_hardened_distro_is_ready() -> None:
+    run, calls = _run(HARDENED)
+    r = hardening.check("dtx-sandbox", run, exe="wsl.exe")
+    assert r["ready"] and not r["error"], r
+    assert calls[-1][:6] == ["wsl.exe", "-d", "dtx-sandbox", "-u", "root", "--"]
+    assert {c["id"]: c["detail"] for c in r["checks"]}["tool:speakeasy"] == "1.5.11"
+
+
+def test_open_distro_lists_every_fix() -> None:
+    r = hardening.check("dtx-sandbox", _run(OPEN)[0], exe="wsl.exe")
+    bad = {c["id"]: c for c in r["checks"] if not c["ok"]}
+    assert not r["ready"] and set(bad) == {"automount", "interop", "network", "worker", "tool:speakeasy", "tool:qiling"}
+    assert "/mnt/c" in bad["automount"]["detail"] and "default route" in bad["network"]["detail"]
+    assert all(c["fix"] for c in bad.values())
+
+
+def test_config_without_wsl_conf_is_not_enough() -> None:
+    text = HARDENED.replace("[automount]\nenabled = false\n", "")
+    (a,) = [c for c in hardening.judge(text) if c["id"] == "automount"]
+    assert not a["ok"] and "does not disable automount" in a["detail"]
+
+
+def test_refuses_bad_names_wsl1_and_unknown() -> None:
+    run, calls = _run(HARDENED)
+    assert "Invalid" in hardening.check("x; rm -rf /", run, exe="wsl.exe")["error"] and not calls
+    assert "set-version" in hardening.check("legacy-box", run, exe="wsl.exe")["error"]
+    assert "No WSL distro" in hardening.check("other", run, exe="wsl.exe")["error"]
+    assert all("-d" not in c for c in calls)
+
+
+def test_truncated_output_is_not_ready() -> None:
+    r = hardening.check("dtx-sandbox", _run(HARDENED.replace("@@end\n", ""))[0], exe="wsl.exe")
+    assert not r["ready"] and any(c["id"] == "script" for c in r["checks"])

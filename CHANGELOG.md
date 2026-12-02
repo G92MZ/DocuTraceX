@@ -3,6 +3,14 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.279.0 — 2026-12-02 (#361)
+
+**Dynamic analysis: hardening checks of a WSL distro**
+
+- New `/api/dynamic/distros/<name>/checks` checks that the distro has no Windows drives, cannot start Windows programs and has no network.
+- It also checks for the non-root `dtx` user and for speakeasy and Qiling in `/opt/dtx/venv`, with their versions.
+- Every failed check comes with the exact fix; DocuTraceX only checks and never changes the distro.
+
 ## 1.278.0 — 2026-12-02 (#360)
 
 **First step of dynamic analysis: DocuTraceX can see your WSL distros**
