@@ -3,6 +3,12 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.294.2 — 2026-12-02 (#385)
+
+**Dynamic analysis: "Crear imagen" makes the virtual disk even right after the checks**
+
+- Fixed: the `.vhdx` export failed with `ERROR_SHARING_VIOLATION`, because WSL kept the distro's disk busy for a few seconds after the checks. It now waits and retries; as a last resort it shuts WSL down, which closes every distro, before trying once more.
+
 ## 1.294.1 — 2026-12-02 (#384)
 
 **Dynamic analysis: says why an image could not be a virtual disk**

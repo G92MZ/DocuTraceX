@@ -19,6 +19,7 @@ from ..config import APP_ROOT
 from . import hardening, wsl
 
 EXPORT_TIMEOUT = 4 * 3600
+PAUSE = 1.0                  # seconds per unit of the retry waits (tests set 0)
 _LOCK = threading.Lock()
 JOB: dict = {}
 
@@ -133,7 +134,19 @@ def _export(name: str, checks: dict, exe: str, run: wsl.Runner, long_run: wsl.Ru
         run([exe, "--terminate", name])
         JOB["step"] = "exporting (virtual disk)"
         vhd_errors = []
-        for opt in (["--vhd"], ["--format", "vhd"]):        # the documented option, and the newer spelling
+        # The checks just started the distro: after --terminate the WSL VM keeps its ext4.vhdx attached for a
+        # few seconds (ERROR_SHARING_VIOLATION). Wait and retry; then the newer spelling; as a last resort shut
+        # WSL down (it closes every distro, as after each run).
+        tries = [(["--vhd"], 0), (["--vhd"], 5), (["--vhd"], 15), (["--format", "vhd"], 0), (["--vhd"], -1)]
+        for opt, wait in tries:
+            if wait > 0:
+                JOB["step"] = f"exporting (virtual disk): waiting {wait} s for WSL to release the disk"
+                time.sleep(wait * PAUSE)
+                run([exe, "--terminate", name])
+            elif wait < 0:
+                JOB["step"] = "exporting (virtual disk): shutting WSL down to release the disk"
+                run([exe, "--shutdown"])
+            JOB["step"] = "exporting (virtual disk)"
             code, raw = long_run([exe, "--export", name, str(part), *opt])
             if code == 0 and part.is_file() and part.stat().st_size > 0:
                 break

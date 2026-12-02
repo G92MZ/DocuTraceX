@@ -20,6 +20,7 @@ from docutracex.dynamic import images
 def _dirs(tmp_path, monkeypatch):
     monkeypatch.setenv("DOCUTRACEX_CONFIG_DIR", str(tmp_path / "config"))
     images.JOB.clear()
+    monkeypatch.setattr(images, "PAUSE", 0)
     images.set_images_dir(str(tmp_path / "images"))
     return tmp_path
 
@@ -70,7 +71,25 @@ def test_images_dir_must_be_absolute() -> None:
     assert appsettings.load()["dynamic"]["images_dir"]
 
 
-def test_falls_back_to_tar_without_vhd_support(tmp_path) -> None:
+def test_vhd_export_retries_while_the_disk_is_busy(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(images, "PAUSE", 0)
+    run, calls = _run(HARDENED)
+    tries = []
+
+    def long_run(args):
+        tries.append(args)
+        if len(tries) < 3:
+            return 1, "Wsl/Service/ERROR_SHARING_VIOLATION".encode("utf-16-le")
+        Path(args[3]).write_bytes(b"vhdx of dtx-sandbox")
+        return 0, b""
+    images.create("dtx-sandbox", run, "wsl.exe", long_run, wait=True)
+    (img,) = images.status()["images"]
+    assert images.JOB["state"] == "done" and img["format"] == "vhdx" and len(tries) == 3
+    assert sum(1 for c in calls if c[1:] == ["--terminate", "dtx-sandbox"]) >= 3
+
+
+def test_falls_back_to_tar_without_vhd_support(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(images, "PAUSE", 0)
     calls = []
 
     def long_run(args):
@@ -82,5 +101,6 @@ def test_falls_back_to_tar_without_vhd_support(tmp_path) -> None:
     images.create("dtx-sandbox", _run(HARDENED)[0], "wsl.exe", long_run, wait=True)
     (img,) = images.status()["images"]
     assert images.JOB["state"] == "done" and img["format"] == "tar" and img["file"].endswith(".tar")
-    assert len(calls) == 3 and calls[1][4:] == ["--format", "vhd"] and not list((tmp_path / "images").glob("*partial*"))
+    exports = [c for c in calls if "--export" in c]
+    assert len(exports) == 6 and exports[3][4:] == ["--format", "vhd"] and not list((tmp_path / "images").glob("*partial*"))
     assert "Invalid command line option" in img["vhd_error"]
