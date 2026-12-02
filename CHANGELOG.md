@@ -3,6 +3,13 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.294.1 — 2026-12-02 (#384)
+
+**Dynamic analysis: says why an image could not be a virtual disk**
+
+- "Crear imagen" tries both ways WSL accepts to export a virtual disk (`--vhd` and `--format vhd`) before falling back to a `.tar`.
+- If it falls back, the image panel and the image's details show WSL's error.
+
 ## 1.294.0 — 2026-12-02 (#383)
 
 **Dynamic analysis: faster runs, visible preparation, Stop that works before the sample starts**

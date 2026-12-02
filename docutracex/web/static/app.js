@@ -9012,7 +9012,7 @@ async function dynImages() {
   const dir = document.getElementById("dyn-dir");
   if (document.activeElement !== dir) dir.value = d.dir;
   const j = d.job || {};
-  document.getElementById("dyn-job").textContent = j.state === "running" ? `Creating the image of ${j.distro}: ${j.step || ""} ${j.bytes ? dynSize(j.bytes) : ""}`
+  document.getElementById("dyn-job").textContent = j.state === "running" ? `Creating the image of ${j.distro}: ${j.step || ""} ${j.bytes ? dynSize(j.bytes) : ""}${j.vhd_error ? ` — why not a virtual disk: ${j.vhd_error}` : ""}`
     : j.state === "failed" ? `The image of ${j.distro} failed: ${j.error}` : j.state === "done" ? `Image of ${j.distro} created.` : "";
   document.getElementById("dyn-images").innerHTML = d.images.length ? `<table class="cases"><thead><tr><th>Image</th><th>Created</th><th>Size</th><th>SHA-256</th><th>Tools</th></tr></thead><tbody>${
     d.images.map((i) => `<tr><td>${escapeHtml(i.file)}${i.present ? "" : ' <span class="badge badge-bad">missing</span>'}</td><td>${escapeHtml(i.created)}</td><td>${dynSize(i.size)}</td>

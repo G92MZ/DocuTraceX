@@ -75,11 +75,12 @@ def test_falls_back_to_tar_without_vhd_support(tmp_path) -> None:
 
     def long_run(args):
         calls.append(args)
-        if "--vhd" in args:
+        if "--vhd" in args or "vhd" in args:
             return 1, "Invalid command line option: --vhd".encode("utf-16-le")
-        Path(args[-1]).write_bytes(b"tar of dtx-sandbox")
+        Path(args[3]).write_bytes(b"tar of dtx-sandbox")
         return 0, b""
     images.create("dtx-sandbox", _run(HARDENED)[0], "wsl.exe", long_run, wait=True)
     (img,) = images.status()["images"]
     assert images.JOB["state"] == "done" and img["format"] == "tar" and img["file"].endswith(".tar")
-    assert len(calls) == 2 and not list((tmp_path / "images").glob("*partial*"))
+    assert len(calls) == 3 and calls[1][4:] == ["--format", "vhd"] and not list((tmp_path / "images").glob("*partial*"))
+    assert "Invalid command line option" in img["vhd_error"]
