@@ -5,7 +5,7 @@ but never changes it; you prepare it once:
 
 1. `wsl --install Ubuntu-24.04 --name dtx-sandbox` — a distro only for this.
 2. Download `prepare_dtx.sh` (Dynamic tab, or `GET /api/dynamic/setup/script`) and read it.
-3. `type prepare_dtx.sh | wsl -d dtx-sandbox -u root --exec sh -s` from cmd in the folder you saved it to
+3. `type prepare_dtx.sh | wsl -d dtx-sandbox -u root --exec sh -c "tr -d '\r' | sh"` from cmd or PowerShell in the folder you saved it to
    (needs network this once; on stdin, so it does not depend on `/mnt/c`). To run it again later, turn the
    network back on for one boot first: `wsl -d dtx-sandbox -u root --exec sed -i "s/^command/#command/" /etc/wsl.conf`,
    `wsl --terminate dtx-sandbox`, run it, `wsl --terminate dtx-sandbox`.
