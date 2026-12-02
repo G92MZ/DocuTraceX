@@ -95,6 +95,15 @@ except Exception as _e:  # noqa: BLE001
 CFG_LEN = int.from_bytes(D[:4], "big")  # noqa: F821
 CFG = json.loads(D[4:4 + CFG_LEN])  # noqa: F821
 SAMPLE = D[4 + CFG_LEN:]  # noqa: F821
+# A set (EXE + its DLLs / data files): the companions come after the sample, in the order of CFG["companions"].
+COMPANIONS = []
+if CFG.get("companions"):
+    _main = len(SAMPLE) - sum(int(c["size"]) for c in CFG["companions"])
+    _at = _main
+    for _c in CFG["companions"]:
+        COMPANIONS.append((_c["name"], SAMPLE[_at:_at + int(_c["size"])]))
+        _at += int(_c["size"])
+    SAMPLE = SAMPLE[:_main]
 T0 = time.time()
 STATE = {"phase": "loading"}
 STOP = threading.Event()
@@ -169,6 +178,9 @@ def _origin(tag):
     return "other"
 
 
+MEM_KEEP = {}                              # companion DLLs: in the dump although no process owns their module
+
+
 def memdump(se):
     import io
     import zipfile
@@ -185,7 +197,8 @@ def memdump(se):
             tag = tag or "untagged"
             if free or tag.startswith(EMU_TAGS):
                 continue
-            if tag.startswith("emu.module.") and getattr(proc, "pid", None) is None:
+            if tag.startswith("emu.module.") and getattr(proc, "pid", None) is None and not any(
+                    tag[len("emu.module."):].lower().startswith(k + ".") for k in MEM_KEEP):
                 continue                   # speakeasy's decoy system DLLs belong to no process; the sample does
             if not data or not data.strip(b"\0"):
                 continue
@@ -237,17 +250,69 @@ def plan_exports(exports, wanted=""):
 # ---- exports plan (end) ----------------------------------------------------------------------------------
 
 
+# ---- set of files (begin) -----------------------------------------------------------------------------------
+GUEST_DIR = "C:\\Users\\Public\\Downloads"
+
+
+def write_set(main_name, main, companions, base):
+    """The sample and its companions side by side in a private folder (the run's own /tmp); returns the
+    sample's path and {dll stem: bytes} of the companion DLLs (PE files with the DLL flag)."""
+    import os
+    safe = [_re.sub(r"[^A-Za-z0-9._ -]+", "_", n).strip(" .")[:100] or "file" for n, _ in companions]
+    mname = _re.sub(r"[^A-Za-z0-9._ -]+", "_", main_name).strip(" .")[:100] or "sample.exe"
+    os.makedirs(base, exist_ok=True)
+    with open(os.path.join(base, mname), "wb") as f:
+        f.write(main)
+    dlls = {}
+    for n, (_orig, data) in zip(safe, companions):
+        with open(os.path.join(base, n), "wb") as f:
+            f.write(data)
+        if data[:2] == b"MZ":
+            try:
+                e = int.from_bytes(data[0x3C:0x40], "little")
+                if data[e:e + 4] == b"PE\0\0" and int.from_bytes(data[e + 22:e + 24], "little") & 0x2000:
+                    dlls[n.lower().removesuffix(".dll")] = data
+            except (IndexError, ValueError):
+                pass
+    return os.path.join(base, mname), dlls
+
+
+def use_real_dlls(dlls):
+    """speakeasy gives every DLL a stand-in (decoys for common ones, stubs for the rest); make it map the
+    companions instead, for static imports and LoadLibrary alike, from the sample's folder (side-loading)."""
+    import speakeasy.windows.winemu as W
+    orig = W.WindowsEmulator.load_module_by_name
+
+    def load(self, name, emu_path=None, base=None, native_path=None, data=None):
+        key = W.module_name(name).lower()
+        key = key.removesuffix(".dll")
+        if data is None and key in dlls and self.get_mod_by_name(key) is None:
+            return orig(self, key, emu_path=f"{GUEST_DIR}\\{key}.dll", base=base, native_path=None, data=dlls[key])
+        return orig(self, name, emu_path=emu_path, base=base, native_path=native_path, data=data)
+    W.WindowsEmulator.load_module_by_name = load
+# ---- set of files (end) -------------------------------------------------------------------------------------
+
+
 def run_speakeasy():
     import speakeasy
     from speakeasy.config import get_default_config_dict
     conf = get_default_config_dict()
+    set_dlls = {}
+    if COMPANIONS and CFG["kind"] == "pe":
+        import tempfile
+        main_path, set_dlls = write_set(CFG["name"], SAMPLE, COMPANIONS, tempfile.mkdtemp(prefix="dtx-set-"))
+        conf["process"]["current_dir"] = GUEST_DIR      # the sample and its files live together there
+        conf["modules"]["user"] = [m for m in conf["modules"]["user"] if str(m.get("name", "")).lower() not in set_dlls]
+        use_real_dlls(set_dlls)
+        MEM_KEEP.update(set_dlls)
     conf["limits"].update(per_run_time=CFG["timeout"], total_time=CFG["timeout"], api_calls=CFG["max_api_calls"],
                           api_loop_calls=CFG["max_api_calls"], instructions=0)
     se = LIVE["se"] = speakeasy.Speakeasy(config=conf, exit_event=STOP)
     STATE["phase"] = "running"
     exports_info = None
     if CFG["kind"] == "pe":
-        mod = se.load_module(data=SAMPLE, filename=CFG["name"])
+        # with companions: from its folder, so speakeasy mounts them next to it (data files it opens by name)
+        mod = se.load_module(path=main_path) if set_dlls or COMPANIONS else se.load_module(data=SAMPLE, filename=CFG["name"])
         all_exports = list(mod.get_exports() or [])
         if all_exports or CFG.get("export"):
             ordered, exports_info = plan_exports(all_exports, CFG.get("export") or "")

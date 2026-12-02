@@ -135,12 +135,13 @@ def listing(analysis_id: str) -> list[dict]:
             continue
         r = doc.get("result") or {}
         out.append({k: doc.get(k) for k in ("run_id", "file", "state", "kind", "error", "finished_utc", "image",
-                                             "dropped_zip", "memdump_zip", "summary", "warnings")} | {"tool": r.get("tool"), "elapsed": r.get("elapsed")})
+                                             "dropped_zip", "memdump_zip", "summary", "warnings", "companions")} | {"tool": r.get("tool"), "elapsed": r.get("elapsed")})
     return out
 
 
 def start(analysis_id: str, rel: str, timeout: int = runs.DEFAULT_TIMEOUT, arch: str | None = None,
-          execute=runs.execute, image: str = "", memdump: bool = False, export: str = ""):
+          execute=runs.execute, image: str = "", memdump: bool = False, export: str = "",
+          with_files: list[str] | None = None):
     """Queue a run of ``rel`` (a file inside the case) in the image with SHA-256 ``image`` (default: the newest).
     Returns the task."""
     if image and runs.pick_image(image) is None:
@@ -153,6 +154,15 @@ def start(analysis_id: str, rel: str, timeout: int = runs.DEFAULT_TIMEOUT, arch:
     if root not in target.parents or not target.is_file():
         raise ValueError("No such file in the case.")
     rel = target.relative_to(root).as_posix()
+    others = []
+    for w in with_files or []:
+        p = (paths.root / w).resolve()
+        if root not in p.parents or not p.is_file():
+            raise ValueError(f"No such file in the case: {w}")
+        if p != target and p not in others:
+            others.append(p)
+    if len(others) > 64:
+        raise ValueError("At most 64 companion files.")
 
     def job(task, cancel: threading.Event) -> str:
         manager.set_background_state(task, QUEUED)
@@ -168,6 +178,8 @@ def start(analysis_id: str, rel: str, timeout: int = runs.DEFAULT_TIMEOUT, arch:
                 extra["memdump"] = True
             if export:
                 extra["export"] = export
+            if others:
+                extra["companions"] = [(p.name, p.read_bytes()) for p in others]
             out = execute(target.read_bytes(), target.name, timeout=timeout, arch=arch, cancel=cancel, **extra,
                           on_progress=lambda p: manager.set_step_detail(task, detail(p)))
         finally:

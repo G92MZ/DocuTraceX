@@ -3,6 +3,15 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.293.0 — 2026-12-02 (#382)
+
+**Dynamic analysis: run an EXE together with its DLLs and files**
+
+- Upload an archive with "run together": its EXE (or the file you name in "main") runs with the other files next to it. From a case, pick the extra files in "with".
+- DLLs that come with the sample are really loaded instead of the emulator's stand-ins, also for common names such as `version.dll`, so side-loading is reproduced.
+- The trace shows the files that ran together and which DLLs were loaded from the sample's folder.
+- New inert sample `archives/sample_dynamic_sideload_set.zip`.
+
 ## 1.292.0 — 2026-12-02 (#381)
 
 **Dynamic analysis: choose which DLL export runs**

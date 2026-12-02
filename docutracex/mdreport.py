@@ -652,6 +652,9 @@ def _dynamic(cid: str) -> str:
             out += ["", f"**Error:** {_md(r['error'])}"]
         if r.get("warnings"):
             out += ["", "**Warnings:** " + "; ".join(_md(w) for w in r["warnings"])]
+        if t.get("companions"):
+            out += ["", "**Run together with:** " + ", ".join(
+                f"{_md(c['name'])}{' (loaded)' if c.get('loaded') else ''}" for c in t["companions"])]
         ex = t.get("exports")
         if ex:
             out += ["", f"**Exports:** {ex.get('functions')} exported functions; ran "

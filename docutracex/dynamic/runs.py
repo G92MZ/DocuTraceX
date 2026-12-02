@@ -74,10 +74,17 @@ def kind_of(data: bytes) -> str:
     return "shellcode"
 
 
-def payload(sample: bytes, cfg: dict) -> bytes:
+MAX_SET = 256 << 20
+
+
+def payload(sample: bytes, cfg: dict, companions: list[tuple[str, bytes]] | None = None) -> bytes:
+    """Runner + config + sample (+ its companion files, listed in ``cfg["companions"]``), for stdin."""
     code = INSIDE.read_bytes()
+    companions = companions or []
+    if companions:
+        cfg = dict(cfg, companions=[{"name": n, "size": len(b)} for n, b in companions])
     c = json.dumps(cfg).encode()
-    return len(code).to_bytes(4, "big") + code + len(c).to_bytes(4, "big") + c + sample
+    return len(code).to_bytes(4, "big") + code + len(c).to_bytes(4, "big") + c + sample + b"".join(b for _n, b in companions)
 
 
 def _popen(args: list[str]) -> subprocess.Popen:
@@ -135,7 +142,8 @@ def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, t
             arch: str | None = None, cancel: threading.Event | None = None,
             on_progress: Callable[[dict], None] | None = None,
             run: wsl.Runner | None = None, popen: Popen | None = None, exe: str | None = None,
-            long_run: wsl.Runner | None = None, memdump: bool = False, export: str = "") -> dict:
+            long_run: wsl.Runner | None = None, memdump: bool = False, export: str = "",
+            companions: list[tuple[str, bytes]] | None = None) -> dict:
     """Run ``sample`` once. Returns {state, kind, distro, image, result, error, stderr, log}; state is
     done / stopped / timeout / failed. Never leaves the disposable distro behind."""
     exe = exe or wsl.executable()
@@ -161,6 +169,14 @@ def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, t
         out["error"] = f"The image {tar.name} is missing or its SHA-256 no longer matches the manifest: create it again."
         return out
     log.append(f"image {tar.name} verified (SHA-256 {image['sha256'][:16]}…)")
+    companions = [(Path(n).name, b) for n, b in (companions or []) if b]
+    if len(sample) + sum(len(b) for _n, b in companions) > MAX_SET:
+        out["error"] = f"The sample and its files exceed {MAX_SET >> 20} MB."
+        return out
+    if companions:
+        out["companions"] = [{"name": n, "size": len(b)} for n, b in companions]
+        if kind != "pe":
+            out["warnings"].append("Companion files are only used with Windows PE samples (speakeasy).")
     if kind == "pe" and is_dotnet(sample):
         out["warnings"].append(".NET assembly: speakeasy does not emulate the .NET runtime (only the native stub "
                                "runs), so the trace will be short. The static analysis (.NET tab, C2) covers it.")
@@ -193,9 +209,11 @@ def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, t
         cfg = {"kind": kind, "name": Path(name).name[:100] or "sample", "timeout": timeout, "arch": arch,
                "max_api_calls": MAX_API_CALLS, "memdump": bool(memdump), "export": (export or "").strip()[:100]}
         proc = popen(command(exe, distro, kind))
-        _talk(proc, payload(sample, cfg), out, timeout, cancel, on_progress,
+        _talk(proc, payload(sample, cfg, companions), out, timeout, cancel, on_progress,
               lambda: run([exe, "-d", distro, "-u", "root", "--exec", "pkill", "-USR1", "-f", "dtxboot"]),
               lambda: run([exe, "--terminate", distro]))
+        if companions and isinstance(out.get("result"), dict):
+            out["result"]["companions"] = out["companions"]
     except Exception as e:  # noqa: BLE001
         out["state"], out["error"] = "failed", out["error"] or str(e)
     finally:

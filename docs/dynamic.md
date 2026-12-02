@@ -174,3 +174,19 @@ silently cut. An unknown export fails the run with the list of exports.
 
 A .NET assembly gets a warning: speakeasy emulates the native stub only, not the CLR, so the trace is short;
 the static analysis (.NET tab, C2) is what covers it.
+
+## An EXE with its DLLs and files
+
+Some samples only work next to their files: a signed EXE that side-loads a malicious DLL, a loader that reads
+its encrypted data file. Two ways to run them together:
+
+- **Upload** an archive with **run together**: the file named in *main* (or the archive's only EXE) becomes the
+  case, the rest is kept in the case's `companions/` folder;
+- **A case**: pick the file to run and, in *with*, the other files of the case.
+
+The runner puts them side by side in its private folder and the emulator's current directory
+(`C:\Users\Public\Downloads`), so files opened by name are found there. Companion DLLs are mapped from those
+files instead of speakeasy's stand-ins — for static imports and `LoadLibrary` alike, even for names speakeasy
+has a decoy for (`version.dll`, `winmm.dll`…) — and their `DllMain` runs (*dependency_dll_entry*). The trace
+lists the files and which DLLs were loaded (a *side-loading* highlight); the memory dump keeps their images.
+Up to 64 files and 256 MB in all; only for Windows PE samples.
