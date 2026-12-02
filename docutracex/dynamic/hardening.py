@@ -302,11 +302,11 @@ def host_checks(path: Path | None) -> list[dict]:
     warn("host:networking", "WSL networking is not mirrored", mode != "mirrored", f"networkingMode = {mode}",
          f"In {path}: [wsl2] networkingMode=nat (mirrored shares Windows' interfaces and localhost), then wsl --shutdown.")
     warn("host:gui", "WSLg off", w.get("guiapplications") == "false", f"guiApplications = {w.get('guiapplications', 'true (default)')}",
-         f"In {path}: [wsl2] guiApplications=false (affects every distro), then wsl --shutdown.")
+         f"In {path}: [wsl2] guiApplications=false (affects every distro), then wsl --shutdown Or run wslconfig_dtx.ps1 (setup steps).")
     warn("host:dns", "DNS tunnelling off", w.get("dnstunneling") == "false", f"dnsTunneling = {w.get('dnstunneling', 'true (default)')}",
-         f"In {path}: [wsl2] dnsTunneling=false (affects every distro), then wsl --shutdown.")
+         f"In {path}: [wsl2] dnsTunneling=false (affects every distro), then wsl --shutdown Or run wslconfig_dtx.ps1 (setup steps).")
     warn("host:memory", "Memory of the WSL VM capped", "memory" in w, f"memory = {w.get('memory', 'not set (half of the RAM)')}",
-         f"In {path}: [wsl2] memory=4GB (or what you can spare), then wsl --shutdown.")
+         f"In {path}: [wsl2] memory=4GB (or what you can spare), then wsl --shutdown Or run wslconfig_dtx.ps1 (setup steps).")
     return out
 
 

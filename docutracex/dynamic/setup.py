@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 SCRIPT = Path(__file__).with_name("prepare_dtx.sh")
+WSLCONFIG = Path(__file__).with_name("wslconfig_dtx.ps1")
 DISTRO = "dtx-sandbox"
 
 STEPS = [
@@ -21,6 +22,12 @@ STEPS = [
      "command": f"type prepare_dtx.sh | wsl -d {DISTRO} -u root --exec sh -c \"tr -d '\\r' | sh\""},
     {"title": "Restart the distro", "text": "The new /etc/wsl.conf only applies after a restart.",
      "command": f"wsl --terminate {DISTRO}"},
+    {"title": "Optional: the Windows-side settings (clears the ⚠)",
+     "text": "Sets guiApplications=false, dnsTunneling=false and memory=4GB in %USERPROFILE%\\.wslconfig, keeping "
+             "everything else (and a backup). They apply to EVERY WSL distro: no Linux GUI apps, classic DNS. "
+             "prepare_dtx.sh cannot do it: the sandbox has no access to C:.",
+     "download": "/api/dynamic/setup/wslconfig", "download_name": "wslconfig_dtx.ps1",
+     "command": "powershell -ExecutionPolicy Bypass -File .\\wslconfig_dtx.ps1\nwsl --shutdown"},
     {"title": "Run the checks", "text": "Pick the distro in the list and run the hardening checks; every check must pass."},
     {"title": "To run it again later (to update speakeasy / Qiling)",
      "text": "Once prepared the distro has no network, no DNS and no Windows drives. Turn network and DNS back on for one boot, "
@@ -39,3 +46,7 @@ def steps() -> dict:
 
 def script() -> str:
     return SCRIPT.read_text(encoding="utf-8")
+
+
+def wslconfig_script() -> str:
+    return WSLCONFIG.read_text(encoding="utf-8")

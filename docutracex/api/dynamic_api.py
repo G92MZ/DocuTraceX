@@ -161,3 +161,11 @@ async def run_trace(analysis_id: str, run_id: str) -> dict:
     if tr is None:
         raise HTTPException(status_code=404, detail="No such dynamic run in this case.")
     return tr
+
+
+@router.get("/setup/wslconfig", response_class=PlainTextResponse)
+async def setup_wslconfig() -> PlainTextResponse:
+    """wslconfig_dtx.ps1: the optional Windows-side settings (.wslconfig), as a download (CRLF for Windows)."""
+    return PlainTextResponse(setup.wslconfig_script().replace("\r\n", "\n").replace("\n", "\r\n"),
+                             media_type="text/plain",
+                             headers={"Content-Disposition": 'attachment; filename="wslconfig_dtx.ps1"'})

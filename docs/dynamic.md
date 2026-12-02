@@ -101,7 +101,10 @@ address on `lo`, nothing listening, no systemd, `dtx` without privileges, `/opt/
 world-writable, speakeasy and Qiling installed.
 
 Warnings (`%USERPROFILE%\.wslconfig`, global to every distro, so they do not block): mirrored networking,
-WSLg, DNS tunnelling, no memory cap.
+WSLg, DNS tunnelling, no memory cap. `wslconfig_dtx.ps1` (setup steps, `GET /api/dynamic/setup/wslconfig`)
+sets `guiApplications=false`, `dnsTunneling=false` and `memory=4GB` (`-Memory` to change it; an existing cap is
+kept), keeps the rest of the file and a backup: `powershell -ExecutionPolicy Bypass -File .\wslconfig_dtx.ps1`,
+then `wsl --shutdown`. It runs on Windows: the sandbox itself has no access to `C:`.
 
 Also blocking: the **kernel hardened against privilege escalation** (`user.max_user_namespaces=0`,
 `kernel.unprivileged_bpf_disabled`, `kptr_restrict=2`, `dmesg_restrict`, `perf_event_paranoid`,

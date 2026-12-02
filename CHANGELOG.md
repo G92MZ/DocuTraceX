@@ -3,6 +3,14 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.289.0 — 2026-12-02 (#374)
+
+**Dynamic analysis: a script for the Windows-side WSL settings**
+
+- New optional setup step: download `wslconfig_dtx.ps1` and run it in PowerShell. It sets `guiApplications=false`, `dnsTunneling=false` and `memory=4GB` in your `.wslconfig`, which clears the ⚠ warnings.
+- Everything else in your `.wslconfig` is kept, a backup is made, and a memory limit you already set is respected.
+- These settings apply to every WSL distro; run `wsl --shutdown` afterwards.
+
 ## 1.288.1 — 2026-12-02 (#373)
 
 **Dynamic analysis: WSL's DNS relay no longer blocks the checks**
