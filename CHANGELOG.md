@@ -3,6 +3,14 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.299.0 — 2026-12-02 (#390)
+
+**Dynamic analysis: extended mode for JScript and PowerShell**
+
+- `.js` / `.jse` run in box-js and `.ps1` in box-ps, inside the isolated WSL copy: the trace lists the URLs, files, commands and registry the script used.
+- Files the script writes, and every layer of code it builds, go to Nested under their names.
+- Run `prepare_dtx.sh` again and create a new image to get the tools; PE and ELF runs work as before.
+
 ## 1.298.0 — 2026-12-02 (#389)
 
 **Dynamic analysis: delete images from the tab**

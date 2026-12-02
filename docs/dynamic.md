@@ -73,6 +73,25 @@ Runs appear in **Tasks** (`type: dynamic`), one at a time (the others wait as *q
 (time · phase · API calls · instructions · last API). **Cancel** is Stop: what was seen is kept. Results:
 `<case>/dynamic/<task id>/run.json` and `dropped.zip`; `GET /api/dynamic/runs/<case>` lists them.
 
+## Extended mode: scripts
+
+A `.js` / `.jse` sample runs in **box-js** (1.9.29) and a `.ps1` / `.psm1` in **box-ps** on **PowerShell**
+(7.4.6, box-ps at a pinned commit), installed by `prepare_dtx.sh` in `/opt/dtx` (step 4). Unlike the emulators,
+the script **really runs** there: box-js runs the JScript in Node with emulated WScript / ActiveX objects, box-ps
+runs the PowerShell with its cmdlets and .NET calls replaced by recorders. That is why it only happens inside
+the same disposable, isolated copy (no network, non-root, seccomp, namespaces): box-js is never given
+`--download` (URLs are only pretended), shell commands are logged, not run.
+
+The trace lists what the script did in order (URLs it fetched, files it wrote, commands it ran, registry,
+environment probes), each with the line or object behind it. Files it wrote go to the run's dumps and to Nested
+under the name the script gave them; the code it built and ran (box-js snippets, box-ps `layers.ps1`, every
+deobfuscated layer) too. Big contents are cut down in the report, the files themselves are kept whole.
+
+The checks show *box-js / PowerShell / box-ps installed* as warnings: without them PE and ELF runs still work,
+but scripts are refused (*run prepare_dtx.sh again and create a new image*). An image created before extended
+mode has none of them. VBScript / VBA are not covered: ViperMonkey needs Python 2 and does not run on current
+distros; the static evaluator in the VBS / Office tabs is the way for those.
+
 ## The Dynamic tab
 
 Off by default (**Enabled** switch; `PUT /api/dynamic/enabled`): while off nothing can be run or exported.

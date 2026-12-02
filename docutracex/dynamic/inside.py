@@ -410,6 +410,157 @@ def run_qiling():
     return {"tool": "qiling", "rootfs": ROOTFS[key], "syscalls": lines}
 
 
+# ---- extended mode: scripts run by their own sandboxing tools, inside this sandbox (the script really runs here)
+_XT = CFG.get("xtools") or {}               # tests point these at stand-ins; runs never set them
+BOXJS = _XT.get("boxjs") or "/opt/dtx/box-js/node_modules/box-js/run.js"
+PWSH = _XT.get("pwsh") or "/opt/dtx/pwsh/pwsh"
+BOXPS = _XT.get("boxps") or "/opt/dtx/box-ps/box-ps.ps1"
+SCRIPT_MAX = 64 << 20        # what a tool leaves behind and is sent back
+
+
+def _clip(o, n=4096):
+    """Big values (file contents written by the script, byte arrays) cut down for the report; the files themselves
+    go in the zip."""
+    if isinstance(o, str):
+        return o if len(o) <= n else o[:n] + f"… [{len(o)} chars]"
+    if isinstance(o, list):
+        if len(o) > 64 and all(isinstance(x, int) for x in o[:64]):
+            return f"[{len(o)} bytes]"
+        return [_clip(x, n) for x in o[:2000]]
+    if isinstance(o, dict):
+        return {k: _clip(v, n) for k, v in o.items()}
+    return o
+
+
+def run_script():
+    import base64
+    import hashlib
+    import io
+    import os
+    import re
+    import subprocess
+    import tempfile
+    import zipfile
+    work = tempfile.mkdtemp(prefix="dtx-")
+    name = _re.sub(r"[^A-Za-z0-9._ -]+", "_", CFG["name"]).strip(" .")[:100] or "sample"
+    src, out = os.path.join(work, name), os.path.join(work, "out")
+    with open(src, "wb") as f:
+        f.write(SAMPLE)
+    os.mkdir(out)
+    limit = max(30, int(CFG["timeout"]) - 30)
+    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": work, "LANG": "C.UTF-8", "TMPDIR": work,
+           "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "POWERSHELL_TELEMETRY_OPTOUT": "1", "DOTNET_NOLOGO": "1",
+           "POWERSHELL_UPDATECHECK": "Off", "NO_UPDATE_NOTIFIER": "1"}
+    if CFG["kind"] == "js":
+        tool = "box-js"
+        if not os.path.isfile(BOXJS):
+            raise RuntimeError("box-js is not installed in this image: run prepare_dtx.sh again and create a new image")
+        # never --download: box-js then only pretends to fetch URLs; shell commands are logged, not run
+        cmd = [_XT.get("node") or "node", BOXJS, src, "--output-dir=" + out, "--no-kill", "--no-shell-error", "--no-echo",
+               f"--timeout={limit}"]
+    else:
+        tool = "box-ps"
+        if not (os.path.isfile(PWSH) and os.path.isfile(BOXPS)):
+            raise RuntimeError("PowerShell / box-ps are not installed in this image: run prepare_dtx.sh again and create a new image")
+        cmd = [PWSH, "-NoProfile", "-NonInteractive", "-File", BOXPS, "-InFile", src, "-OutDir", out + "/r",
+               "-Timeout", str(limit)]
+    STATE["phase"] = "running"
+    STATE["last"] = tool
+    log_path = os.path.join(work, "tool.log")
+    with open(log_path, "wb") as logf:
+        proc = subprocess.Popen(cmd, cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=logf, stderr=subprocess.STDOUT,
+                                start_new_session=True)
+        STOPPERS.append(lambda: os.killpg(proc.pid, 9))
+        while proc.poll() is None:
+            if STOP.wait(1):
+                break
+            STATE["calls"] = sum(len(fs) for _r, _d, fs in os.walk(out))
+        try:
+            proc.wait(10)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, 9)
+            proc.wait()
+    with open(log_path, "rb") as f:
+        log = f.read()[-20000:].decode("utf-8", "replace")
+    res = {"tool": tool, "exit_code": proc.returncode, "log": log}
+    files, total = [], 0
+
+    def keep(arc, data, origin):
+        nonlocal total
+        if data and total + len(data) <= SCRIPT_MAX and not any(a == arc for a, _d, _o in files):
+            files.append((arc, data, origin))
+            total += len(data)
+    if tool == "box-js":
+        rdir = next((os.path.join(out, d) for d in os.listdir(out) if d.endswith(".results")), "")
+        iocs = []
+        if rdir and os.path.isfile(os.path.join(rdir, "IOC.json")):
+            with open(os.path.join(rdir, "IOC.json"), encoding="utf-8", errors="replace") as f:
+                iocs = json.load(f)
+        names = {}
+        for i in iocs:
+            v = i.get("value") if isinstance(i, dict) else None
+            if i.get("type") == "NewResource" and isinstance(v, dict) and v.get("md5"):
+                names.setdefault(v["md5"], str(v.get("path") or ""))
+            elif i.get("type") == "FileWrite" and isinstance(v, dict) and isinstance(v.get("contents"), str):
+                # box-js keeps binary contents as a latin-1 string; its NewResource md5 is not of the file bytes
+                c = v["contents"]
+                try:
+                    raw = c.encode("latin-1")
+                except UnicodeEncodeError:
+                    raw = c.encode("utf-8")
+                names[hashlib.md5(raw).hexdigest()] = str(v.get("file") or "")
+        for fn in sorted(os.listdir(rdir)) if rdir else []:
+            p = os.path.join(rdir, fn)
+            if not os.path.isfile(p) or fn.endswith((".json", ".log")):
+                continue
+            with open(p, "rb") as f:
+                data = f.read()
+            if fn.endswith(".js"):
+                keep(f"snippets/{fn}", data, "code the script built and ran (eval / Function / new script)")
+                continue
+            path = names.get(hashlib.md5(data).hexdigest(), "")
+            base = re.sub(r"[^A-Za-z0-9._ -]+", "_", path.replace("/", "\\").rsplit("\\", 1)[-1]).strip(" .") or fn
+            keep(f"written/{hashlib.sha256(data).hexdigest()[:8]}_{base}", data,
+                 f"file written by the script: {path}" if path else
+                 "kept by box-js (a command, download or stream it could not tie to a file name)")
+        res["report"] = _clip(iocs)
+    else:
+        rep = os.path.join(out, "r", "report.json")
+        report = {}
+        if os.path.isfile(rep):
+            with open(rep, encoding="utf-8", errors="replace") as f:
+                report = json.load(f)
+        paths = {}
+        for a in report.get("Actions") or []:
+            props = a.get("BehaviorProps") or {}
+            content = props.get("content")
+            if isinstance(content, list) and content and all(isinstance(x, int) for x in content[:64]):
+                try:
+                    sha = hashlib.sha256(bytes(content)).hexdigest().upper()
+                    paths[sha] = (props.get("paths") or [""])[0]
+                except ValueError:
+                    pass
+        adir = os.path.join(out, "r", "artifacts")
+        for fn in sorted(os.listdir(adir)) if os.path.isdir(adir) else []:
+            with open(os.path.join(adir, fn), "rb") as f:
+                data = f.read()
+            path = paths.get(fn.upper(), "")
+            base = re.sub(r"[^A-Za-z0-9._ -]+", "_", path.replace("/", "\\").rsplit("\\", 1)[-1]).strip(" .") or fn[:16] + ".bin"
+            keep(f"written/{fn[:8].lower()}_{base}", data, f"artifact of the script: {path or 'code / bytes it produced'}")
+        lay = os.path.join(out, "r", "layers.ps1")
+        if os.path.isfile(lay):
+            with open(lay, "rb") as f:
+                keep("snippets/layers.ps1", f.read(), "every layer of code the script ran (deobfuscated)")
+        res["report"] = _clip(report)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for arc, data, _o in files:
+            z.writestr(arc, data)
+    res["dropped_zip_b64"] = base64.b64encode(buf.getvalue()).decode() if files else ""
+    res["origins"] = {arc: o for arc, _d, o in files}
+    return res
+
+
 def rescue_after():  # seconds after Stop: no report from the emulator by then → send what was seen
     return float(CFG.get("rescue") or 30)
 
@@ -417,7 +568,7 @@ def rescue_after():  # seconds after Stop: no report from the emulator by then �
 def rescue():
     """Stop was asked and the emulator did not come back (stuck in native code or in a long API handler): report
     what it saw so far from this thread, then end the process. Best effort: the emulator is still busy."""
-    out = {"tool": "speakeasy" if CFG["kind"] != "elf" else "qiling", "partial": True,
+    out = {"tool": {"elf": "qiling", "js": "box-js", "ps": "box-ps"}.get(CFG["kind"], "speakeasy"), "partial": True,
            "rescued": f"the emulator did not stop within {rescue_after():g} s of Stop: this is what it had seen until then"}
     se = LIVE.get("se")
     if se is not None:
@@ -440,7 +591,8 @@ def rescue():
 threading.Thread(target=_stop_waiter, daemon=True).start()
 threading.Thread(target=ticker, daemon=True).start()
 try:
-    out = run_qiling() if CFG["kind"] == "elf" else run_speakeasy()
+    out = (run_script() if CFG["kind"] in ("js", "ps") else run_qiling() if CFG["kind"] == "elf"
+           else run_speakeasy())
     out["elapsed"] = round(time.time() - T0, 1)
     out["stopped"] = STOP.is_set()
     out["sandbox"] = SANDBOX
