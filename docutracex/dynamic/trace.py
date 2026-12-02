@@ -175,6 +175,7 @@ def _qiling(result: dict, t: dict) -> None:
                            "cat": _QL_CAT.get(name.lower(), "other")})
 
 
+_SHELL_CRT = {"system", "_wsystem", "_popen", "_wpopen", "_spawnl", "_execl", "_spawnlp", "_execlp"}
 _BOXJS_CAT = {"Run": "process", "UrlFetch": "network", "FileWrite": "file", "ADODBStream": "file", "FileRead": "file",
               "Environ": "discovery", "Sleep": "anti-analysis", "NewActiveXObject": "loading", "WMI": "discovery",
               "Registry": "registry", "RegWrite": "registry", "RegRead": "registry", "Exec": "process",
@@ -419,6 +420,13 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
         except (zipfile.BadZipFile, OSError, RuntimeError):
             pass
     for c in t["calls"]:
+        fn = c["api"].rsplit(".", 1)[-1].lower()
+        if fn in _SHELL_CRT and c["args"]:
+            # the C runtime's own way to start a command (not run by the emulator: shown as what it asked for)
+            c["cat"] = "process"
+            t["processes"].append({"op": "process_create", "i": c["i"], "command_line": str(c["args"][0]),
+                                   "path": f"via {c['api']}"})
+    for c in t["calls"]:
         t["categories"][c["cat"]] = t["categories"].get(c["cat"], 0) + c["calls"]
         if c["cat"] in HIGHLIGHT:
             t["highlights"].append({"cat": c["cat"], "i": c["i"], "text": f"{c['api']}({', '.join(map(str, c['args']))[:300]})"})
@@ -453,6 +461,8 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
             if loaded and n.endswith(".dll"):
                 t["highlights"].append({"cat": "loading", "i": None,
                                         "text": f"{c['name']} loaded from the sample's own folder (side-loading)"})
+    if result.get("note"):
+        t["log"].append(str(result["note"]))
     stubbed = result.get("stubbed") or {}
     if stubbed:
         t["stubbed"] = stubbed
