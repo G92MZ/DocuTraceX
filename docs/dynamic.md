@@ -162,3 +162,15 @@ After a run that left dumps or memory regions, the case is **re-analysed**: they
 children (source `dynamic`, recipe = tool, image, run and where they came from — "process memory 0x50000
 (allocation, rwx, api.VirtualAlloc…)" — the stack excepted) and get the whole static analysis: IOCs of their
 whole content, deobfuscation, nested files, YARA, C2. `samples/windows-pe/sample_dynamic_unpack.exe` shows it.
+
+## DLLs and .NET
+
+After `DllMain` (and TLS callbacks) speakeasy runs the module's exported functions with placeholder arguments.
+DocuTraceX decides which: with **export** set (name or `#ordinal`, like `rundll32 dll,Export`) only that one;
+empty, the likely ones first (`DllRegisterServer`, `DllInstall`, `ServiceMain…`, `Start…`, `Run…`, `Init…`…)
+then the rest in table order, up to 20. Forwarded and data exports are skipped. The trace's *Exports* section
+lists what ran and how many did not (also a highlight), so a side-loading DLL with 100+ copied exports is not
+silently cut. An unknown export fails the run with the list of exports.
+
+A .NET assembly gets a warning: speakeasy emulates the native stub only, not the CLR, so the trace is short;
+the static analysis (.NET tab, C2) is what covers it.

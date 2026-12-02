@@ -3,6 +3,14 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.292.0 — 2026-12-02 (#381)
+
+**Dynamic analysis: choose which DLL export runs**
+
+- New "export" field when running a sample: give a name or a `#ordinal` (like `rundll32 dll,Export`) and only that export runs, after DllMain.
+- If you leave it empty, the likely exports run first (DllRegisterServer, DllInstall, ServiceMain, Start…), up to 20, and the trace shows how many were left out. DLLs built for side-loading copy many exports, and the one that matters is no longer missed.
+- A .NET sample now gets a warning: the emulator does not run .NET code, so the static analysis is what covers it.
+- New inert sample `windows-pe/sample_dynamic_sideload.dll`.
 ## 1.291.1 — 2026-12-02 (#380)
 
 **Files written by scripts keep their real name, and no false "masquerade"**

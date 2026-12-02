@@ -9068,6 +9068,7 @@ async function dynTrace(id, rid) {
     <div class="dyn-cats">${cats.map(([c, n]) => `<button class="btn btn-ghost btn-sm" type="button" data-dyn-cat="${escapeHtml(c)}">${escapeHtml(c)} ${n}</button>`).join("")}
       <button class="btn btn-ghost btn-sm" type="button" data-dyn-cat="">all</button></div>
     ${sec("Highlights", (t.highlights || []).length, tbl(["#", "Category", "What"], (t.highlights || []).map((h) => [h.i, h.cat, h.text])), true)}
+    ${t.exports ? sec("Exports", t.exports.functions, `<p class="hint-line">${t.exports.requested ? `Ran the export you picked: <b>${escapeHtml(t.exports.requested)}</b>.` : "Ran the likely ones first."} ${t.exports.not_run ? `${t.exports.not_run} exported function(s) not run.` : ""}</p><p class="mono">${escapeHtml((t.exports.ran || []).join(", "))}</p>`, !!t.exports.not_run) : ""}
     ${sec("Files", (t.files || []).length, tbl(["#", "Operation", "Path", "Size", "Written"], (t.files || []).map((x) => [x.i, x.op, x.path, x.size, x.sample])))}
     ${sec("Registry", (t.registry || []).length, tbl(["#", "Operation", "Key", "Value", "Data"], (t.registry || []).map((x) => [x.i, x.op, x.path, x.value_name, x.data])))}
     ${sec("Network", (t.network || []).length, tbl(["#", "Operation", "Host / query", "Port", "Proto", "Data"], (t.network || []).map((x) => [x.i, x.op, x.query || x.server, x.port, x.proto, x.data])))}
@@ -9135,7 +9136,8 @@ async function dynLive() {
     try {
       const r = await dynPost("/api/dynamic/runs", { analysis_id: document.getElementById("dyn-case").value,
         path: document.getElementById("dyn-file").value, minutes: +document.getElementById("dyn-min").value || 30,
-        image: document.getElementById("dyn-run-image").value, memdump: document.getElementById("dyn-memdump").checked });
+        image: document.getElementById("dyn-run-image").value, memdump: document.getElementById("dyn-memdump").checked,
+        export: document.getElementById("dyn-export").value.trim() });
       status.textContent = `Queued (${r.task.id}).`; dynLive();
     } catch (e) { status.textContent = e.message; }
   });
@@ -9145,6 +9147,7 @@ async function dynLive() {
     fd.set("unwrap", f.unwrap.checked ? "true" : "false"); fd.set("static", f.static.checked ? "true" : "false");
     fd.set("image", document.getElementById("dyn-run-image").value);
     fd.set("memdump", document.getElementById("dyn-memdump").checked ? "true" : "false");
+    fd.set("export", document.getElementById("dyn-export").value.trim());
     status.textContent = "Uploading…";
     try {
       const d = await dynJson("/api/dynamic/upload", { method: "POST", body: fd });

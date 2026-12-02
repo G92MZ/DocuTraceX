@@ -205,6 +205,38 @@ def memdump(se):
     return buf.getvalue(), index, skipped
 
 
+# ---- exports plan (begin) --------------------------------------------------------------------------------
+# speakeasy runs a module's exports after its entry point, at most its first 10 in table order. A DLL built for
+# side-loading copies the 100+ exports of the real one and hides its payload in one of them: run the one the
+# analyst named, or the likely ones first.
+import re as _re
+
+EXPORT_LIMIT = 20
+LIKELY = _re.compile(r"^(DllRegisterServer|DllInstall|DllUnregisterServer|ServiceMain\w*|SvchostPushServiceGlobals|"
+                     r"(Start|Run|Main|Entry|Init|Exec|Execute|Load|Launch|Install|Setup|Update|Plugin|Go|Work)\w*)$",
+                     _re.IGNORECASE)
+
+
+def plan_exports(exports, wanted=""):
+    """(ordered exports to run, info). ``exports``: objects with name / ordinal / kind / forwarder."""
+    funcs = [e for e in exports if getattr(e, "kind", "function") == "function" and not getattr(e, "forwarder", None)
+             and (e.name or "") != "DllMain"]
+    info = {"functions": len(funcs), "forwarded_or_data": len(exports) - len(funcs), "requested": wanted or ""}
+    if wanted:
+        w = wanted.strip().lstrip("#")
+        pick = [e for e in funcs if (e.name or "").lower() == w.lower() or (w.isdigit() and e.ordinal == int(w))]
+        if not pick:
+            raise LookupError(f"export {wanted!r} not found; exported functions: "
+                              + ", ".join((e.name or f"#{e.ordinal}") for e in funcs[:60]))
+        ordered = pick[:1]
+    else:
+        ordered = sorted(funcs, key=lambda e: 0 if LIKELY.match(e.name or "") else 1)[:EXPORT_LIMIT]
+    info["ran"] = [e.name or f"#{e.ordinal}" for e in ordered]
+    info["not_run"] = max(0, len(funcs) - len(ordered)) if not wanted else len(funcs) - 1
+    return ordered, info
+# ---- exports plan (end) ----------------------------------------------------------------------------------
+
+
 def run_speakeasy():
     import speakeasy
     from speakeasy.config import get_default_config_dict
@@ -213,8 +245,15 @@ def run_speakeasy():
                           api_loop_calls=CFG["max_api_calls"], instructions=0)
     se = LIVE["se"] = speakeasy.Speakeasy(config=conf, exit_event=STOP)
     STATE["phase"] = "running"
+    exports_info = None
     if CFG["kind"] == "pe":
         mod = se.load_module(data=SAMPLE, filename=CFG["name"])
+        all_exports = list(mod.get_exports() or [])
+        if all_exports or CFG.get("export"):
+            ordered, exports_info = plan_exports(all_exports, CFG.get("export") or "")
+            import speakeasy.windows.win32 as _w32
+            _w32.MAX_EXPORTS_TO_EMULATE = len(ordered)
+            mod.get_exports()[:] = ordered           # speakeasy runs the module's exports list, in its order
         se.run_module(mod)
     else:
         addr = se.load_shellcode(data=SAMPLE, arch=CFG.get("arch") or "x86", filename=CFG["name"])
@@ -224,6 +263,8 @@ def run_speakeasy():
     files = se.create_file_archive() or b""
     import base64
     out = {"tool": "speakeasy", "report": report, "dropped_zip_b64": base64.b64encode(files).decode()}
+    if exports_info:
+        out["exports"] = exports_info
     if CFG.get("memdump"):
         STATE["phase"] = "dumping memory"
         try:
