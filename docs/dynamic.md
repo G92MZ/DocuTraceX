@@ -219,6 +219,39 @@ silently cut. An unknown export fails the run with the list of exports.
 A .NET assembly gets a warning: speakeasy emulates the native stub only, not the CLR, so the trace is short;
 the static analysis (.NET tab, C2) is what covers it.
 
+## What the emulator does not emulate
+
+speakeasy answers 1 to an API it has neither a handler nor a declaration for, and on x86 pops four stack slots
+as if it were stdcall. Windows APIs are mostly covered by its declarations (right argument count, a success
+value); the C runtime is where it hurt: `feof` / `ferror` answering 1 right after `fopen` made every program that
+reads a file in a loop give up at once (an interpreter reading its script said *cannot read*), and a cdecl call
+handled as stdcall leaves the stack broken.
+
+The runner adds, before the emulator starts, real handlers for the C runtime calls speakeasy 2.1 lacks (a
+newer speakeasy that has one keeps its own):
+
+- files and streams: `feof`, `ferror`, `clearerr`, `rewind`, `_ftelli64`, `_filelengthi64`, `fgetwc`, `fgetws`,
+  `_get_osfhandle`, `_dup`, `_dup2`, `_locking`, `_chsize_s`, `tmpfile`, `tmpnam`, `_tempnam`, `_wrename`,
+  `_waccess_s`;
+- directory, environment, processes: `_getcwd`, `_wgetcwd`, `_chdir`, `_wfullpath`, `_wgetenv`, `getenv_s`,
+  `_putenv`, `_wsystem`, `_spawnl`, `_execl` (commands are shown, never run, and listed under *Processes*),
+  `_kbhit`, `_getch`, `_getwch`;
+- strings and numbers: `snprintf`, `vsnprintf`, `strtoll`, `wcstol`, `_i64toa`, `_ui64toa`, `_i64tow`, `_ultoa`,
+  `strtok_s`, `wcstok_s`, `_strupr`, `_wcsupr`;
+- time and runtime: `_ftime64`, `_mkgmtime64`, `ctime`, `_ctime64`, `asctime`, `_get_timezone`,
+  `_set_abort_behavior`, `_fpreset`, `_resetstkoflw`;
+- floating point (`sqrt`, `pow`, `strtod`, `atof`, `difftime`…) and `bsearch`: the call returns with the stack
+  intact but the result is not computed; they show as `≈name` in the highlight below.
+
+Any other C runtime call without emulation still answers 1, but as cdecl (the caller cleans the stack). Every
+API that fell back to a blind answer is recorded and highlighted in the trace (*N API(s) with no emulation
+answered 1 blindly*), because what the sample did after them may not be what it does for real.
+
+Strings of the process memory dump feed the IOCs only when the run produced them: those already in the sample
+or its files as they are on disk (a signed tool's own URLs, its PDB path) are left out, since static analysis
+reports them, and a module image still byte-identical to how it was loaded is marked *(as loaded)*. YARA and the
+C2 extractors still scan every region.
+
 ## An EXE with its DLLs and files
 
 Some samples only work next to their files: a signed EXE that side-loads a malicious DLL, a loader that reads

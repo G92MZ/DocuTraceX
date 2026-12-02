@@ -175,6 +175,7 @@ def _qiling(result: dict, t: dict) -> None:
                            "cat": _QL_CAT.get(name.lower(), "other")})
 
 
+_SHELL_CRT = {"system", "_wsystem", "_popen", "_wpopen", "_spawnl", "_execl", "_spawnlp", "_execlp"}
 _BOXJS_CAT = {"Run": "process", "UrlFetch": "network", "FileWrite": "file", "ADODBStream": "file", "FileRead": "file",
               "Environ": "discovery", "Sleep": "anti-analysis", "NewActiveXObject": "loading", "WMI": "discovery",
               "Registry": "registry", "RegWrite": "registry", "RegRead": "registry", "Exec": "process",
@@ -336,7 +337,13 @@ def _memdump(t: dict, zdata: bytes, run_dir: Path) -> None:
         row = {**{k: r.get(k) for k in ("tag", "base", "size", "origin", "perms", "pid")}, "file": name,
                "sha256": hashlib.sha256(data).hexdigest(), "yara": [], "c2": []}
         _scan_file(p, row)
-        t["_memstrings"] += [s for s in _region_strings(data) if not _emulator_string(s)]
+        if r.get("unchanged"):
+            # a module image exactly as it was loaded: its strings are the file's (static analysis has them),
+            # not something the run produced; YARA / C2 still look at it
+            row["unchanged"] = True
+            row["origin"] = f"{row.get('origin') or 'image'} (as loaded)"
+        else:
+            t["_memstrings"] += [s for s in _region_strings(data) if not _emulator_string(s) and s not in t["_static"]]
         regions.append(row)
     t["memdump"] = {"regions": regions, "skipped": idx.get("skipped") or []}
 
@@ -381,13 +388,18 @@ def _iocs(t: dict) -> None:
                  if i.get("type") != "hash_like" and str(i.get("value", "")).lower() not in own]
 
 
-def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_zip: bytes = b"") -> dict:
+def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_zip: bytes = b"",
+          static: list[bytes] | None = None) -> dict:
+    """``static``: the sample and its files as on disk; strings they already carry are not reported as seen in
+    emulation (static analysis has them), only what the run produced."""
     result = result or {}
     t: dict[str, Any] = {"tool": result.get("tool"), "summary": {"instructions": 0}, "categories": {},
                          "calls": [], "highlights": [], "files": [], "registry": [], "network": [], "processes": [],
                          "modules": [], "memory": [], "resolved": [], "strings": {}, "exceptions": [], "errors": [],
                          "runs": [], "dumps": [], "iocs": [], "log": [], "memdump": None,
-                         "_pending": [], "_dump_bytes": 0, "_memstrings": []}
+                         "_pending": [], "_dump_bytes": 0, "_memstrings": [], "_static": set()}
+    for blob in static or []:
+        t["_static"].update(_region_strings(blob, limit=200000))
     if result.get("tool") == "speakeasy":
         _speakeasy(result.get("report") or {}, t)
     elif result.get("tool") == "qiling":
@@ -407,6 +419,13 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
                               (result.get("origins") or {}).get(info.filename) or f"file written by the sample: {info.filename}")
         except (zipfile.BadZipFile, OSError, RuntimeError):
             pass
+    for c in t["calls"]:
+        fn = c["api"].rsplit(".", 1)[-1].lower()
+        if fn in _SHELL_CRT and c["args"]:
+            # the C runtime's own way to start a command (not run by the emulator: shown as what it asked for)
+            c["cat"] = "process"
+            t["processes"].append({"op": "process_create", "i": c["i"], "command_line": str(c["args"][0]),
+                                   "path": f"via {c['api']}"})
     for c in t["calls"]:
         t["categories"][c["cat"]] = t["categories"].get(c["cat"], 0) + c["calls"]
         if c["cat"] in HIGHLIGHT:
@@ -442,6 +461,15 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
             if loaded and n.endswith(".dll"):
                 t["highlights"].append({"cat": "loading", "i": None,
                                         "text": f"{c['name']} loaded from the sample's own folder (side-loading)"})
+    if result.get("note"):
+        t["log"].append(str(result["note"]))
+    stubbed = result.get("stubbed") or {}
+    if stubbed:
+        t["stubbed"] = stubbed
+        t["highlights"].append({"cat": "emulator", "i": None,
+                                "text": f"{len(stubbed)} API(s) with no emulation answered 1 blindly ("
+                                        + ", ".join(f"{k} ×{v}" for k, v in sorted(stubbed.items())[:12])
+                                        + "): what the sample did after them may not be what it does for real"})
     if result.get("rescued"):
         t["partial"] = str(result["rescued"])
     if result.get("arguments"):
@@ -472,5 +500,6 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
                         memdump_regions=len((t["memdump"] or {}).get("regions") or []))
     t.pop("_pending")
     t.pop("_memstrings")
+    t.pop("_static")
     t.pop("_dump_bytes")
     return t

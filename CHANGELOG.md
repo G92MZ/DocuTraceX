@@ -3,6 +3,15 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.301.0 — 2026-12-03 (#392)
+
+**Dynamic analysis: many more C runtime functions emulated, and the trace says what was not**
+
+- A program that reads a file with the C runtime (an interpreter reading its script) now gets its contents; before, the emulator told it the file was empty.
+- About 60 more C runtime functions are emulated (files, environment, paths, number and string conversions, time), and commands started through the C runtime show under Processes.
+- The trace highlights the APIs the emulator had no emulation for, since what follows them may not be real.
+- IOCs from the memory dump leave out strings the sample's own files already carry (a signed tool's URLs, its PDB path).
+
 ## 1.300.0 — 2026-12-02 (#391)
 
 **Dynamic tab: three tabs — Sandbox, Run, Results — and Run in Dynamic in plain sight**

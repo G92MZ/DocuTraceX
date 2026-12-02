@@ -230,6 +230,9 @@ def memdump(se):
             index.append({"file": fname, "tag": tag, "base": hex(base), "size": len(data), "origin": _origin(tag),
                           "perms": perms.get(base, ""),
                           "pid": getattr(proc, "pid", None)})
+            img0 = (LIVE.get("img0") or {}).get(base)
+            if img0 and img0 == __import__("hashlib").sha256(data).hexdigest():
+                index[-1]["unchanged"] = True      # a module image the run did not touch: its strings are static
             if buf.tell() > MAX_DUMP_ZIP:
                 skipped.append("further regions: compressed dump over 200 MB")
                 break
@@ -318,6 +321,439 @@ def use_real_dlls(dlls):
 # ---- set of files (end) -------------------------------------------------------------------------------------
 
 
+# ---- C runtime calls speakeasy 2.1 has no handler for. Unknown APIs get a blind stub that answers 1 and, on
+# x86, pops four stack slots as if stdcall: for a cdecl C runtime call that is a wrong answer AND a broken stack.
+# feof / ferror answering 1 right after fopen made every program that reads a file in a loop give up (an
+# interpreter reading its script). These are real handlers, added to speakeasy's msvcrt (the UCRT api sets map
+# to it) before the emulator starts; float results are not computed (APPROX: only the stack stays right).
+STUBBED = {}
+APPROX = ("difftime", "strtod", "atof", "strtof", "modf", "sqrt", "log", "exp", "cos", "sin", "pow", "fmod",
+          "floor", "ceil", "_gcvt", "_ecvt", "_fcvt", "bsearch")
+
+
+def patch_msvcrt():
+    import calendar
+    import io as _io
+    import ntpath
+    import time as _time
+
+    from speakeasy.winenv.api import api as _api
+    from speakeasy.winenv.api.usermode import msvcrt as _m
+    from speakeasy.winenv.arch import CALL_CONV_CDECL as C
+
+    M = _m.Msvcrt
+    hook = _api.ApiHandler.apihook
+
+    def add(name, argc, fn):
+        if name in getattr(M, "_dtx_added", ()) or any(getattr(getattr(M, a, None), "__apihook__", (None,))[0] == name
+                                                      for a in dir(M) if not a.startswith("__")):
+            return                                     # speakeasy has it (a newer version): keep its own
+        def handler(self, emu, argv, ctx=_api.NO_CONTEXT, _fn=fn):
+            return _fn(self, emu, argv, ctx)
+        handler.__name__ = "dtx_" + name.strip("_")
+        setattr(M, "dtx_" + name, hook(name, argc=argc, conv=C)(handler))
+        M._dtx_added = (*getattr(M, "_dtx_added", ()), name)
+
+    def fobj(self, stream):
+        hfile = self.file_streams.get(stream)
+        return self.file_get(hfile) if hfile is not None else None
+
+    def _disp(ctx, i, v):
+        try:
+            ctx.args[i].display = v
+        except Exception:  # noqa: BLE001, S110
+            pass
+
+    def ret64(self, v):
+        """A 64-bit result: rax, or edx:eax on x86."""
+        v &= (1 << 64) - 1
+        if self.get_ptr_size() == 4:
+            try:
+                from speakeasy.winenv.arch import X86_REG_EDX
+                self.emu.reg_write(X86_REG_EDX, v >> 32)
+            except Exception:  # noqa: BLE001, S110
+                pass
+            return v & 0xFFFFFFFF
+        return v
+
+    def int64_args(self, argv, rest):
+        """(value, *rest) of a call whose first argument is 64-bit: two slots on x86."""
+        if self.get_ptr_size() == 4:
+            return ((argv[0] & 0xFFFFFFFF) | ((argv[1] & 0xFFFFFFFF) << 32), *argv[2:2 + rest])
+        return (argv[0], *argv[1:1 + rest])
+
+    def cwd(self):
+        return getattr(self.emu, "cd", "") or GUEST_DIR
+
+    def put_str(self, s, buf, size, width):
+        data = self.encode_string(s + "\x00", width) if hasattr(self, "encode_string") else \
+            (s + "\x00").encode("utf-16-le" if width == 2 else "latin-1", "replace")
+        if not buf:
+            buf = self.heap_alloc(max(len(data), (size or 0) * width), heap="HeapAlloc")
+        elif size and len(data) > size * width:
+            return 0
+        self.mem_write(buf, data)
+        return buf
+
+    # -- files / streams
+    def feof(self, emu, argv, ctx=_api.NO_CONTEXT):
+        f = fobj(self, argv[0])
+        return 1 if f is None or f.tell() >= f.get_size() else 0
+    add("feof", 1, feof)
+    add("ferror", 1, lambda self, emu, argv, ctx=_api.NO_CONTEXT: 0)
+    add("clearerr", 1, lambda self, emu, argv, ctx=_api.NO_CONTEXT: 0)
+
+    def rewind(self, emu, argv, ctx=_api.NO_CONTEXT):
+        f = fobj(self, argv[0])
+        if f is not None:
+            f.seek(0, _io.SEEK_SET)
+        return 0
+    add("rewind", 1, rewind)
+
+    def ftelli64(self, emu, argv, ctx=_api.NO_CONTEXT):
+        f = fobj(self, argv[0])
+        return ret64(self, f.tell() if f is not None else -1)
+    add("_ftelli64", 1, ftelli64)
+
+    def filelengthi64(self, emu, argv, ctx=_api.NO_CONTEXT):
+        hfile = self.fds.get(argv[0])
+        f = self.file_get(hfile) if hfile is not None else None
+        return ret64(self, f.get_size() if f is not None else -1)
+    add("_filelengthi64", 1, filelengthi64)
+
+    def fgetwc(self, emu, argv, ctx=_api.NO_CONTEXT):
+        f = fobj(self, argv[0])
+        d = f.get_data(size=2) if f is not None else b""
+        return int.from_bytes(d, "little") if len(d) == 2 else 0xFFFF
+    add("fgetwc", 1, fgetwc)
+    add("_fgetwc_nolock", 1, fgetwc)
+
+    def fgetws(self, emu, argv, ctx=_api.NO_CONTEXT):
+        buf, n, stream = argv
+        f = fobj(self, stream)
+        n &= 0xFFFFFFFF
+        if not buf or not 1 < n < 0x40000000 or f is None:
+            return 0
+        pos = f.tell()
+        data = f.get_data(size=(n - 1) * 2)
+        if len(data) < 2:
+            return 0
+        data = data[:len(data) // 2 * 2]
+        text = data.decode("utf-16-le", "replace")
+        if "\n" in text:
+            text = text[:text.index("\n") + 1]
+        f.seek(pos + len(text.encode("utf-16-le")), _io.SEEK_SET)
+        self.mem_write(buf, text.encode("utf-16-le") + b"\x00\x00")
+        return buf
+    add("fgetws", 3, fgetws)
+
+    def get_osfhandle(self, emu, argv, ctx=_api.NO_CONTEXT):
+        h = self.fds.get(argv[0])
+        return h if h is not None else 0xFFFFFFFF if self.get_ptr_size() == 4 else (1 << 64) - 1
+    add("_get_osfhandle", 1, get_osfhandle)
+
+    def dup(self, emu, argv, ctx=_api.NO_CONTEXT):
+        h = self.fds.get(argv[0])
+        return self.new_fd(h) if h is not None else 0xFFFFFFFF
+    add("_dup", 1, dup)
+    add("_dup2", 2, lambda self, emu, argv, ctx=_api.NO_CONTEXT: 0)
+    add("_locking", 3, lambda self, emu, argv, ctx=_api.NO_CONTEXT: 0)
+    add("_chsize_s", 3, lambda self, emu, argv, ctx=_api.NO_CONTEXT: 0)
+
+    def tmpname(self):
+        tmp = next((v for k, v in self.emu.get_env().items() if k.lower() == "temp"), "C:\\Windows\\Temp")
+        return ntpath.join(tmp, f"dtx{int(_time.time() * 1000) & 0xFFFF:04x}.tmp")
+
+    def tmpfile(self, emu, argv, ctx=_api.NO_CONTEXT):
+        return self.open_stream(tmpname(self), "w+b", "api.msvcrt.tmpfile")
+    add("tmpfile", 0, tmpfile)
+
+    def tmpnam(self, emu, argv, ctx=_api.NO_CONTEXT):
+        name = tmpname(self)
+        _disp(ctx, 0, name)
+        return put_str(self, name, argv[0], 0, 1)
+    add("tmpnam", 1, tmpnam)
+
+    def tempnam(self, emu, argv, ctx=_api.NO_CONTEXT):
+        d = self.read_mem_string(argv[0], 1) if argv[0] else ""
+        pre = self.read_mem_string(argv[1], 1) if argv[1] else ""
+        name = ntpath.join(d or ntpath.dirname(tmpname(self)), f"{pre}{int(_time.time() * 1000) & 0xFFFF:x}")
+        return put_str(self, name, 0, 0, 1)
+    add("_tempnam", 2, tempnam)
+
+    def wrename(self, emu, argv, ctx=_api.NO_CONTEXT):
+        old, new = (self.read_wide_string(a) if a else "" for a in argv[:2])
+        _disp(ctx, 0, old)
+        _disp(ctx, 1, new)
+        return 0 if old and new and emu.get_file_manager().move_file(old, new) is not None else 0xFFFFFFFF
+    add("_wrename", 2, wrename)
+
+    def waccess_s(self, emu, argv, ctx=_api.NO_CONTEXT):
+        return 0 if self.access_path(argv[:2], 2, ctx) == 0 else 2
+    add("_waccess_s", 2, waccess_s)
+
+    # -- directory / environment / process
+    def getcwd(width):
+        def f(self, emu, argv, ctx=_api.NO_CONTEXT):
+            return put_str(self, cwd(self), argv[0], argv[1], width)
+        return f
+    add("_getcwd", 2, getcwd(1))
+    add("_wgetcwd", 2, getcwd(2))
+
+    def chdir(self, emu, argv, ctx=_api.NO_CONTEXT):
+        d = self.read_mem_string(argv[0], 1) if argv[0] else ""
+        _disp(ctx, 0, d)
+        if d:
+            self.emu.cd = _m.get_full_path(cwd(self), d)
+        return 0
+    add("_chdir", 1, chdir)
+
+    def wfullpath(self, emu, argv, ctx=_api.NO_CONTEXT):
+        rel = self.read_wide_string(argv[1]) if argv[1] else ""
+        return put_str(self, _m.get_full_path(cwd(self), rel or "."), argv[0], argv[2], 2)
+    add("_wfullpath", 3, wfullpath)
+
+    def env_value(self, key):
+        return next((v for k, v in self.emu.get_env().items() if k.lower() == key.lower()), None)
+
+    def wgetenv(self, emu, argv, ctx=_api.NO_CONTEXT):
+        key = self.read_wide_string(argv[0]) if argv[0] else ""
+        _disp(ctx, 0, key)
+        val = env_value(self, key)
+        return 0 if val is None else put_str(self, val, 0, 0, 2)
+    add("_wgetenv", 1, wgetenv)
+
+    def getenv_s(self, emu, argv, ctx=_api.NO_CONTEXT):
+        pret, buf, n, name = argv
+        key = self.read_mem_string(name, 1) if name else ""
+        _disp(ctx, 3, key)
+        val = env_value(self, key)
+        need = 0 if val is None else len(val) + 1
+        if pret:
+            self.mem_write(pret, need.to_bytes(self.get_ptr_size(), "little"))
+        if val is not None and buf and n >= need:
+            self.mem_write(buf, val.encode("latin-1", "replace") + b"\x00")
+        elif buf and n:
+            self.mem_write(buf, b"\x00")
+        return 0 if val is None or not buf or n >= need else 34      # ERANGE
+    add("getenv_s", 4, getenv_s)
+
+    def putenv(self, emu, argv, ctx=_api.NO_CONTEXT):
+        _disp(ctx, 0, self.read_mem_string(argv[0], 1) if argv[0] else "")
+        return 0
+    add("_putenv", 1, putenv)
+
+    def wsystem(self, emu, argv, ctx=_api.NO_CONTEXT):
+        cmd = self.read_wide_string(argv[0]) if argv[0] else ""
+        _disp(ctx, 0, cmd)
+        return 0 if cmd else 1
+    add("_wsystem", 1, wsystem)
+
+    def spawn_like(rv):
+        def f(self, emu, argv, ctx=_api.NO_CONTEXT):
+            first = 1 if self.get_ptr_size() and argv and argv[0] < 0x10 else 0   # _spawnl(mode, path, …)
+            args = []
+            for a in argv[first:first + 6]:
+                if not a:
+                    break
+                args.append(self.read_mem_string(a, 1))
+            _disp(ctx, first, " ".join(args))
+            return rv
+        return f
+    add("_spawnl", 6, spawn_like(0))
+    add("_execl", 6, spawn_like(0xFFFFFFFF))
+    add("_kbhit", 0, lambda self, emu, argv, ctx=_api.NO_CONTEXT: 0)
+    add("_getch", 0, lambda self, emu, argv, ctx=_api.NO_CONTEXT: 0x0D)
+    add("_getwch", 0, lambda self, emu, argv, ctx=_api.NO_CONTEXT: 0x0D)
+
+    # -- strings / numbers
+    add("snprintf", 3, lambda self, emu, argv, ctx=_api.NO_CONTEXT: self._snprintf(emu, argv, ctx))
+    add("vsnprintf", 4, lambda self, emu, argv, ctx=_api.NO_CONTEXT: self._vsnprintf(emu, argv, ctx))
+
+    def strtoll(width, signed):
+        def f(self, emu, argv, ctx=_api.NO_CONTEXT):
+            s, end, base = argv[:3]
+            text = self.read_cstr(s, width=width) if width == 2 else self.read_cstr(s)
+            val, used = _m.parse_c_integer(text, base, width) if width == 2 else _m.parse_c_integer(text, base)
+            if end:
+                self.write_ptr(end, s + used)
+            if signed and width == 1:
+                return ret64(self, max(-(1 << 63), min(val, (1 << 63) - 1)))
+            if width == 2:                         # wcstol: 32-bit long
+                return max(-0x80000000, min(val, 0x7FFFFFFF)) & 0xFFFFFFFF
+            return ret64(self, val)
+        return f
+    add("strtoll", 3, strtoll(1, True))
+    add("wcstol", 3, strtoll(2, True))
+
+    def xtoa(width, signed64):
+        def f(self, emu, argv, ctx=_api.NO_CONTEXT):
+            v, buf, radix = int64_args(self, argv, 2)
+            if signed64 and v >= 1 << 63:
+                v -= 1 << 64
+            digits, n, neg = "0123456789abcdefghijklmnopqrstuvwxyz", abs(v), v < 0 and radix == 10
+            radix = radix if 2 <= radix <= 36 else 10
+            out = ""
+            while True:
+                out = digits[n % radix] + out
+                n //= radix
+                if not n:
+                    break
+            s = ("-" if neg else "") + out
+            (self.write_wide_string if width == 2 else self.write_string)(s, buf)
+            return buf
+        return f
+    add("_i64toa", 4, xtoa(1, True))
+    add("_ui64toa", 4, xtoa(1, False))
+    add("_i64tow", 4, xtoa(2, True))
+
+    def ultoa(self, emu, argv, ctx=_api.NO_CONTEXT):
+        v, buf, radix = argv[:3]
+        return xtoa(1, False)(self, emu, [v & 0xFFFFFFFF, 0, buf, radix] if self.get_ptr_size() == 4
+                              else [v & 0xFFFFFFFF, buf, radix], ctx)
+    add("_ultoa", 3, ultoa)
+
+    def tok_s(width):
+        def f(self, emu, argv, ctx=_api.NO_CONTEXT):
+            s, delim, context = argv
+            ps = self.get_ptr_size()
+            if not s:
+                s = int.from_bytes(self.mem_read(context, ps), "little") if context else 0
+            if not s or not delim:
+                return 0
+            d = set(self.read_mem_string(delim, width))
+            txt = self.read_mem_string(s, width)
+            i = 0
+            while i < len(txt) and txt[i] in d:
+                i += 1
+            if i >= len(txt):
+                self.mem_write(context, (0).to_bytes(ps, "little"))
+                return 0
+            j = i
+            while j < len(txt) and txt[j] not in d:
+                j += 1
+            start = s + i * width
+            if j < len(txt):
+                self.mem_write(s + j * width, b"\x00" * width)
+                nxt = s + (j + 1) * width
+            else:
+                nxt = 0
+            self.mem_write(context, nxt.to_bytes(ps, "little"))
+            return start
+        return f
+    add("strtok_s", 3, tok_s(1))
+    add("wcstok_s", 3, tok_s(2))
+
+    def upper(width):
+        def f(self, emu, argv, ctx=_api.NO_CONTEXT):
+            if argv[0]:
+                txt = self.read_mem_string(argv[0], width).upper()
+                (self.write_wide_string if width == 2 else self.write_string)(txt, argv[0])
+            return argv[0]
+        return f
+    add("_strupr", 1, upper(1))
+    add("_wcsupr", 1, upper(2))
+
+    # -- time
+    def ftime64(self, emu, argv, ctx=_api.NO_CONTEXT):
+        now = _time.time()
+        if argv[0]:
+            self.mem_write(argv[0], int(now).to_bytes(8, "little") + int(now * 1000 % 1000).to_bytes(2, "little")
+                           + (0).to_bytes(2, "little") + (0).to_bytes(2, "little"))
+        return 0
+    add("_ftime64", 1, ftime64)
+
+    def mkgmtime64(self, emu, argv, ctx=_api.NO_CONTEXT):
+        try:
+            v = [int.from_bytes(self.mem_read(argv[0] + 4 * i, 4), "little", signed=True) for i in range(6)]
+            return ret64(self, calendar.timegm((v[5] + 1900, v[4] + 1, v[3], v[2], v[1], v[0], 0, 0, 0)))
+        except Exception:  # noqa: BLE001
+            return ret64(self, -1)
+    add("_mkgmtime64", 1, mkgmtime64)
+
+    def ctime_like(size):
+        def f(self, emu, argv, ctx=_api.NO_CONTEXT):
+            t = int.from_bytes(self.mem_read(argv[0], size), "little") if argv[0] else int(_time.time())
+            return put_str(self, _time.strftime("%a %b %d %H:%M:%S %Y\n", _time.gmtime(t)), 0, 0, 1)
+        return f
+    add("ctime", 1, ctime_like(8))
+    add("_ctime64", 1, ctime_like(8))
+
+    def asctime(self, emu, argv, ctx=_api.NO_CONTEXT):
+        try:
+            v = [int.from_bytes(self.mem_read(argv[0] + 4 * i, 4), "little", signed=True) for i in range(7)]
+            t = _time.struct_time((v[5] + 1900, v[4] + 1, v[3], v[2], v[1], v[0], (v[6] - 1) % 7, 1, 0))
+            s = _time.strftime("%a %b %d %H:%M:%S %Y\n", t)
+        except Exception:  # noqa: BLE001
+            s = ""
+        return put_str(self, s, 0, 0, 1)
+    add("asctime", 1, asctime)
+
+    def get_timezone(self, emu, argv, ctx=_api.NO_CONTEXT):
+        if argv[0]:
+            self.mem_write(argv[0], (0).to_bytes(4, "little"))
+        return 0
+    add("_get_timezone", 1, get_timezone)
+    add("_set_abort_behavior", 2, lambda self, emu, argv, ctx=_api.NO_CONTEXT: 0)
+    add("_fpreset", 0, lambda self, emu, argv, ctx=_api.NO_CONTEXT: 0)
+    add("_resetstkoflw", 0, lambda self, emu, argv, ctx=_api.NO_CONTEXT: 1)
+
+    # -- floating point: the result is not computed (x87 / xmm), but the call returns with the stack intact
+    def approx(name):
+        def f(self, emu, argv, ctx=_api.NO_CONTEXT):
+            STUBBED["≈" + name] = STUBBED.get("≈" + name, 0) + 1
+            return 0
+        return f
+    for name, argc in (("difftime", 4), ("strtod", 2), ("atof", 1), ("strtof", 2), ("modf", 3), ("sqrt", 2),
+                       ("log", 2), ("exp", 2), ("cos", 2), ("sin", 2), ("pow", 4), ("fmod", 4), ("floor", 2),
+                       ("ceil", 2), ("_gcvt", 4), ("_ecvt", 5), ("_fcvt", 5), ("bsearch", 5)):
+        add(name, argc, approx(name))
+
+
+def note_stubs(se):
+    """Record the APIs that had no emulation at all (speakeasy returned 1 blindly): what follows them may be off."""
+    emu = se.emu
+    orig = emu._handle_api_stub
+
+    def rec(call):
+        STUBBED[call.api_name] = STUBBED.get(call.api_name, 0) + 1
+        dll = call.api_name.split(".", 1)[0].lower()
+        if dll.startswith(("msvcrt", "ucrtbase", "api-ms-win-crt", "msvcr", "vcruntime")):
+            # the C runtime is cdecl: answer 1 but leave the stack to the caller (the stub pops it as stdcall)
+            from speakeasy.winenv.api import sigfmt
+            from speakeasy.winenv.arch import CALL_CONV_CDECL
+            argv = emu.get_func_argv(CALL_CONV_CDECL, 4)
+            call.frame.argc, call.frame.convention, call.frame.result = 4, CALL_CONV_CDECL, 1
+            emu.log_api(call.call_pc, call.api_name, 1, sigfmt.get_slot_args(argv), run=call.run,
+                        return_address=call.return_address)
+            emu.do_call_return(4, call.return_address, 1, conv=CALL_CONV_CDECL)
+            return None
+        return orig(call)
+    emu._handle_api_stub = rec
+
+
+def image_hashes(se):
+    """sha256 of each module image right after loading: a region still equal at the end was not touched."""
+    import hashlib
+    out = {}
+    for tag, base, _size, free, _proc, data in se.get_memory_dumps():
+        if not free and data and str(tag or "").startswith("emu.module."):
+            out[base] = hashlib.sha256(data).hexdigest()
+    return out
+
+
+def _before_run(se):
+    try:
+        note_stubs(se)
+    except Exception:  # noqa: BLE001, S110
+        pass
+    if CFG.get("memdump"):
+        try:
+            LIVE["img0"] = image_hashes(se)
+        except Exception:  # noqa: BLE001, S110
+            pass
+
+
 def run_speakeasy():
     import speakeasy
     from speakeasy.config import get_default_config_dict
@@ -337,6 +773,10 @@ def run_speakeasy():
         proc["current_dir"] = GUEST_DIR                 # relative paths in the arguments: next to the sample
     conf["limits"].update(per_run_time=CFG["timeout"], total_time=CFG["timeout"], api_calls=CFG["max_api_calls"],
                           api_loop_calls=CFG["max_api_calls"], instructions=0)
+    try:
+        patch_msvcrt()                              # before the emulator builds its API handlers
+    except Exception as e:  # noqa: BLE001
+        STATE["note"] = f"C runtime additions not loaded: {e!r}"
     se = LIVE["se"] = speakeasy.Speakeasy(config=conf, exit_event=STOP)
     STOPPERS.append(lambda: LIVE["se"].emu.emu_eng.stop())   # uc_emu_stop: thread-safe, ends the native loop
     STATE["phase"] = "running"
@@ -350,9 +790,11 @@ def run_speakeasy():
             import speakeasy.windows.win32 as _w32
             _w32.MAX_EXPORTS_TO_EMULATE = len(ordered)
             mod.get_exports()[:] = ordered           # speakeasy runs the module's exports list, in its order
+        _before_run(se)
         se.run_module(mod)
     else:
         addr = se.load_shellcode(data=SAMPLE, arch=CFG.get("arch") or "x86", filename=CFG["name"])
+        _before_run(se)
         se.run_shellcode(addr)
     STATE["phase"] = "collecting"
     report = json.loads(se.get_json_report())
@@ -361,6 +803,10 @@ def run_speakeasy():
     out = {"tool": "speakeasy", "report": report, "dropped_zip_b64": base64.b64encode(files).decode()}
     if exports_info:
         out["exports"] = exports_info
+    if STUBBED:
+        out["stubbed"] = dict(STUBBED)
+    if STATE.get("note"):
+        out["note"] = STATE["note"]
     if CFG.get("memdump"):
         STATE["phase"] = "dumping memory"
         try:
