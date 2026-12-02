@@ -117,10 +117,33 @@ def test_stop_keeps_what_was_seen(env) -> None:
 
     def prog(p):
         seen.append(p)
-        cancel.set()
+        if p["phase"] == "running":                 # Stop once the sample is running
+            cancel.set()
     r = _go(env, w, b"LOOP" * 4, cancel=cancel, on_progress=prog)
     assert r["state"] == "stopped" and r["result"]["stopped"] and r["result"]["report"]["runs"][0]["events"]
-    assert seen and seen[0]["phase"] == "running" and not w.distros
+    phases = [p["phase"] for p in seen]
+    assert phases[:4] == ["verifying the image", "listing WSL distros", "importing the disposable copy",
+                          "checking the copy"] and "running" in phases and not w.distros
+    assert any(x.startswith("importing the disposable copy: ") for x in r["log"])
+
+
+def test_stop_while_preparing_never_runs_the_sample(env) -> None:
+    w, cancel = Wsl(), threading.Event()
+
+    def prog(p):
+        if p["phase"] == "importing the disposable copy":
+            cancel.set()
+    r = _go(env, w, cancel=cancel, on_progress=prog)
+    assert r["state"] == "stopped" and "never ran" in r["error"] and w.proc is None and not w.distros
+
+
+def test_image_hash_is_cached_until_the_file_changes(env) -> None:
+    from docutracex.dynamic import images
+    img = runs.pick_image()
+    assert images.verify(img) == (True, "full SHA-256 check")
+    assert images.verify(img) == (True, "unchanged since its last full check")
+    Path(img["path"]).write_bytes(b"imagX")                      # same size, new content and mtime
+    assert images.verify(img) == (False, "SHA-256 mismatch")
 
 
 def test_tampered_image_is_refused(env) -> None:

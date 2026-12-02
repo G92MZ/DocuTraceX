@@ -3,6 +3,15 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.294.0 — 2026-12-02 (#383)
+
+**Dynamic analysis: faster runs, visible preparation, Stop that works before the sample starts**
+
+- The image's SHA-256 is no longer recomputed on every run. It is checked in full once and checked again only if the file changes.
+- New images are virtual disks (`.vhdx`), so preparing each run means copying a file instead of unpacking a 2–3 GB tar. Press "Crear imagen" again to get one; `.tar` images still work.
+- The task shows which preparation step it is on and how long it has taken (verifying the image, importing the copy, checking the copy…).
+- Stop now works during the preparation too: the sample never runs.
+
 ## 1.293.0 — 2026-12-02 (#382)
 
 **Dynamic analysis: run an EXE together with its DLLs and files**

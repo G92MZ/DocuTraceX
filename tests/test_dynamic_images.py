@@ -30,7 +30,7 @@ def _export(code=0, body=b"tar of dtx-sandbox"):
     def long_run(args):
         calls.append(args)
         if code == 0:
-            Path(args[-1]).write_bytes(body)
+            Path(args[3]).write_bytes(body)
         return code, b"" if code == 0 else "Error: disk full".encode("utf-16-le")
     return long_run, calls
 
@@ -41,8 +41,11 @@ def test_creates_hashed_image_and_manifest(tmp_path) -> None:
     r = images.create("dtx-sandbox", run, "wsl.exe", long_run, wait=True)
     assert r["started"] and images.JOB["state"] == "done", images.JOB
     assert ["wsl.exe", "--terminate", "dtx-sandbox"] in calls
-    assert ecalls[0][:3] == ["wsl.exe", "--export", "dtx-sandbox"] and ecalls[0][3].endswith(".tar.partial")
+    assert ecalls[0][:3] == ["wsl.exe", "--export", "dtx-sandbox"] and ecalls[0][3].endswith(".partial.vhdx")
+    assert ecalls[0][4:] == ["--vhd"]
     (img,) = images.status()["images"]
+    assert img["format"] == "vhdx" and img["file"].endswith(".vhdx")
+    assert images.verify(img) == (True, "unchanged since its last full check")      # hashed at creation
     assert img["sha256"] == hashlib.sha256(b"tar of dtx-sandbox").hexdigest() and img["present"]
     assert img["tools"] == {"speakeasy": "2.1.0", "Qiling": "1.4.6"} and Path(img["path"]).parent == tmp_path / "images"
     assert not list((tmp_path / "images").glob("*.partial"))
@@ -65,3 +68,18 @@ def test_images_dir_must_be_absolute() -> None:
     with pytest.raises(ValueError):
         images.set_images_dir("relative/dir")
     assert appsettings.load()["dynamic"]["images_dir"]
+
+
+def test_falls_back_to_tar_without_vhd_support(tmp_path) -> None:
+    calls = []
+
+    def long_run(args):
+        calls.append(args)
+        if "--vhd" in args:
+            return 1, "Invalid command line option: --vhd".encode("utf-16-le")
+        Path(args[-1]).write_bytes(b"tar of dtx-sandbox")
+        return 0, b""
+    images.create("dtx-sandbox", _run(HARDENED)[0], "wsl.exe", long_run, wait=True)
+    (img,) = images.status()["images"]
+    assert images.JOB["state"] == "done" and img["format"] == "tar" and img["file"].endswith(".tar")
+    assert len(calls) == 2 and not list((tmp_path / "images").glob("*partial*"))

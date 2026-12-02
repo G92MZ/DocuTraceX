@@ -26,7 +26,9 @@ TIMEOUT = 120          # the first start of a distro (checks on a fresh copy) ca
 def _run(args: list[str]) -> tuple[int, bytes]:
     env = dict(os.environ, WSL_UTF8="1")
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    p = subprocess.run(args, capture_output=True, timeout=TIMEOUT, env=env, creationflags=flags, check=False)
+    # stdin closed: wsl.exe must never wait on the app's console
+    p = subprocess.run(args, capture_output=True, timeout=TIMEOUT, env=env, creationflags=flags, check=False,
+                       stdin=subprocess.DEVNULL)
     return p.returncode, p.stdout + p.stderr
 
 

@@ -35,6 +35,14 @@ image whose hash still matches.
 
 ## A run
 
+The task shows each preparation step with its time ("verifying the image", "listing WSL distros", "importing
+the disposable copy", "checking the copy", "starting the emulator"; the run's log keeps how long each took), and
+**Stop** works during all of them: the sample never runs. The image's SHA-256 is computed in full once (at
+creation, or the first run) and kept next to it with its size and modification time; while those are unchanged
+it is not read again, any change brings the full check back. New images are **virtual disks** (`.vhdx`,
+`wsl --export --vhd`): a run imports them by copying the file (`wsl --import --vhd`), much faster than
+unpacking a tar. Older images (`.tar`) still work; an older WSL without `--vhd` gets a tar.
+
 1. The image's SHA-256 is checked against its manifest; a mismatch is refused.
 2. `wsl --import dtx-run-<id>` creates a throw-away copy and the hardening checks run again on it.
 3. The sample is sent on stdin together with the runner script (nothing is written to the image, no Windows
