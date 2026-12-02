@@ -9000,7 +9000,7 @@ async function dynSetup() {
   const d = await dynJson("/api/dynamic/setup").catch(() => ({ steps: [] }));
   ol.innerHTML = d.steps.map((s) => `<li><b>${escapeHtml(s.title)}</b> — ${escapeHtml(s.text || "")}${
     s.command ? `<pre class="dyn-cmd">${escapeHtml(s.command)}</pre>` : ""}${
-    s.download ? ` <a class="btn btn-ghost btn-sm" href="${escapeHtml(s.download)}" download="prepare_dtx.sh">Download prepare_dtx.sh</a>` : ""}</li>`).join("");
+    s.download ? ` <a class="btn btn-ghost btn-sm" href="${escapeHtml(s.download)}" download="${escapeHtml(s.download_name || "prepare_dtx.sh")}">Download ${escapeHtml(s.download_name || "prepare_dtx.sh")}</a>` : ""}</li>`).join("");
   ol.dataset.done = "1";
 }
 

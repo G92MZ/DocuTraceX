@@ -250,3 +250,26 @@ def test_wsl_dns_relay_without_owner_is_a_warning() -> None:
     other = text.replace("10.255.255.254:53 0.0.0.0", "0.0.0.0:22 0.0.0.0")
     (ls,) = [c for c in hardening.judge(other) if c["id"] == "listening"]
     assert not ls.get("warn") and ls["detail"] == "0.0.0.0:22 (?)"
+
+
+def test_wslconfig_script(tmp_path) -> None:
+    """wslconfig_dtx.ps1 merges the three settings into [wsl2], keeps the rest and a user's memory cap."""
+    import shutil
+    import subprocess
+    from fastapi.testclient import TestClient
+    from docutracex.app import create_app
+    r = TestClient(create_app()).get("/api/dynamic/setup/wslconfig")
+    assert r.status_code == 200 and "attachment" in r.headers["content-disposition"] and r.text.isascii()
+    assert "\r\n" in r.text and "guiApplications" in r.text
+    pwsh = shutil.which("pwsh")
+    if not pwsh:
+        return
+    ps1 = tmp_path / "w.ps1"
+    ps1.write_text(r.text)
+    (tmp_path / ".wslconfig").write_text("[wsl2]\nmemory=8GB\nGUIApplications = true\n[experimental]\nsparseVhd=true\n")
+    subprocess.run([pwsh, "-NoProfile", "-File", str(ps1)], env={**__import__("os").environ, "USERPROFILE": str(tmp_path)},
+                   capture_output=True, check=True)
+    out = (tmp_path / ".wslconfig").read_text().splitlines()
+    assert out == ["[wsl2]", "memory=8GB", "guiApplications=false", "dnsTunneling=false", "[experimental]", "sparseVhd=true"]
+    cfg = tmp_path / ".wslconfig"
+    assert all(c["ok"] for c in hardening.host_checks(cfg))
