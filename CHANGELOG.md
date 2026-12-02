@@ -3,6 +3,15 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.282.0 — 2026-12-02 (#364)
+
+**Dynamic analysis: the run engine**
+
+- Each run starts from a fresh, hash-verified copy of the image; it is checked again before the sample goes in, and deleted afterwards.
+- The sample runs as the non-root `dtx` user in speakeasy (PE / shellcode) or Qiling (ELF), with a 30-minute default limit (up to 2 h).
+- Stopping a run keeps everything seen so far; leftover sandbox copies are removed when DocuTraceX starts.
+- After each run WSL is shut down, which also closes any other WSL distro you have open.
+
 ## 1.281.0 — 2026-12-02 (#363)
 
 **Dynamic analysis: "Crear imagen" of the hardened distro**

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 import sys
-
+import threading
 from pathlib import Path
 
 from fastapi import Body, FastAPI, Request
@@ -20,10 +20,10 @@ from . import __version__
 from .api.ai_api import router as ai_router
 from .api.auth_api import router as auth_router
 from .api.cases import router as cases_router
+from .api.dynamic_api import router as dynamic_router
 from .api.registry_api import router as registry_router
 from .api.settings_api import router as settings_router
 from .api.version_api import router as version_router
-from .api.dynamic_api import router as dynamic_router
 from .api.yara import router as yara_router
 from .config import settings
 from .deps import log_startup_report, run_checks
@@ -51,6 +51,19 @@ def create_app() -> FastAPI:
 
     # Check dependencies at startup and log a concise report.
     log_startup_report()
+    # Dynamic analysis: remove any disposable dtx-run-* distro a crash or a closed app left behind.
+    if "pytest" not in sys.modules:
+        from .dynamic import runs as _dyn_runs
+        from .dynamic import wsl as _dyn_wsl
+        if _dyn_wsl.executable():
+            def _orphans() -> None:
+                try:
+                    gone = _dyn_runs.cleanup_orphans()
+                    if gone:
+                        log.warning("Dynamic analysis: removed leftover sandbox copies %s", ", ".join(gone))
+                except Exception:
+                    log.exception("Dynamic analysis: could not clean leftover sandbox copies")
+            threading.Thread(target=_orphans, name="dtx-orphans", daemon=True).start()
     # Email reputation lists: refreshed in the background when older than a day.
     if "pytest" not in sys.modules and not os.environ.get("PYTEST_CURRENT_TEST") and os.environ.get("DOCUTRACEX_MAILINTEL_REFRESH", "1") != "0":
         try:

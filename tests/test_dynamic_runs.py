@@ -1,0 +1,138 @@
+"""A dynamic run end to end with wsl.exe simulated: the runner script really runs (under a stub speakeasy),
+the stop signal really reaches it, and the disposable distro is always destroyed."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_dynamic_hardening import HARDENED, OPEN
+
+from docutracex.dynamic import images, runs
+
+STUB = '''
+import json, time
+class Speakeasy:
+    def __init__(self, config=None, exit_event=None):
+        self.ev, self.calls = exit_event, []
+    def load_shellcode(self, data=None, arch=None, filename=None):
+        self.data = data; return 0x1000
+    def load_module(self, data=None, filename=None):
+        self.data = data; return "mod"
+    def _go(self):
+        while self.data.startswith(b"LOOP") and not self.ev.is_set():
+            time.sleep(0.05)
+        self.calls.append({"api_name": "kernel32.WriteFile", "args": ["factura-2026-0187.txt"]})
+    run_shellcode = lambda self, a: self._go()
+    run_module = lambda self, m: self._go()
+    def get_json_report(self):
+        return json.dumps({"runs": [{"events": self.calls}]})
+    def create_file_archive(self):
+        return b"PK"
+'''
+
+
+@pytest.fixture()
+def env(tmp_path, monkeypatch):
+    monkeypatch.setenv("DOCUTRACEX_CONFIG_DIR", str(tmp_path / "config"))
+    images.set_images_dir(str(tmp_path / "images"))
+    stub = tmp_path / "stub" / "speakeasy"
+    stub.mkdir(parents=True)
+    (stub / "__init__.py").write_text(STUB)
+    (stub / "config.py").write_text("def get_default_config_dict():\n    return {'limits': {}}\n")
+    tar = tmp_path / "images" / "dtx-sandbox-1.tar"
+    tar.write_bytes(b"image")
+    manifest = {"distro": "dtx-sandbox", "file": tar.name, "path": str(tar),
+                "sha256": hashlib.sha256(b"image").hexdigest(), "created": "2026-12-02T00:00:00Z"}
+    tar.with_suffix(".json").write_text(json.dumps(manifest))
+    return tmp_path
+
+
+class Wsl:
+    """wsl.exe: --import registers a distro, -d … sh -c answers the checks, pkill sends SIGUSR1 for real."""
+
+    def __init__(self, checks=HARDENED):
+        self.checks, self.distros, self.calls, self.proc = checks, set(), [], None
+
+    def run(self, args):
+        self.calls.append(args[1:])
+        a = args[1:]
+        if a[0] == "--list":
+            rows = "".join(f"  {d}  Stopped  2\n" for d in sorted(self.distros))
+            return 0, ("  NAME  STATE  VERSION\n" + rows).encode()
+        if a[0] == "--import":
+            self.distros.add(a[1])
+        elif a[0] == "--unregister":
+            self.distros.discard(a[1])
+        elif "pkill" in a and self.proc:
+            os.kill(self.proc.pid, signal.SIGUSR1)
+        elif "sh" in a:
+            return 0, self.checks.encode()
+        return 0, b""
+
+    def popen(self, stub_dir):
+        def p(args):
+            assert args[1:6] == ["-d", args[2], "-u", "dtx", "--cd"]
+            self.calls.append(args[1:])
+            env = dict(os.environ, PYTHONPATH=str(stub_dir))
+            self.proc = subprocess.Popen([sys.executable, "-c", args[-1]], stdin=subprocess.PIPE,
+                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+            return self.proc
+        return p
+
+
+def _go(env, w, data=b"\x31\xc0\xc3", **kw):
+    return runs.execute(data, "factura.bin", run=w.run, popen=w.popen(env / "stub"), exe="wsl.exe", **kw)
+
+
+def test_run_reports_and_destroys_the_copy(env) -> None:
+    w = Wsl()
+    r = _go(env, w)
+    assert r["state"] == "done" and not r["error"], r
+    assert r["result"]["tool"] == "speakeasy" and r["result"]["report"]["runs"][0]["events"][0]["api_name"] == "kernel32.WriteFile"
+    d = r["distro"]
+    assert d.startswith("dtx-run-") and not w.distros
+    assert ["--import", d] == w.calls[0][:2] and w.calls[0][-2:] == ["--version", "2"]
+    tail = [c for c in w.calls if c[0] in ("--terminate", "--unregister", "--shutdown")][-3:]
+    assert tail == [["--terminate", d], ["--unregister", d], ["--shutdown"]]
+    assert not (env / "images" / "runs" / d[len("dtx-run-"):]).exists()
+
+
+def test_stop_keeps_what_was_seen(env) -> None:
+    w, cancel, seen = Wsl(), threading.Event(), []
+
+    def prog(p):
+        seen.append(p)
+        cancel.set()
+    r = _go(env, w, b"LOOP" * 4, cancel=cancel, on_progress=prog)
+    assert r["state"] == "stopped" and r["result"]["stopped"] and r["result"]["report"]["runs"][0]["events"]
+    assert seen and seen[0]["phase"] == "running" and not w.distros
+
+
+def test_tampered_image_is_refused(env) -> None:
+    (env / "images" / "dtx-sandbox-1.tar").write_bytes(b"imagf")
+    w = Wsl()
+    r = _go(env, w)
+    assert r["state"] == "failed" and "no longer matches" in r["error"] and not w.calls
+
+
+def test_copy_failing_checks_never_runs_the_sample(env) -> None:
+    w = Wsl(OPEN)
+    r = _go(env, w)
+    assert r["state"] == "failed" and "checks" in r["error"] and w.proc is None and not w.distros
+
+
+def test_kinds_and_orphans(env) -> None:
+    assert runs.kind_of(b"MZ\x90") == "pe" and runs.kind_of(b"\x7fELF") == "elf" and runs.kind_of(b"\xfc\xe8") == "shellcode"
+    w = Wsl()
+    w.distros |= {"dtx-run-abc", "Ubuntu"}
+    assert runs.cleanup_orphans(w.run, "wsl.exe") == ["dtx-run-abc"] and w.distros == {"Ubuntu"}
