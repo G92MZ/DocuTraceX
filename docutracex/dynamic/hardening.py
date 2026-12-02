@@ -191,8 +191,11 @@ def judge(text: str) -> list[dict]:
         parts = ln.split()
         m = re.search(r'users:\(\("([^"]+)"', ln)
         if len(parts) >= 4:
-            owners.append(f"{parts[3]} ({m.group(1) if m else '?'})")
-    wsl_own = bool(owners) and all("(init)" in o or "(init(" in o for o in owners)
+            # WSL's DNS relay lives outside the distro's PID namespace, so ss cannot name its owner: it is
+            # recognised by its fixed address.
+            who = m.group(1) if m else ("WSL DNS relay" if parts[3] == f"{DNS_TUNNEL}:53" else "?")
+            owners.append(f"{parts[3]} ({who})")
+    wsl_own = bool(owners) and all(o.endswith(("(init)", "(WSL DNS relay)")) or "(init(" in o for o in owners)
     add("listening", "Nothing listening in the distro", not listening,
         (", ".join(owners) if owners else f"TCP ports {', '.join(map(str, listening))}") if listening else "no listening socket",
         ("WSL's own init listens (DNS relay): unreachable from a run, which has its own empty network namespace; "

@@ -3,6 +3,12 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.288.1 — 2026-12-02 (#373)
+
+**Dynamic analysis: WSL's DNS relay no longer blocks the checks**
+
+- The listener on `10.255.255.254:53` is WSL's own DNS relay. It runs outside the distro, so its process could not be named, and the check blocked. It is now recognised and shown as a warning: runs cannot reach it, and `dnsTunneling=false` removes it.
+
 ## 1.288.0 — 2026-12-02 (#372)
 
 **Dynamic analysis: the isolation is checked from inside a run, and tool versions are pinned**
