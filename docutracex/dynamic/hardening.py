@@ -136,10 +136,20 @@ def judge(text: str) -> list[dict]:
         "Add [automount] enabled = false to /etc/wsl.conf and restart the distro (wsl --terminate <name>).")
 
     live = [ln for ln in s.get("interop", []) if ln.strip() == "enabled"]
-    add("interop", "Windows programs cannot be started", not live and _off(conf, "interop"),
-        "WSLInterop is enabled" if live else ("disabled" if _off(conf, "interop")
-                                              else "disabled now, but /etc/wsl.conf does not disable interop"),
-        "Add [interop] enabled = false (and appendWindowsPath = false) to /etc/wsl.conf and restart the distro.")
+    if live and _off(conf, "interop"):
+        # binfmt_misc is kernel-wide on WSL's 6.6 kernel: another distro (or WSL itself) registers WSLInterop for
+        # the whole VM even though this distro disables it. A run still cannot use it: interop sockets hidden,
+        # AF_VSOCK refused by seccomp (inherited by the /init handler), empty environment.
+        add("interop", "Windows programs cannot be started", False,
+            "this distro disables interop, but WSLInterop is registered for the whole WSL VM (another distro "
+            "with interop, or WSL itself)",
+            "Runs cannot use it (interop sockets hidden, Hyper-V sockets blocked, see 'Each run is isolated'). "
+            "To clear it, close the other distros (wsl --shutdown) before analysing.", warn=True)
+    else:
+        add("interop", "Windows programs cannot be started", not live and _off(conf, "interop"),
+            "WSLInterop is enabled" if live else ("disabled" if _off(conf, "interop")
+                                                  else "disabled now, but /etc/wsl.conf does not disable interop"),
+            "Add [interop] enabled = false (and appendWindowsPath = false) to /etc/wsl.conf and restart the distro.")
 
     default = [ln.split()[0] for ln in s.get("route", [])[1:] if len(ln.split()) > 2 and ln.split()[1] == "00000000"]
     up = [ln.split()[0] for ln in s.get("links", []) if len(ln.split()) == 2 and ln.split()[0] != "lo"
@@ -265,12 +275,17 @@ def judge_sandbox(text: str) -> dict:
         bad.append(f"{one.get('listen')} listening sockets reachable")
     if st.get("NoNewPrivs") != "1" or st.get("CapEff", "1").strip("0") or st.get("CapBnd", "1").strip("0"):
         bad.append("privileges left (NoNewPrivs / capabilities)")
+    inter = [ln.strip() for ln in s.get("interop", []) if ln.strip()]
+    if inter[:1] != ["0"]:
+        bad.append("WSL interop sockets visible")
+    if inter[1:2] != ["0"]:
+        bad.append("WSL environment variables present")
     if not one.get("pids", "").isdigit() or int(one["pids"]) > 10:
         bad.append(f"sees {one.get('pids') or '?'} processes")
     if "end" not in s:
         bad.append("the probe did not finish (unshare / setpriv / prlimit missing?)")
     detail = "; ".join(bad) if bad else (f"uid {one['uid']}, read-only filesystem, private /tmp, only lo, no Windows "
-                                         f"or shared mounts, no capabilities, no_new_privs, {one['pids']} processes visible")
+                                         f"or shared mounts, no interop sockets, no capabilities, no_new_privs, {one['pids']} processes visible")
     return {"id": "run_sandbox", "label": "Each run is isolated (checked from inside a run)", "ok": not bad,
             "detail": detail, "fix": "" if not bad else "Make sure util-linux (unshare, setpriv, prlimit) is installed "
             "and the other checks pass; run prepare_dtx.sh again."}

@@ -3,6 +3,13 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.289.1 — 2026-12-02 (#375)
+
+**Dynamic analysis: runs cannot reach Windows through WSL interop**
+
+- A run can no longer open the Hyper-V socket that WSL uses to talk to Windows, does not see WSL's interop sockets, and starts with an empty environment.
+- "Windows programs cannot be started" no longer blocks when the sandbox disables interop but another distro, or WSL itself, has enabled it for the whole WSL VM. It shows a warning instead, because runs cannot use it.
+
 ## 1.289.0 — 2026-12-02 (#374)
 
 **Dynamic analysis: a script for the Windows-side WSL settings**

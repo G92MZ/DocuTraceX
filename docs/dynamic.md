@@ -85,6 +85,10 @@ MCP server a `get_dynamic` tool. `samples/windows-pe/sample_dynamic_inert.exe` e
 
 ## Hardening checks
 
+On WSL's 6.6 kernel the `WSLInterop` registration is kernel-wide: another distro with interop (or WSL itself)
+can register it for the whole VM even though the sandbox disables interop. That case is a warning, because a run
+cannot use it (sockets hidden, Hyper-V sockets refused); closing the other distros clears it.
+
 **Each run is isolated** is checked from inside a real run: the same launch chain with a probe instead of the
 runner must see uid `dtx`, a read-only filesystem with a private `/tmp`, only `lo`, no WSLg, `/mnt/wsl` or
 Windows mounts, nothing listening, no capabilities, `no_new_privs` and only its own processes. WSL mounts WSLg
@@ -123,12 +127,15 @@ interop. So each run stacks, from the outside in:
 
 1. `unshare --net --mount --pid --ipc --uts`: no interface at all, its own PIDs (it sees nothing else), its own
    mounts;
-2. the whole filesystem **read-only**, a private `/tmp` and `/dev/shm` in memory;
+2. the whole filesystem **read-only**, a private `/tmp` and `/dev/shm` in memory, WSL's interop sockets
+   (`/run/WSL`) hidden and an empty environment;
 3. `prlimit`: 512 processes, 4096 files, 4 GB per file, no core dumps;
 4. `setpriv`: user `dtx`, no capabilities, empty bounding set, `no_new_privs` (set-uid binaries do nothing);
 5. **seccomp** in the runner, before the sample is read: `mount`, `unshare`, `setns`, `ptrace`, `bpf`,
    `perf_event_open`, `keyctl`, `userfaultfd`, `io_uring`, module loading, `kexec`, the new mount API,
-   namespace-creating `clone` and others are refused (x86_64 and aarch64; other architectures do not run).
+   namespace-creating `clone`, `socket(AF_VSOCK)` (the Hyper-V socket WSL uses to reach Windows) and others are
+   refused (x86_64 and aarch64; other architectures do not run). The filter is inherited across `execve`, so it
+   also binds WSL's `/init` if a Windows program were started.
    If any layer cannot be applied, nothing runs.
 
 DocuTraceX reads at most 512 MB of output from a run (past that the run is killed), checks that the

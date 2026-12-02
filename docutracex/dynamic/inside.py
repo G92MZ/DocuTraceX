@@ -16,7 +16,8 @@ import time
 # ---- seccomp: before anything of the sample is touched, deny the syscalls kernel exploits are built on.
 # speakeasy and Qiling emulate everything in Python / unicorn and need none of them. Fail closed: if the filter
 # cannot be installed, nothing runs. Namespace-creating clone() flags are refused too; clone3 answers ENOSYS
-# so glibc falls back to clone, whose flags can be inspected.
+# so glibc falls back to clone, whose flags can be inspected. socket(AF_VSOCK) is refused (Hyper-V socket to
+# Windows).
 DENY = {
     "x86_64": (0xC000003E, {"mount": 165, "umount2": 166, "pivot_root": 155, "chroot": 161, "unshare": 272,
                             "setns": 308, "ptrace": 101, "process_vm_readv": 310, "process_vm_writev": 311,
@@ -27,7 +28,7 @@ DENY = {
                             "swapoff": 168, "reboot": 169, "acct": 163, "open_by_handle_at": 304,
                             "name_to_handle_at": 303, "open_tree": 428, "move_mount": 429, "fsopen": 430,
                             "fsconfig": 431, "fsmount": 432, "fspick": 433, "mount_setattr": 442},
-               56, 435),
+               56, 435, 41),
     "aarch64": (0xC00000B7, {"mount": 40, "umount2": 39, "pivot_root": 41, "chroot": 51, "unshare": 97,
                              "setns": 268, "ptrace": 117, "process_vm_readv": 270, "process_vm_writev": 271,
                              "bpf": 280, "perf_event_open": 241, "keyctl": 219, "add_key": 217, "request_key": 218,
@@ -37,7 +38,7 @@ DENY = {
                              "swapoff": 225, "reboot": 142, "acct": 89, "open_by_handle_at": 265,
                              "name_to_handle_at": 264, "open_tree": 428, "move_mount": 429, "fsopen": 430,
                              "fsconfig": 431, "fsmount": 432, "fspick": 433, "mount_setattr": 442},
-                220, 435),
+                220, 435, 198),
 }
 NS_FLAGS = 0x7E020000          # CLONE_NEWNS | NEWCGROUP | NEWUTS | NEWIPC | NEWUSER | NEWPID | NEWNET
 
@@ -46,7 +47,7 @@ def seccomp():
     arch = platform.machine().lower()
     if arch not in DENY:
         raise RuntimeError(f"no seccomp profile for {arch}")
-    audit, deny, clone_nr, clone3_nr = DENY[arch]
+    audit, deny, clone_nr, clone3_nr, socket_nr = DENY[arch]
     LD, JEQ, JSET, JGE, RET = 0x20, 0x15, 0x45, 0x35, 0x06
     ALLOW, KILL = 0x7FFF0000, 0x80000000
     eperm, enosys = 0x00050000 | errno.EPERM, 0x00050000 | errno.ENOSYS
@@ -56,6 +57,9 @@ def seccomp():
     for nr in sorted(set(deny.values())):
         prog += [(JEQ, 0, 1, nr), (RET, 0, 0, eperm)]
     prog += [(JEQ, 0, 1, clone3_nr), (RET, 0, 0, enosys)]
+    # AF_VSOCK (40): the Hyper-V socket WSL uses to talk to Windows (interop and its other channels);
+    # not covered by the network namespace. Inherited across execve, so it also binds a WSLInterop /init.
+    prog += [(JEQ, 0, 3, socket_nr), (LD, 0, 0, 16), (JEQ, 0, 1, 40), (RET, 0, 0, eperm), (LD, 0, 0, 0)]
     prog += [(JEQ, 0, 3, clone_nr), (LD, 0, 0, 16), (JSET, 0, 1, NS_FLAGS), (RET, 0, 0, eperm)]
     prog += [(RET, 0, 0, ALLOW)]
     buf = ctypes.create_string_buffer(b"".join(struct.pack("<HBBI", *i) for i in prog))
