@@ -650,6 +650,8 @@ def _dynamic(cid: str) -> str:
                          s.get("instructions"), (r.get("image") or {}).get("sha256"), r.get("finished_utc")]])]
         if r.get("error"):
             out += ["", f"**Error:** {_md(r['error'])}"]
+        if r.get("warnings"):
+            out += ["", "**Warnings:** " + "; ".join(_md(w) for w in r["warnings"])]
         out += ["", "### Categories", "", _table(["Category", "Calls"], sorted(t.get("categories", {}).items(), key=lambda x: -x[1]))]
         out += ["", f"### Highlights ({len(t.get('highlights') or [])})", "",
                 _table(["#", "Category", "What"], [[h.get("i"), h.get("cat"), h.get("text")] for h in t.get("highlights") or []])]
@@ -669,6 +671,25 @@ def _dynamic(cid: str) -> str:
                            [[d["name"], d["source"], d["size"], d["sha256"], ", ".join(d.get("yara") or []),
                              "; ".join(f"{c.get('family')}: {', '.join(c.get('c2') or [])}" for c in d.get("c2") or [])]
                             for d in t["dumps"]])]
+        md_regions = (t.get("memdump") or {}).get("regions") or []
+        if t.get("memdump"):
+            out += ["", f"### Process memory dump ({len(md_regions)} regions, memdump.zip)", "",
+                    _table(["Region", "Origin", "Perms", "Size", "Tag", "SHA-256", "YARA", "C2"],
+                           [[x.get("base"), x.get("origin"), x.get("perms"), x.get("size"), x.get("tag"), x.get("sha256"),
+                             ", ".join(x.get("yara") or []),
+                             "; ".join(f"{c.get('family')}: {', '.join(c.get('c2') or [])}" for c in x.get("c2") or [])]
+                            for x in md_regions])]
+            if t["memdump"].get("skipped"):
+                out += ["", "Not dumped: " + "; ".join(_md(x) for x in t["memdump"]["skipped"])]
+        if t.get("memory"):
+            out += ["", f"### Memory events ({len(t['memory'])})", "",
+                    _table(["#", "Operation", "Base", "Size", "Permissions", "Tag"],
+                           [[x.get("i"), x.get("op"), x.get("base") or x.get("address"), x.get("size"),
+                             x.get("permissions") or x.get("protect"), x.get("tag")] for x in t["memory"]])]
+        strs = (t.get("strings") or {})
+        allstr = list(dict.fromkeys((strs.get("ansi") or []) + (strs.get("unicode") or [])))
+        if allstr:
+            out += ["", f"### Strings in memory ({len(allstr)}, emulator environment removed)", "", _fence("\n".join(allstr[:2000]))]
         if t.get("iocs"):
             out += ["", f"### IOCs seen in emulation ({len(t['iocs'])})", "",
                     _table(["Type", "Value"], [[i.get("type"), i.get("value")] for i in t["iocs"]])]
@@ -742,6 +763,10 @@ def build(case_id: str) -> list[dict[str, Any]]:
 
 
 def full(case_id: str) -> str:
-    head = ("<!-- DocuTraceX case export (Markdown). Static analysis results; findings are not verdicts until "
-            "marked by the analyst. -->\n\n")
+    from .dynamic import queue as _dynq
+    dyn = bool(_dynq.traces(ai_tools._paths(case_id)))
+    head = ("<!-- DocuTraceX case export (Markdown). "
+            + ("Static analysis results plus dynamic runs (emulated in a disposable WSL sandbox, section Dynamic "
+               "analysis)" if dyn else "Static analysis results")
+            + "; findings are not verdicts until marked by the analyst. -->\n\n")
     return head + "\n\n---\n\n".join(s["markdown"] for s in build(case_id))

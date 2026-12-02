@@ -148,3 +148,17 @@ None of this limits the emulation: speakeasy fakes network, files and registry i
 Qiling's network syscalls simply fail. WSL is not a VM per sample, though: escaping would take a bug in the
 emulator **and** a kernel exploit that gets past seccomp. For samples you suspect are targeted, use a real
 throw-away VM.
+
+## Process memory dump and Nested
+
+Tick **process memory dump** before running: besides the trace, the run keeps `memdump.zip` with every memory
+region of the sample's process — its image, what it allocates or writes (`VirtualAlloc`…, heaps), the stack and
+the regions it writes in a process it injects into — and none of the emulator's own (decoy system DLLs, PEB /
+TEB / GDT / LDR, argument and environment blocks). Each region is a file plus `index.json` (address, size,
+permissions, origin, tag), scanned with the C2 extractors and YARA; its strings feed the IOCs, tagged *seen in
+emulation (process memory dump)*. Limits: 256 MB per region, 2 GB raw, 200 MB compressed.
+
+After a run that left dumps or memory regions, the case is **re-analysed**: they appear in **Nested** as
+children (source `dynamic`, recipe = tool, image, run and where they came from — "process memory 0x50000
+(allocation, rwx, api.VirtualAlloc…)" — the stack excepted) and get the whole static analysis: IOCs of their
+whole content, deobfuscation, nested files, YARA, C2. `samples/windows-pe/sample_dynamic_unpack.exe` shows it.

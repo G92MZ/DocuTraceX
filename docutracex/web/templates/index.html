@@ -314,7 +314,8 @@
           <div id="dyn-job" class="hint-line"></div>
           <div id="dyn-images"></div>
           <h3>3 · Run</h3>
-          <div class="upload"><label class="hint-line" for="dyn-run-image">in the image of</label><select id="dyn-run-image" class="ai-case-select"></select></div>
+          <div class="upload"><label class="hint-line" for="dyn-run-image">in the image of</label><select id="dyn-run-image" class="ai-case-select"></select>
+            <label class="hint-line" title="Every memory region that belongs to the sample (its image, what it allocates or writes, heaps, stack, what it injects), not the emulator's decoy DLLs or structures. Scanned with the C2 extractors and YARA, and analysed in Nested. Can be tens or hundreds of MB."><input type="checkbox" id="dyn-memdump"> process memory dump</label></div>
           <form id="dyn-upload" class="upload">
             <input type="file" name="file" required>
             <input type="password" name="password" placeholder="Archive password (infected…)" autocomplete="off">

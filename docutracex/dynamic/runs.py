@@ -120,7 +120,7 @@ def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, t
             arch: str | None = None, cancel: threading.Event | None = None,
             on_progress: Callable[[dict], None] | None = None,
             run: wsl.Runner | None = None, popen: Popen | None = None, exe: str | None = None,
-            long_run: wsl.Runner | None = None) -> dict:
+            long_run: wsl.Runner | None = None, memdump: bool = False) -> dict:
     """Run ``sample`` once. Returns {state, kind, distro, image, result, error, stderr, log}; state is
     done / stopped / timeout / failed. Never leaves the disposable distro behind."""
     exe = exe or wsl.executable()
@@ -173,7 +173,7 @@ def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, t
         out["warnings"] += [f"WSL (global): {c['label']}: {c['detail']}" for c in checks["checks"]
                             if c.get("warn") and not c["ok"] and c["id"].startswith("host:")]
         cfg = {"kind": kind, "name": Path(name).name[:100] or "sample", "timeout": timeout, "arch": arch,
-               "max_api_calls": MAX_API_CALLS}
+               "max_api_calls": MAX_API_CALLS, "memdump": bool(memdump)}
         proc = popen(command(exe, distro, kind))
         _talk(proc, payload(sample, cfg), out, timeout, cancel, on_progress,
               lambda: run([exe, "-d", distro, "-u", "root", "--exec", "pkill", "-USR1", "-f", "dtxboot"]),

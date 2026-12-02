@@ -3,6 +3,14 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.291.0 — 2026-12-02 (#379)
+
+**Dynamic analysis: process memory dump, and dumps analysed in Nested**
+
+- New "process memory dump" option when running a sample: it keeps every memory region of the sample's process, without the emulator's own, scans each one with the C2 extractors and YARA, and lets you download them as `memdump.zip`.
+- Code unpacked in memory, PE images, written files and memory regions now appear in **Nested** with their recipe (run, image, region) and get the full static analysis. The case is re-analysed after the run.
+- In-memory strings no longer include the emulator's fake environment (`speakeasy_user`…). The Markdown and PDF reports add the memory dump, memory events, strings and warnings, and the Markdown header says the case includes dynamic runs.
+- New inert sample `windows-pe/sample_dynamic_unpack.exe`, which unpacks a fake config in memory.
 ## 1.290.2 — 2026-12-02 (#378)
 
 **Dynamic analysis: fewer, correctly labelled warnings on runs**
