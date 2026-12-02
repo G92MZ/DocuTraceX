@@ -8584,6 +8584,7 @@ function setupTabs() {
       if (target === "ml") loadMlView().then(() => quickNote("ml", document.getElementById("ml-case")));
       if (target === "c2") loadC2View().then(() => quickNote("c2", document.getElementById("c2-case")));
       if (target === "hex") loadHexView().then(() => quickNote("hex", document.getElementById("hex-case")));
+      if (target === "dynamic") loadDynamic();
       if (target === "settings") loadSettings();
       if (target === "users") loadUsersView();
       if (target === "ai") loadAiCases();
@@ -8935,4 +8936,157 @@ async function showWhatsNew() {
   await loadMe();
   checkVersion();
   showWhatsNew();
+})();
+
+
+/* ---------- Dynamic analysis (WSL) ---------- */
+const DYN = { distro: "", ready: false, timer: null };
+
+async function dynJson(url, opts) {
+  const r = await fetch(url, opts);
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.detail || d.error || `HTTP ${r.status}`);
+  return d;
+}
+const dynPut = (url, body) => dynJson(url, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const dynPost = (url, body) => dynJson(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+async function loadDynamic() {
+  const on = (await dynJson("/api/dynamic/enabled").catch(() => ({ enabled: false }))).enabled;
+  document.getElementById("dyn-enabled").checked = on;
+  document.getElementById("dyn-off").hidden = on;
+  document.getElementById("dyn-body").hidden = !on;
+  if (!on) { clearInterval(DYN.timer); DYN.timer = null; return; }
+  dynDistros(); dynSetup(); dynImages(); dynCases();
+  if (!DYN.timer) DYN.timer = setInterval(() => {
+    if (document.querySelector('.view[data-view="dynamic"]').hidden) return;
+    dynImages(); dynLive();
+  }, 3000);
+  dynLive();
+}
+
+async function dynDistros() {
+  const box = document.getElementById("dyn-distros");
+  const d = await dynJson("/api/dynamic/distros").catch((e) => ({ available: false, distros: [], error: e.message }));
+  if (!d.distros.length) { box.innerHTML = `<p class="hint-line">${escapeHtml(d.error || "No WSL distros.")}</p>`; return; }
+  box.innerHTML = `<table class="cases"><thead><tr><th></th><th>Distro</th><th>State</th><th>WSL</th><th></th></tr></thead><tbody>${
+    d.distros.map((x) => `<tr><td><input type="radio" name="dyn-distro" value="${escapeHtml(x.name)}"${x.selectable ? "" : " disabled"}${x.name === DYN.distro ? " checked" : ""}></td>
+      <td>${escapeHtml(x.name)}${x.default ? ' <span class="badge badge-muted">default</span>' : ""}</td><td>${escapeHtml(x.state)}</td><td>${x.version}</td>
+      <td class="hint-line">${escapeHtml(x.reason || "")}</td></tr>`).join("")}</tbody></table>
+    <button id="dyn-check" class="btn btn-ghost btn-sm" type="button">Run the hardening checks</button>`;
+  box.querySelectorAll('input[name="dyn-distro"]').forEach((r) => r.addEventListener("change", () => {
+    DYN.distro = r.value; DYN.ready = false; dynImageBtn(); document.getElementById("dyn-checks").innerHTML = "";
+  }));
+  document.getElementById("dyn-check").addEventListener("click", dynChecks);
+}
+
+async function dynChecks() {
+  const box = document.getElementById("dyn-checks");
+  if (!DYN.distro) { box.innerHTML = '<p class="hint-line">Pick a distro first.</p>'; return; }
+  box.innerHTML = '<p class="hint-line">Checking (the distro starts if it was stopped)…</p>';
+  const d = await dynJson(`/api/dynamic/distros/${encodeURIComponent(DYN.distro)}/checks`).catch((e) => ({ ready: false, checks: [], error: e.message }));
+  DYN.ready = !!d.ready; dynImageBtn();
+  box.innerHTML = (d.error ? `<p class="hint-line">${escapeHtml(d.error)}</p>` : "") + `<ul class="dyn-checks">${
+    d.checks.map((c) => `<li><span class="badge ${c.ok ? "badge-ok" : "badge-bad"}">${c.ok ? "✓" : "✗"}</span> <b>${escapeHtml(c.label)}</b> — ${escapeHtml(c.detail)}${
+      c.fix ? `<div class="hint-line">Fix: <code>${escapeHtml(c.fix)}</code></div>` : ""}</li>`).join("")}</ul>${
+    d.checks.length ? `<p class="hint-line">${d.ready ? "✓ Ready: you can create the image." : "Fix the failed checks, restart the distro and check again."}</p>` : ""}`;
+}
+
+function dynImageBtn() { document.getElementById("dyn-image").disabled = !(DYN.distro && DYN.ready); }
+
+async function dynSetup() {
+  const ol = document.getElementById("dyn-steps");
+  if (ol.dataset.done) return;
+  const d = await dynJson("/api/dynamic/setup").catch(() => ({ steps: [] }));
+  ol.innerHTML = d.steps.map((s) => `<li><b>${escapeHtml(s.title)}</b> — ${escapeHtml(s.text || "")}${
+    s.command ? `<pre class="dyn-cmd">${escapeHtml(s.command)}</pre>` : ""}${
+    s.download ? ` <a class="btn btn-ghost btn-sm" href="${escapeHtml(s.download)}" download="prepare_dtx.sh">Download prepare_dtx.sh</a>` : ""}</li>`).join("");
+  ol.dataset.done = "1";
+}
+
+const dynSize = (n) => n > 1 << 30 ? `${(n / (1 << 30)).toFixed(2)} GB` : `${(n / (1 << 20)).toFixed(1)} MB`;
+
+async function dynImages() {
+  const d = await dynJson("/api/dynamic/images").catch(() => null);
+  if (!d) return;
+  const dir = document.getElementById("dyn-dir");
+  if (document.activeElement !== dir) dir.value = d.dir;
+  const j = d.job || {};
+  document.getElementById("dyn-job").textContent = j.state === "running" ? `Creating the image of ${j.distro}: ${j.step || ""} ${j.bytes ? dynSize(j.bytes) : ""}`
+    : j.state === "failed" ? `The image of ${j.distro} failed: ${j.error}` : j.state === "done" ? `Image of ${j.distro} created.` : "";
+  document.getElementById("dyn-images").innerHTML = d.images.length ? `<table class="cases"><thead><tr><th>Image</th><th>Created</th><th>Size</th><th>SHA-256</th><th>Tools</th></tr></thead><tbody>${
+    d.images.map((i) => `<tr><td>${escapeHtml(i.file)}${i.present ? "" : ' <span class="badge badge-bad">missing</span>'}</td><td>${escapeHtml(i.created)}</td><td>${dynSize(i.size)}</td>
+      <td class="mono" title="${escapeHtml(i.sha256)}">${escapeHtml(i.sha256.slice(0, 16))}…</td><td>${escapeHtml(Object.entries(i.tools || {}).map(([k, v]) => `${k} ${v}`).join(", "))}</td></tr>`).join("")}</tbody></table><p class="hint-line">Runs use the newest image.</p>`
+    : '<p class="hint-line">No image yet: prepare a distro, pass the checks and press Crear imagen.</p>';
+}
+
+async function dynCases(pick) {
+  const sel = document.getElementById("dyn-case");
+  const id = await fillCaseSelect(sel, pick);
+  const files = id ? (await dynJson(`/api/cases/${encodeURIComponent(id)}/hex/files`).catch(() => ({ files: [] }))).files : [];
+  document.getElementById("dyn-file").innerHTML = files.map((f) => `<option value="${escapeHtml(f.path)}">${escapeHtml(f.label)}</option>`).join("");
+  dynRuns(id);
+}
+
+async function dynRuns(id) {
+  const box = document.getElementById("dyn-runs");
+  if (!id) { box.innerHTML = ""; return; }
+  const d = await dynJson(`/api/dynamic/runs/${encodeURIComponent(id)}`).catch(() => ({ runs: [] }));
+  const link = (rel, t) => `<a href="/api/cases/${encodeURIComponent(id)}/file?path=${encodeURIComponent(rel)}">${t}</a>`;
+  box.innerHTML = d.runs.length ? `<table class="cases"><thead><tr><th>File</th><th>State</th><th>Tool</th><th>Time</th><th>Finished</th><th></th></tr></thead><tbody>${
+    d.runs.map((r) => `<tr><td>${escapeHtml(r.file)}</td><td><span class="badge ${r.state === "done" ? "badge-ok" : r.state === "failed" ? "badge-bad" : "badge-muted"}">${escapeHtml(r.state)}</span>${
+      r.error ? `<div class="hint-line">${escapeHtml(r.error)}</div>` : ""}</td><td>${escapeHtml(r.tool || "")}</td><td>${r.elapsed != null ? `${r.elapsed}s` : ""}</td><td>${escapeHtml(r.finished_utc || "")}</td>
+      <td>${link(`dynamic/${r.run_id}/run.json`, "run.json")}${r.dropped_zip ? " · " + link(`dynamic/${r.run_id}/dropped.zip`, "dropped.zip") : ""}</td></tr>`).join("")}</tbody></table>`
+    : '<p class="hint-line">No runs in this case yet.</p>';
+}
+
+async function dynLive() {
+  const d = await dynJson("/api/tasks").catch(() => ({ tasks: [] }));
+  const live = (d.tasks || []).filter((t) => t.type === "dynamic" && ["queued", "running", "cancelling"].includes(t.state));
+  const box = document.getElementById("dyn-live");
+  box.innerHTML = live.map((t) => `<div class="dyn-live"><span class="badge badge-muted">${escapeHtml(t.state)}</span> <b>${escapeHtml(t.filename)}</b>
+    <span class="mono">${escapeHtml((t.steps[0] || {}).detail || "")}</span>
+    <button class="btn btn-ghost btn-sm" type="button" data-dyn-stop="${escapeHtml(t.id)}">Stop</button></div>`).join("");
+  box.querySelectorAll("[data-dyn-stop]").forEach((b) => b.addEventListener("click", async () => {
+    b.disabled = true; await fetch(`/api/tasks/${encodeURIComponent(b.dataset.dynStop)}/cancel`, { method: "POST" });
+  }));
+  if (DYN.wasLive && !live.length) dynRuns(document.getElementById("dyn-case").value);
+  DYN.wasLive = live.length > 0;
+}
+
+(function dynWire() {
+  const sw = document.getElementById("dyn-enabled");
+  if (!sw) return;
+  sw.addEventListener("change", async () => { await dynPut("/api/dynamic/enabled", { on: sw.checked }).catch(() => {}); loadDynamic(); });
+  document.getElementById("dyn-dir-save").addEventListener("click", async () => {
+    const st = document.getElementById("dyn-job");
+    try { await dynPut("/api/dynamic/images/dir", { path: document.getElementById("dyn-dir").value }); st.textContent = "Folder saved."; }
+    catch (e) { st.textContent = e.message; }
+  });
+  document.getElementById("dyn-image").addEventListener("click", async () => {
+    const st = document.getElementById("dyn-job");
+    try { await dynPost("/api/dynamic/images", { distro: DYN.distro }); dynImages(); } catch (e) { st.textContent = e.message; }
+  });
+  document.getElementById("dyn-case").addEventListener("change", (e) => dynCases(e.target.value));
+  const status = document.getElementById("dyn-status");
+  document.getElementById("dyn-run").addEventListener("click", async () => {
+    try {
+      const r = await dynPost("/api/dynamic/runs", { analysis_id: document.getElementById("dyn-case").value,
+        path: document.getElementById("dyn-file").value, minutes: +document.getElementById("dyn-min").value || 30 });
+      status.textContent = `Queued (${r.task.id}).`; dynLive();
+    } catch (e) { status.textContent = e.message; }
+  });
+  document.getElementById("dyn-upload").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target, fd = new FormData(f);
+    fd.set("unwrap", f.unwrap.checked ? "true" : "false"); fd.set("static", f.static.checked ? "true" : "false");
+    status.textContent = "Uploading…";
+    try {
+      const d = await dynJson("/api/dynamic/upload", { method: "POST", body: fd });
+      status.textContent = `${d.cases.length} case(s) created and queued${d.skipped.length ? `; skipped: ${d.skipped.map((s) => s.name || s).join(", ")}` : ""}.`;
+      f.reset(); f.unwrap.checked = true; f.static.checked = true;
+      if (d.cases[0]) dynCases(d.cases[0].analysis_id);
+      dynLive();
+    } catch (e) { status.textContent = e.message; }
+  });
 })();

@@ -53,3 +53,11 @@ image whose hash still matches.
 Runs appear in **Tasks** (`type: dynamic`), one at a time (the others wait as *queued*), with a live counter
 (time · phase · API calls · instructions · last API). **Cancel** is Stop: what was seen is kept. Results:
 `<case>/dynamic/<task id>/run.json` and `dropped.zip`; `GET /api/dynamic/runs/<case>` lists them.
+
+## The Dynamic tab
+
+Off by default (**Enabled** switch; `PUT /api/dynamic/enabled`): while off nothing can be run or exported.
+It lists the WSL distros (WSL 1 cannot be picked), runs the hardening checks with the fix for each failure,
+shows the preparation steps and script, creates the image (only for a distro that passed every check), and
+runs a sample — uploaded there (password, unwrap, static analysis too, time limit) or a file of a case — with
+the runs in progress (live counter, Stop) and the finished ones of the case (`run.json`, `dropped.zip`).
