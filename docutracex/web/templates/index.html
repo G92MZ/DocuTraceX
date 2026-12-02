@@ -301,7 +301,7 @@
       <section class="panel">
         <div class="diag-head"><h2>Dynamic analysis (WSL)</h2>
           <label class="dyn-switch"><input type="checkbox" id="dyn-enabled"> <span>Enabled</span></label></div>
-        <p class="hint-line">Samples run only inside a disposable copy of a hardened WSL 2 distro, as a non-root user, with speakeasy (PE / shellcode) or Qiling (ELF). The copy is deleted after each run and WSL is shut down (<b>this closes every WSL distro you have open</b>). Nothing runs from New analysis.</p>
+        <p class="hint-line">Samples run only inside a disposable copy of a hardened WSL 2 distro, as a non-root user, with speakeasy (PE / shellcode) or Qiling (ELF). The copy is deleted after each run and WSL is shut down (<b>this closes every WSL distro you have open</b>). All WSL 2 distros share one kernel: while the sandbox is up, the others also get its hardening (for example, no user namespaces, so rootless containers stop) until that shutdown. Nothing runs from New analysis.</p>
         <div id="dyn-off" class="hint-line">Dynamic analysis is off. Turn it on to prepare a sandbox and run samples.</div>
         <div id="dyn-body" hidden>
           <h3>1 · Sandbox distro</h3>

@@ -1,4 +1,4 @@
-"""Hardening checks of a WSL distro before a sample may run in it. Read-only: the app never fixes anything.
+r"""Hardening checks of a WSL distro before a sample may run in it. Read-only: the app never fixes anything.
 
 One shell script runs inside the distro (``wsl.exe -d <name> -u root --exec sh -c ...``; ``--exec`` and not
 ``--``, which would hand the line to the distro's shell first and expand every ``$var`` in it) and prints raw facts
@@ -10,18 +10,58 @@ between ``@@`` markers; they are judged here so the rules are testable without W
   ``[interop] enabled = false``.
 - **network**: no default route and no interface up apart from ``lo``.
 - **worker**: the non-root user ``dtx`` that runs the samples exists.
+- **shared mounts**: no WSLg (``/mnt/wslg``, ``/tmp/.X11-unix``: the Windows desktop) and no ``/mnt/wsl``
+  (shared by every WSL 2 distro).
+- **really offline**: a TCP connection to the internet and to the nameservers, and a DNS lookup, all fail;
+  no DNS-tunnelling address (``10.255.255.254``) on ``lo``.
+- **nothing listening**, **no systemd**.
+- **worker**: not in a privileged group (sudo, adm, docker…) nor in sudoers.
+- **tools untouchable**: everything under ``/opt/dtx`` owned by root and not world-writable.
+- **Windows side** (``%USERPROFILE%\.wslconfig``, global to every distro, so warnings that do not block):
+  mirrored networking, WSLg, DNS tunnelling, no memory cap. Each run also gets its own empty network
+  namespace (``unshare --net``), so these are a second layer.
 - **tools**: speakeasy in ``/opt/dtx/speakeasy`` and Qiling in ``/opt/dtx/qiling`` (separate venvs: they need
   different unicorn versions), versions reported.
 """
 
 from __future__ import annotations
 
+import configparser
+import os
 import re
+from pathlib import Path
 
 from . import wsl
 
 WORKER = "dtx"
 TOOLS = {"speakeasy-emulator": ("speakeasy", "/opt/dtx/speakeasy"), "qiling": ("Qiling", "/opt/dtx/qiling")}
+# sysctl → minimum value. Required ones must exist; the others only where this kernel has them.
+SYSCTL_REQUIRED = {"user.max_user_namespaces": 0, "kernel.unprivileged_bpf_disabled": 1, "kernel.kptr_restrict": 2,
+                   "kernel.dmesg_restrict": 1, "kernel.perf_event_paranoid": 2, "fs.suid_dumpable": 0,
+                   "fs.protected_symlinks": 1, "fs.protected_hardlinks": 1}
+SYSCTL_OPTIONAL = {"kernel.io_uring_disabled": 2, "kernel.yama.ptrace_scope": 2, "kernel.kexec_load_disabled": 1,
+                   "fs.protected_fifos": 2, "fs.protected_regular": 2, "kernel.sysrq": 0}
+SYSCTL_MAX = {"user.max_user_namespaces", "fs.suid_dumpable", "kernel.sysrq"}   # these must be at most the value
+PRIVILEGED = {"sudo", "adm", "wheel", "admin", "docker", "lxd", "lxc", "root", "disk", "shadow"}
+DNS_TUNNEL = "10.255.255.254"
+PROBE = """
+import os, socket
+def t(h, p):
+    try:
+        socket.create_connection((h, p), 2).close()
+        return 'open'
+    except Exception:
+        return 'fail'
+print('internet', t('1.1.1.1', 443))
+ns = [l.split()[1] for l in open('/etc/resolv.conf') if l.startswith('nameserver')] if os.path.exists('/etc/resolv.conf') else []
+for n in ns[:3]:
+    print('nameserver', n, t(n, 53))
+try:
+    socket.getaddrinfo('example.com', 80)
+    print('dns ok')
+except Exception:
+    print('dns fail')
+"""
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 SCRIPT = f"""
@@ -34,6 +74,15 @@ echo @@worker; id -u {WORKER} 2>/dev/null
 echo @@tools; for v in {" ".join(f"{p}:{d}" for p, (_l, d) in TOOLS.items())}; do p=${{v%%:*}}; d=${{v#*:}}
   "$d/bin/python" -c "import importlib.metadata as m, sys; print(sys.argv[1], m.version(sys.argv[1]))" "$p" 2>/dev/null \
     || echo "$p -"; done
+echo @@probe; timeout 12 python3 -c "{PROBE}" 2>/dev/null
+echo @@lo; ip -o -4 addr show dev lo 2>/dev/null
+echo @@tcp; cat /proc/net/tcp /proc/net/tcp6 2>/dev/null
+echo @@pid1; cat /proc/1/comm 2>/dev/null
+echo @@groups; id -nG {WORKER} 2>/dev/null
+echo @@sudoers; grep -rlsE '(^|[^#[:alnum:]_]){WORKER}([^[:alnum:]_]|$)' /etc/sudoers /etc/sudoers.d 2>/dev/null
+echo @@optdtx; find /opt/dtx \\( ! -user root -o -perm -002 \\) -print 2>/dev/null | head -5
+echo @@sysctl; for k in {" ".join([*SYSCTL_REQUIRED, *SYSCTL_OPTIONAL])}; do f=/proc/sys/$(echo "$k" | tr . /); [ -e "$f" ] && echo "$k $(cat "$f")"; done
+echo @@kernel; uname -r
 echo @@end
 """
 
@@ -94,7 +143,7 @@ def judge(text: str) -> list[dict]:
     add("network", "No network", not default and not up,
         "; ".join(x for x in (f"default route via {', '.join(default)}" if default else "",
                               f"interfaces up: {', '.join(up)}" if up else "") if x) or "only loopback",
-        'Add [boot] command = "/bin/sh /opt/dtx/netoff.sh" to /etc/wsl.conf (prepare_dtx.sh writes both) '
+        'Add [boot] command = "/bin/sh /opt/dtx/boot.sh" to /etc/wsl.conf (prepare_dtx.sh writes both) '
         "and restart the distro.")
 
     uid = next((ln.strip() for ln in s.get("worker", []) if ln.strip()), "")
@@ -106,13 +155,125 @@ def judge(text: str) -> list[dict]:
         v = tools.get(pkg, "-")
         add(f"tool:{label.lower()}", f"{label} installed", v != "-", v if v != "-" else f"not found in {venv}",
             "Run prepare_dtx.sh again: see 'To run it again later' in How to prepare a sandbox distro.")
+    mpoints = [ln.split()[1] for ln in s.get("mounts", []) if len(ln.split()) > 2]
+    gui = [m for m in mpoints if m == "/mnt/wslg" or m.startswith(("/mnt/wslg/", "/tmp/.X11-unix"))]
+    add("wslg", "No access to the Windows desktop (WSLg)", not gui, f"mounted: {', '.join(gui[:4])}" if gui else "not mounted",
+        "prepare_dtx.sh unmounts it at boot (/opt/dtx/boot.sh); also set guiApplications=false in .wslconfig.")
+    shared = [m for m in mpoints if m == "/mnt/wsl" or m.startswith("/mnt/wsl/")]
+    add("shared", "No folder shared with other distros (/mnt/wsl)", not shared,
+        "mounted" if shared else "not mounted", "prepare_dtx.sh unmounts it at boot (/opt/dtx/boot.sh).")
+
+    probe = [ln.split() for ln in s.get("probe", []) if ln.strip()]
+    inet = next((p[1] for p in probe if p[0] == "internet"), "")
+    ns_open = [p[1] for p in probe if p[0] == "nameserver" and p[-1] == "open"]
+    dns = next((p[1] for p in probe if p[0] == "dns"), "fail")
+    lo_tunnel = any(DNS_TUNNEL in ln for ln in s.get("lo", []))
+    really = inet == "fail" and not ns_open and dns != "ok" and not lo_tunnel
+    bits = [f"internet {inet or 'not tried'}"] + [f"nameserver {n} reachable" for n in ns_open]
+    bits += ["DNS lookup works" if dns == "ok" else "DNS fails"] + ([f"DNS tunnelling address {DNS_TUNNEL} on lo"] if lo_tunnel else [])
+    add("offline", "Really offline (connection and DNS attempts fail)", really, "; ".join(bits),
+        "prepare_dtx.sh: [network] generateResolvConf = false, no nameserver, and boot.sh removes the DNS "
+        "tunnelling address; also dnsTunneling=false in .wslconfig.")
+
+    listening = sorted({int(c[1].split(":")[1], 16) for c in (ln.split() for ln in s.get("tcp", []))
+                        if len(c) > 3 and c[3] == "0A" and ":" in c[1]})
+    add("listening", "Nothing listening", not listening, f"TCP ports {', '.join(map(str, listening))}" if listening else "no listening socket",
+        "Remove or stop whatever listens (ssh, …); prepare_dtx.sh turns systemd off.")
+    pid1 = next((ln.strip() for ln in s.get("pid1", []) if ln.strip()), "")
+    sysd = pid1 == "systemd" or conf.get("boot", {}).get("systemd") == "true"
+    add("systemd", "No systemd (no services started)", not sysd, f"PID 1 is {pid1 or '?'}",
+        "[boot] systemd = false in /etc/wsl.conf (prepare_dtx.sh writes it) and restart the distro.")
+    groups = set(" ".join(s.get("groups", [])).split())
+    bad = sorted(groups & PRIVILEGED)
+    sudo = [ln.strip() for ln in s.get("sudoers", []) if ln.strip()]
+    add("privileges", f"'{WORKER}' has no privileges (groups, sudo)", not bad and not sudo,
+        "; ".join(x for x in (f"groups: {', '.join(bad)}" if bad else "", f"in {', '.join(sudo)}" if sudo else "") if x)
+        or f"groups: {', '.join(sorted(groups)) or '-'}",
+        f"gpasswd -d {WORKER} <group>, and remove {WORKER} from sudoers (prepare_dtx.sh does both).")
+    loose = [ln.strip() for ln in s.get("optdtx", []) if ln.strip()]
+    add("tools_owner", "Tools cannot be modified by the sample", not loose,
+        f"not root-owned or world-writable: {', '.join(loose)}" if loose else "/opt/dtx owned by root, not world-writable",
+        "chown -R root:root /opt/dtx && chmod -R go-w /opt/dtx")
+    have = dict(ln.split(None, 1) for ln in s.get("sysctl", []) if len(ln.split()) == 2)
+    weak = []
+    for k, want in {**SYSCTL_REQUIRED, **SYSCTL_OPTIONAL}.items():
+        v = have.get(k)
+        if v is None:
+            if k in SYSCTL_REQUIRED:
+                weak.append(f"{k} missing")
+            continue
+        try:
+            n = int(v.split()[0])
+        except ValueError:
+            weak.append(f"{k}={v}")
+            continue
+        if (n > want) if k in SYSCTL_MAX else (n < want):
+            weak.append(f"{k}={n} (want {'≤' if k in SYSCTL_MAX else '≥'}{want})")
+    kern = next((ln.strip() for ln in s.get("kernel", []) if ln.strip()), "?")
+    add("kernel", "Kernel hardened against privilege escalation", not weak,
+        f"kernel {kern}; " + ("; ".join(weak) if weak else f"{len(have)} settings applied"),
+        "prepare_dtx.sh sets them at every boot (/opt/dtx/boot.sh); restart the distro.")
     if "end" not in s:
         checks.append({"id": "script", "label": "Checks completed", "ok": False,
                        "detail": "the check script did not finish", "fix": ""})
     return checks
 
 
-def check(name: str, run: wsl.Runner | None = None, exe: str | None = None) -> dict:
+def wslconfig_path() -> Path | None:
+    """%USERPROFILE%\\.wslconfig on Windows (global WSL 2 settings); None elsewhere."""
+    if os.name != "nt":
+        return None
+    return Path(os.environ.get("USERPROFILE") or Path.home()) / ".wslconfig"
+
+
+def host_checks(path: Path | None) -> list[dict]:
+    """Windows-side settings that apply to every WSL 2 distro. Warnings: they do not block, because each run
+    also gets an empty network namespace and boot.sh unmounts WSLg, but they are the outer layer."""
+    if path is None:
+        return []
+    cfg = configparser.ConfigParser(strict=False)
+    try:
+        cfg.read_string(path.read_text(encoding="utf-8-sig", errors="replace") if path.is_file() else "")
+    except (configparser.Error, OSError):
+        pass
+    w = {k.lower(): v.strip().lower() for k, v in (cfg["wsl2"].items() if cfg.has_section("wsl2") else [])}
+    out = []
+
+    def warn(cid, label, ok, detail, fix):
+        out.append({"id": cid, "label": label, "ok": ok, "warn": True, "detail": detail, "fix": "" if ok else fix})
+    mode = w.get("networkingmode", "nat")
+    warn("host:networking", "WSL networking is not mirrored", mode != "mirrored", f"networkingMode = {mode}",
+         f"In {path}: [wsl2] networkingMode=nat (mirrored shares Windows' interfaces and localhost), then wsl --shutdown.")
+    warn("host:gui", "WSLg off", w.get("guiapplications") == "false", f"guiApplications = {w.get('guiapplications', 'true (default)')}",
+         f"In {path}: [wsl2] guiApplications=false (affects every distro), then wsl --shutdown.")
+    warn("host:dns", "DNS tunnelling off", w.get("dnstunneling") == "false", f"dnsTunneling = {w.get('dnstunneling', 'true (default)')}",
+         f"In {path}: [wsl2] dnsTunneling=false (affects every distro), then wsl --shutdown.")
+    warn("host:memory", "Memory of the WSL VM capped", "memory" in w, f"memory = {w.get('memory', 'not set (half of the RAM)')}",
+         f"In {path}: [wsl2] memory=4GB (or what you can spare), then wsl --shutdown.")
+    return out
+
+
+MIN_WSL = (2, 0, 0)
+
+
+def wsl_version(run: wsl.Runner, exe: str) -> dict:
+    """WSL from the Microsoft Store (2.x) gets security updates; the in-box 1.x / Windows component does not
+    and has no ``--version``. A warning: it does not block."""
+    try:
+        _code, raw = run([exe, "--version"])
+        text = wsl.decode(raw)
+    except Exception:  # noqa: BLE001
+        text = ""
+    vers = re.findall(r"\b(\d+)\.(\d+)\.(\d+)(?:\.\d+)?\b", text)
+    v = tuple(int(x) for x in vers[0]) if vers else None
+    ok = v is not None and v >= MIN_WSL
+    return {"id": "host:wsl_version", "label": "WSL up to date (Store version)", "ok": ok, "warn": True,
+            "detail": f"WSL {'.'.join(map(str, v))}" + (f", kernel {'.'.join(vers[1])}" if len(vers) > 1 else "")
+            if v else "wsl --version did not answer (old in-box WSL)",
+            "fix": "" if ok else "wsl --update (and keep it updated: WSL and its kernel get security fixes)"}
+
+
+def check(name: str, run: wsl.Runner | None = None, exe: str | None = None, wslconfig: Path | None = None) -> dict:
     """{distro, ready, checks, error}. ``ready`` only when every check passes."""
     if not NAME_RE.match(name or ""):
         return {"distro": name, "ready": False, "checks": [], "error": "Invalid distro name."}
@@ -128,5 +289,6 @@ def check(name: str, run: wsl.Runner | None = None, exe: str | None = None) -> d
         _code, raw = (run or wsl._run)([exe, "-d", name, "-u", "root", "--exec", "sh", "-c", SCRIPT])
     except Exception as e:  # noqa: BLE001
         return {"distro": name, "ready": False, "checks": [], "error": f"wsl.exe did not answer: {e}"}
-    checks = judge(wsl.decode(raw))
-    return {"distro": name, "ready": all(c["ok"] for c in checks), "checks": checks, "error": ""}
+    checks = judge(wsl.decode(raw)) + host_checks(wslconfig if wslconfig is not None else wslconfig_path())
+    checks.append(wsl_version(run or wsl._run, exe))
+    return {"distro": name, "ready": all(c["ok"] for c in checks if not c.get("warn")), "checks": checks, "error": ""}

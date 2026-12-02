@@ -29,9 +29,40 @@ PREFIX = "dtx-run-"
 DEFAULT_TIMEOUT = 30 * 60
 MAX_TIMEOUT = 2 * 3600
 GRACE = 90
+MAX_OUTPUT = 512 << 20          # a compromised run cannot flood DocuTraceX: past this it is killed
 MAX_API_CALLS = 5_000_000
 PYTHON = {"pe": "/opt/dtx/speakeasy/bin/python", "shellcode": "/opt/dtx/speakeasy/bin/python",
           "elf": "/opt/dtx/qiling/bin/python"}
+# Each run: its own empty network namespace (no interface, not even the DNS tunnel), resource limits, then
+# the non-root worker with no capabilities and no_new_privs. Generous limits: they stop a runaway, not the emulation.
+LIMITS = ["--nproc=512", "--nofile=4096", "--fsize=4294967296", "--core=0"]
+WORKER = "dtx"
+RUNNING = {"running", "en ejecución", "en cours d'exécution", "wird ausgeführt", "in esecuzione", "em execução"}
+
+
+# Inside the new namespaces, before dropping to dtx: a private /tmp and /dev/shm in memory and the whole
+# filesystem read-only, so the run cannot change the distro, its tools or anything another run would see.
+SETUP = ("set -e; mount --make-rprivate /; "
+         "mount -t tmpfs -o size=2g,nosuid,nodev,mode=1777 dtx-tmp /tmp; "
+         "mount -t tmpfs -o size=256m,nosuid,nodev,noexec,mode=1777 dtx-shm /dev/shm; "
+         "mount -o remount,bind,ro /; "
+         "for m in /sys /usr/lib/wsl /mnt/wsl /mnt/wslg; do "
+         "if mountpoint -q \"$m\"; then mount -o remount,bind,ro \"$m\" 2>/dev/null || true; fi; done; "
+         "cd /tmp; exec \"$@\"")
+
+
+def command(exe: str, distro: str, kind: str) -> list[str]:
+    """unshare (own network, mounts, PIDs, IPC, hostname) → read-only filesystem → limits → dtx without
+    capabilities → the runner, which installs its seccomp filter before touching the sample."""
+    return [exe, "-d", distro, "-u", "root", "--cd", "/tmp", "--exec",
+            "unshare", "--net", "--mount", "--pid", "--ipc", "--uts", "--fork", "--mount-proc", "--",
+            "sh", "-c", SETUP, "dtx-sandbox",
+            "prlimit", *LIMITS, "--",
+            "setpriv", f"--reuid={WORKER}", f"--regid={WORKER}", "--init-groups", "--no-new-privs",
+            "--inh-caps=-all", "--bounding-set=-all", "--",
+            PYTHON[kind], "-c", BOOT]
+
+
 BOOT = "import sys;d=sys.stdin.buffer.read();n=int.from_bytes(d[:4]);exec(d[4:4+n],dict(D=d[4+n:]))#dtxboot"
 INSIDE = Path(__file__).with_name("inside.py")
 
@@ -63,7 +94,8 @@ def pick_image(sha: str | None = None) -> dict | None:
     return next((i for i in present if not sha or i["sha256"] == sha), None)
 
 
-def _destroy(distro: str, folder: Path, run: wsl.Runner, exe: str, log: list[str]) -> None:
+def _destroy(distro: str, folder: Path, run: wsl.Runner, exe: str, log: list[str],
+             warnings: list[str] | None = None) -> None:
     for args in (["--terminate", distro], ["--unregister", distro], ["--shutdown"]):
         try:
             code, _ = run([exe, *args])
@@ -71,6 +103,18 @@ def _destroy(distro: str, folder: Path, run: wsl.Runner, exe: str, log: list[str
         except Exception as e:  # noqa: BLE001
             log.append(f"wsl {' '.join(args)} failed: {e}")
     shutil.rmtree(folder, ignore_errors=True)
+    try:                                    # confirm the copy is really gone
+        left = any(d["name"] == distro for d in wsl.distros(run, exe)["distros"])
+    except Exception:  # noqa: BLE001
+        left = False
+    if left or folder.exists():
+        msg = (f"The disposable copy {distro} could not be fully removed: run wsl --unregister {distro} "
+               "(DocuTraceX also retries when it starts).")
+        log.append(msg)
+        if warnings is not None:
+            warnings.append(msg)
+    else:
+        log.append(f"{distro} confirmed removed")
 
 
 def cleanup_orphans(run: wsl.Runner | None = None, exe: str | None = None) -> list[str]:
@@ -101,7 +145,7 @@ def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, t
     timeout = max(60, min(int(timeout), MAX_TIMEOUT))
     kind = kind_of(sample)
     out = {"state": "failed", "kind": kind, "distro": "", "image": None, "result": None, "error": "",
-           "stderr": "", "log": []}
+           "stderr": "", "log": [], "warnings": []}
     log = out["log"]
     if not exe:
         out["error"] = "WSL is not installed on this machine."
@@ -116,6 +160,14 @@ def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, t
         out["error"] = f"The image {tar.name} is missing or its SHA-256 no longer matches the manifest: create it again."
         return out
     log.append(f"image {tar.name} verified (SHA-256 {image['sha256'][:16]}…)")
+    try:
+        others = [d["name"] for d in wsl.distros(run, exe)["distros"]
+                  if d["state"].lower() in RUNNING and not d["name"].startswith(PREFIX)]
+    except Exception:  # noqa: BLE001
+        others = []
+    if others:
+        out["warnings"].append(f"Other WSL distros were running and share the WSL VM and kernel with the sandbox: "
+                               f"{', '.join(others)}. wsl --shutdown after the run closes them.")
     rid = uuid.uuid4().hex[:12]
     distro = out["distro"] = PREFIX + rid
     folder = images.images_dir() / "runs" / rid
@@ -130,16 +182,18 @@ def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, t
             failed = [c["label"] for c in checks["checks"] if not c["ok"]]
             raise RuntimeError(checks["error"] or "The copy does not pass the checks: " + "; ".join(failed))
         log.append("hardening checks passed on the copy")
+        checks_warn = [f"{c['label']}: {c['detail']}" for c in checks["checks"] if c.get("warn") and not c["ok"]]
+        out["warnings"] += [f"Windows-side setting: {w}" for w in checks_warn]
         cfg = {"kind": kind, "name": Path(name).name[:100] or "sample", "timeout": timeout, "arch": arch,
                "max_api_calls": MAX_API_CALLS}
-        proc = popen([exe, "-d", distro, "-u", "dtx", "--cd", "/tmp", "--exec", PYTHON[kind], "-c", BOOT])
+        proc = popen(command(exe, distro, kind))
         _talk(proc, payload(sample, cfg), out, timeout, cancel, on_progress,
               lambda: run([exe, "-d", distro, "-u", "root", "--exec", "pkill", "-USR1", "-f", "dtxboot"]),
               lambda: run([exe, "--terminate", distro]))
     except Exception as e:  # noqa: BLE001
         out["state"], out["error"] = "failed", out["error"] or str(e)
     finally:
-        _destroy(distro, folder, run, exe, log)
+        _destroy(distro, folder, run, exe, log, out["warnings"])
     return out
 
 
@@ -154,15 +208,30 @@ def _talk(proc, data: bytes, out: dict, timeout: int, cancel, on_progress, soft_
         except OSError:
             pass
 
+    flood = threading.Event()
+
     def read():
-        for line in proc.stdout:
-            if line.startswith(b"@@DTX progress ") and on_progress:
-                try:
-                    on_progress(json.loads(line[15:]))
-                except ValueError:
-                    pass
-            else:
-                lines.append(line)
+        total, buf = 0, b""
+        while True:
+            chunk = proc.stdout.read1(1 << 20) if hasattr(proc.stdout, "read1") else proc.stdout.read(1 << 20)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_OUTPUT:
+                flood.set()
+                break
+            buf += chunk
+            *done, buf = buf.split(b"\n")
+            for line in done:
+                if line.startswith(b"@@DTX progress ") and on_progress:
+                    try:
+                        on_progress(json.loads(line[15:]))
+                    except ValueError:
+                        pass
+                else:
+                    lines.append(line)
+        if buf and not flood.is_set():
+            lines.append(buf)
 
     threads = [threading.Thread(target=feed, daemon=True), threading.Thread(target=read, daemon=True)]
     for t in threads:
@@ -178,6 +247,12 @@ def _talk(proc, data: bytes, out: dict, timeout: int, cancel, on_progress, soft_
         elif asked is None and now - start > timeout + 30:
             asked, why = now, "timeout"
             soft_stop()
+        elif flood.is_set():
+            why = "failed"
+            hard_stop()
+            proc.kill()
+            out["error"] = f"the run wrote more than {MAX_OUTPUT >> 20} MB: killed"
+            break
         elif asked is not None and now - asked > GRACE:
             hard_stop()
             proc.kill()

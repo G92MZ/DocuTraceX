@@ -97,7 +97,7 @@ def listing(analysis_id: str) -> list[dict]:
             continue
         r = doc.get("result") or {}
         out.append({k: doc.get(k) for k in ("run_id", "file", "state", "kind", "error", "finished_utc", "image",
-                                             "dropped_zip", "summary")} | {"tool": r.get("tool"), "elapsed": r.get("elapsed")})
+                                             "dropped_zip", "summary", "warnings")} | {"tool": r.get("tool"), "elapsed": r.get("elapsed")})
     return out
 
 

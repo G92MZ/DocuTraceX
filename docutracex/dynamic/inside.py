@@ -2,11 +2,91 @@
 # It is not imported by DocuTraceX: its source is sent on stdin with the sample after it (see runs.py), so
 # nothing is written to the image and the sample never touches a Windows path.
 # Globals given by the bootstrap: D = 4-byte length + JSON config + sample bytes.
+import ctypes
+import errno
 import json
+import os
+import platform
 import signal
+import struct
 import sys
 import threading
 import time
+
+# ---- seccomp: before anything of the sample is touched, deny the syscalls kernel exploits are built on.
+# speakeasy and Qiling emulate everything in Python / unicorn and need none of them. Fail closed: if the filter
+# cannot be installed, nothing runs. Namespace-creating clone() flags are refused too; clone3 answers ENOSYS
+# so glibc falls back to clone, whose flags can be inspected.
+DENY = {
+    "x86_64": (0xC000003E, {"mount": 165, "umount2": 166, "pivot_root": 155, "chroot": 161, "unshare": 272,
+                            "setns": 308, "ptrace": 101, "process_vm_readv": 310, "process_vm_writev": 311,
+                            "bpf": 321, "perf_event_open": 298, "keyctl": 250, "add_key": 248, "request_key": 249,
+                            "userfaultfd": 323, "io_uring_setup": 425, "io_uring_enter": 426,
+                            "io_uring_register": 427, "init_module": 175, "finit_module": 313,
+                            "delete_module": 176, "kexec_load": 246, "kexec_file_load": 320, "swapon": 167,
+                            "swapoff": 168, "reboot": 169, "acct": 163, "open_by_handle_at": 304,
+                            "name_to_handle_at": 303, "open_tree": 428, "move_mount": 429, "fsopen": 430,
+                            "fsconfig": 431, "fsmount": 432, "fspick": 433, "mount_setattr": 442},
+               56, 435),
+    "aarch64": (0xC00000B7, {"mount": 40, "umount2": 39, "pivot_root": 41, "chroot": 51, "unshare": 97,
+                             "setns": 268, "ptrace": 117, "process_vm_readv": 270, "process_vm_writev": 271,
+                             "bpf": 280, "perf_event_open": 241, "keyctl": 219, "add_key": 217, "request_key": 218,
+                             "userfaultfd": 282, "io_uring_setup": 425, "io_uring_enter": 426,
+                             "io_uring_register": 427, "init_module": 105, "finit_module": 273,
+                             "delete_module": 106, "kexec_load": 104, "kexec_file_load": 294, "swapon": 224,
+                             "swapoff": 225, "reboot": 142, "acct": 89, "open_by_handle_at": 265,
+                             "name_to_handle_at": 264, "open_tree": 428, "move_mount": 429, "fsopen": 430,
+                             "fsconfig": 431, "fsmount": 432, "fspick": 433, "mount_setattr": 442},
+                220, 435),
+}
+NS_FLAGS = 0x7E020000          # CLONE_NEWNS | NEWCGROUP | NEWUTS | NEWIPC | NEWUSER | NEWPID | NEWNET
+
+
+def seccomp():
+    arch = platform.machine().lower()
+    if arch not in DENY:
+        raise RuntimeError(f"no seccomp profile for {arch}")
+    audit, deny, clone_nr, clone3_nr = DENY[arch]
+    LD, JEQ, JSET, JGE, RET = 0x20, 0x15, 0x45, 0x35, 0x06
+    ALLOW, KILL = 0x7FFF0000, 0x80000000
+    eperm, enosys = 0x00050000 | errno.EPERM, 0x00050000 | errno.ENOSYS
+    prog = [(LD, 0, 0, 4), (JEQ, 1, 0, audit), (RET, 0, 0, KILL), (LD, 0, 0, 0)]
+    if arch == "x86_64":
+        prog += [(JGE, 0, 1, 0x40000000), (RET, 0, 0, eperm)]          # x32 ABI
+    for nr in sorted(set(deny.values())):
+        prog += [(JEQ, 0, 1, nr), (RET, 0, 0, eperm)]
+    prog += [(JEQ, 0, 1, clone3_nr), (RET, 0, 0, enosys)]
+    prog += [(JEQ, 0, 3, clone_nr), (LD, 0, 0, 16), (JSET, 0, 1, NS_FLAGS), (RET, 0, 0, eperm)]
+    prog += [(RET, 0, 0, ALLOW)]
+    buf = ctypes.create_string_buffer(b"".join(struct.pack("<HBBI", *i) for i in prog))
+    fprog = struct.pack("<HxxxxxxQ", len(prog), ctypes.addressof(buf))
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.prctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong]
+    if libc.prctl(38, 1, None, 0, 0) != 0:                                 # PR_SET_NO_NEW_PRIVS
+        raise OSError(ctypes.get_errno(), "PR_SET_NO_NEW_PRIVS")
+    fp = ctypes.create_string_buffer(fprog)
+    if libc.prctl(22, 2, ctypes.addressof(fp), 0, 0) != 0:                # PR_SET_SECCOMP, FILTER
+        raise OSError(ctypes.get_errno(), "PR_SET_SECCOMP")
+    return len(deny)
+
+
+def _readonly_root():
+    try:
+        with open("/etc/.dtx-probe", "w"):
+            pass
+        os.unlink("/etc/.dtx-probe")
+        return False
+    except OSError:
+        return True
+
+
+try:
+    SANDBOX = {"seccomp_denied": seccomp(), "root_read_only": _readonly_root(), "uid": os.getuid(),
+               "pid": os.getpid()}
+except Exception as _e:  # noqa: BLE001
+    sys.stdout.write("@@DTX error " + json.dumps({"error": f"sandbox not applied, nothing ran: {_e!r}"}) + "\n")
+    sys.stdout.flush()
+    raise SystemExit(3) from None
 
 CFG_LEN = int.from_bytes(D[:4], "big")  # noqa: F821
 CFG = json.loads(D[4:4 + CFG_LEN])  # noqa: F821
@@ -122,6 +202,7 @@ try:
     out = run_qiling() if CFG["kind"] == "elf" else run_speakeasy()
     out["elapsed"] = round(time.time() - T0, 1)
     out["stopped"] = STOP.is_set()
+    out["sandbox"] = SANDBOX
     emit("result", out)
 except Exception as e:  # noqa: BLE001
     import traceback
