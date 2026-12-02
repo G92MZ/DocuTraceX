@@ -3,6 +3,14 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.283.0 — 2026-12-02 (#365)
+
+**Dynamic analysis: runs from an upload or a case, queued in Tasks**
+
+- Upload a sample (or a password-protected archive, one case per sample) to run it; its case is marked as dynamic.
+- Or run any file of an existing case.
+- Runs go one at a time through Tasks with a live counter (time, API calls, instructions, last API); Cancel stops a run and keeps what it saw.
+
 ## 1.282.0 — 2026-12-02 (#364)
 
 **Dynamic analysis: the run engine**
