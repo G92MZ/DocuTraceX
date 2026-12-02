@@ -22,7 +22,7 @@ _SAFE = re.compile(r"[^A-Za-z0-9._ -]+")
 RUNTIME = re.compile(r"^(msvcp|msvcr\d|vcruntime|ucrtbase|concrt|vcomp|mfc\d|atl\d)", re.IGNORECASE)
 # Windows' own DLLs: speakeasy provides them (decoys or stubs).
 _SYSTEM = re.compile(
-    r"^(api-ms-win-|ext-ms-win-|"
+    r"^(api-ms-win-.*|ext-ms-win-.*|"
     r"(kernel32|kernelbase|ntdll|user32|gdi32|gdiplus|advapi32|shell32|shlwapi|ole32|oleaut32|olepro32|comctl32|"
     r"comdlg32|ws2_32|wsock32|wininet|winhttp|urlmon|crypt32|cryptbase|bcrypt|ncrypt|secur32|sspicli|rpcrt4|"
     r"netapi32|iphlpapi|dnsapi|psapi|userenv|wtsapi32|setupapi|winmm|mpr|imm32|mscoree|msvcrt|version|"

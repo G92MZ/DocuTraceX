@@ -219,6 +219,20 @@ silently cut. An unknown export fails the run with the list of exports.
 A .NET assembly gets a warning: speakeasy emulates the native stub only, not the CLR, so the trace is short;
 the static analysis (.NET tab, C2) is what covers it.
 
+## What the emulator does not emulate
+
+speakeasy answers 1 to an API it has no handler for. For most calls that is harmless; for some it changes what
+the sample does: `feof` / `ferror` answering 1 right after `fopen` made every program that reads a file in a
+loop give up at once (an interpreter reading its script said *cannot read*). The runner answers `feof`,
+`ferror`, `clearerr`, `rewind` and `_ftelli64` from the emulated file, and records every API that still fell
+back to that blind 1: the trace highlights them (*N API(s) with no emulation answered 1 blindly*), because what
+the sample did after them may not be what it does for real.
+
+Strings of the process memory dump feed the IOCs only when the run produced them: those already in the sample
+or its files as they are on disk (a signed tool's own URLs, its PDB path) are left out, since static analysis
+reports them, and a module image still byte-identical to how it was loaded is marked *(as loaded)*. YARA and the
+C2 extractors still scan every region.
+
 ## An EXE with its DLLs and files
 
 Some samples only work next to their files: a signed EXE that side-loads a malicious DLL, a loader that reads

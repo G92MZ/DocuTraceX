@@ -38,7 +38,7 @@ def detail(p: dict) -> str:
     return " · ".join(x for x in parts if x)
 
 
-def save(paths: CasePaths, run_id: str, rel: str, out: dict) -> Path:
+def save(paths: CasePaths, run_id: str, rel: str, out: dict, static_files: list[Path] | None = None) -> Path:
     d = paths.root / "dynamic" / run_id
     d.mkdir(parents=True, exist_ok=True)
     res = dict(out.get("result") or {})
@@ -49,7 +49,13 @@ def save(paths: CasePaths, run_id: str, rel: str, out: dict) -> Path:
     if mz:
         (d / "memdump.zip").write_bytes(mz)
     doc = {k: v for k, v in out.items() if k != "result"}
-    t = trace.build(res, d, base64.b64decode(z) if z else b"", mz)
+    static = []
+    for p in static_files or []:                 # the sample and its files as they are on disk
+        try:
+            static.append(p.read_bytes())
+        except OSError:
+            pass
+    t = trace.build(res, d, base64.b64decode(z) if z else b"", mz, static=static)
     doc.update(run_id=run_id, file=rel, finished_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                result=res, dropped_zip="dropped.zip" if z else "", memdump_zip="memdump.zip" if mz else "",
                summary=t["summary"])
@@ -196,7 +202,7 @@ def start(analysis_id: str, rel: str, timeout: int = runs.DEFAULT_TIMEOUT, arch:
             _SLOT.release()
         manager.hold_case(task)
         try:
-            save(paths, task.id, rel, out)
+            save(paths, task.id, rel, out, [target, *others])
         finally:
             manager.release_case(task)
         if any(it["filename"].startswith(task.id + "_") for it in nested_items(paths)):

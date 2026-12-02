@@ -230,6 +230,9 @@ def memdump(se):
             index.append({"file": fname, "tag": tag, "base": hex(base), "size": len(data), "origin": _origin(tag),
                           "perms": perms.get(base, ""),
                           "pid": getattr(proc, "pid", None)})
+            img0 = (LIVE.get("img0") or {}).get(base)
+            if img0 and img0 == __import__("hashlib").sha256(data).hexdigest():
+                index[-1]["unchanged"] = True      # a module image the run did not touch: its strings are static
             if buf.tell() > MAX_DUMP_ZIP:
                 skipped.append("further regions: compressed dump over 200 MB")
                 break
@@ -318,6 +321,79 @@ def use_real_dlls(dlls):
 # ---- set of files (end) -------------------------------------------------------------------------------------
 
 
+# ---- C runtime calls speakeasy has no handler for: by default it answers 1 to them ("stub"), which for
+# feof / ferror means "end of file" and "error" right after fopen, so a program that reads a file (an
+# interpreter reading its script) gives up. These answer from the emulated file instead.
+STUBBED = {}
+
+
+def crt_file_hooks(se):
+    import io as _io
+
+    from speakeasy.winenv.arch import CALL_CONV_CDECL
+
+    def _file(stream):
+        mod, _f = se.emu.get_api_handler("msvcrt", "fread")
+        hfile = mod.file_streams.get(stream) if mod else None
+        return mod.file_get(hfile) if hfile is not None else None
+
+    def feof(emu, name, func, argv):
+        f = _file(argv[0])
+        return 1 if f is None or f.tell() >= f.get_size() else 0
+
+    def ferror(emu, name, func, argv):
+        return 0
+
+    def clearerr(emu, name, func, argv):
+        return 0
+
+    def rewind(emu, name, func, argv):
+        f = _file(argv[0])
+        if f is not None:
+            f.seek(0, _io.SEEK_SET)
+        return 0
+
+    def ftelli64(emu, name, func, argv):
+        f = _file(argv[0])
+        return f.tell() if f is not None else -1
+    for name, cb in (("feof", feof), ("ferror", ferror), ("clearerr", clearerr), ("rewind", rewind),
+                     ("_ftelli64", ftelli64)):
+        se.add_api_hook(cb, "*", name, argc=1, call_conv=CALL_CONV_CDECL)
+
+
+def note_stubs(se):
+    """Record the APIs that had no emulation at all (speakeasy returned 1 blindly): what follows them may be off."""
+    emu = se.emu
+    orig = emu._handle_api_stub
+
+    def rec(call):
+        STUBBED[call.api_name] = STUBBED.get(call.api_name, 0) + 1
+        return orig(call)
+    emu._handle_api_stub = rec
+
+
+def image_hashes(se):
+    """sha256 of each module image right after loading: a region still equal at the end was not touched."""
+    import hashlib
+    out = {}
+    for tag, base, _size, free, _proc, data in se.get_memory_dumps():
+        if not free and data and str(tag or "").startswith("emu.module."):
+            out[base] = hashlib.sha256(data).hexdigest()
+    return out
+
+
+def _before_run(se):
+    try:
+        note_stubs(se)
+    except Exception:  # noqa: BLE001, S110
+        pass
+    if CFG.get("memdump"):
+        try:
+            LIVE["img0"] = image_hashes(se)
+        except Exception:  # noqa: BLE001, S110
+            pass
+
+
 def run_speakeasy():
     import speakeasy
     from speakeasy.config import get_default_config_dict
@@ -339,6 +415,10 @@ def run_speakeasy():
                           api_loop_calls=CFG["max_api_calls"], instructions=0)
     se = LIVE["se"] = speakeasy.Speakeasy(config=conf, exit_event=STOP)
     STOPPERS.append(lambda: LIVE["se"].emu.emu_eng.stop())   # uc_emu_stop: thread-safe, ends the native loop
+    try:
+        crt_file_hooks(se)
+    except Exception as e:  # noqa: BLE001
+        STATE["note"] = f"C runtime file hooks not set: {e!r}"
     STATE["phase"] = "running"
     exports_info = None
     if CFG["kind"] == "pe":
@@ -350,9 +430,11 @@ def run_speakeasy():
             import speakeasy.windows.win32 as _w32
             _w32.MAX_EXPORTS_TO_EMULATE = len(ordered)
             mod.get_exports()[:] = ordered           # speakeasy runs the module's exports list, in its order
+        _before_run(se)
         se.run_module(mod)
     else:
         addr = se.load_shellcode(data=SAMPLE, arch=CFG.get("arch") or "x86", filename=CFG["name"])
+        _before_run(se)
         se.run_shellcode(addr)
     STATE["phase"] = "collecting"
     report = json.loads(se.get_json_report())
@@ -361,6 +443,8 @@ def run_speakeasy():
     out = {"tool": "speakeasy", "report": report, "dropped_zip_b64": base64.b64encode(files).decode()}
     if exports_info:
         out["exports"] = exports_info
+    if STUBBED:
+        out["stubbed"] = dict(STUBBED)
     if CFG.get("memdump"):
         STATE["phase"] = "dumping memory"
         try:
