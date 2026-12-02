@@ -151,3 +151,13 @@ async def upload_and_run(request: Request, file: UploadFile = File(...), passwor
 async def case_runs(analysis_id: str) -> dict:
     """Dynamic runs stored in a case."""
     return {"runs": queue.listing(analysis_id)}
+
+
+@router.get("/runs/{analysis_id}/{run_id}/trace")
+async def run_trace(analysis_id: str, run_id: str) -> dict:
+    """The full trace of one run (API calls, highlights, files, registry, network, dumps, IOCs)."""
+    from ..storage import CasePaths
+    tr = dict(queue.traces(CasePaths(analysis_id))).get(run_id)
+    if tr is None:
+        raise HTTPException(status_code=404, detail="No such dynamic run in this case.")
+    return tr

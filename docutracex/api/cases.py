@@ -189,7 +189,8 @@ async def get_components(analysis_id: str) -> JSONResponse:
     if modules.get("ml"):
         from ..ml import family_info
         modules["ml"] = family_info.enrich(modules["ml"])
-    iocs = read_json(paths.subresult("iocs"))
+    from ..dynamic.queue import with_dynamic_iocs
+    iocs = with_dynamic_iocs(paths, read_json(paths.subresult("iocs")))
     marked = _load_findings_with_marks(analysis_id)
     # every YARA hit with its mark, for the YARA tab (unmarked ones are not findings)
     triage = marks_service.apply(

@@ -1250,3 +1250,7 @@ td.recipe { font-size: 12px; line-height: 1.9; }
 .dyn-cmd { margin: 4px 0 8px; padding: 6px 8px; background: var(--bg-soft, rgba(127,127,127,.12)); border-radius: 6px; white-space: pre-wrap; }
 .dyn-setup { margin: 8px 0 4px; }
 .dyn-live { display: flex; gap: 8px; align-items: center; margin: 6px 0; flex-wrap: wrap; }
+.dyn-sec { margin: 6px 0; }
+.dyn-sec > summary { cursor: pointer; padding: 4px 0; }
+.dyn-cats { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+#dyn-runs a, #dyn-steps a:not(.btn) { color: inherit; text-decoration: underline; }

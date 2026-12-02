@@ -9036,8 +9036,55 @@ async function dynRuns(id) {
   box.innerHTML = d.runs.length ? `<table class="cases"><thead><tr><th>File</th><th>State</th><th>Tool</th><th>Time</th><th>Finished</th><th></th></tr></thead><tbody>${
     d.runs.map((r) => `<tr><td>${escapeHtml(r.file)}</td><td><span class="badge ${r.state === "done" ? "badge-ok" : r.state === "failed" ? "badge-bad" : "badge-muted"}">${escapeHtml(r.state)}</span>${
       r.error ? `<div class="hint-line">${escapeHtml(r.error)}</div>` : ""}</td><td>${escapeHtml(r.tool || "")}</td><td>${r.elapsed != null ? `${r.elapsed}s` : ""}</td><td>${escapeHtml(r.finished_utc || "")}</td>
-      <td>${link(`dynamic/${r.run_id}/run.json`, "run.json")}${r.dropped_zip ? " · " + link(`dynamic/${r.run_id}/dropped.zip`, "dropped.zip") : ""}</td></tr>`).join("")}</tbody></table>`
+      <td>${r.summary ? `<button class="btn btn-ghost btn-sm" type="button" data-dyn-trace="${escapeHtml(r.run_id)}">Trace</button> ` : ""}${link(`dynamic/${r.run_id}/trace.json`, "trace.json")} · ${link(`dynamic/${r.run_id}/run.json`, "run.json")}${r.dropped_zip ? " · " + link(`dynamic/${r.run_id}/dropped.zip`, "dropped.zip") : ""}</td></tr>`).join("")}</tbody></table><div id="dyn-trace"></div>`
     : '<p class="hint-line">No runs in this case yet.</p>';
+  box.querySelectorAll("[data-dyn-trace]").forEach((b) => b.addEventListener("click", () => dynTrace(id, b.dataset.dynTrace)));
+}
+
+async function dynTrace(id, rid) {
+  const box = document.getElementById("dyn-trace");
+  box.innerHTML = '<p class="hint-line">Loading the trace…</p>';
+  let t;
+  try { t = await dynJson(`/api/dynamic/runs/${encodeURIComponent(id)}/${encodeURIComponent(rid)}/trace`); }
+  catch (e) { box.innerHTML = `<p class="hint-line">${escapeHtml(e.message)}</p>`; return; }
+  const s = t.summary || {};
+  const tbl = (head, rows) => rows.length ? `<table class="cases"><thead><tr>${head.map((h) => `<th>${escapeHtml(h)}</th>`).join("")}</tr></thead><tbody>${
+    rows.map((r) => `<tr>${r.map((c) => `<td>${escapeHtml(c == null ? "" : String(c))}</td>`).join("")}</tr>`).join("")}</tbody></table>` : '<p class="hint-line">(none)</p>';
+  const sec = (title, n, body, open) => `<details class="dyn-sec"${open ? " open" : ""}><summary><b>${escapeHtml(title)}</b> (${n})</summary>${body}</details>`;
+  const cats = Object.entries(t.categories || {}).sort((a, b) => b[1] - a[1]);
+  const base = `/api/cases/${encodeURIComponent(id)}/file?path=`;
+  box.innerHTML = `<h3>Trace of ${escapeHtml(rid)} <span class="badge badge-muted">seen in emulation</span></h3>
+    <p class="hint-line">${escapeHtml(t.tool || "")} · ${s.elapsed ?? "?"}s · ${(s.calls || 0).toLocaleString()} API calls (${s.unique_apis || 0} distinct) · ${(s.instructions || 0).toLocaleString()} instructions${s.stopped ? " · stopped" : ""}</p>
+    <div class="dyn-cats">${cats.map(([c, n]) => `<button class="btn btn-ghost btn-sm" type="button" data-dyn-cat="${escapeHtml(c)}">${escapeHtml(c)} ${n}</button>`).join("")}
+      <button class="btn btn-ghost btn-sm" type="button" data-dyn-cat="">all</button></div>
+    ${sec("Highlights", (t.highlights || []).length, tbl(["#", "Category", "What"], (t.highlights || []).map((h) => [h.i, h.cat, h.text])), true)}
+    ${sec("Files", (t.files || []).length, tbl(["#", "Operation", "Path", "Size", "Written"], (t.files || []).map((x) => [x.i, x.op, x.path, x.size, x.sample])))}
+    ${sec("Registry", (t.registry || []).length, tbl(["#", "Operation", "Key", "Value", "Data"], (t.registry || []).map((x) => [x.i, x.op, x.path, x.value_name, x.data])))}
+    ${sec("Network", (t.network || []).length, tbl(["#", "Operation", "Host / query", "Port", "Proto", "Data"], (t.network || []).map((x) => [x.i, x.op, x.query || x.server, x.port, x.proto, x.data])))}
+    ${sec("Processes / threads", (t.processes || []).length, tbl(["Operation", "Path", "Command line", "PID"], (t.processes || []).map((x) => [x.op, x.path, x.command_line, x.pid])))}
+    ${sec("Modules loaded", (t.modules || []).length, tbl(["Name", "Path", "Base"], (t.modules || []).map((x) => [x.name, x.path, x.base])))}
+    ${sec("APIs resolved with GetProcAddress", (t.resolved || []).length, `<p class="mono">${escapeHtml((t.resolved || []).join(", "))}</p>`)}
+    ${sec("Memory", (t.memory || []).length, tbl(["#", "Operation", "Base", "Size", "Permissions"], (t.memory || []).map((x) => [x.i, x.op, x.base, x.size, x.permissions])))}
+    ${sec("Dumps", (t.dumps || []).length, (t.dumps || []).length ? `<table class="cases"><thead><tr><th>Dump</th><th>Source</th><th>Size</th><th>SHA-256</th><th>YARA</th><th>C2</th></tr></thead><tbody>${
+      t.dumps.map((d) => `<tr><td><a href="${base}${encodeURIComponent(`dynamic/${rid}/dumps/${d.name}`)}">${escapeHtml(d.name)}</a></td><td>${escapeHtml(d.source)}</td><td>${d.size}</td><td class="mono">${escapeHtml(d.sha256)}</td>
+        <td>${escapeHtml((d.yara || []).join(", "))}</td><td>${escapeHtml((d.c2 || []).map((c) => `${c.family}: ${(c.c2 || []).join(", ")}`).join("; "))}</td></tr>`).join("")}</tbody></table>` : '<p class="hint-line">(none)</p>', true)}
+    ${sec("IOCs seen in emulation", (t.iocs || []).length, tbl(["Type", "Value"], (t.iocs || []).map((i) => [i.type, i.value])), true)}
+    ${sec("In-memory strings", ((t.strings || {}).ansi || []).length + ((t.strings || {}).unicode || []).length, `<pre class="dyn-cmd">${escapeHtml([...((t.strings || {}).ansi || []), ...((t.strings || {}).unicode || [])].join("\n"))}</pre>`)}
+    ${sec("Errors and exceptions", (t.errors || []).length + (t.exceptions || []).length, tbl(["Type", "Message / code", "PC", "API"], [...(t.errors || []), ...(t.exceptions || [])].map((e) => [e.type || e.op, e.message || e.exception_code, e.pc, e.api])))}
+    <details class="dyn-sec" open><summary><b>API calls</b> (${(t.calls || []).length})</summary>
+      <input id="dyn-call-filter" class="dyn-dir" type="search" placeholder="Filter by API or argument">
+      <div id="dyn-calls"></div></details>
+    <a class="btn btn-ghost btn-sm" href="${base}${encodeURIComponent(`dynamic/${rid}/trace.json`)}" download>Download the trace (JSON)</a>`;
+  let cat = "";
+  const calls = () => {
+    const q = (document.getElementById("dyn-call-filter").value || "").toLowerCase();
+    const rows = (t.calls || []).filter((c) => (!cat || c.cat === cat) && (!q || `${c.api} ${c.args.join(" ")}`.toLowerCase().includes(q)));
+    document.getElementById("dyn-calls").innerHTML = `<p class="hint-line">${rows.length} calls${rows.length > 2000 ? " (first 2,000 shown; the JSON has all)" : ""}</p>` +
+      tbl(["#", "Category", "API", "Arguments", "Return", "PC", "×"], rows.slice(0, 2000).map((c) => [c.i, c.cat, c.api, c.args.join(", "), c.ret, c.pc, c.calls > 1 ? c.calls : ""]));
+  };
+  box.querySelectorAll("[data-dyn-cat]").forEach((b) => b.addEventListener("click", () => { cat = b.dataset.dynCat; calls(); }));
+  document.getElementById("dyn-call-filter").addEventListener("input", calls);
+  calls();
 }
 
 async function dynLive() {

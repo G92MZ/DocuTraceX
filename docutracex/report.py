@@ -129,6 +129,54 @@ def _c2_section(c2: dict[str, Any] | None, findings: list[dict[str, Any]]) -> st
             "<th>Mark</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table>")
 
 
+def _footer(paths: CasePaths) -> str:
+    from .dynamic import queue
+    if queue.traces(paths):
+        return ("DocuTraceX · static analysis, plus dynamic runs in an emulator inside a disposable WSL copy "
+                "(section Dynamic analysis); nothing ran on the analysis machine itself.")
+    return "DocuTraceX · static analysis only — nothing in the sample was executed."
+
+
+def _dynamic_section(paths: CasePaths, analysis_id: str) -> str:
+    """Dynamic runs (WSL emulation): summary, highlights, files / registry / network, dumps, IOCs, every API call."""
+    from .dynamic import queue
+    traces = queue.traces(paths)
+    if not traces:
+        return ""
+    runs = {r["run_id"]: r for r in queue.listing(analysis_id)}
+    out = [f"<h2>Dynamic analysis — WSL emulation ({len(traces)} runs)</h2>",
+           "<p class=\"muted\">The sample ran in a disposable, hash-verified copy of the hardened WSL image, as a non-root "
+           "user, in speakeasy (PE / shellcode) or Qiling (ELF); every API was emulated and the copy was deleted.</p>"]
+
+    def table(head: list[str], rows: list[list[Any]]) -> str:
+        if not rows:
+            return ""
+        return ("<table><tr>" + "".join(f"<th>{_e(h)}</th>" for h in head) + "</tr>"
+                + "".join(_row([_e(c) for c in r]) for r in rows) + "</table>")
+    for rid, t in traces:
+        r, s = runs.get(rid, {}), t.get("summary") or {}
+        out.append(f"<h3>Run {_e(rid)} — {_e(r.get('file'))}</h3>")
+        out.append(table(["State", "Tool", "Time (s)", "API calls", "Instructions", "Image SHA-256"],
+                         [[r.get("state"), t.get("tool"), s.get("elapsed"), s.get("calls"), s.get("instructions"),
+                           (r.get("image") or {}).get("sha256")]]))
+        if r.get("error"):
+            out.append(f"<p><b>Error:</b> {_e(r['error'])}</p>")
+        out.append(table(["#", "Category", "Highlight"], [[h.get("i"), h.get("cat"), h.get("text")] for h in t.get("highlights") or []]))
+        out.append(table(["Operation", "Path", "Value", "Data"], [[x.get("op"), x.get("path"), x.get("value_name"), x.get("data") or x.get("sample")]
+                                                              for x in (t.get("files") or []) + (t.get("registry") or [])]))
+        out.append(table(["Network", "Host", "Port", "Data"], [[n.get("op"), n.get("query") or n.get("server"), n.get("port"), n.get("data")]
+                                                           for n in t.get("network") or []]))
+        out.append(table(["Dump", "Source", "SHA-256", "YARA", "C2"],
+                         [[d["name"], d["source"], d["sha256"], ", ".join(d.get("yara") or []),
+                           "; ".join(f"{c.get('family')}: {', '.join(c.get('c2') or [])}" for c in d.get("c2") or [])] for d in t.get("dumps") or []]))
+        out.append(table(["IOC seen in emulation", "Value"], [[i.get("type"), i.get("value")] for i in t.get("iocs") or []]))
+        calls = t.get("calls") or []
+        out.append(f"<details><summary>API calls ({len(calls)})</summary>"
+                   + table(["#", "Category", "API", "Arguments", "Return"],
+                           [[c["i"], c["cat"], c["api"], ", ".join(map(str, c["args"])), c["ret"]] for c in calls]) + "</details>")
+    return "\n".join(out)
+
+
 def _nested_section(nested: dict[str, Any] | None, confirmed: set[tuple[str, str, str]]) -> str:
     """Only what the analyst confirmed: the nested objects that carry a finding
     marked True positive (and the path down to them), with just those findings."""
@@ -240,7 +288,8 @@ def build_report_html(analysis_id: str, cases_dir=None, all_iocs: bool = False) 
     findings = marks_service.case_findings(paths)  # automatic + manual
     marked = marks_service.apply(findings, marks_service.read_marks(paths))
     findings = marked["findings"]
-    iocs = read_json(paths.subresult("iocs"))
+    from .dynamic.queue import with_dynamic_iocs
+    iocs = with_dynamic_iocs(paths, read_json(paths.subresult("iocs")))
 
     from .analyze import _COLLECTABLE
     modules = {m: read_json(paths.subresult(m)) for m in _COLLECTABLE
@@ -323,8 +372,9 @@ def build_report_html(analysis_id: str, cases_dir=None, all_iocs: bool = False) 
 {ioc_note}
 {_iocs_section(iocs, imarks, all_iocs)}
 {_c2_section(modules.get('c2'), findings)}
+{_dynamic_section(paths, analysis_id)}
 {_ml_section(_ml_enriched(paths), marks_service.read_marks(paths))}
 {_nested_section(modules.get('nested'), confirmed)}
 {_metadata_section(modules)}
-<div class="muted" style="margin-top:32px">DocuTraceX · static analysis only — nothing in the sample was executed.</div>
+<div class="muted" style="margin-top:32px">{_footer(paths)}</div>
 </body></html>"""
