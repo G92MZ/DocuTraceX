@@ -8989,7 +8989,7 @@ async function dynChecks() {
   box.innerHTML = (d.error ? `<p class="hint-line">${escapeHtml(d.error)}</p>` : "") + `<ul class="dyn-checks">${
     d.checks.map((c) => `<li><span class="badge ${c.ok ? "badge-ok" : c.warn ? "badge-muted" : "badge-bad"}" title="${c.warn ? "Windows-side setting (affects every distro): a warning, it does not block" : ""}">${c.ok ? "✓" : c.warn ? "⚠" : "✗"}</span> <b>${escapeHtml(c.label)}</b> — ${escapeHtml(c.detail)}${
       c.fix ? `<div class="hint-line">Fix: <code>${escapeHtml(c.fix)}</code></div>` : ""}</li>`).join("")}</ul>${
-    d.checks.length ? `<p class="hint-line">${d.ready ? `✓ Ready: you can create the image.${d.checks.some((c) => c.warn && !c.ok) ? " The ⚠ are Windows-side settings worth changing too (each run also has its own empty network namespace)." : ""}` : "Fix the ✗ checks, restart the distro and check again (⚠ are warnings and do not block)."}</p>` : ""}`;
+    d.checks.length ? `<p class="hint-line">${d.ready ? `✓ Ready: you can create the image.${d.checks.some((c) => c.warn && !c.ok) ? " The ⚠ do not block: they are global WSL settings or things WSL sets for the whole VM, and each run is isolated from them (see 'Each run is isolated')." : ""}` : "Fix the ✗ checks, restart the distro and check again (⚠ are warnings and do not block)."}</p>` : ""}`;
 }
 
 function dynImageBtn() { document.getElementById("dyn-image").disabled = !(DYN.distro && DYN.ready); }
@@ -9018,6 +9018,16 @@ async function dynImages() {
     d.images.map((i) => `<tr><td>${escapeHtml(i.file)}${i.present ? "" : ' <span class="badge badge-bad">missing</span>'}</td><td>${escapeHtml(i.created)}</td><td>${dynSize(i.size)}</td>
       <td class="mono" title="${escapeHtml(i.sha256)}">${escapeHtml(i.sha256.slice(0, 16))}…</td><td>${escapeHtml(Object.entries(i.tools || {}).map(([k, v]) => `${k} ${v}`).join(", "))}</td></tr>`).join("")}</tbody></table><p class="hint-line">Runs use the newest image.</p>`
     : '<p class="hint-line">No image yet: prepare a distro, pass the checks and press Crear imagen.</p>';
+  const sel = document.getElementById("dyn-run-image");
+  const present = d.images.filter((i) => i.present);
+  const key = present.map((i) => i.sha256).join(",");
+  if (sel.dataset.key !== key) {                 // rebuild only when the list changes (keeps the choice)
+    const prev = sel.value;
+    sel.innerHTML = present.map((i, n) => `<option value="${escapeHtml(i.sha256)}">${escapeHtml(i.distro)} — ${escapeHtml(i.created)}${n === 0 ? " (newest)" : ""}</option>`).join("")
+      || '<option value="">no image yet</option>';
+    if (present.some((i) => i.sha256 === prev)) sel.value = prev;
+    sel.dataset.key = key;
+  }
 }
 
 async function dynCases(pick) {
@@ -9119,7 +9129,8 @@ async function dynLive() {
   document.getElementById("dyn-run").addEventListener("click", async () => {
     try {
       const r = await dynPost("/api/dynamic/runs", { analysis_id: document.getElementById("dyn-case").value,
-        path: document.getElementById("dyn-file").value, minutes: +document.getElementById("dyn-min").value || 30 });
+        path: document.getElementById("dyn-file").value, minutes: +document.getElementById("dyn-min").value || 30,
+        image: document.getElementById("dyn-run-image").value });
       status.textContent = `Queued (${r.task.id}).`; dynLive();
     } catch (e) { status.textContent = e.message; }
   });
@@ -9127,6 +9138,7 @@ async function dynLive() {
     ev.preventDefault();
     const f = ev.target, fd = new FormData(f);
     fd.set("unwrap", f.unwrap.checked ? "true" : "false"); fd.set("static", f.static.checked ? "true" : "false");
+    fd.set("image", document.getElementById("dyn-run-image").value);
     status.textContent = "Uploading…";
     try {
       const d = await dynJson("/api/dynamic/upload", { method: "POST", body: fd });

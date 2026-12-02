@@ -63,7 +63,8 @@ def images() -> list[dict]:
             continue
         info["present"] = (d / info.get("file", "")).is_file()
         out.append(info)
-    return out
+    # newest first, whatever the distro (file names start with the distro name)
+    return sorted(out, key=lambda i: str(i.get("created", "")), reverse=True)
 
 
 def status() -> dict:

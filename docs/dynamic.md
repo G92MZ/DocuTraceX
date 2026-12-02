@@ -54,6 +54,9 @@ image whose hash still matches.
 - **A file of an existing case**: `POST /api/dynamic/runs {"analysis_id", "path" (case-relative, default the
   original), "minutes"}`.
 
+Both take an optional `image` (its SHA-256; the Dynamic tab has a selector *in the image of*): with several
+sandbox distros, each with its image, you pick which one the sample runs in. Default: the newest image.
+
 Runs appear in **Tasks** (`type: dynamic`), one at a time (the others wait as *queued*), with a live counter
 (time · phase · API calls · instructions · last API). **Cancel** is Stop: what was seen is kept. Results:
 `<case>/dynamic/<task id>/run.json` and `dropped.zip`; `GET /api/dynamic/runs/<case>` lists them.

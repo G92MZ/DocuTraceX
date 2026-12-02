@@ -55,7 +55,7 @@ def _fake(gate: threading.Event | None = None, calls: list | None = None):
 def test_upload_marks_case_and_queues_the_run(client, monkeypatch) -> None:
     calls = []
     monkeypatch.setattr(queue.runs, "execute", _fake(calls=calls))
-    monkeypatch.setattr(queue, "start", lambda a, r, t, arch=None, execute=None, _s=queue.start: _s(a, r, t, arch, _fake(calls=calls)))
+    monkeypatch.setattr(queue, "start", lambda a, r, t, arch=None, execute=None, image="", _s=queue.start: _s(a, r, t, arch, _fake(calls=calls), image))
     r = client.post("/api/dynamic/upload", data={"static": "false", "minutes": "5"},
                     files={"file": ("factura-2026-0187.bin", SC)})
     assert r.status_code == 200, r.text
@@ -70,7 +70,7 @@ def test_upload_marks_case_and_queues_the_run(client, monkeypatch) -> None:
 
 
 def test_unwrap_upload_one_case_per_sample(client, monkeypatch) -> None:
-    monkeypatch.setattr(queue, "start", lambda a, r, t, arch=None, execute=None, _s=queue.start: _s(a, r, t, arch, _fake()))
+    monkeypatch.setattr(queue, "start", lambda a, r, t, arch=None, execute=None, image="", _s=queue.start: _s(a, r, t, arch, _fake(), image))
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("a.bin", SC)
@@ -109,3 +109,28 @@ def test_run_rejects_paths_outside_the_case(client) -> None:
     r = client.post("/api/cases", files={"file": ("factura.bin", SC)}).json()
     bad = client.post("/api/dynamic/runs", json={"analysis_id": r["analysis_id"], "path": "../../etc/passwd"})
     assert bad.status_code == 400
+
+
+def test_run_in_a_chosen_image(client, monkeypatch, tmp_path) -> None:
+    import hashlib
+
+    from docutracex.dynamic import images
+    images.set_images_dir(str(tmp_path / "imgs"))
+    for name, created in (("zeta-box", "2026-12-01T10:00:00Z"), ("alpha-box", "2026-12-02T10:00:00Z")):
+        tar = tmp_path / "imgs" / f"{name}-1.tar"
+        tar.write_bytes(name.encode())
+        tar.with_suffix(".json").write_text(json.dumps({"distro": name, "file": tar.name, "path": str(tar),
+                                                        "sha256": hashlib.sha256(name.encode()).hexdigest(), "created": created}))
+    assert [i["distro"] for i in images.images()] == ["alpha-box", "zeta-box"]       # newest first, not by name
+    seen = {}
+
+    def execute(data, name, *, timeout, arch, cancel, on_progress, image=None):
+        seen["image"] = image
+        return _fake()(data, name, timeout=timeout, arch=arch, cancel=cancel, on_progress=on_progress)
+    r = client.post("/api/cases", files={"file": ("factura.bin", SC)}).json()
+    zeta = hashlib.sha256(b"zeta-box").hexdigest()
+    t = queue.start(r["analysis_id"], r["original"]["stored_path"], 300, execute=execute, image=zeta)
+    _wait(t.id)
+    assert seen["image"]["distro"] == "zeta-box"
+    bad = client.post("/api/dynamic/runs", json={"analysis_id": r["analysis_id"], "image": "00" * 32})
+    assert bad.status_code == 400 and "not available" in bad.json()["detail"]

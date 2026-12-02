@@ -102,8 +102,11 @@ def listing(analysis_id: str) -> list[dict]:
 
 
 def start(analysis_id: str, rel: str, timeout: int = runs.DEFAULT_TIMEOUT, arch: str | None = None,
-          execute=runs.execute):
-    """Queue a run of ``rel`` (a file inside the case). Returns the task."""
+          execute=runs.execute, image: str = ""):
+    """Queue a run of ``rel`` (a file inside the case) in the image with SHA-256 ``image`` (default: the newest).
+    Returns the task."""
+    if image and runs.pick_image(image) is None:
+        raise ValueError("That image is not available any more: pick another one in the Dynamic tab.")
     from ..config import settings
     from ..tasks import QUEUED, RUNNING, manager
     paths = CasePaths(analysis_id)
@@ -122,7 +125,8 @@ def start(analysis_id: str, rel: str, timeout: int = runs.DEFAULT_TIMEOUT, arch:
         try:
             manager.set_background_state(task, RUNNING)
             manager.set_step_detail(task, "preparing the disposable copy")
-            out = execute(target.read_bytes(), target.name, timeout=timeout, arch=arch, cancel=cancel,
+            extra = {"image": runs.pick_image(image)} if image else {}
+            out = execute(target.read_bytes(), target.name, timeout=timeout, arch=arch, cancel=cancel, **extra,
                           on_progress=lambda p: manager.set_step_detail(task, detail(p)))
         finally:
             _SLOT.release()

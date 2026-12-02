@@ -3,6 +3,13 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.290.0 — 2026-12-02 (#376)
+
+**Dynamic analysis: choose which sandbox a sample runs in**
+
+- New "in the image of" selector in Run. With several sandbox distros, each with its own image, you pick which one to use; by default it is the newest.
+- The newest image is now chosen by date, not by distro name.
+
 ## 1.289.1 — 2026-12-02 (#375)
 
 **Dynamic analysis: runs cannot reach Windows through WSL interop**
