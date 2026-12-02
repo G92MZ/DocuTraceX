@@ -349,6 +349,13 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
     _scan_dumps(t, run_dir / "dumps")
     if memdump_zip:
         _memdump(t, memdump_zip, run_dir)
+    ex = result.get("exports")
+    if ex:
+        t["exports"] = ex
+        if ex.get("not_run") and not ex.get("requested"):
+            t["highlights"].append({"cat": "loading", "i": None,
+                                    "text": f"{ex['functions']} exported functions: ran {len(ex.get('ran') or [])} (likely ones first), "
+                                            f"{ex['not_run']} not run: pick one with 'export' to run it"})
     if result.get("memdump_error"):
         t["memdump"] = {"regions": [], "skipped": [f"memory dump failed: {result['memdump_error']}"]}
     _iocs(t)

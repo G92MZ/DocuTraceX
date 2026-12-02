@@ -652,6 +652,11 @@ def _dynamic(cid: str) -> str:
             out += ["", f"**Error:** {_md(r['error'])}"]
         if r.get("warnings"):
             out += ["", "**Warnings:** " + "; ".join(_md(w) for w in r["warnings"])]
+        ex = t.get("exports")
+        if ex:
+            out += ["", f"**Exports:** {ex.get('functions')} exported functions; ran "
+                    + (f"the one requested ({_md(ex['requested'])})" if ex.get("requested") else "the likely ones first")
+                    + f": {_md(', '.join(ex.get('ran') or []))}" + (f"; {ex['not_run']} not run" if ex.get("not_run") else "")]
         out += ["", "### Categories", "", _table(["Category", "Calls"], sorted(t.get("categories", {}).items(), key=lambda x: -x[1]))]
         out += ["", f"### Highlights ({len(t.get('highlights') or [])})", "",
                 _table(["#", "Category", "What"], [[h.get("i"), h.get("cat"), h.get("text")] for h in t.get("highlights") or []])]

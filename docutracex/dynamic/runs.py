@@ -51,6 +51,21 @@ INSIDE = Path(__file__).with_name("inside.py")
 Popen = Callable[..., subprocess.Popen]
 
 
+def is_dotnet(data: bytes) -> bool:
+    """A PE with a CLR header (data directory 14): speakeasy runs its native stub only, not the .NET code."""
+    try:
+        e = int.from_bytes(data[0x3C:0x40], "little")
+        if data[e:e + 4] != b"PE\0\0":
+            return False
+        opt = e + 24
+        magic = int.from_bytes(data[opt:opt + 2], "little")
+        dirs = opt + (96 if magic == 0x10B else 112)
+        rva = int.from_bytes(data[dirs + 14 * 8:dirs + 14 * 8 + 4], "little")
+        return rva != 0
+    except (IndexError, ValueError):
+        return False
+
+
 def kind_of(data: bytes) -> str:
     if data[:2] == b"MZ":
         return "pe"
@@ -120,7 +135,7 @@ def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, t
             arch: str | None = None, cancel: threading.Event | None = None,
             on_progress: Callable[[dict], None] | None = None,
             run: wsl.Runner | None = None, popen: Popen | None = None, exe: str | None = None,
-            long_run: wsl.Runner | None = None, memdump: bool = False) -> dict:
+            long_run: wsl.Runner | None = None, memdump: bool = False, export: str = "") -> dict:
     """Run ``sample`` once. Returns {state, kind, distro, image, result, error, stderr, log}; state is
     done / stopped / timeout / failed. Never leaves the disposable distro behind."""
     exe = exe or wsl.executable()
@@ -146,6 +161,9 @@ def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, t
         out["error"] = f"The image {tar.name} is missing or its SHA-256 no longer matches the manifest: create it again."
         return out
     log.append(f"image {tar.name} verified (SHA-256 {image['sha256'][:16]}…)")
+    if kind == "pe" and is_dotnet(sample):
+        out["warnings"].append(".NET assembly: speakeasy does not emulate the .NET runtime (only the native stub "
+                               "runs), so the trace will be short. The static analysis (.NET tab, C2) covers it.")
     try:
         others = [d["name"] for d in wsl.distros(run, exe)["distros"]
                   if d["state"].lower() in RUNNING and not d["name"].startswith(PREFIX)]
@@ -173,7 +191,7 @@ def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, t
         out["warnings"] += [f"WSL (global): {c['label']}: {c['detail']}" for c in checks["checks"]
                             if c.get("warn") and not c["ok"] and c["id"].startswith("host:")]
         cfg = {"kind": kind, "name": Path(name).name[:100] or "sample", "timeout": timeout, "arch": arch,
-               "max_api_calls": MAX_API_CALLS, "memdump": bool(memdump)}
+               "max_api_calls": MAX_API_CALLS, "memdump": bool(memdump), "export": (export or "").strip()[:100]}
         proc = popen(command(exe, distro, kind))
         _talk(proc, payload(sample, cfg), out, timeout, cancel, on_progress,
               lambda: run([exe, "-d", distro, "-u", "root", "--exec", "pkill", "-USR1", "-f", "dtxboot"]),

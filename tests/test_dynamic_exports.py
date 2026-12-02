@@ -1,0 +1,47 @@
+"""DLL exports in a dynamic run: the export the analyst picks, or the likely ones first; .NET flagged."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+import pytest
+
+from docutracex.dynamic import runs, trace
+
+INSIDE = Path(runs.__file__).with_name("inside.py").read_text()
+_src = INSIDE[INSIDE.index("# ---- exports plan (begin)"):INSIDE.index("# ---- exports plan (end)")]
+G: dict = {}
+exec(compile(_src, "inside-exports", "exec"), G)                       # the block the runner uses, as is
+
+
+def _exp(names):
+    return [NS(name=n, ordinal=i + 1, kind="function", forwarder=None) for i, n in enumerate(names)]
+
+
+def test_likely_exports_first_and_limit() -> None:
+    names = [f"VerFunc{i:02d}" for i in range(34)] + ["DllRegisterServer", "ServiceMain", "Zeta"]
+    exports = _exp(names) + [NS(name="Fwd", ordinal=99, kind="function", forwarder="kernel32.Sleep"),
+                             NS(name="DllMain", ordinal=100, kind="function", forwarder=None)]
+    ordered, info = G["plan_exports"](exports)
+    assert [e.name for e in ordered[:2]] == ["DllRegisterServer", "ServiceMain"] and len(ordered) == G["EXPORT_LIMIT"]
+    assert info["functions"] == 37 and info["not_run"] == 17 and info["forwarded_or_data"] == 2
+
+
+def test_requested_export_by_name_or_ordinal() -> None:
+    exports = _exp(["Alpha", "Beta", "Gamma"])
+    assert G["plan_exports"](exports, "beta")[1]["ran"] == ["Beta"]
+    assert G["plan_exports"](exports, "#3")[1]["ran"] == ["Gamma"]
+    with pytest.raises(LookupError, match="Alpha, Beta, Gamma"):
+        G["plan_exports"](exports, "Nope")
+
+
+def test_exports_in_trace_and_dotnet_flag(tmp_path) -> None:
+    t = trace.build({"tool": "speakeasy", "report": {"runs": []},
+                     "exports": {"functions": 40, "requested": "", "ran": ["DllRegisterServer"], "not_run": 20}}, tmp_path)
+    assert t["exports"]["not_run"] == 20 and any("20 not run" in h["text"] for h in t["highlights"])
+    sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
+    import binkit as bk
+    assert not runs.is_dotnet(bk.pe(dll=True, exports=["X"])) and not runs.is_dotnet(b"MZ" + b"\0" * 100)
+    assert runs.is_dotnet(bk.pe(dotnet={"assembly": "Factura", "strings": [], "user_strings": []}))
