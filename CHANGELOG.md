@@ -3,6 +3,13 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.290.1 — 2026-12-02 (#377)
+
+**Dynamic analysis: runs no longer fail while the image is being copied**
+
+- Fixed: every run failed with "timed out after 30 seconds", because copying a multi-GB image (`wsl --import`) takes longer than that. Copying, deleting the copy and shutting WSL down now have no short time limit.
+- Other WSL commands get 2 minutes instead of 30 seconds, because the first start of a fresh copy can be slow.
+
 ## 1.290.0 — 2026-12-02 (#376)
 
 **Dynamic analysis: choose which sandbox a sample runs in**
