@@ -1,0 +1,201 @@
+"""One dynamic run: a disposable copy of the image, the sample in, the trace out, the copy destroyed.
+
+1. The image's SHA-256 must still match its manifest (a tampered or truncated image is never used).
+2. ``wsl --import dtx-run-<id>`` makes a throw-away distro from it and the hardening checks run again on it.
+3. The sample goes in on **stdin** with the runner script (``inside.py``) — no Windows path, nothing written
+   to the image — and runs as the non-root ``dtx`` user: speakeasy for PE / shellcode, Qiling for ELF.
+4. Stop or the time limit send ``SIGUSR1``: the emulation ends and still reports what it saw; if it does not
+   answer within a grace period the distro is terminated.
+5. Always, even on errors: ``--terminate``, ``--unregister`` (deletes its disk), ``wsl --shutdown`` (this
+   closes every WSL distro) and the run folder is removed. ``cleanup_orphans`` does the same at startup for
+   any ``dtx-run-*`` left by a crash.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import threading
+import time
+import uuid
+from collections.abc import Callable
+from pathlib import Path
+
+from . import hardening, images, wsl
+
+PREFIX = "dtx-run-"
+DEFAULT_TIMEOUT = 30 * 60
+MAX_TIMEOUT = 2 * 3600
+GRACE = 90
+MAX_API_CALLS = 5_000_000
+PYTHON = {"pe": "/opt/dtx/speakeasy/bin/python", "shellcode": "/opt/dtx/speakeasy/bin/python",
+          "elf": "/opt/dtx/qiling/bin/python"}
+BOOT = "import sys;d=sys.stdin.buffer.read();n=int.from_bytes(d[:4]);exec(d[4:4+n],dict(D=d[4+n:]))#dtxboot"
+INSIDE = Path(__file__).with_name("inside.py")
+
+Popen = Callable[..., subprocess.Popen]
+
+
+def kind_of(data: bytes) -> str:
+    if data[:2] == b"MZ":
+        return "pe"
+    if data[:4] == b"\x7fELF":
+        return "elf"
+    return "shellcode"
+
+
+def payload(sample: bytes, cfg: dict) -> bytes:
+    code = INSIDE.read_bytes()
+    c = json.dumps(cfg).encode()
+    return len(code).to_bytes(4, "big") + code + len(c).to_bytes(4, "big") + c + sample
+
+
+def _popen(args: list[str]) -> subprocess.Popen:
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    return subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            creationflags=flags)
+
+
+def pick_image(sha: str | None = None) -> dict | None:
+    present = [i for i in images.images() if i.get("present")]
+    return next((i for i in present if not sha or i["sha256"] == sha), None)
+
+
+def _destroy(distro: str, folder: Path, run: wsl.Runner, exe: str, log: list[str]) -> None:
+    for args in (["--terminate", distro], ["--unregister", distro], ["--shutdown"]):
+        try:
+            code, _ = run([exe, *args])
+            log.append(f"wsl {' '.join(args)} → {code}")
+        except Exception as e:  # noqa: BLE001
+            log.append(f"wsl {' '.join(args)} failed: {e}")
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+def cleanup_orphans(run: wsl.Runner | None = None, exe: str | None = None) -> list[str]:
+    """Unregister every ``dtx-run-*`` distro left behind (a crash or a closed app mid-run)."""
+    exe = exe or wsl.executable()
+    if not exe:
+        return []
+    run = run or wsl._run
+    gone = []
+    for d in wsl.distros(run, exe)["distros"]:
+        if d["name"].startswith(PREFIX):
+            run([exe, "--terminate", d["name"]])
+            run([exe, "--unregister", d["name"]])
+            gone.append(d["name"])
+    shutil.rmtree(images.images_dir() / "runs", ignore_errors=True)
+    return gone
+
+
+def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, timeout: int = DEFAULT_TIMEOUT,
+            arch: str | None = None, cancel: threading.Event | None = None,
+            on_progress: Callable[[dict], None] | None = None,
+            run: wsl.Runner | None = None, popen: Popen | None = None, exe: str | None = None) -> dict:
+    """Run ``sample`` once. Returns {state, kind, distro, image, result, error, stderr, log}; state is
+    done / stopped / timeout / failed. Never leaves the disposable distro behind."""
+    exe = exe or wsl.executable()
+    run = run or wsl._run
+    popen = popen or _popen
+    timeout = max(60, min(int(timeout), MAX_TIMEOUT))
+    kind = kind_of(sample)
+    out = {"state": "failed", "kind": kind, "distro": "", "image": None, "result": None, "error": "",
+           "stderr": "", "log": []}
+    log = out["log"]
+    if not exe:
+        out["error"] = "WSL is not installed on this machine."
+        return out
+    image = image or pick_image()
+    if not image:
+        out["error"] = "There is no image yet: create one in the Dynamic tab (Crear imagen)."
+        return out
+    out["image"] = {k: image.get(k) for k in ("file", "sha256", "distro", "created")}
+    tar = Path(image["path"])
+    if not tar.is_file() or images.sha256(tar) != image["sha256"]:
+        out["error"] = f"The image {tar.name} is missing or its SHA-256 no longer matches the manifest: create it again."
+        return out
+    log.append(f"image {tar.name} verified (SHA-256 {image['sha256'][:16]}…)")
+    rid = uuid.uuid4().hex[:12]
+    distro = out["distro"] = PREFIX + rid
+    folder = images.images_dir() / "runs" / rid
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        code, raw = run([exe, "--import", distro, str(folder), str(tar), "--version", "2"])
+        if code != 0:
+            raise RuntimeError("wsl --import failed: " + " ".join(wsl.decode(raw).split())[:300])
+        log.append(f"disposable copy {distro} imported")
+        checks = hardening.check(distro, run, exe)
+        if not checks["ready"]:
+            failed = [c["label"] for c in checks["checks"] if not c["ok"]]
+            raise RuntimeError(checks["error"] or "The copy does not pass the checks: " + "; ".join(failed))
+        log.append("hardening checks passed on the copy")
+        cfg = {"kind": kind, "name": Path(name).name[:100] or "sample", "timeout": timeout, "arch": arch,
+               "max_api_calls": MAX_API_CALLS}
+        proc = popen([exe, "-d", distro, "-u", "dtx", "--cd", "/tmp", "--", PYTHON[kind], "-c", BOOT])
+        _talk(proc, payload(sample, cfg), out, timeout, cancel, on_progress,
+              lambda: run([exe, "-d", distro, "-u", "root", "--", "pkill", "-USR1", "-f", "dtxboot"]),
+              lambda: run([exe, "--terminate", distro]))
+    except Exception as e:  # noqa: BLE001
+        out["state"], out["error"] = "failed", out["error"] or str(e)
+    finally:
+        _destroy(distro, folder, run, exe, log)
+    return out
+
+
+def _talk(proc, data: bytes, out: dict, timeout: int, cancel, on_progress, soft_stop, hard_stop) -> None:
+    """Feed the payload, follow the progress lines and collect the result."""
+    lines: list[bytes] = []
+
+    def feed():
+        try:
+            proc.stdin.write(data)
+            proc.stdin.close()
+        except OSError:
+            pass
+
+    def read():
+        for line in proc.stdout:
+            if line.startswith(b"@@DTX progress ") and on_progress:
+                try:
+                    on_progress(json.loads(line[15:]))
+                except ValueError:
+                    pass
+            else:
+                lines.append(line)
+
+    threads = [threading.Thread(target=feed, daemon=True), threading.Thread(target=read, daemon=True)]
+    for t in threads:
+        t.start()
+    start = time.monotonic()
+    asked = None
+    why = ""
+    while proc.poll() is None:
+        now = time.monotonic()
+        if asked is None and cancel is not None and cancel.is_set():
+            asked, why = now, "stopped"
+            soft_stop()
+        elif asked is None and now - start > timeout + 30:
+            asked, why = now, "timeout"
+            soft_stop()
+        elif asked is not None and now - asked > GRACE:
+            hard_stop()
+            proc.kill()
+            break
+        time.sleep(0.5)
+    threads[1].join(timeout=10)
+    try:
+        out["stderr"] = proc.stderr.read().decode("utf-8", "replace")[-4000:]
+    except Exception:  # noqa: BLE001, S110
+        pass
+    for line in lines:
+        if line.startswith(b"@@DTX result "):
+            out["result"] = json.loads(line[13:])
+            stopped = out["result"].get("stopped")
+            out["state"] = why or ("stopped" if stopped else "done")
+            return
+        if line.startswith(b"@@DTX error "):
+            err = json.loads(line[12:])
+            out["error"], out["stderr"] = err.get("error", ""), err.get("trace", "") or out["stderr"]
+            return
+    out["state"] = why or "failed"
+    out["error"] = out["error"] or ("no result: the emulation was killed" if why else "the runner exited without a result")

@@ -28,3 +28,16 @@ runs `wsl --export` in the background and writes `dtx-sandbox-<UTC stamp>.tar` w
 `data/dynamic/` unless you change it (`PUT /api/dynamic/images/dir {"path": "D:\\dtx-images"}`);
 `GET /api/dynamic/images` lists them and the export in progress. Every run will start from a fresh copy of an
 image whose hash still matches.
+
+## A run
+
+1. The image's SHA-256 is checked against its manifest; a mismatch is refused.
+2. `wsl --import dtx-run-<id>` creates a throw-away copy and the hardening checks run again on it.
+3. The sample is sent on stdin together with the runner script (nothing is written to the image, no Windows
+   path is involved) and runs as `dtx`: speakeasy for PE and shellcode, Qiling for ELF. Default limit 30 min,
+   up to 2 h; API sleeps are emulated, not waited.
+4. Stop (or the time limit) asks the emulation to end and still returns everything seen so far; after 90 s
+   without an answer the copy is terminated.
+5. Always: `wsl --terminate`, `wsl --unregister` (its disk is deleted), `wsl --shutdown` — **this closes every
+   WSL distro you have open** — and the run folder is removed. Leftover `dtx-run-*` copies are removed when
+   DocuTraceX starts.
