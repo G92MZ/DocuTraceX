@@ -15,6 +15,31 @@ from ..dynamic import hardening, images, queue, runs, setup, wsl
 router = APIRouter(prefix="/api/dynamic", tags=["dynamic"])
 
 
+def enabled() -> bool:
+    from .. import appsettings
+    return bool(appsettings.load().get("dynamic", {}).get("enabled", False))
+
+
+def _need_enabled() -> None:
+    if not enabled():
+        raise HTTPException(status_code=409, detail="Dynamic analysis is off: turn it on in the Dynamic tab.")
+
+
+@router.get("/enabled")
+async def get_enabled() -> dict:
+    """The Dynamic tab's switch (off by default): nothing runs while it is off."""
+    return {"enabled": enabled()}
+
+
+@router.put("/enabled")
+async def set_enabled(on: bool = Body(..., embed=True)) -> dict:
+    from .. import appsettings
+    data = appsettings.load()
+    data.setdefault("dynamic", {})["enabled"] = bool(on)
+    appsettings.save(data)
+    return {"enabled": enabled()}
+
+
 @router.get("/distros")
 async def list_distros() -> dict:
     """WSL distros on this machine; WSL 1 ones are listed but not selectable."""
@@ -49,6 +74,7 @@ async def list_images() -> dict:
 @router.post("/images")
 async def create_image(distro: str = Body(..., embed=True)) -> dict:
     """Crear imagen: export a distro that passes every check. Runs in the background."""
+    _need_enabled()
     r = await asyncio.to_thread(images.create, distro)
     if not r["started"]:
         raise HTTPException(status_code=409, detail=r["error"])
@@ -72,6 +98,7 @@ def _timeout(minutes: int) -> int:
 async def run_case_file(analysis_id: str = Body(...), path: str = Body(""), minutes: int = Body(30)) -> dict:
     """Run one file of an existing case (default: its original) in the sandbox. Queued in Tasks."""
     from ..cases import CaseError, get_case
+    _need_enabled()
     try:
         rel = path or get_case(analysis_id)["original"]["stored_path"]
         return {"task": queue.start(analysis_id, rel, _timeout(minutes)).public()}
@@ -90,6 +117,7 @@ async def upload_and_run(request: Request, file: UploadFile = File(...), passwor
     from ..tasks import manager
     from .cases import _audit_upload, _user
 
+    _need_enabled()
     work = Path(tempfile.mkdtemp(prefix="dtx-dyn-"))
     try:
         up = work / "upload.bin"

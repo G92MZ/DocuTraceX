@@ -3,6 +3,14 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.284.0 — 2026-12-02 (#366)
+
+**New Dynamic tab (WSL sandbox)**
+
+- Off by default: turn it on to list your WSL distros, run the hardening checks (each failure shows its fix) and follow the setup steps.
+- "Crear imagen" exports a distro that passes every check; runs always start from a fresh copy of it.
+- Upload a sample (or a password-protected archive) or pick a file of a case to run it; follow it live, stop it, and download `run.json` / `dropped.zip`.
+
 ## 1.283.0 — 2026-12-02 (#365)
 
 **Dynamic analysis: runs from an upload or a case, queued in Tasks**

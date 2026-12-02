@@ -23,7 +23,11 @@ SC = b"\x31\xc0\xc3"  # xor eax,eax ; ret — inert
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "cases_dir", tmp_path / "cases")
     (tmp_path / "cases").mkdir()
-    return TestClient(create_app())
+    monkeypatch.setenv("DOCUTRACEX_CONFIG_DIR", str(tmp_path / "config"))
+    c = TestClient(create_app())
+    assert c.post("/api/dynamic/upload", files={"file": ("x.bin", SC)}).status_code == 409   # off by default
+    assert c.put("/api/dynamic/enabled", json={"on": True}).json() == {"enabled": True}
+    return c
 
 
 def _wait(tid, states=("completed", "failed", "cancelled")):

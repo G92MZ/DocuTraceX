@@ -44,6 +44,7 @@
       <button class="tab" type="button" data-view="ml"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><rect class="duo" x="6" y="6" width="12" height="12" rx="2.5"/><path d="M9.5 2.5v3.5M14.5 2.5v3.5M9.5 18v3.5M14.5 18v3.5M2.5 9.5H6M2.5 14.5H6M18 9.5h3.5M18 14.5h3.5"/><circle cx="12" cy="12" r="2" class="dot"/></svg><span>Machine Learning</span></button>
       <button class="tab" type="button" data-view="c2"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.2" class="dot"/><path d="M8.6 15.4a4.8 4.8 0 0 1 0-6.8M15.4 8.6a4.8 4.8 0 0 1 0 6.8"/><path d="M5.6 18.4a9 9 0 0 1 0-12.8M18.4 5.6a9 9 0 0 1 0 12.8" class="thin"/></svg><span>C2 / Beacons</span></button>
       <button class="tab" type="button" data-view="hex"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><rect class="duo" x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M7 9.5h2M11 9.5h2M15 9.5h2M7 14.5h2M11 14.5h2" /><path d="M15 14.5h2" class="thin"/></svg><span>Hex</span></button>
+      <button class="tab" type="button" data-view="dynamic" title="Run a sample in a disposable, hardened WSL copy (speakeasy / Qiling)"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path class="duo" d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><span>Dynamic</span></button>
       </div>
     </div>
     <div class="tab-group tab-group-ai" role="group" aria-label="AI">
@@ -292,6 +293,43 @@
         </div>
         <div id="hex-quick-note" class="hint-line quick-note"></div>
         <div id="hex-body"></div>
+      </section>
+    </div>
+
+    <!-- Dynamic (WSL) -->
+    <div class="view" data-view="dynamic" hidden>
+      <section class="panel">
+        <div class="diag-head"><h2>Dynamic analysis (WSL)</h2>
+          <label class="dyn-switch"><input type="checkbox" id="dyn-enabled"> <span>Enabled</span></label></div>
+        <p class="hint-line">Samples run only inside a disposable copy of a hardened WSL 2 distro, as a non-root user, with speakeasy (PE / shellcode) or Qiling (ELF). The copy is deleted after each run and WSL is shut down (<b>this closes every WSL distro you have open</b>). Nothing runs from New analysis.</p>
+        <div id="dyn-off" class="hint-line">Dynamic analysis is off. Turn it on to prepare a sandbox and run samples.</div>
+        <div id="dyn-body" hidden>
+          <h3>1 · Sandbox distro</h3>
+          <div id="dyn-distros"></div>
+          <div id="dyn-checks"></div>
+          <details id="dyn-setup" class="dyn-setup"><summary>How to prepare a sandbox distro</summary><ol id="dyn-steps"></ol></details>
+          <h3>2 · Image</h3>
+          <div class="upload"><span class="hint-line">Folder:</span><input id="dyn-dir" class="dyn-dir" type="text"><button id="dyn-dir-save" class="btn btn-ghost btn-sm" type="button">Save</button>
+            <button id="dyn-image" class="btn btn-sm" type="button" disabled title="Pick a distro that passes every check">Crear imagen</button></div>
+          <div id="dyn-job" class="hint-line"></div>
+          <div id="dyn-images"></div>
+          <h3>3 · Run</h3>
+          <form id="dyn-upload" class="upload">
+            <input type="file" name="file" required>
+            <input type="password" name="password" placeholder="Archive password (infected…)" autocomplete="off">
+            <label class="hint-line"><input type="checkbox" name="unwrap" checked> unwrap: the archive only carries the samples</label>
+            <label class="hint-line"><input type="checkbox" name="static" checked> static analysis too</label>
+            <label class="hint-line">limit <input type="number" name="minutes" value="30" min="1" max="120" class="dyn-min"> min</label>
+            <button class="btn btn-sm" type="submit">Upload and run</button>
+          </form>
+          <div class="upload"><span class="hint-line">or a file of a case:</span><select id="dyn-case" class="ai-case-select"></select><select id="dyn-file" class="ai-case-select"></select>
+            <label class="hint-line">limit <input type="number" id="dyn-min" value="30" min="1" max="120" class="dyn-min"> min</label>
+            <button id="dyn-run" class="btn btn-sm" type="button">Run</button></div>
+          <div id="dyn-status" class="hint-line"></div>
+          <h3>Runs</h3>
+          <div id="dyn-live"></div>
+          <div id="dyn-runs"></div>
+        </div>
       </section>
     </div>
 
