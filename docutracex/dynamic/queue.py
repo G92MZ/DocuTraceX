@@ -1,0 +1,102 @@
+"""Dynamic runs as Tasks: one at a time, a live counter in the task, Stop = the task's Cancel.
+
+A run is a background task of the case (``type: dynamic``, target = the case-relative file). While another
+run is going it waits as *queued*. The result goes to ``<case>/dynamic/<task id>/``: ``run.json`` (state,
+image, timings, the tool's full report) and ``dropped.zip`` (files the sample wrote), also when stopped.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import threading
+import time
+from pathlib import Path
+
+from ..storage import CasePaths
+from . import runs
+
+_SLOT = threading.Lock()
+
+
+def _clock(s: float) -> str:
+    s = int(s)
+    return f"{s // 3600}:{s // 60 % 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
+
+
+def detail(p: dict) -> str:
+    """The live counter shown in the task: time, phase, API calls, instructions, last API."""
+    parts = [_clock(p.get("elapsed", 0)), p.get("phase", "")]
+    if p.get("calls") is not None:
+        parts.append(f"{p['calls']:,} API calls")
+    if p.get("instructions"):
+        parts.append(f"{p['instructions']:,} instructions")
+    if p.get("last"):
+        parts.append(f"last: {p['last']}")
+    return " · ".join(x for x in parts if x)
+
+
+def save(paths: CasePaths, run_id: str, rel: str, out: dict) -> Path:
+    d = paths.root / "dynamic" / run_id
+    d.mkdir(parents=True, exist_ok=True)
+    res = dict(out.get("result") or {})
+    z = res.pop("dropped_zip_b64", "")
+    if z:
+        (d / "dropped.zip").write_bytes(base64.b64decode(z))
+    doc = {k: v for k, v in out.items() if k != "result"}
+    doc.update(run_id=run_id, file=rel, finished_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+               result=res, dropped_zip="dropped.zip" if z else "")
+    (d / "run.json").write_text(json.dumps(doc, indent=1, default=str), encoding="utf-8")
+    return d
+
+
+def listing(analysis_id: str) -> list[dict]:
+    out = []
+    base = CasePaths(analysis_id).root / "dynamic"
+    for f in sorted(base.glob("*/run.json")) if base.is_dir() else []:
+        try:
+            doc = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        r = doc.get("result") or {}
+        out.append({k: doc.get(k) for k in ("run_id", "file", "state", "kind", "error", "finished_utc", "image",
+                                             "dropped_zip")} | {"tool": r.get("tool"), "elapsed": r.get("elapsed")})
+    return out
+
+
+def start(analysis_id: str, rel: str, timeout: int = runs.DEFAULT_TIMEOUT, arch: str | None = None,
+          execute=runs.execute):
+    """Queue a run of ``rel`` (a file inside the case). Returns the task."""
+    from ..config import settings
+    from ..tasks import QUEUED, RUNNING, manager
+    paths = CasePaths(analysis_id)
+    root = paths.root.resolve()
+    target = (paths.root / rel).resolve()
+    if root not in target.parents or not target.is_file():
+        raise ValueError("No such file in the case.")
+    rel = target.relative_to(root).as_posix()
+
+    def job(task, cancel: threading.Event) -> str:
+        manager.set_background_state(task, QUEUED)
+        manager.set_step_detail(task, "waiting for the run in progress")
+        while not _SLOT.acquire(timeout=1):
+            if cancel.is_set():
+                return "cancelled before it started"
+        try:
+            manager.set_background_state(task, RUNNING)
+            manager.set_step_detail(task, "preparing the disposable copy")
+            out = execute(target.read_bytes(), target.name, timeout=timeout, arch=arch, cancel=cancel,
+                          on_progress=lambda p: manager.set_step_detail(task, detail(p)))
+        finally:
+            _SLOT.release()
+        manager.hold_case(task)
+        try:
+            save(paths, task.id, rel, out)
+        finally:
+            manager.release_case(task)
+        if out["state"] == "failed":
+            raise RuntimeError(out["error"] or "the run failed")
+        return f"{out['state']}: {out.get('result', {}).get('tool', '')} on {target.name}"
+
+    return manager.start_background("dynamic", analysis_id, target.name, rel, job, "Dynamic analysis (WSL)",
+                                    cases_dir=settings.cases_dir)

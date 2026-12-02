@@ -41,3 +41,15 @@ image whose hash still matches.
 5. Always: `wsl --terminate`, `wsl --unregister` (its disk is deleted), `wsl --shutdown` — **this closes every
    WSL distro you have open** — and the run folder is removed. Leftover `dtx-run-*` copies are removed when
    DocuTraceX starts.
+
+## Running a sample
+
+- **From the Dynamic tab**: `POST /api/dynamic/upload` (file, password, `unwrap`, `minutes`, `static`). The case
+  is marked `origin: dynamic`; with `unwrap` every sample inside the archive gets its own case and run. The
+  static analysis runs too unless `static=false`.
+- **A file of an existing case**: `POST /api/dynamic/runs {"analysis_id", "path" (case-relative, default the
+  original), "minutes"}`.
+
+Runs appear in **Tasks** (`type: dynamic`), one at a time (the others wait as *queued*), with a live counter
+(time · phase · API calls · instructions · last API). **Cancel** is Stop: what was seen is kept. Results:
+`<case>/dynamic/<task id>/run.json` and `dropped.zip`; `GET /api/dynamic/runs/<case>` lists them.

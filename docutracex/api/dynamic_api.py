@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
+import tempfile
+from pathlib import Path
 
-from fastapi import APIRouter, Body, HTTPException
+from fastapi import APIRouter, Body, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import PlainTextResponse
 
-from ..dynamic import hardening, images, setup, wsl
+from ..dynamic import hardening, images, queue, runs, setup, wsl
 
 router = APIRouter(prefix="/api/dynamic", tags=["dynamic"])
 
@@ -59,3 +62,64 @@ async def set_images_dir(path: str = Body(..., embed=True)) -> dict:
         return {"dir": str(images.set_images_dir(path))}
     except (ValueError, OSError) as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+def _timeout(minutes: int) -> int:
+    return max(1, min(int(minutes or 30), runs.MAX_TIMEOUT // 60)) * 60
+
+
+@router.post("/runs")
+async def run_case_file(analysis_id: str = Body(...), path: str = Body(""), minutes: int = Body(30)) -> dict:
+    """Run one file of an existing case (default: its original) in the sandbox. Queued in Tasks."""
+    from ..cases import CaseError, get_case
+    try:
+        rel = path or get_case(analysis_id)["original"]["stored_path"]
+        return {"task": queue.start(analysis_id, rel, _timeout(minutes)).public()}
+    except (ValueError, KeyError, OSError, CaseError) as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+@router.post("/upload")
+async def upload_and_run(request: Request, file: UploadFile = File(...), password: str = Form(""),  # noqa: B008
+                         unwrap: bool = Form(False), minutes: int = Form(30), static: bool = Form(True)) -> dict:
+    """Upload from the Dynamic tab: the case is marked ``origin: dynamic`` and its file is run. With
+    ``unwrap`` every sample inside the archive (password or the usual ones) gets its own case and run."""
+    from .. import cases as case_service
+    from .. import unwrap as unwrapper
+    from ..config import settings
+    from ..tasks import manager
+    from .cases import _audit_upload, _user
+
+    work = Path(tempfile.mkdtemp(prefix="dtx-dyn-"))
+    try:
+        up = work / "upload.bin"
+        with up.open("wb") as fh:
+            shutil.copyfileobj(file.file, fh)
+        items, skipped = [(up, file.filename or "sample", None)], []
+        if unwrap:
+            try:
+                found, report = unwrapper.samples(up, password, work / "x")
+            except unwrapper.UnwrapError as e:
+                raise HTTPException(status_code=400, detail=str(e).replace("upload.bin", file.filename or "archive")) from e
+            skipped = report.get("skipped", [])
+            items = [(Path(s["path"]), s["name"], {"archive": file.filename or "archive", "inner": s["inner"],
+                                                   "password_source": report.get("password_source", "")})
+                     for s in found]
+        made = []
+        for path, name, src in items:
+            with path.open("rb") as fh:
+                m = case_service.create_case(fh, name, uploaded_by=_user(request), unwrapped_from=src, origin="dynamic")
+            _audit_upload(request, m, "uploaded a sample to run in the dynamic sandbox")
+            if static:
+                manager.submit("analyze", m["analysis_id"], name, target="full", cases_dir=settings.cases_dir)
+            m["task"] = queue.start(m["analysis_id"], m["original"]["stored_path"], _timeout(minutes)).public()
+            made.append(m)
+        return {"cases": made, "skipped": skipped}
+    finally:
+        unwrapper.cleanup(work)
+
+
+@router.get("/runs/{analysis_id}")
+async def case_runs(analysis_id: str) -> dict:
+    """Dynamic runs stored in a case."""
+    return {"runs": queue.listing(analysis_id)}

@@ -35,9 +35,27 @@ def emit(kind, obj):
     sys.stdout.flush()
 
 
+LIVE = {}
+
+
+def _live():
+    # speakeasy's current run: API calls, instructions and the last API (best effort, read-only)
+    try:
+        r = LIVE["se"].emu.curr_run
+        STATE["calls"], STATE["instructions"] = r.num_apis, r.instr_cnt
+        ev = getattr(r, "events", None) or []
+        if ev:
+            last = ev[-1]
+            STATE["last"] = str(getattr(last, "api_name", None) or (last.get("api_name") if isinstance(last, dict) else ""))[:120]
+    except Exception:  # noqa: BLE001, S110
+        pass
+
+
 def ticker():
     while True:
         time.sleep(2)
+        if "se" in LIVE:
+            _live()
         emit("progress", dict(STATE, elapsed=round(time.time() - T0, 1)))
 
 
@@ -47,7 +65,7 @@ def run_speakeasy():
     conf = get_default_config_dict()
     conf["limits"].update(per_run_time=CFG["timeout"], total_time=CFG["timeout"], api_calls=CFG["max_api_calls"],
                           api_loop_calls=CFG["max_api_calls"], instructions=0)
-    se = speakeasy.Speakeasy(config=conf, exit_event=STOP)
+    se = LIVE["se"] = speakeasy.Speakeasy(config=conf, exit_event=STOP)
     STATE["phase"] = "running"
     if CFG["kind"] == "pe":
         mod = se.load_module(data=SAMPLE, filename=CFG["name"])

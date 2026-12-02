@@ -16,7 +16,7 @@ import os
 import re
 import stat
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -43,12 +43,12 @@ _MAX_NAME = 120
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def new_analysis_id() -> str:
     """Timestamped, filesystem-safe, unique id. Doubles as the folder name."""
-    ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    ts = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     return f"{ts}-{uuid.uuid4().hex[:8]}"
 
 
@@ -74,7 +74,7 @@ QUICK_TOOLS = ("yara", "ml", "c2", "hex")
 
 def create_case(
     src: BinaryIO, original_filename: str, cases_dir: Path | None = None, quick: dict[str, Any] | None = None,
-    uploaded_by: str = "", unwrapped_from: dict[str, Any] | None = None,
+    uploaded_by: str = "", unwrapped_from: dict[str, Any] | None = None, origin: str = "",
 ) -> dict[str, Any]:
     """Create a new case from an open binary stream. Returns the manifest.
     ``unwrapped_from`` = the archive the file was taken out of (New analysis → Unwrap).
@@ -144,6 +144,8 @@ def create_case(
         manifest["uploaded_by"] = uploaded_by
     if unwrapped_from:
         manifest["unwrapped_from"] = unwrapped_from
+    if origin:  # "dynamic": uploaded from the Dynamic tab, so it is clear the sample was run
+        manifest["origin"] = origin
     write_json(paths.manifest, manifest)
     # ref: gmzpt
     write_json(paths.summary, _summary_from_manifest(manifest))
