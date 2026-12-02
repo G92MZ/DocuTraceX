@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -96,14 +97,16 @@ def _timeout(minutes: int) -> int:
 
 @router.post("/runs")
 async def run_case_file(analysis_id: str = Body(...), path: str = Body(""), minutes: int = Body(30),
-                        image: str = Body(""), memdump: bool = Body(False), export: str = Body("")) -> dict:
-    """Run one file of an existing case (default: its original) in the sandbox. Queued in Tasks."""
+                        image: str = Body(""), memdump: bool = Body(False), export: str = Body(""),
+                        with_files: list[str] = Body([])) -> dict:  # noqa: B008
+    """Run one file of an existing case (default: its original) in the sandbox. Queued in Tasks. ``with_files``:
+    other files of the case placed next to it (its DLLs, data files)."""
     from ..cases import CaseError, get_case
     _need_enabled()
     try:
         rel = path or get_case(analysis_id)["original"]["stored_path"]
         return {"task": queue.start(analysis_id, rel, _timeout(minutes), image=image, memdump=memdump,
-                                         export=export).public()}
+                                         export=export, with_files=with_files).public()}
     except (ValueError, KeyError, OSError, CaseError) as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
 
@@ -111,9 +114,11 @@ async def run_case_file(analysis_id: str = Body(...), path: str = Body(""), minu
 @router.post("/upload")
 async def upload_and_run(request: Request, file: UploadFile = File(...), password: str = Form(""),  # noqa: B008
                          unwrap: bool = Form(False), minutes: int = Form(30), static: bool = Form(True),
-                         image: str = Form(""), memdump: bool = Form(False), export: str = Form("")) -> dict:
+                         image: str = Form(""), memdump: bool = Form(False), export: str = Form(""),
+                         together: bool = Form(False), main: str = Form("")) -> dict:
     """Upload from the Dynamic tab: the case is marked ``origin: dynamic`` and its file is run. With
-    ``unwrap`` every sample inside the archive (password or the usual ones) gets its own case and run."""
+    ``unwrap`` every sample inside the archive (password or the usual ones) gets its own case and run. With
+    ``together`` the archive is one set: ``main`` (or its only EXE) is run with the other files next to it."""
     from .. import cases as case_service
     from .. import unwrap as unwrapper
     from ..config import settings
@@ -138,19 +143,57 @@ async def upload_and_run(request: Request, file: UploadFile = File(...), passwor
             items = [(Path(s["path"]), s["name"], {"archive": file.filename or "archive", "inner": s["inner"],
                                                    "password_source": report.get("password_source", "")})
                      for s in found]
+        if together:
+            if not unwrap or len(items) < 2:
+                raise HTTPException(status_code=400, detail="'Run together' needs an archive with two or more files.")
+            items = [_pick_main(items, main)]
         made = []
         for path, name, src in items:
+            others = (src or {}).pop("_others", []) if together else []
+            if others:
+                src["companions"] = [Path(n2).name for _p2, n2, _s2 in others]
             with path.open("rb") as fh:
                 m = case_service.create_case(fh, name, uploaded_by=_user(request), unwrapped_from=src, origin="dynamic")
             _audit_upload(request, m, "uploaded a sample to run in the dynamic sandbox")
             if static:
                 manager.submit("analyze", m["analysis_id"], name, target="full", cases_dir=settings.cases_dir)
+            with_files = []
+            if others:                               # the rest of the set, kept in the case next to the sample
+                from ..storage import CasePaths
+                comp = CasePaths(m["analysis_id"]).root / "companions"
+                comp.mkdir(parents=True, exist_ok=True)
+                for p2, n2, _s2 in others:
+                    dest = comp / (re.sub(r"[^A-Za-z0-9._ -]+", "_", Path(n2).name).strip(" .")[:100] or "file")
+                    shutil.copyfile(p2, dest)
+                    with_files.append(f"companions/{dest.name}")
             m["task"] = queue.start(m["analysis_id"], m["original"]["stored_path"], _timeout(minutes),
-                                    image=image, memdump=memdump, export=export).public()
+                                    image=image, memdump=memdump, export=export, with_files=with_files).public()
             made.append(m)
         return {"cases": made, "skipped": skipped}
     finally:
         unwrapper.cleanup(work)
+
+
+def _pick_main(items: list, main: str) -> tuple:
+    """The file of the set to run: the one named ``main``, else the only EXE; the others ride in ``src``."""
+    def is_exe(p: Path) -> bool:
+        d = p.read_bytes()[:4096]
+        try:
+            e = int.from_bytes(d[0x3C:0x40], "little")
+            return d[:2] == b"MZ" and d[e:e + 4] == b"PE\0\0" and not int.from_bytes(d[e + 22:e + 24], "little") & 0x2000
+        except (IndexError, ValueError):
+            return False
+    if main:
+        pick = [it for it in items if Path(it[1]).name.lower() == Path(main).name.lower()]
+    else:
+        pick = [it for it in items if is_exe(it[0])]
+    if len(pick) != 1:
+        names = ", ".join(Path(it[1]).name for it in items)
+        raise HTTPException(status_code=400, detail=(f"Say which file to run (main): {names}" if not main
+                                                     else f"{main} is not in the archive: {names}"))
+    path, name, src = pick[0]
+    src = dict(src or {}, _others=[it for it in items if it is not pick[0]])
+    return path, name, src
 
 
 @router.get("/runs/{analysis_id}")

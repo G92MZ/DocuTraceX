@@ -322,10 +322,13 @@
             <input type="password" name="password" placeholder="Archive password (infected…)" autocomplete="off">
             <label class="hint-line"><input type="checkbox" name="unwrap" checked> unwrap: the archive only carries the samples</label>
             <label class="hint-line"><input type="checkbox" name="static" checked> static analysis too</label>
+            <label class="hint-line" title="The archive is one set: run one file (main, or its only EXE) with the others next to it — its DLLs (side-loading), data files it reads."><input type="checkbox" name="together"> run together</label>
+            <input type="text" name="main" class="dyn-min" style="width:140px" placeholder="main (auto: the EXE)" maxlength="200">
             <label class="hint-line">limit <input type="number" name="minutes" value="30" min="1" max="120" class="dyn-min"> min</label>
             <button class="btn btn-sm" type="submit">Upload and run</button>
           </form>
           <div class="upload"><span class="hint-line">or a file of a case:</span><select id="dyn-case" class="ai-case-select"></select><select id="dyn-file" class="ai-case-select"></select>
+            <select id="dyn-with" class="ai-case-select" multiple size="3" title="Other files of the case placed next to it (its DLLs, data files). Ctrl+click to pick several."></select>
             <label class="hint-line">limit <input type="number" id="dyn-min" value="30" min="1" max="120" class="dyn-min"> min</label>
             <button id="dyn-run" class="btn btn-sm" type="button">Run</button></div>
           <div id="dyn-status" class="hint-line"></div>

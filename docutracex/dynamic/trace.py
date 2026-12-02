@@ -349,6 +349,19 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
     _scan_dumps(t, run_dir / "dumps")
     if memdump_zip:
         _memdump(t, memdump_zip, run_dir)
+    comps = result.get("companions") or []
+    if comps:
+        loaded_names = {str(r.get("name") or "").lower() for r in t["runs"]} | {
+            str(m.get("path") or m.get("name") or "").lower().rsplit("\\", 1)[-1] for m in t["modules"]}
+        t["companions"] = []
+        for c in comps:
+            n = c["name"].lower()
+            stem = n.removesuffix(".dll")
+            loaded = stem in loaded_names or n in loaded_names
+            t["companions"].append({**c, "loaded": loaded})
+            if loaded and n.endswith(".dll"):
+                t["highlights"].append({"cat": "loading", "i": None,
+                                        "text": f"{c['name']} loaded from the sample's own folder (side-loading)"})
     ex = result.get("exports")
     if ex:
         t["exports"] = ex
