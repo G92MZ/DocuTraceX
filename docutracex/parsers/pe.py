@@ -36,6 +36,7 @@ from contextvars import ContextVar
 
 import hashlib
 import math
+import re
 from pathlib import Path
 from typing import Any
 
@@ -644,7 +645,10 @@ _TOOL_DIRS = ("hidden", "dotnet_resources", "carved", "images", "stego")
 
 def _tool_named(rel: str) -> bool:
     parts = Path(rel).parts[:-1]
-    return any(p in _TOOL_DIRS for p in parts)
+    if any(p in _TOOL_DIRS for p in parts):
+        return True
+    # stages DocuTraceX recovered from scripts without a name of their own ("decrypted_js-drop_<sha>.exe")
+    return bool(re.match(r"decrypted_[\w-]+_[0-9a-f]{8}\.\w+$", Path(rel).name))
 
 
 def _has_embedded_pe(pe: Any, blob: bytes) -> bool:

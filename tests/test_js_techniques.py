@@ -321,7 +321,8 @@ def test_nested_scripts_surface_in_code_tabs(client) -> None:
     cid, res = _analyze(client, "sample_wsh_selfread.js", _ms().wsh_selfread_dropper_js())
     ps = json.loads((res / "powershell.json").read_text())
     nested_ps = [s for s in ps["scripts"] if s.get("from_nested")]
-    assert len(nested_ps) == 1 and nested_ps[0]["origin"].startswith("nested › decrypted_js-drop_")
+    assert len(nested_ps) == 1 and nested_ps[0]["origin"].startswith("nested › ")
+    assert nested_ps[0]["origin"].endswith("_w20240613.ps1 · file:" + nested_ps[0]["location"].split(":", 1)[1])   # the name the script gave it
     assert {"xor-var-array", "hex-helper"} <= set(nested_ps[0]["deob_methods"])
     assert {"ps_persist", "ps_scriptblock"} <= {h["rule"] for h in nested_ps[0]["hits"]}
     tid = client.post(f"/api/cases/{cid}/rerun", json={"module": "full"}).json()["task"]["id"]
