@@ -3,6 +3,14 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.281.0 — 2026-12-02 (#363)
+
+**Dynamic analysis: "Crear imagen" of the hardened distro**
+
+- Exports a distro that passes every check to a `.tar` in `data/dynamic/` (folder can be changed), in the background.
+- Records its SHA-256, size and speakeasy / Qiling versions, so runs can verify they start from an untouched image.
+- A distro that fails any check, or a failed export, leaves no image behind.
+
 ## 1.280.0 — 2026-12-02 (#362)
 
 **Dynamic analysis: step-by-step setup of the sandbox distro**
