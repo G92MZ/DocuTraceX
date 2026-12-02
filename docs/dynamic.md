@@ -19,3 +19,12 @@ What the script leaves:
 | `/opt/dtx/qiling` + `/opt/dtx/qiling-rootfs` | venv with `qiling` and its rootfs (ELF) — separate venvs because they need different unicorn versions |
 
 `/opt/dtx` is owned by root and not writable by `dtx`.
+
+## Crear imagen
+
+Once the checks pass, **Crear imagen** (`POST /api/dynamic/images {"distro": "dtx-sandbox"}`) stops the distro,
+runs `wsl --export` in the background and writes `dtx-sandbox-<UTC stamp>.tar` with a `.json` manifest
+(SHA-256, size, tool versions, checks passed). A distro that fails any check is refused. Images go to
+`data/dynamic/` unless you change it (`PUT /api/dynamic/images/dir {"path": "D:\\dtx-images"}`);
+`GET /api/dynamic/images` lists them and the export in progress. Every run will start from a fresh copy of an
+image whose hash still matches.
