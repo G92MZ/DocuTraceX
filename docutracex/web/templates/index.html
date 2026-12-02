@@ -316,7 +316,16 @@
           <h3>3 · Run</h3>
           <div class="upload"><label class="hint-line" for="dyn-run-image">in the image of</label><select id="dyn-run-image" class="ai-case-select"></select>
             <label class="hint-line" title="Every memory region that belongs to the sample (its image, what it allocates or writes, heaps, stack, what it injects), not the emulator's decoy DLLs or structures. Scanned with the C2 extractors and YARA, and analysed in Nested. Can be tens or hundreds of MB."><input type="checkbox" id="dyn-memdump"> process memory dump</label>
-            <label class="hint-line" title="DLLs: the export to run after DllMain, by name or #ordinal (like rundll32 dll,Export). Empty: the likely ones first (DllRegisterServer, DllInstall, ServiceMain, Start…), up to 20.">export <input type="text" id="dyn-export" class="dyn-min" style="width:150px" maxlength="100" placeholder="(auto)"></label></div>
+            <label class="hint-line" title="DLLs: the export to run after DllMain, by name or #ordinal (like rundll32 dll,Export). Empty: the likely ones first (DllRegisterServer, DllInstall, ServiceMain, Start…), up to 20.">export <input type="text" id="dyn-export" class="dyn-min" style="width:150px" maxlength="100" placeholder="(auto)"></label>
+            <label class="hint-line" title="The command line after the program, as the dropper launches it: a script for an interpreter (AutoIt3.exe script.a3x, pythonw.exe script.py), switches (/S). Files named here are looked for next to the program.">arguments <input type="text" id="dyn-args" class="dyn-min" style="width:220px" maxlength="1000" placeholder="(none)"></label></div>
+          <details class="dyn-setup"><summary>Running a program that needs its DLLs or files</summary>
+            <ol class="hint-line">
+              <li>Put the program and everything it needs (its DLLs, the script or data file it opens) in one archive and tick <b>run together</b>. The EXE is picked as main when it is the only one; otherwise write its name in <b>main</b>.</li>
+              <li>Names matter: a program finds its files by name. DLLs are renamed for you when their name is clearly not theirs (a DLL saved as <span class="mono">.exe</span>, a <span class="mono">1a2b3c4d_</span> hash prefix): each DLL carries its own name inside, and the program lists the DLLs it imports. If the program imports a DLL that is not in the set, the run warns you.</li>
+              <li>Other files keep the name you give them. When they come from a dropper (JS, VBS, PowerShell…), its static analysis shows where and under which name it writes each one: in Nested (origin “wrote …”) and in the script's resolution table. Use that name.</li>
+              <li>If the dropper launches the program with a file or switches (<span class="mono">interpreter.exe script</span>), write them in <b>arguments</b>, as the dropper does. A file passed there that arrived with a hash prefix is renamed to the name you wrote.</li>
+              <li>Windows' own DLLs (kernel32, user32…) are not needed: the emulator provides them. Visual C++ runtimes (vcruntime140, msvcp140…) are only partly emulated: if you have them, include them.</li>
+            </ol></details>
           <form id="dyn-upload" class="upload">
             <input type="file" name="file" required>
             <input type="password" name="password" placeholder="Archive password (infected…)" autocomplete="off">

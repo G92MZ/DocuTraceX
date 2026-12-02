@@ -198,3 +198,16 @@ files instead of speakeasy's stand-ins — for static imports and `LoadLibrary` 
 has a decoy for (`version.dll`, `winmm.dll`…) — and their `DllMain` runs (*dependency_dll_entry*). The trace
 lists the files and which DLLs were loaded (a *side-loading* highlight); the memory dump keeps their images.
 Up to 64 files and 256 MB in all; only for Windows PE samples.
+
+**Names.** A program finds its files by name, and dropped files often arrive under another one. Before the run,
+a DLL whose name is clearly not its own (saved as `.exe`, or without `.dll`) takes the name in its export
+directory; a DLL the main file imports that only carries a `1a2b3c4d_` hash prefix, or whose internal name is
+that import, takes the imported name; a file named in the **arguments** that carries a hash prefix loses it. A
+name that already fits is never changed (a side-loaded DLL can differ from its internal name on purpose). The
+run warns about imports that neither the set nor Windows provides, and about Visual C++ runtimes
+(`vcruntime140.dll`, `msvcp140.dll`…), which speakeasy only partly emulates: include the real ones when you have
+them. Other files keep their names: take them from the dropper's static analysis (Nested, *wrote …*).
+
+**Arguments.** The command line after the program, as the dropper launches it (`interpreter.exe script`, `/S`). The
+emulated process gets `"C:\Users\Public\Downloads\<sample>" <arguments>` (GetCommandLine, argv) with that
+folder as current directory, so a relative file name is found next to the sample.

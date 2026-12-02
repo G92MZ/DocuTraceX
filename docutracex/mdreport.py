@@ -655,6 +655,10 @@ def _dynamic(cid: str) -> str:
         if t.get("companions"):
             out += ["", "**Run together with:** " + ", ".join(
                 f"{_md(c['name'])}{' (loaded)' if c.get('loaded') else ''}" for c in t["companions"])]
+        if t.get("arguments"):
+            out += ["", f"**Arguments:** `{_md(t['arguments'])}`"]
+        if t.get("renamed"):
+            out += ["", "**Renamed for the program to find them:** " + "; ".join(_md(x) for x in t["renamed"])]
         ex = t.get("exports")
         if ex:
             out += ["", f"**Exports:** {ex.get('functions')} exported functions; ran "

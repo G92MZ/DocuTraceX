@@ -9069,6 +9069,8 @@ async function dynTrace(id, rid) {
     <div class="dyn-cats">${cats.map(([c, n]) => `<button class="btn btn-ghost btn-sm" type="button" data-dyn-cat="${escapeHtml(c)}">${escapeHtml(c)} ${n}</button>`).join("")}
       <button class="btn btn-ghost btn-sm" type="button" data-dyn-cat="">all</button></div>
     ${sec("Highlights", (t.highlights || []).length, tbl(["#", "Category", "What"], (t.highlights || []).map((h) => [h.i, h.cat, h.text])), true)}
+    ${t.arguments ? `<p class="hint-line">Arguments: <span class="mono">${escapeHtml(t.arguments)}</span></p>` : ""}
+    ${(t.renamed || []).length ? `<p class="hint-line">Renamed for the program to find them: ${t.renamed.map(escapeHtml).join("; ")}</p>` : ""}
     ${(t.companions || []).length ? sec("Files run together", t.companions.length, tbl(["File", "Size", "Loaded as a DLL"], t.companions.map((c) => [c.name, c.size, c.loaded ? "yes" : ""])), true) : ""}
     ${t.exports ? sec("Exports", t.exports.functions, `<p class="hint-line">${t.exports.requested ? `Ran the export you picked: <b>${escapeHtml(t.exports.requested)}</b>.` : "Ran the likely ones first."} ${t.exports.not_run ? `${t.exports.not_run} exported function(s) not run.` : ""}</p><p class="mono">${escapeHtml((t.exports.ran || []).join(", "))}</p>`, !!t.exports.not_run) : ""}
     ${sec("Files", (t.files || []).length, tbl(["#", "Operation", "Path", "Size", "Written"], (t.files || []).map((x) => [x.i, x.op, x.path, x.size, x.sample])))}
@@ -9140,6 +9142,7 @@ async function dynLive() {
         path: document.getElementById("dyn-file").value, minutes: +document.getElementById("dyn-min").value || 30,
         image: document.getElementById("dyn-run-image").value, memdump: document.getElementById("dyn-memdump").checked,
         export: document.getElementById("dyn-export").value.trim(),
+        arguments: document.getElementById("dyn-args").value.trim(),
         with_files: [...document.getElementById("dyn-with").selectedOptions].map((o) => o.value) });
       status.textContent = `Queued (${r.task.id}).`; dynLive();
     } catch (e) { status.textContent = e.message; }
@@ -9152,6 +9155,7 @@ async function dynLive() {
     fd.set("image", document.getElementById("dyn-run-image").value);
     fd.set("memdump", document.getElementById("dyn-memdump").checked ? "true" : "false");
     fd.set("export", document.getElementById("dyn-export").value.trim());
+    fd.set("arguments", document.getElementById("dyn-args").value.trim());
     status.textContent = "Uploading…";
     try {
       const d = await dynJson("/api/dynamic/upload", { method: "POST", body: fd });

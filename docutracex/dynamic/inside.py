@@ -277,6 +277,12 @@ def write_set(main_name, main, companions, base):
     return os.path.join(base, mname), dlls
 
 
+def command_line(main_name, arguments):
+    """The command line of the run: the sample's path in GUEST_DIR (quoted) and the arguments as given."""
+    mname = _re.sub(r"[^A-Za-z0-9._ -]+", "_", main_name).strip(" .")[:100] or "sample.exe"
+    return f'"{GUEST_DIR}\\{mname}" {arguments}'.rstrip()
+
+
 def use_real_dlls(dlls):
     """speakeasy gives every DLL a stand-in (decoys for common ones, stubs for the rest); make it map the
     companions instead, for static imports and LoadLibrary alike, from the sample's folder (side-loading)."""
@@ -305,6 +311,11 @@ def run_speakeasy():
         conf["modules"]["user"] = [m for m in conf["modules"]["user"] if str(m.get("name", "")).lower() not in set_dlls]
         use_real_dlls(set_dlls)
         MEM_KEEP.update(set_dlls)
+    if CFG.get("arguments") and CFG["kind"] == "pe":
+        # as the dropper would launch it: the program's path in its folder, then the arguments (GetCommandLine, argv)
+        proc = conf.setdefault("process", {})
+        proc["command_line"] = command_line(CFG["name"], CFG["arguments"])
+        proc["current_dir"] = GUEST_DIR                 # relative paths in the arguments: next to the sample
     conf["limits"].update(per_run_time=CFG["timeout"], total_time=CFG["timeout"], api_calls=CFG["max_api_calls"],
                           api_loop_calls=CFG["max_api_calls"], instructions=0)
     se = LIVE["se"] = speakeasy.Speakeasy(config=conf, exit_event=STOP)
