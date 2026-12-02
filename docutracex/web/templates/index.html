@@ -322,7 +322,7 @@
             <ol class="hint-line">
               <li>Put the program and everything it needs (its DLLs, the script or data file it opens) in one archive and tick <b>run together</b>. The EXE is picked as main when it is the only one; otherwise write its name in <b>main</b>.</li>
               <li>Names matter: a program finds its files by name. DLLs are renamed for you when their name is clearly not theirs (a DLL saved as <span class="mono">.exe</span>, a <span class="mono">1a2b3c4d_</span> hash prefix): each DLL carries its own name inside, and the program lists the DLLs it imports. If the program imports a DLL that is not in the set, the run warns you.</li>
-              <li>Other files keep the name you give them. When they come from a dropper (JS, VBS, PowerShell…), its static analysis shows where and under which name it writes each one: in Nested (origin “wrote …”) and in the script's resolution table. Use that name.</li>
+              <li>Other files keep the name you give them. When they come from a dropper (JS, VBS, PowerShell…) analysed here, you do not need to work them out: pick its case below (or press <b>Run in Dynamic…</b> in the script's resolution) and the box <i>As the script runs it</i> proposes the program, its files under the names the script gave them and the command line it uses.</li>
               <li>If the dropper launches the program with a file or switches (<span class="mono">interpreter.exe script</span>), write them in <b>arguments</b>, as the dropper does. A file passed there that arrived with a hash prefix is renamed to the name you wrote.</li>
               <li>Windows' own DLLs (kernel32, user32…) are not needed: the emulator provides them. Visual C++ runtimes (vcruntime140, msvcp140…) are only partly emulated: if you have them, include them.</li>
             </ol></details>
@@ -340,6 +340,7 @@
             <select id="dyn-with" class="ai-case-select" multiple size="3" title="Other files of the case placed next to it (its DLLs, data files). Ctrl+click to pick several."></select>
             <label class="hint-line">limit <input type="number" id="dyn-min" value="30" min="1" max="120" class="dyn-min"> min</label>
             <button id="dyn-run" class="btn btn-sm" type="button">Run</button></div>
+          <div id="dyn-plan" class="dyn-plan" hidden></div>
           <div id="dyn-status" class="hint-line"></div>
           <h3>Runs</h3>
           <div id="dyn-live"></div>

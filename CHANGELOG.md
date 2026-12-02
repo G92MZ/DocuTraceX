@@ -3,6 +3,14 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.296.0 — 2026-12-02 (#387)
+
+**Dynamic analysis: run what a dropper script writes, the way it runs it**
+
+- Picking a dropper script's case in the Dynamic tab (or **Run in Dynamic…** in its resolution) proposes the run: the program it launches, the other files it wrote next to it under the names it gave them, and its command line.
+- `rundll32 file.dll,Export` and `regsvr32 file.dll` run the DLL with that export.
+- **Set up this run** fills the form; you check it and press Run.
+
 ## 1.295.0 — 2026-12-02 (#386)
 
 **Dynamic analysis: run a program with its command line, and its files get back their names**

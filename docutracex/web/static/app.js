@@ -2163,6 +2163,9 @@ function resolutionBlock(r, opts) {
       <td class="recipe">${recipeHtml(st.recipe)}</td>
       <td class="mono" title="${escapeHtml(st.sha256 || "")}">${escapeHtml((st.sha256 || "").slice(0, 12))}…</td></tr>`).join(""));
   }
+  if (stages.some((st) => st.kind === "write" && st.type === "pe")) {
+    html += `<p class="hint-line"><button class="btn btn-ghost btn-sm" type="button" data-dyn-open>Run in Dynamic…</button> the program it writes, with its other files under the names it gives them${(steps || []).some((x) => / launches$/.test(x.what || "")) ? " and the command line it uses" : ""}.</p>`;
+  }
   if (dls.length) {
     html += `<p class="hint-line"><strong>Downloads</strong> — not fetched: get them and analyse them as a new case.</p>`;
     html += table(["Line", "URL", "Method", "What the script would do with it"], dls.map((d) => `<tr>
@@ -4188,6 +4191,15 @@ function setFindCount() {
     el.textContent = _findTotal ? `0 here · ${_findTotal} in other tabs` : "no matches";
   }
 }
+
+// "Run in Dynamic…" from a script's resolution: the Dynamic tab with this case and the run as the script does it
+document.addEventListener("click", (ev) => {
+  const b = ev.target.closest && ev.target.closest("[data-dyn-open]");
+  if (!b || !_openCaseId) return;
+  DYN.pick = _openCaseId; DYN.pickedNow = true;
+  showTab("dynamic");
+  loadDynamic();
+});
 
 // "go to it in Nested": the payloads carved from registry values (and anything else naming a nested file)
 document.addEventListener("click", (ev) => {
@@ -8957,7 +8969,7 @@ async function loadDynamic() {
   document.getElementById("dyn-off").hidden = on;
   document.getElementById("dyn-body").hidden = !on;
   if (!on) { clearInterval(DYN.timer); DYN.timer = null; return; }
-  dynDistros(); dynSetup(); dynImages(); dynCases();
+  dynDistros(); dynSetup(); dynImages(); dynCases(DYN.pick || undefined); DYN.pick = null;
   if (!DYN.timer) DYN.timer = setInterval(() => {
     if (document.querySelector('.view[data-view="dynamic"]').hidden) return;
     dynImages(); dynLive();
@@ -9036,7 +9048,34 @@ async function dynCases(pick) {
   const files = id ? (await dynJson(`/api/cases/${encodeURIComponent(id)}/hex/files`).catch(() => ({ files: [] }))).files : [];
   document.getElementById("dyn-file").innerHTML = files.map((f) => `<option value="${escapeHtml(f.path)}">${escapeHtml(f.label)}</option>`).join("");
   document.getElementById("dyn-with").innerHTML = files.map((f) => `<option value="${escapeHtml(f.path)}">with ${escapeHtml(f.label)}</option>`).join("");
+  dynPlan(id);
   dynRuns(id);
+}
+
+// The run as the case's dropper script does it: the program it launches, its files under the names it gave them.
+async function dynPlan(id) {
+  const box = document.getElementById("dyn-plan");
+  DYN.names = null;
+  box.hidden = true; box.innerHTML = "";
+  const p = id ? (await dynJson(`/api/dynamic/plan/${encodeURIComponent(id)}`).catch(() => ({}))).plan : null;
+  if (!p) return;
+  box.innerHTML = `<p><strong>As the script runs it</strong> <span class="hint-line">— ${escapeHtml(p.why)}</span></p>
+    <table class="cases"><thead><tr><th>File in the case</th><th>Runs as</th><th></th></tr></thead><tbody>${p.files.map((f) => `<tr>
+      <td class="mono">${escapeHtml(f.rel.split("/").pop())}</td><td class="mono">${escapeHtml(f.as)}</td>
+      <td>${f.main ? '<span class="badge badge-bad">main</span>' : f.pe ? `<span class="badge badge-muted">${escapeHtml(f.pe)}</span>` : ""}</td></tr>`).join("")}</tbody></table>
+    <p class="hint-line">${p.arguments ? `arguments <span class="mono">${escapeHtml(p.arguments)}</span>` : "no arguments"}${p.export ? ` · export <span class="mono">${escapeHtml(p.export)}</span>` : ""}</p>
+    <button id="dyn-plan-use" class="btn btn-sm" type="button">Set up this run</button> <span class="hint-line">fills the run above; check it and press Run</span>`;
+  box.hidden = false;
+  if (DYN.pickedNow) { box.scrollIntoView({ block: "center" }); DYN.pickedNow = false; }
+  document.getElementById("dyn-plan-use").addEventListener("click", () => {
+    document.getElementById("dyn-file").value = p.main;
+    const want = new Set(p.with);
+    [...document.getElementById("dyn-with").options].forEach((o) => { o.selected = want.has(o.value); });
+    document.getElementById("dyn-args").value = p.arguments || "";
+    document.getElementById("dyn-export").value = p.export || "";
+    DYN.names = p.names;
+    document.getElementById("dyn-status").textContent = "Run set up as the script does it: press Run.";
+  });
 }
 
 async function dynRuns(id) {
@@ -9142,7 +9181,7 @@ async function dynLive() {
         path: document.getElementById("dyn-file").value, minutes: +document.getElementById("dyn-min").value || 30,
         image: document.getElementById("dyn-run-image").value, memdump: document.getElementById("dyn-memdump").checked,
         export: document.getElementById("dyn-export").value.trim(),
-        arguments: document.getElementById("dyn-args").value.trim(),
+        arguments: document.getElementById("dyn-args").value.trim(), names: DYN.names || {},
         with_files: [...document.getElementById("dyn-with").selectedOptions].map((o) => o.value) });
       status.textContent = `Queued (${r.task.id}).`; dynLive();
     } catch (e) { status.textContent = e.message; }
