@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import json
 import re
 import zipfile
 import zlib
@@ -148,7 +149,8 @@ def _speakeasy(report: dict, t: dict) -> None:
                   f"file written by the sample: {f.get('path')}")
     s = report.get("strings") or {}
     mem = s.get("in_memory") or {}
-    t["strings"] = {"ansi": (mem.get("ansi") or [])[:MAX_STRINGS], "unicode": (mem.get("unicode") or [])[:MAX_STRINGS]}
+    t["strings"] = {"ansi": [x for x in mem.get("ansi") or [] if not _emulator_string(x)][:MAX_STRINGS],
+                    "unicode": [x for x in mem.get("unicode") or [] if not _emulator_string(x)][:MAX_STRINGS]}
     for p in report.get("processes") or []:
         t["processes"].append({"op": "process", "pid": p.get("pid"), "parent_pid": p.get("parent_pid"),
                                "path": p.get("path"), "command_line": p.get("command_line")})
@@ -188,29 +190,97 @@ def _dump(t: dict, data: bytes, name: str, source: str) -> None:
                        "pe": data[:2] == b"MZ", "yara": [], "c2": []})
 
 
+_COMPILED: list = []
+
+
+def _yara():
+    if not _COMPILED:
+        try:
+            from .. import yara_engine
+            _COMPILED.append(yara_engine.compile_rules()[0])
+        except Exception:  # noqa: BLE001
+            _COMPILED.append(None)
+    return _COMPILED[0]
+
+
+def _scan_file(p: Path, d: dict) -> None:
+    """YARA rules and C2 configurations of one dumped file, into ``d``."""
+    compiled = _yara()
+    if compiled is not None:
+        try:
+            from .. import yara_engine
+            d["yara"] = sorted({m["rule"] for m in yara_engine.scan_path(compiled, p, set())})
+        except Exception:  # noqa: BLE001, S110
+            pass
+    try:
+        from .. import c2
+        d["c2"] = [{"family": c.get("family"), "c2": c.get("c2") or []} for c in c2.scan_object(p, p.read_bytes())]
+    except Exception:  # noqa: BLE001, S110
+        pass
+
+
 def _scan_dumps(t: dict, ddir: Path) -> None:
     if not t["dumps"]:
         return
     ddir.mkdir(parents=True, exist_ok=True)
     for name, data in t["_pending"]:
         (ddir / name).write_bytes(data)
-    try:
-        from .. import yara_engine
-        compiled, _rep = yara_engine.compile_rules()
-    except Exception:  # noqa: BLE001
-        compiled = None
     for d in t["dumps"]:
-        p = ddir / d["name"]
-        if compiled is not None:
-            try:
-                d["yara"] = sorted({m["rule"] for m in yara_engine.scan_path(compiled, p, set())})
-            except Exception:  # noqa: BLE001, S110
-                pass
+        _scan_file(ddir / d["name"], d)
+
+
+MEMDUMP_DIR = "memdump"
+_ASCII = re.compile(rb"[\x20-\x7e]{6,}")
+_WIDE = re.compile(rb"(?:[\x20-\x7e]\x00){6,}")
+
+
+def _region_strings(data: bytes, limit: int = 4000) -> list[str]:
+    out = [m.group().decode() for m in _ASCII.finditer(data)][:limit]
+    out += [m.group().decode("utf-16-le") for m in _WIDE.finditer(data)][:limit]
+    return out
+
+
+def _memdump(t: dict, zdata: bytes, run_dir: Path) -> None:
+    """The sample's process memory (memdump.zip from the runner): each region on disk under memdump/, with
+    YARA, C2 and the strings that feed the IOCs."""
+    try:
+        z = zipfile.ZipFile(io.BytesIO(zdata))
+        idx = json.loads(z.read("index.json"))
+    except (zipfile.BadZipFile, KeyError, ValueError, OSError):
+        t["memdump"] = {"regions": [], "skipped": ["memdump.zip could not be read"]}
+        return
+    mdir = run_dir / MEMDUMP_DIR
+    mdir.mkdir(parents=True, exist_ok=True)
+    regions = []
+    for r in idx.get("regions") or []:
+        name = re.sub(r"[^\w.\-]", "_", str(r.get("file", "")))[:80]
         try:
-            from .. import c2
-            d["c2"] = [{"family": c.get("family"), "c2": c.get("c2") or []} for c in c2.scan_object(p, p.read_bytes())]
-        except Exception:  # noqa: BLE001, S110
-            pass
+            data = z.read(r["file"])
+        except (KeyError, OSError, zipfile.BadZipFile):
+            continue
+        p = mdir / name
+        p.write_bytes(data)
+        row = {**{k: r.get(k) for k in ("tag", "base", "size", "origin", "perms", "pid")}, "file": name,
+               "sha256": hashlib.sha256(data).hexdigest(), "yara": [], "c2": []}
+        _scan_file(p, row)
+        t["_memstrings"] += [s for s in _region_strings(data) if not _emulator_string(s)]
+        regions.append(row)
+    t["memdump"] = {"regions": regions, "skipped": idx.get("skipped") or []}
+
+
+# speakeasy gives the process a fake environment (user speakeasy_user, host speakeasy_host…): not the sample's
+_ENV_KEYS = {"comspec", "systemroot", "windir", "temp", "tmp", "userprofile", "systemdrive", "allusersprofile",
+             "programdata", "programfiles", "programfiles(x86)", "commonprogramfiles", "public", "appdata",
+             "localappdata", "homedrive", "homepath", "username", "computername", "path", "pathext", "os",
+             "number_of_processors", "processor_architecture", "userdomain", "logonserver", "sessionname"}
+
+
+def _emulator_string(s: str) -> bool:
+    low = s.strip().lower()
+    if "speakeasy" in low or sum(ch.isalnum() for ch in low) < 4:
+        return True
+    key = low.split("=", 1)[0]
+    return "=" in low and key in _ENV_KEYS
 
 
 def _iocs(t: dict) -> None:
@@ -225,7 +295,11 @@ def _iocs(t: dict) -> None:
               for x in t["files"] + t["registry"] + t["processes"]]
     try:
         from .. import ioc
-        found = ioc.extract([{"module": "dynamic", "location": "seen in emulation", "text": "\n".join(texts)}])
+        sources = [{"module": "dynamic", "location": "seen in emulation", "text": "\n".join(texts)}]
+        if t["_memstrings"]:
+            sources.append({"module": "dynamic", "location": "seen in emulation (process memory dump)",
+                            "text": "\n".join(t["_memstrings"][:200000])})
+        found = ioc.extract(sources)
     except Exception:  # noqa: BLE001
         found = {"iocs": []}
     # the emulator's own image path and hex renderings of buffers are not indicators
@@ -234,12 +308,13 @@ def _iocs(t: dict) -> None:
                  if i.get("type") != "hash_like" and str(i.get("value", "")).lower() not in own]
 
 
-def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"") -> dict:
+def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_zip: bytes = b"") -> dict:
     result = result or {}
     t: dict[str, Any] = {"tool": result.get("tool"), "summary": {"instructions": 0}, "categories": {},
                          "calls": [], "highlights": [], "files": [], "registry": [], "network": [], "processes": [],
                          "modules": [], "memory": [], "resolved": [], "strings": {}, "exceptions": [], "errors": [],
-                         "runs": [], "dumps": [], "iocs": [], "log": [], "_pending": [], "_dump_bytes": 0}
+                         "runs": [], "dumps": [], "iocs": [], "log": [], "memdump": None,
+                         "_pending": [], "_dump_bytes": 0, "_memstrings": []}
     if result.get("tool") == "speakeasy":
         _speakeasy(result.get("report") or {}, t)
     elif result.get("tool") == "qiling":
@@ -272,10 +347,24 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"") -> dict:
     t["highlights"].sort(key=lambda h: (h["i"] is None, h["i"] or 0))
     t["resolved"] = sorted(set(t["resolved"]))
     _scan_dumps(t, run_dir / "dumps")
+    if memdump_zip:
+        _memdump(t, memdump_zip, run_dir)
+    if result.get("memdump_error"):
+        t["memdump"] = {"regions": [], "skipped": [f"memory dump failed: {result['memdump_error']}"]}
     _iocs(t)
+    for d in t["dumps"]:
+        if d["source"].startswith(("code generated at run time", "PE image in memory")):
+            t["highlights"].append({"cat": "memory", "i": None, "text": f"{d['source']} → dump {d['name']}"})
+    if t["memdump"] and t["memdump"]["regions"]:
+        hits = [r for r in t["memdump"]["regions"] if r["c2"] or r["yara"]]
+        for r in hits:
+            t["highlights"].append({"cat": "memory", "i": None, "text": f"process memory {r['base']} ({r['origin']}): "
+                                    + "; ".join([*(f"C2 {c['family']}" for c in r["c2"]), *(f"YARA {y}" for y in r["yara"])])})
     t["summary"].update(calls=sum(c["calls"] for c in t["calls"]), unique_apis=len({c["api"] for c in t["calls"]}),
                         highlights=len(t["highlights"]), dumps=len(t["dumps"]), iocs=len(t["iocs"]),
-                        errors=len(t["errors"]), elapsed=result.get("elapsed"), stopped=result.get("stopped"))
+                        errors=len(t["errors"]), elapsed=result.get("elapsed"), stopped=result.get("stopped"),
+                        memdump_regions=len((t["memdump"] or {}).get("regions") or []))
     t.pop("_pending")
+    t.pop("_memstrings")
     t.pop("_dump_bytes")
     return t

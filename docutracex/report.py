@@ -169,6 +169,11 @@ def _dynamic_section(paths: CasePaths, analysis_id: str) -> str:
         out.append(table(["Dump", "Source", "SHA-256", "YARA", "C2"],
                          [[d["name"], d["source"], d["sha256"], ", ".join(d.get("yara") or []),
                            "; ".join(f"{c.get('family')}: {', '.join(c.get('c2') or [])}" for c in d.get("c2") or [])] for d in t.get("dumps") or []]))
+        out.append(table(["Process memory region", "Origin", "Perms", "Size", "SHA-256", "YARA", "C2"],
+                         [[x.get("base"), x.get("origin"), x.get("perms"), x.get("size"), x.get("sha256"),
+                           ", ".join(x.get("yara") or []),
+                           "; ".join(f"{c.get('family')}: {', '.join(c.get('c2') or [])}" for c in x.get("c2") or [])]
+                          for x in (t.get("memdump") or {}).get("regions") or []]))
         out.append(table(["IOC seen in emulation", "Value"], [[i.get("type"), i.get("value")] for i in t.get("iocs") or []]))
         calls = t.get("calls") or []
         out.append(f"<details><summary>API calls ({len(calls)})</summary>"

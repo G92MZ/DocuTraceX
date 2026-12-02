@@ -143,6 +143,68 @@ def ticker():
         emit("progress", dict(STATE, elapsed=round(time.time() - T0, 1)))
 
 
+# ---- memory dump of the sample's process: every region that belongs to the sample (its image, what it
+# allocates or writes, heaps, stack, regions in a process it injects into), none of the emulator's own
+# (decoy system DLLs, PEB / TEB / GDT / LDR structures, argument and environment blocks).
+EMU_TAGS = ("emu.struct.", "emu.module_arg", "emu.shellcode_arg", "emu.export_", "emu.service_main_argv",
+            "emu.segment.", "emu.gdt", "emu.tls.", "emu.object.", "emu.COM.", "emu.api_traps", "emu.KiSystemCall",
+            "api.envp", "api.argv", "api.msvcrt.command_line", "api.command_line", "api.environment", "api.struct.",
+            "api.object", "api.msvcrt._")
+MAX_REGION = 256 << 20
+MAX_DUMP_RAW = 2 << 30
+MAX_DUMP_ZIP = 200 << 20
+PERMS = {0: "---", 1: "r--", 2: "-w-", 3: "rw-", 4: "--x", 5: "r-x", 6: "-wx", 7: "rwx"}
+
+
+def _origin(tag):
+    t = tag.lower()
+    if t.startswith("emu.module."):
+        return "image"
+    if t.startswith("emu.stack"):
+        return "stack"
+    if "heap" in t or "alloc" in t and "virtual" not in t:
+        return "heap"
+    if "virtualalloc" in t or "allocatevirtualmemory" in t or "mapviewof" in t:
+        return "allocation"
+    return "other"
+
+
+def memdump(se):
+    import io
+    import zipfile
+    perms = {}
+    try:                                   # unicorn's own view: (begin, end, prot bits r=1 w=2 x=4)
+        for b, e, p in se.emu.emu_eng.emu.mem_regions():
+            perms[b] = PERMS.get(p & 7, "")
+    except Exception:  # noqa: BLE001, S110
+        pass
+    buf = io.BytesIO()
+    index, raw, skipped = [], 0, []
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+        for tag, base, size, free, proc, data in se.get_memory_dumps():
+            tag = tag or "untagged"
+            if free or tag.startswith(EMU_TAGS):
+                continue
+            if tag.startswith("emu.module.") and getattr(proc, "pid", None) is None:
+                continue                   # speakeasy's decoy system DLLs belong to no process; the sample does
+            if not data or not data.strip(b"\0"):
+                continue
+            if len(data) > MAX_REGION or raw + len(data) > MAX_DUMP_RAW:
+                skipped.append(f"{tag} ({len(data)} bytes): over the size limit")
+                continue
+            fname = f"{base:#010x}_{_origin(tag)}.bin"
+            z.writestr(fname, data)
+            raw += len(data)
+            index.append({"file": fname, "tag": tag, "base": hex(base), "size": len(data), "origin": _origin(tag),
+                          "perms": perms.get(base, ""),
+                          "pid": getattr(proc, "pid", None)})
+            if buf.tell() > MAX_DUMP_ZIP:
+                skipped.append("further regions: compressed dump over 200 MB")
+                break
+        z.writestr("index.json", json.dumps({"regions": index, "skipped": skipped}, indent=1))
+    return buf.getvalue(), index, skipped
+
+
 def run_speakeasy():
     import speakeasy
     from speakeasy.config import get_default_config_dict
@@ -160,7 +222,17 @@ def run_speakeasy():
     STATE["phase"] = "collecting"
     report = json.loads(se.get_json_report())
     files = se.create_file_archive() or b""
-    return {"tool": "speakeasy", "report": report, "dropped_zip_b64": __import__("base64").b64encode(files).decode()}
+    import base64
+    out = {"tool": "speakeasy", "report": report, "dropped_zip_b64": base64.b64encode(files).decode()}
+    if CFG.get("memdump"):
+        STATE["phase"] = "dumping memory"
+        try:
+            z, index, skipped = memdump(se)
+            out.update(memdump_zip_b64=base64.b64encode(z).decode(), memdump_regions=len(index),
+                       memdump_skipped=skipped)
+        except Exception as e:  # noqa: BLE001
+            out["memdump_error"] = repr(e)
+    return out
 
 
 ROOTFS = {(62, 2): "x8664_linux", (3, 1): "x86_linux", (40, 1): "arm_linux", (183, 2): "arm64_linux",

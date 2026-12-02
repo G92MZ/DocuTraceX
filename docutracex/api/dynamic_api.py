@@ -96,13 +96,13 @@ def _timeout(minutes: int) -> int:
 
 @router.post("/runs")
 async def run_case_file(analysis_id: str = Body(...), path: str = Body(""), minutes: int = Body(30),
-                        image: str = Body("")) -> dict:
+                        image: str = Body(""), memdump: bool = Body(False)) -> dict:
     """Run one file of an existing case (default: its original) in the sandbox. Queued in Tasks."""
     from ..cases import CaseError, get_case
     _need_enabled()
     try:
         rel = path or get_case(analysis_id)["original"]["stored_path"]
-        return {"task": queue.start(analysis_id, rel, _timeout(minutes), image=image).public()}
+        return {"task": queue.start(analysis_id, rel, _timeout(minutes), image=image, memdump=memdump).public()}
     except (ValueError, KeyError, OSError, CaseError) as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
 
@@ -110,7 +110,7 @@ async def run_case_file(analysis_id: str = Body(...), path: str = Body(""), minu
 @router.post("/upload")
 async def upload_and_run(request: Request, file: UploadFile = File(...), password: str = Form(""),  # noqa: B008
                          unwrap: bool = Form(False), minutes: int = Form(30), static: bool = Form(True),
-                         image: str = Form("")) -> dict:
+                         image: str = Form(""), memdump: bool = Form(False)) -> dict:
     """Upload from the Dynamic tab: the case is marked ``origin: dynamic`` and its file is run. With
     ``unwrap`` every sample inside the archive (password or the usual ones) gets its own case and run."""
     from .. import cases as case_service
@@ -145,7 +145,7 @@ async def upload_and_run(request: Request, file: UploadFile = File(...), passwor
             if static:
                 manager.submit("analyze", m["analysis_id"], name, target="full", cases_dir=settings.cases_dir)
             m["task"] = queue.start(m["analysis_id"], m["original"]["stored_path"], _timeout(minutes),
-                                    image=image).public()
+                                    image=image, memdump=memdump).public()
             made.append(m)
         return {"cases": made, "skipped": skipped}
     finally:

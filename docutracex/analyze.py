@@ -1386,6 +1386,31 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
             findings_total += merged.get("counts", {}).get("findings", 0) - (
                 prev.get("counts", {}).get("findings", 0) if had else 0)
 
+    # Dynamic runs (Dynamic tab, WSL sandbox): their dumps and process-memory regions are analysed as children.
+    try:
+        from .dynamic import queue as dynq
+        dyn_items = dynq.nested_items(paths)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Dynamic dumps of %s not listed: %s", paths.root.name, exc)
+        dyn_items = []
+    if dyn_items or (read_json(paths.subresult("nested")) or {}).get("tree"):
+        from . import nested
+        prev = read_json(paths.subresult("nested"))
+        had = bool(prev and prev.get("tree"))
+        if dyn_items:
+            yres = run(f"dynamic: {len(dyn_items)} dump(s) / memory region(s) → nested analysis",
+                       lambda: nested.scan_children(dyn_items, paths, unlock_ctx={"user": user_pw}))
+            merged = nested.merge(prev, yres) if yres.get("tree") else prev
+        else:
+            merged = nested.drop_source(prev, "dynamic") if had and any(
+                n.get("source") == "dynamic" for n in prev.get("tree") or []) else None
+        if merged is not None:
+            write_subresult(paths, "nested", merged)
+            if merged.get("tree") and "nested" not in ran:
+                ran.append("nested")
+            findings_total += merged.get("counts", {}).get("findings", 0) - (
+                prev.get("counts", {}).get("findings", 0) if had else 0)
+
     # Scripts analysed inside nested children -> the case's code tabs.
     try:
         _surface_nested_code(paths, ran)

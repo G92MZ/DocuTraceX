@@ -9046,7 +9046,7 @@ async function dynRuns(id) {
   box.innerHTML = d.runs.length ? `<table class="cases"><thead><tr><th>File</th><th>State</th><th>Tool</th><th>Time</th><th>Finished</th><th></th></tr></thead><tbody>${
     d.runs.map((r) => `<tr><td>${escapeHtml(r.file)}</td><td><span class="badge ${r.state === "done" ? "badge-ok" : r.state === "failed" ? "badge-bad" : "badge-muted"}">${escapeHtml(r.state)}</span>${
       r.error ? `<div class="hint-line">${escapeHtml(r.error)}</div>` : ""}${(r.warnings || []).map((w) => `<div class="hint-line">⚠ ${escapeHtml(w)}</div>`).join("")}</td><td>${escapeHtml(r.tool || "")}</td><td>${r.elapsed != null ? `${r.elapsed}s` : ""}</td><td>${escapeHtml(r.finished_utc || "")}</td>
-      <td>${r.summary ? `<button class="btn btn-ghost btn-sm" type="button" data-dyn-trace="${escapeHtml(r.run_id)}">Trace</button> ` : ""}${link(`dynamic/${r.run_id}/trace.json`, "trace.json")} · ${link(`dynamic/${r.run_id}/run.json`, "run.json")}${r.dropped_zip ? " · " + link(`dynamic/${r.run_id}/dropped.zip`, "dropped.zip") : ""}</td></tr>`).join("")}</tbody></table><div id="dyn-trace"></div>`
+      <td>${r.summary ? `<button class="btn btn-ghost btn-sm" type="button" data-dyn-trace="${escapeHtml(r.run_id)}">Trace</button> ` : ""}${link(`dynamic/${r.run_id}/trace.json`, "trace.json")} · ${link(`dynamic/${r.run_id}/run.json`, "run.json")}${r.dropped_zip ? " · " + link(`dynamic/${r.run_id}/dropped.zip`, "dropped.zip") : ""}${r.memdump_zip ? " · " + link(`dynamic/${r.run_id}/memdump.zip`, "memdump.zip") : ""}</td></tr>`).join("")}</tbody></table><div id="dyn-trace"></div>`
     : '<p class="hint-line">No runs in this case yet.</p>';
   box.querySelectorAll("[data-dyn-trace]").forEach((b) => b.addEventListener("click", () => dynTrace(id, b.dataset.dynTrace)));
 }
@@ -9078,8 +9078,13 @@ async function dynTrace(id, rid) {
     ${sec("Dumps", (t.dumps || []).length, (t.dumps || []).length ? `<table class="cases"><thead><tr><th>Dump</th><th>Source</th><th>Size</th><th>SHA-256</th><th>YARA</th><th>C2</th></tr></thead><tbody>${
       t.dumps.map((d) => `<tr><td><a href="${base}${encodeURIComponent(`dynamic/${rid}/dumps/${d.name}`)}">${escapeHtml(d.name)}</a></td><td>${escapeHtml(d.source)}</td><td>${d.size}</td><td class="mono">${escapeHtml(d.sha256)}</td>
         <td>${escapeHtml((d.yara || []).join(", "))}</td><td>${escapeHtml((d.c2 || []).map((c) => `${c.family}: ${(c.c2 || []).join(", ")}`).join("; "))}</td></tr>`).join("")}</tbody></table>` : '<p class="hint-line">(none)</p>', true)}
-    ${sec("IOCs seen in emulation", (t.iocs || []).length, tbl(["Type", "Value"], (t.iocs || []).map((i) => [i.type, i.value])), true)}
-    ${sec("In-memory strings", ((t.strings || {}).ansi || []).length + ((t.strings || {}).unicode || []).length, `<pre class="dyn-cmd">${escapeHtml([...((t.strings || {}).ansi || []), ...((t.strings || {}).unicode || [])].join("\n"))}</pre>`)}
+    ${t.memdump ? sec("Process memory dump", (t.memdump.regions || []).length, `${(t.memdump.regions || []).length ? `<table class="cases"><thead><tr><th>Region</th><th>Origin</th><th>Perms</th><th>Size</th><th>Tag</th><th>YARA</th><th>C2</th></tr></thead><tbody>${
+      t.memdump.regions.map((x) => `<tr><td><a href="${base}${encodeURIComponent(`dynamic/${rid}/memdump/${x.file}`)}">${escapeHtml(x.base)}</a></td><td>${escapeHtml(x.origin)}</td><td>${escapeHtml(x.perms || "")}</td><td>${x.size}</td><td>${escapeHtml(x.tag)}</td>
+        <td>${escapeHtml((x.yara || []).join(", "))}</td><td>${escapeHtml((x.c2 || []).map((c) => `${c.family}: ${(c.c2 || []).join(", ")}`).join("; "))}</td></tr>`).join("")}</tbody></table>` : '<p class="hint-line">(no region)</p>'}${
+      (t.memdump.skipped || []).length ? `<p class="hint-line">Not dumped: ${escapeHtml(t.memdump.skipped.join("; "))}</p>` : ""}
+      <p class="hint-line">Also analysed as children in <b>Nested</b> (the case is re-analysed after the run). <a href="${base}${encodeURIComponent(`dynamic/${rid}/memdump.zip`)}">memdump.zip</a></p>`, true) : ""}
+    ${sec("IOCs seen in emulation", (t.iocs || []).length, tbl(["Type", "Value", "Where"], (t.iocs || []).map((i) => [i.type, i.value, ((i.occurrences || [])[0] || {}).location || ""])), true)}
+    ${sec("Strings in memory (emulator environment removed)", ((t.strings || {}).ansi || []).length + ((t.strings || {}).unicode || []).length, `<pre class="dyn-cmd">${escapeHtml([...((t.strings || {}).ansi || []), ...((t.strings || {}).unicode || [])].join("\n"))}</pre>`)}
     ${sec("Errors and exceptions", (t.errors || []).length + (t.exceptions || []).length, tbl(["Type", "Message / code", "PC", "API"], [...(t.errors || []), ...(t.exceptions || [])].map((e) => [e.type || e.op, e.message || e.exception_code, e.pc, e.api])))}
     <details class="dyn-sec" open><summary><b>API calls</b> (${(t.calls || []).length})</summary>
       <input id="dyn-call-filter" class="dyn-dir" type="search" placeholder="Filter by API or argument">
@@ -9130,7 +9135,7 @@ async function dynLive() {
     try {
       const r = await dynPost("/api/dynamic/runs", { analysis_id: document.getElementById("dyn-case").value,
         path: document.getElementById("dyn-file").value, minutes: +document.getElementById("dyn-min").value || 30,
-        image: document.getElementById("dyn-run-image").value });
+        image: document.getElementById("dyn-run-image").value, memdump: document.getElementById("dyn-memdump").checked });
       status.textContent = `Queued (${r.task.id}).`; dynLive();
     } catch (e) { status.textContent = e.message; }
   });
@@ -9139,6 +9144,7 @@ async function dynLive() {
     const f = ev.target, fd = new FormData(f);
     fd.set("unwrap", f.unwrap.checked ? "true" : "false"); fd.set("static", f.static.checked ? "true" : "false");
     fd.set("image", document.getElementById("dyn-run-image").value);
+    fd.set("memdump", document.getElementById("dyn-memdump").checked ? "true" : "false");
     status.textContent = "Uploading…";
     try {
       const d = await dynJson("/api/dynamic/upload", { method: "POST", body: fd });

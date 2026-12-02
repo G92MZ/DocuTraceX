@@ -43,13 +43,51 @@ def save(paths: CasePaths, run_id: str, rel: str, out: dict) -> Path:
     z = res.pop("dropped_zip_b64", "")
     if z:
         (d / "dropped.zip").write_bytes(base64.b64decode(z))
+    mz = base64.b64decode(res.pop("memdump_zip_b64", "") or "")
+    if mz:
+        (d / "memdump.zip").write_bytes(mz)
     doc = {k: v for k, v in out.items() if k != "result"}
-    t = trace.build(res, d, base64.b64decode(z) if z else b"")
+    t = trace.build(res, d, base64.b64decode(z) if z else b"", mz)
     doc.update(run_id=run_id, file=rel, finished_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-               result=res, dropped_zip="dropped.zip" if z else "", summary=t["summary"])
+               result=res, dropped_zip="dropped.zip" if z else "", memdump_zip="memdump.zip" if mz else "",
+               summary=t["summary"])
     (d / "trace.json").write_text(json.dumps(t, default=str), encoding="utf-8")
     (d / "run.json").write_text(json.dumps(doc, indent=1, default=str), encoding="utf-8")
     return d
+
+
+MAX_NESTED = 64
+
+
+def nested_items(paths: CasePaths) -> list[dict]:
+    """What every finished run left for the static analysis, as Nested children (``source: dynamic``): the dumps
+    (code generated at run time, PE images in memory, files written) and the regions of the process memory dump
+    (not the stack: mostly the emulator's frames). Each with its recipe: tool, image, run and where it came from."""
+    items: list[dict] = []
+    base = paths.root / "dynamic"
+    for rid, t in traces(paths):
+        try:
+            run = json.loads((base / rid / "run.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            run = {}
+        img = ((run.get("image") or {}).get("sha256") or "")[:12]
+        who = f"{t.get('tool') or 'emulator'} (WSL, image {img or '?'}) run {rid}"
+        for d in t.get("dumps") or []:
+            p = base / rid / "dumps" / d["name"]
+            if p.is_file():
+                items.append({"path": str(p), "filename": f"{rid}_{d['name']}", "source": "dynamic",
+                              "origin": f"{who}: {d['source']}",
+                              "recipe": [f"dynamic run {rid} of {run.get('file') or '?'}", d["source"]]})
+        for r in ((t.get("memdump") or {}).get("regions") or []):
+            if r.get("origin") == "stack":
+                continue
+            p = base / rid / trace.MEMDUMP_DIR / r["file"]
+            if p.is_file():
+                where = f"process memory {r.get('base')} ({r.get('origin')}, {r.get('perms') or '?'}, {r.get('tag')})"
+                items.append({"path": str(p), "filename": f"{rid}_{r['file']}", "source": "dynamic",
+                              "origin": f"{who}: {where}",
+                              "recipe": [f"dynamic run {rid} of {run.get('file') or '?'}", where]})
+    return items[:MAX_NESTED]
 
 
 def traces(paths: CasePaths) -> list[tuple[str, dict]]:
@@ -97,12 +135,12 @@ def listing(analysis_id: str) -> list[dict]:
             continue
         r = doc.get("result") or {}
         out.append({k: doc.get(k) for k in ("run_id", "file", "state", "kind", "error", "finished_utc", "image",
-                                             "dropped_zip", "summary", "warnings")} | {"tool": r.get("tool"), "elapsed": r.get("elapsed")})
+                                             "dropped_zip", "memdump_zip", "summary", "warnings")} | {"tool": r.get("tool"), "elapsed": r.get("elapsed")})
     return out
 
 
 def start(analysis_id: str, rel: str, timeout: int = runs.DEFAULT_TIMEOUT, arch: str | None = None,
-          execute=runs.execute, image: str = ""):
+          execute=runs.execute, image: str = "", memdump: bool = False):
     """Queue a run of ``rel`` (a file inside the case) in the image with SHA-256 ``image`` (default: the newest).
     Returns the task."""
     if image and runs.pick_image(image) is None:
@@ -126,6 +164,8 @@ def start(analysis_id: str, rel: str, timeout: int = runs.DEFAULT_TIMEOUT, arch:
             manager.set_background_state(task, RUNNING)
             manager.set_step_detail(task, "preparing the disposable copy")
             extra = {"image": runs.pick_image(image)} if image else {}
+            if memdump:
+                extra["memdump"] = True
             out = execute(target.read_bytes(), target.name, timeout=timeout, arch=arch, cancel=cancel, **extra,
                           on_progress=lambda p: manager.set_step_detail(task, detail(p)))
         finally:
@@ -135,6 +175,9 @@ def start(analysis_id: str, rel: str, timeout: int = runs.DEFAULT_TIMEOUT, arch:
             save(paths, task.id, rel, out)
         finally:
             manager.release_case(task)
+        if any(it["filename"].startswith(task.id + "_") for it in nested_items(paths)):
+            # dumps / memory regions → Nested: the case is re-analysed so they get the full static analysis
+            manager.submit("rerun", analysis_id, target.name, target="full", cases_dir=settings.cases_dir)
         if out["state"] == "failed":
             raise RuntimeError(out["error"] or "the run failed")
         return f"{out['state']}: {out.get('result', {}).get('tool', '')} on {target.name}"

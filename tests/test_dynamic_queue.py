@@ -55,7 +55,7 @@ def _fake(gate: threading.Event | None = None, calls: list | None = None):
 def test_upload_marks_case_and_queues_the_run(client, monkeypatch) -> None:
     calls = []
     monkeypatch.setattr(queue.runs, "execute", _fake(calls=calls))
-    monkeypatch.setattr(queue, "start", lambda a, r, t, arch=None, execute=None, image="", _s=queue.start: _s(a, r, t, arch, _fake(calls=calls), image))
+    monkeypatch.setattr(queue, "start", lambda a, r, t, arch=None, execute=None, image="", memdump=False, _s=queue.start: _s(a, r, t, arch, _fake(calls=calls), image, memdump))
     r = client.post("/api/dynamic/upload", data={"static": "false", "minutes": "5"},
                     files={"file": ("factura-2026-0187.bin", SC)})
     assert r.status_code == 200, r.text
@@ -70,7 +70,7 @@ def test_upload_marks_case_and_queues_the_run(client, monkeypatch) -> None:
 
 
 def test_unwrap_upload_one_case_per_sample(client, monkeypatch) -> None:
-    monkeypatch.setattr(queue, "start", lambda a, r, t, arch=None, execute=None, image="", _s=queue.start: _s(a, r, t, arch, _fake(), image))
+    monkeypatch.setattr(queue, "start", lambda a, r, t, arch=None, execute=None, image="", memdump=False, _s=queue.start: _s(a, r, t, arch, _fake(), image, memdump))
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("a.bin", SC)
