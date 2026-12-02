@@ -81,7 +81,7 @@ class Wsl:
 
     def popen(self, stub_dir):
         def p(args):
-            assert args[1:6] == ["-d", args[2], "-u", "dtx", "--cd"]
+            assert args[1:6] == ["-d", args[2], "-u", "dtx", "--cd"] and args[7] == "--exec"
             self.calls.append(args[1:])
             env = dict(os.environ, PYTHONPATH=str(stub_dir))
             self.proc = subprocess.Popen([sys.executable, "-c", args[-1]], stdin=subprocess.PIPE,

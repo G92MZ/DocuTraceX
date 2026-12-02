@@ -63,7 +63,7 @@ def test_hardened_distro_is_ready() -> None:
     run, calls = _run(HARDENED)
     r = hardening.check("dtx-sandbox", run, exe="wsl.exe")
     assert r["ready"] and not r["error"], r
-    assert calls[-1][:6] == ["wsl.exe", "-d", "dtx-sandbox", "-u", "root", "--"]
+    assert calls[-1][:6] == ["wsl.exe", "-d", "dtx-sandbox", "-u", "root", "--exec"]
     assert {c["id"]: c["detail"] for c in r["checks"]}["tool:speakeasy"] == "1.5.11"
 
 

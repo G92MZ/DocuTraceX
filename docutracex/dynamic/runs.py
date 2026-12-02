@@ -2,7 +2,8 @@
 
 1. The image's SHA-256 must still match its manifest (a tampered or truncated image is never used).
 2. ``wsl --import dtx-run-<id>`` makes a throw-away distro from it and the hardening checks run again on it.
-3. The sample goes in on **stdin** with the runner script (``inside.py``) — no Windows path, nothing written
+3. (Every command uses ``wsl --exec``: no shell in between to split ``;`` or expand ``$``.)
+   The sample goes in on **stdin** with the runner script (``inside.py``) — no Windows path, nothing written
    to the image — and runs as the non-root ``dtx`` user: speakeasy for PE / shellcode, Qiling for ELF.
 4. Stop or the time limit send ``SIGUSR1``: the emulation ends and still reports what it saw; if it does not
    answer within a grace period the distro is terminated.
@@ -131,9 +132,9 @@ def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, t
         log.append("hardening checks passed on the copy")
         cfg = {"kind": kind, "name": Path(name).name[:100] or "sample", "timeout": timeout, "arch": arch,
                "max_api_calls": MAX_API_CALLS}
-        proc = popen([exe, "-d", distro, "-u", "dtx", "--cd", "/tmp", "--", PYTHON[kind], "-c", BOOT])
+        proc = popen([exe, "-d", distro, "-u", "dtx", "--cd", "/tmp", "--exec", PYTHON[kind], "-c", BOOT])
         _talk(proc, payload(sample, cfg), out, timeout, cancel, on_progress,
-              lambda: run([exe, "-d", distro, "-u", "root", "--", "pkill", "-USR1", "-f", "dtxboot"]),
+              lambda: run([exe, "-d", distro, "-u", "root", "--exec", "pkill", "-USR1", "-f", "dtxboot"]),
               lambda: run([exe, "--terminate", distro]))
     except Exception as e:  # noqa: BLE001
         out["state"], out["error"] = "failed", out["error"] or str(e)

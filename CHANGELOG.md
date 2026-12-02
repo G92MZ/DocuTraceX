@@ -3,6 +3,15 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.286.1 — 2026-12-02 (#369)
+
+**Dynamic analysis: the hardening checks and the runs work on a real WSL**
+
+- Fixed: speakeasy and Qiling were reported as missing although they were installed, and the Windows-programs and network checks could pass without really checking.
+- Runs start the sample the same way, so they work too.
+- The setup script is now run through stdin (`type prepare_dtx.sh | wsl -d dtx-sandbox -u root --exec sh -s`), so it does not need `C:` mounted.
+- New step in the setup instructions for running the script again later (for example, to update speakeasy or Qiling).
+
 ## 1.286.0 — 2026-12-02 (#368)
 
 **Dynamic analysis results: the full trace, dumps and IOCs**

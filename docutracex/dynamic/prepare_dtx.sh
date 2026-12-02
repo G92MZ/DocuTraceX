@@ -1,10 +1,10 @@
 #!/bin/sh
 # DocuTraceX — prepare a WSL 2 distro for dynamic analysis. Run ONCE, as root, while it still has network:
-#   wsl -d dtx-sandbox -u root -- sh /mnt/c/Users/<you>/Downloads/prepare_dtx.sh
+#   type prepare_dtx.sh | wsl -d dtx-sandbox -u root --exec sh -s      (cmd, in the folder you saved it to)
 # Then restart it (wsl --terminate dtx-sandbox): from then on it has no Windows drives, no Windows programs
 # and no network. Use a distro only for this; do not prepare the one you work in.
 set -eu
-[ "$(id -u)" = 0 ] || { echo "Run it as root: wsl -d <distro> -u root -- sh prepare_dtx.sh"; exit 1; }
+[ "$(id -u)" = 0 ] || { echo "Run it as root: type prepare_dtx.sh | wsl -d <distro> -u root --exec sh -s"; exit 1; }
 
 echo "[1/5] packages"
 export DEBIAN_FRONTEND=noninteractive
@@ -47,5 +47,5 @@ command = "/bin/sh /opt/dtx/netoff.sh"
 CONF
 
 echo
-echo "Done. Now, from Windows:  wsl --terminate $WSL_DISTRO_NAME"
+echo "Done. Now, from Windows:  wsl --terminate ${WSL_DISTRO_NAME:-<distro>}"
 echo "and run the checks again in the Dynamic tab of DocuTraceX."

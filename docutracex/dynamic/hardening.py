@@ -1,6 +1,7 @@
 """Hardening checks of a WSL distro before a sample may run in it. Read-only: the app never fixes anything.
 
-One shell script runs inside the distro (``wsl.exe -d <name> -u root -- sh -c ...``) and prints raw facts
+One shell script runs inside the distro (``wsl.exe -d <name> -u root --exec sh -c ...``; ``--exec`` and not
+``--``, which would hand the line to the distro's shell first and expand every ``$var`` in it) and prints raw facts
 between ``@@`` markers; they are judged here so the rules are testable without WSL:
 
 - **automount**: no Windows drive mounted (``drvfs`` / ``9p`` / ``virtiofs`` in ``/proc/mounts``) and
@@ -104,7 +105,7 @@ def judge(text: str) -> list[dict]:
     for pkg, (label, venv) in TOOLS.items():
         v = tools.get(pkg, "-")
         add(f"tool:{label.lower()}", f"{label} installed", v != "-", v if v != "-" else f"not found in {venv}",
-            "Run prepare_dtx.sh again (Dynamic tab > Setup).")
+            "Run prepare_dtx.sh again: see 'To run it again later' in How to prepare a sandbox distro.")
     if "end" not in s:
         checks.append({"id": "script", "label": "Checks completed", "ok": False,
                        "detail": "the check script did not finish", "fix": ""})
@@ -124,7 +125,7 @@ def check(name: str, run: wsl.Runner | None = None, exe: str | None = None) -> d
     if not listed[name]["selectable"]:
         return {"distro": name, "ready": False, "checks": [], "error": listed[name]["reason"]}
     try:
-        _code, raw = (run or wsl._run)([exe, "-d", name, "-u", "root", "--", "sh", "-c", SCRIPT])
+        _code, raw = (run or wsl._run)([exe, "-d", name, "-u", "root", "--exec", "sh", "-c", SCRIPT])
     except Exception as e:  # noqa: BLE001
         return {"distro": name, "ready": False, "checks": [], "error": f"wsl.exe did not answer: {e}"}
     checks = judge(wsl.decode(raw))
