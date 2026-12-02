@@ -148,3 +148,15 @@ def test_other_running_distros_are_a_warning(env) -> None:
     w.distros.add("Ubuntu")
     r = _go(env, w)
     assert r["state"] == "done" and any("Ubuntu" in x and "share the WSL VM" in x for x in r["warnings"])
+
+
+def test_import_and_unregister_use_the_long_runner(env) -> None:
+    w = Wsl()
+    long_calls = []
+
+    def long_run(args):
+        long_calls.append(args[1])
+        return w.run(args)
+    r = runs.execute(b"\x31\xc0\xc3", "factura.bin", run=w.run, popen=w.popen(env / "stub"), exe="wsl.exe",
+                     long_run=long_run)
+    assert r["state"] == "done" and long_calls == ["--import", "--terminate", "--unregister", "--shutdown"]

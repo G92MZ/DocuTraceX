@@ -20,7 +20,7 @@ from collections.abc import Callable
 
 Runner = Callable[[list[str]], tuple[int, bytes]]
 
-TIMEOUT = 30
+TIMEOUT = 120          # the first start of a distro (checks on a fresh copy) can take a while
 
 
 def _run(args: list[str]) -> tuple[int, bytes]:

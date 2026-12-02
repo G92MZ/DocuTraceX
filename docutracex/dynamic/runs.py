@@ -77,10 +77,10 @@ def pick_image(sha: str | None = None) -> dict | None:
 
 
 def _destroy(distro: str, folder: Path, run: wsl.Runner, exe: str, log: list[str],
-             warnings: list[str] | None = None) -> None:
+             warnings: list[str] | None = None, long_run: wsl.Runner | None = None) -> None:
     for args in (["--terminate", distro], ["--unregister", distro], ["--shutdown"]):
         try:
-            code, _ = run([exe, *args])
+            code, _ = (long_run or run)([exe, *args])
             log.append(f"wsl {' '.join(args)} → {code}")
         except Exception as e:  # noqa: BLE001
             log.append(f"wsl {' '.join(args)} failed: {e}")
@@ -104,12 +104,13 @@ def cleanup_orphans(run: wsl.Runner | None = None, exe: str | None = None) -> li
     exe = exe or wsl.executable()
     if not exe:
         return []
+    long_run = run if run is not None else images._run_long
     run = run or wsl._run
     gone = []
     for d in wsl.distros(run, exe)["distros"]:
         if d["name"].startswith(PREFIX):
             run([exe, "--terminate", d["name"]])
-            run([exe, "--unregister", d["name"]])
+            long_run([exe, "--unregister", d["name"]])
             gone.append(d["name"])
     shutil.rmtree(images.images_dir() / "runs", ignore_errors=True)
     return gone
@@ -118,10 +119,13 @@ def cleanup_orphans(run: wsl.Runner | None = None, exe: str | None = None) -> li
 def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, timeout: int = DEFAULT_TIMEOUT,
             arch: str | None = None, cancel: threading.Event | None = None,
             on_progress: Callable[[dict], None] | None = None,
-            run: wsl.Runner | None = None, popen: Popen | None = None, exe: str | None = None) -> dict:
+            run: wsl.Runner | None = None, popen: Popen | None = None, exe: str | None = None,
+            long_run: wsl.Runner | None = None) -> dict:
     """Run ``sample`` once. Returns {state, kind, distro, image, result, error, stderr, log}; state is
     done / stopped / timeout / failed. Never leaves the disposable distro behind."""
     exe = exe or wsl.executable()
+    # --import / --unregister / --shutdown handle a multi-GB disk: no 30 s limit for them
+    long_run = long_run or (run if run is not None else images._run_long)
     run = run or wsl._run
     popen = popen or _popen
     timeout = max(60, min(int(timeout), MAX_TIMEOUT))
@@ -155,7 +159,7 @@ def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, t
     folder = images.images_dir() / "runs" / rid
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        code, raw = run([exe, "--import", distro, str(folder), str(tar), "--version", "2"])
+        code, raw = long_run([exe, "--import", distro, str(folder), str(tar), "--version", "2"])
         if code != 0:
             raise RuntimeError("wsl --import failed: " + " ".join(wsl.decode(raw).split())[:300])
         log.append(f"disposable copy {distro} imported")
@@ -175,7 +179,7 @@ def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, t
     except Exception as e:  # noqa: BLE001
         out["state"], out["error"] = "failed", out["error"] or str(e)
     finally:
-        _destroy(distro, folder, run, exe, log, out["warnings"])
+        _destroy(distro, folder, run, exe, log, out["warnings"], long_run)
     return out
 
 
