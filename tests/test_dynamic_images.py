@@ -82,4 +82,5 @@ def test_falls_back_to_tar_without_vhd_support(tmp_path) -> None:
     images.create("dtx-sandbox", _run(HARDENED)[0], "wsl.exe", long_run, wait=True)
     (img,) = images.status()["images"]
     assert images.JOB["state"] == "done" and img["format"] == "tar" and img["file"].endswith(".tar")
-    assert len(calls) == 2 and not list((tmp_path / "images").glob("*partial*"))
+    assert len(calls) == 3 and calls[1][4:] == ["--format", "vhd"] and not list((tmp_path / "images").glob("*partial*"))
+    assert "Invalid command line option" in img["vhd_error"]

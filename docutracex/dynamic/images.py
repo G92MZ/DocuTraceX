@@ -132,12 +132,18 @@ def _export(name: str, checks: dict, exe: str, run: wsl.Runner, long_run: wsl.Ru
         d.mkdir(parents=True, exist_ok=True)
         run([exe, "--terminate", name])
         JOB["step"] = "exporting (virtual disk)"
-        code, raw = long_run([exe, "--export", name, str(part), "--vhd"])
-        if code != 0 or not part.is_file() or part.stat().st_size == 0:
-            # an older WSL without --vhd: a tar, as before
+        vhd_errors = []
+        for opt in (["--vhd"], ["--format", "vhd"]):        # the documented option, and the newer spelling
+            code, raw = long_run([exe, "--export", name, str(part), *opt])
+            if code == 0 and part.is_file() and part.stat().st_size > 0:
+                break
+            vhd_errors.append(f"{' '.join(opt)}: " + (" ".join(wsl.decode(raw).split())[:300] or f"exit {code}"))
             part.unlink(missing_ok=True)
+        else:
+            # no virtual-disk export on this WSL: a tar, as before, saying why
             tar, part, fmt = d / f"{name}-{stamp}.tar", d / f"{name}-{stamp}.tar.partial", "tar"
-            JOB.update(partial=str(part), step="exporting (tar)")
+            JOB.update(partial=str(part), step="exporting (tar: the virtual-disk export failed)",
+                       vhd_error=" | ".join(vhd_errors))
             code, raw = long_run([exe, "--export", name, str(part)])
         if code != 0 or not part.is_file() or part.stat().st_size == 0:
             raise RuntimeError(" ".join(wsl.decode(raw).split())[:300] or f"wsl --export exited with {code}")
@@ -147,6 +153,7 @@ def _export(name: str, checks: dict, exe: str, run: wsl.Runner, long_run: wsl.Ru
         remember_verified(tar, digest)
         tools = {c["label"].split()[0]: c["detail"] for c in checks["checks"] if c["id"].startswith("tool:")}
         manifest = {"distro": name, "file": tar.name, "path": str(tar), "sha256": digest, "format": fmt,
+                    **({"vhd_error": JOB["vhd_error"]} if JOB.get("vhd_error") else {}),
                     "size": tar.stat().st_size, "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                     "tools": tools, "checks": [{"id": c["id"], "ok": c["ok"]} for c in checks["checks"]]}
         tar.with_suffix(".json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
