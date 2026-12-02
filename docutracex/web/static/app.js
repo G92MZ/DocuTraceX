@@ -426,9 +426,9 @@ if (sandboxSel) {
         body: JSON.stringify({ sandbox: sandboxSel.value }),
       }).then((r) => r.json());
       sandboxSel.value = d.sandbox;
-      st.textContent = { always: "Saved — emulators run on every script.",
-                         fallback: "Saved — emulators run only where static evaluation stops.",
-                         off: "Saved — static analysis only: no script code runs." }[d.sandbox] || "Saved.";
+      st.textContent = { always: "Saved — obfuscated scripts are also emulated (APIs faked, nothing executed on the machine).",
+                         fallback: "Saved — scripts are emulated only where static evaluation stops.",
+                         off: "Saved — static evaluation only: no script is emulated." }[d.sandbox] || "Saved.";
       setTimeout(() => { st.textContent = ""; }, 3500);
     } catch (err) {
       st.textContent = "Could not save.";
@@ -2114,7 +2114,7 @@ function jsTechniquesHtml(techs) {
   const items = techs.map((t, i) => `<li class="js-tech">
       <span class="js-tech-n">${i + 1}.</span>
       <b>${escapeHtml(t.name)}</b>
-      <span class="badge badge-${t.phase === "sandbox" ? "ok" : "muted"}" title="${t.phase === "sandbox" ? "Resolved by running the script in the sandbox" : "Detected by reading the original code"}">${t.phase === "sandbox" ? "sandbox" : "static"}</span>
+      <span class="badge badge-${t.phase === "sandbox" ? "ok" : "muted"}" title="${t.phase === "sandbox" ? "Resolved by emulating the script (its code interpreted with every API faked; nothing executed on the machine)" : "Detected by reading the original code"}">${t.phase === "sandbox" ? "emulated" : "static"}</span>
       <span class="badge badge-${sevCls[t.severity] || "warn"}">${escapeHtml(t.severity)}</span>
       <div class="evidence mono">${escapeHtml(t.evidence || "")}</div>
       ${t.payload ? `<button class="btn btn-ghost btn-sm" type="button" data-pivot="nested" title="The decrypted payload is a nested child, re-analysed by whatever fits it (JavaScript, PowerShell, VBScript, batch, PE…)">↗ next stage in Nested</button>` : ""}

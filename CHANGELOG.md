@@ -3,6 +3,14 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+## 1.285.0 — 2026-12-02 (#367)
+
+**Clearer "Script emulation" option in New analysis**
+
+- Renamed from "Emulation (sandbox)", so it is not confused with the Dynamic tab.
+- Its help now says that the sample is never executed on the machine: only script code is interpreted in an emulator where every API is faked.
+- Techniques found this way are labelled "emulated" instead of "sandbox".
+
 ## 1.284.0 — 2026-12-02 (#366)
 
 **New Dynamic tab (WSL sandbox)**
