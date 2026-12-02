@@ -44,7 +44,7 @@ def test_creates_hashed_image_and_manifest(tmp_path) -> None:
     assert ecalls[0][:3] == ["wsl.exe", "--export", "dtx-sandbox"] and ecalls[0][3].endswith(".tar.partial")
     (img,) = images.status()["images"]
     assert img["sha256"] == hashlib.sha256(b"tar of dtx-sandbox").hexdigest() and img["present"]
-    assert img["tools"] == {"speakeasy": "1.5.11", "Qiling": "1.4.6"} and Path(img["path"]).parent == tmp_path / "images"
+    assert img["tools"] == {"speakeasy": "2.1.0", "Qiling": "1.4.6"} and Path(img["path"]).parent == tmp_path / "images"
     assert not list((tmp_path / "images").glob("*.partial"))
     assert json.loads(Path(img["path"]).with_suffix(".json").read_text())["file"] == img["file"]
 

@@ -31,9 +31,11 @@ import os
 import re
 from pathlib import Path
 
-from . import wsl
+from . import sandbox, wsl
 
 WORKER = "dtx"
+# Versions the runner is tested with; prepare_dtx.sh installs exactly these.
+PINNED = {"speakeasy-emulator": "2.1.0", "qiling": "1.4.6"}
 TOOLS = {"speakeasy-emulator": ("speakeasy", "/opt/dtx/speakeasy"), "qiling": ("Qiling", "/opt/dtx/qiling")}
 # sysctl → minimum value. Required ones must exist; the others only where this kernel has them.
 SYSCTL_REQUIRED = {"user.max_user_namespaces": 0, "kernel.unprivileged_bpf_disabled": 1, "kernel.kptr_restrict": 2,
@@ -80,7 +82,8 @@ echo @@tcp; cat /proc/net/tcp /proc/net/tcp6 2>/dev/null
 echo @@pid1; cat /proc/1/comm 2>/dev/null
 echo @@groups; id -nG {WORKER} 2>/dev/null
 echo @@sudoers; grep -rlsE '(^|[^#[:alnum:]_]){WORKER}([^[:alnum:]_]|$)' /etc/sudoers /etc/sudoers.d 2>/dev/null
-echo @@optdtx; find /opt/dtx \\( ! -user root -o -perm -002 \\) -print 2>/dev/null | head -5
+echo @@optdtx; find /opt/dtx ! -type l \\( ! -user root -o -perm -002 \\) -print 2>/dev/null | head -5
+echo @@listeners; ss -Htlnp 2>/dev/null
 echo @@sysctl; for k in {" ".join([*SYSCTL_REQUIRED, *SYSCTL_OPTIONAL])}; do f=/proc/sys/$(echo "$k" | tr . /); [ -e "$f" ] && echo "$k $(cat "$f")"; done
 echo @@kernel; uname -r
 echo @@end
@@ -121,8 +124,9 @@ def judge(text: str) -> list[dict]:
     conf = _ini(s.get("wslconf", []))
     checks = []
 
-    def add(cid, label, ok, detail, fix=""):
-        checks.append({"id": cid, "label": label, "ok": ok, "detail": detail, "fix": "" if ok else fix})
+    def add(cid, label, ok, detail, fix="", warn=False):
+        checks.append({"id": cid, "label": label, "ok": ok, "detail": detail, "fix": "" if ok else fix,
+                       **({"warn": True} if warn else {})})
 
     win = [ln.split()[1] for ln in s.get("mounts", []) if len(ln.split()) > 2 and ln.split()[2] in ("drvfs", "9p", "virtiofs")
            and not ln.split()[1].startswith("/usr/lib/wsl")]
@@ -155,13 +159,18 @@ def judge(text: str) -> list[dict]:
         v = tools.get(pkg, "-")
         add(f"tool:{label.lower()}", f"{label} installed", v != "-", v if v != "-" else f"not found in {venv}",
             "Run prepare_dtx.sh again: see 'To run it again later' in How to prepare a sandbox distro.")
+        if v != "-" and v != PINNED[pkg]:
+            add(f"pin:{label.lower()}", f"{label} is the tested version", False, f"{v} installed, tested {PINNED[pkg]}",
+                "Run prepare_dtx.sh again (it installs the tested version).", warn=True)
     mpoints = [ln.split()[1] for ln in s.get("mounts", []) if len(ln.split()) > 2]
     gui = [m for m in mpoints if m == "/mnt/wslg" or m.startswith(("/mnt/wslg/", "/tmp/.X11-unix"))]
-    add("wslg", "No access to the Windows desktop (WSLg)", not gui, f"mounted: {', '.join(gui[:4])}" if gui else "not mounted",
-        "prepare_dtx.sh unmounts it at boot (/opt/dtx/boot.sh); also set guiApplications=false in .wslconfig.")
+    add("wslg", "WSLg not mounted in the distro", not gui, f"mounted: {', '.join(gui[:4])}" if gui else "not mounted",
+        "WSL mounts it after the boot command. Runs never see it (detached in their own mount namespace: "
+        "see 'Each run is isolated'); to remove it everywhere set guiApplications=false in .wslconfig.", warn=True)
     shared = [m for m in mpoints if m == "/mnt/wsl" or m.startswith("/mnt/wsl/")]
-    add("shared", "No folder shared with other distros (/mnt/wsl)", not shared,
-        "mounted" if shared else "not mounted", "prepare_dtx.sh unmounts it at boot (/opt/dtx/boot.sh).")
+    add("shared", "/mnt/wsl (shared by every distro) not mounted in the distro", not shared,
+        "mounted" if shared else "not mounted",
+        "WSL mounts it after the boot command. Runs never see it (detached in their own mount namespace).", warn=True)
 
     probe = [ln.split() for ln in s.get("probe", []) if ln.strip()]
     inet = next((p[1] for p in probe if p[0] == "internet"), "")
@@ -177,8 +186,19 @@ def judge(text: str) -> list[dict]:
 
     listening = sorted({int(c[1].split(":")[1], 16) for c in (ln.split() for ln in s.get("tcp", []))
                         if len(c) > 3 and c[3] == "0A" and ":" in c[1]})
-    add("listening", "Nothing listening", not listening, f"TCP ports {', '.join(map(str, listening))}" if listening else "no listening socket",
-        "Remove or stop whatever listens (ssh, …); prepare_dtx.sh turns systemd off.")
+    owners = []
+    for ln in s.get("listeners", []):
+        parts = ln.split()
+        m = re.search(r'users:\(\("([^"]+)"', ln)
+        if len(parts) >= 4:
+            owners.append(f"{parts[3]} ({m.group(1) if m else '?'})")
+    wsl_own = bool(owners) and all("(init)" in o or "(init(" in o for o in owners)
+    add("listening", "Nothing listening in the distro", not listening,
+        (", ".join(owners) if owners else f"TCP ports {', '.join(map(str, listening))}") if listening else "no listening socket",
+        ("WSL's own init listens (DNS relay): unreachable from a run, which has its own empty network namespace; "
+         "dnsTunneling=false in .wslconfig removes it." if wsl_own else
+         "Stop whatever listens (ssh, …); prepare_dtx.sh turns systemd off. Runs cannot reach it (own network "
+         "namespace), but it should not be there."), warn=wsl_own)
     pid1 = next((ln.strip() for ln in s.get("pid1", []) if ln.strip()), "")
     sysd = pid1 == "systemd" or conf.get("boot", {}).get("systemd") == "true"
     add("systemd", "No systemd (no services started)", not sysd, f"PID 1 is {pid1 or '?'}",
@@ -217,6 +237,40 @@ def judge(text: str) -> list[dict]:
         checks.append({"id": "script", "label": "Checks completed", "ok": False,
                        "detail": "the check script did not finish", "fix": ""})
     return checks
+
+
+def judge_sandbox(text: str) -> dict:
+    """What a run sees, from inside the real launch chain (namespaces, read-only root, dtx, no capabilities)."""
+    s = _sections(text)
+    one = {k: next((ln.strip() for ln in v if ln.strip()), "") for k, v in s.items()}
+    st = dict(ln.split(":", 1) for ln in s.get("status", []) if ":" in ln)
+    st = {k.strip(): v.strip() for k, v in st.items()}
+    mounts = [ln.strip() for ln in s.get("mounts", []) if ln.strip()]
+    nets = [ln.strip() for ln in s.get("net", []) if ln.strip()]
+    bad = []
+    if not one.get("uid", "").isdigit() or one.get("uid") == "0":
+        bad.append(f"uid {one.get('uid') or '?'}")
+    if one.get("rw") != "read-only":
+        bad.append("filesystem writable")
+    if one.get("tmp") != "writable":
+        bad.append("no private /tmp")
+    if mounts:
+        bad.append("still mounted: " + ", ".join(mounts[:4]))
+    if nets != ["lo"]:
+        bad.append("interfaces: " + (", ".join(nets) or "?"))
+    if one.get("listen") not in ("0", ""):
+        bad.append(f"{one.get('listen')} listening sockets reachable")
+    if st.get("NoNewPrivs") != "1" or st.get("CapEff", "1").strip("0") or st.get("CapBnd", "1").strip("0"):
+        bad.append("privileges left (NoNewPrivs / capabilities)")
+    if not one.get("pids", "").isdigit() or int(one["pids"]) > 10:
+        bad.append(f"sees {one.get('pids') or '?'} processes")
+    if "end" not in s:
+        bad.append("the probe did not finish (unshare / setpriv / prlimit missing?)")
+    detail = "; ".join(bad) if bad else (f"uid {one['uid']}, read-only filesystem, private /tmp, only lo, no Windows "
+                                         f"or shared mounts, no capabilities, no_new_privs, {one['pids']} processes visible")
+    return {"id": "run_sandbox", "label": "Each run is isolated (checked from inside a run)", "ok": not bad,
+            "detail": detail, "fix": "" if not bad else "Make sure util-linux (unshare, setpriv, prlimit) is installed "
+            "and the other checks pass; run prepare_dtx.sh again."}
 
 
 def wslconfig_path() -> Path | None:
@@ -289,6 +343,12 @@ def check(name: str, run: wsl.Runner | None = None, exe: str | None = None, wslc
         _code, raw = (run or wsl._run)([exe, "-d", name, "-u", "root", "--exec", "sh", "-c", SCRIPT])
     except Exception as e:  # noqa: BLE001
         return {"distro": name, "ready": False, "checks": [], "error": f"wsl.exe did not answer: {e}"}
-    checks = judge(wsl.decode(raw)) + host_checks(wslconfig if wslconfig is not None else wslconfig_path())
+    checks = judge(wsl.decode(raw))
+    try:
+        _c, praw = (run or wsl._run)(sandbox.chain(exe, name, ["sh", "-c", sandbox.PROBE]))
+        checks.append(judge_sandbox(wsl.decode(praw)))
+    except Exception as e:  # noqa: BLE001
+        checks.append(judge_sandbox(f"@@error\n{e}"))
+    checks += host_checks(wslconfig if wslconfig is not None else wslconfig_path())
     checks.append(wsl_version(run or wsl._run, exe))
     return {"distro": name, "ready": all(c["ok"] for c in checks if not c.get("warn")), "checks": checks, "error": ""}
