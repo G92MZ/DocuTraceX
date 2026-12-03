@@ -129,3 +129,21 @@ def test_builtin_exe_and_dll_run_cleanly(tmp_path, monkeypatch) -> None:
         assert r["state"] == "done", (name, r["error"], r["stderr"][-800:])
         t = trace.build(r["result"], tmp_path / "t")
         assert not t["errors"] and not t["exceptions"], (name, t["errors"], t["exceptions"])
+
+
+def test_more_builtin_types_are_valid_files() -> None:
+    import gzip
+    import tarfile
+    T = _block()["_builtin_table"]()
+    for ext in (".docx", ".xlsx", ".jar", ".zip"):
+        with zipfile.ZipFile(io.BytesIO(T[ext][2])) as z:
+            assert z.testzip() is None and z.namelist(), ext
+    for raw in (T[".tar"][2], gzip.decompress(T[".tgz"][2])):
+        with tarfile.open(fileobj=io.BytesIO(raw)) as tf:
+            assert tf.getnames() == ["readme.txt"]
+    assert T[".7z"][2].startswith(b"7z\xbc\xaf\x27\x1c") and len(T[".7z"][2]) == 32
+    lnk = T[".lnk"][2]
+    assert lnk[:4] == b"\x4c\x00\x00\x00" and b"DocuTraceX simulated download" in lnk
+    for ext in (".py", ".sh", ".wsf", ".reg", ".rtf", ".svg", ".url", ".au3", ".lua", ".csv"):
+        assert b"DocuTraceX simulated download" in T[ext][2], ext
+    assert b"<script" not in T[".svg"][2].lower()

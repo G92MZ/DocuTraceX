@@ -818,6 +818,45 @@ def _builtin_table():
                 + chunk(b"IDAT", _zl.compress(b"\x00\x00")) + chunk(b"IEND", b""))
     pdf = (b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj\n"
            b"% " + _NOTE.encode() + b"\ntrailer<</Root 1 0 R>>\n%%EOF\n")
+    import gzip as _gz
+    import tarfile as _tar
+
+    def zipped(files):
+        b = _io.BytesIO()
+        with _zf.ZipFile(b, "w") as zf:
+            for n, d in files:
+                zf.writestr(n, d)
+        return b.getvalue()
+    ct = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/'
+          'package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.'
+          'relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/{p}" '
+          'ContentType="application/vnd.openxmlformats-officedocument.{t}"/></Types>')
+    rels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.'
+            'openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.'
+            'openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="{p}"/></Relationships>')
+    docx = zipped([("[Content_Types].xml", ct.format(p="word/document.xml", t="wordprocessingml.document.main+xml")),
+                   ("_rels/.rels", rels.format(p="word/document.xml")),
+                   ("word/document.xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document '
+                    'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>'
+                    + _NOTE + "</w:t></w:r></w:p></w:body></w:document>")])
+    xlsx = zipped([("[Content_Types].xml", ct.format(p="xl/workbook.xml", t="spreadsheetml.sheet.main+xml")),
+                   ("_rels/.rels", rels.format(p="xl/workbook.xml")),
+                   ("xl/workbook.xml", ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://'
+                                        'schemas.openxmlformats.org/spreadsheetml/2006/main"><sheets/></workbook>')),
+                   ("docProps/note.txt", _NOTE)])
+    jar = zipped([("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\nCreated-By: " + _NOTE + "\r\n\r\n")])
+    tb = _io.BytesIO()
+    with _tar.open(fileobj=tb, mode="w") as tf:
+        ti = _tar.TarInfo("readme.txt")
+        ti.size = len(text)
+        tf.addfile(ti, _io.BytesIO(text))
+    tar = tb.getvalue()
+    tail = b"\x00" * 20                                   # an empty 7z: no files, a valid start header
+    sevenz = b"7z\xbc\xaf\x27\x1c\x00\x04" + struct.pack("<I", _zl.crc32(tail) & 0xFFFFFFFF) + tail
+    name = _NOTE.encode()[:200]                              # a shortcut with no target, only its note as name
+    lnk = (struct.pack("<I", 0x4C) + bytes.fromhex("0114020000000000c000000000000046") + struct.pack("<II", 0x4, 0)
+           + b"\x00" * 24 + struct.pack("<IIIHHII", 0, 0, 1, 0, 0, 0, 0) + struct.pack("<H", len(name)) + name
+           + b"\x00\x00\x00\x00")
     for exts, label, data in (
             ((".exe", ".scr", ".com"), "inert EXE (does nothing)", exe),
             ((".dll", ".ocx", ".cpl"), "inert DLL (DllMain returns TRUE)", dll),
@@ -831,7 +870,29 @@ def _builtin_table():
             ((".xml",), "XML", b'<?xml version="1.0"?><ok note="' + _NOTE.encode() + b'"/>'),
             ((".zip",), "ZIP with a text file", z.getvalue()),
             ((".png",), "1x1 PNG", png()),
-            ((".pdf",), "empty PDF", pdf)):
+            ((".pdf",), "empty PDF", pdf),
+            ((".docx", ".docm"), "Word document with one line", docx),
+            ((".xlsx", ".xlsm"), "empty workbook", xlsx),
+            ((".jar",), "JAR with only a manifest", jar),
+            ((".7z",), "empty 7z", sevenz),
+            ((".gz", ".tgz"), "gzip of a text file", _gz.compress(tar, mtime=0)),
+            ((".tar",), "tar with a text file", tar),
+            ((".lnk",), "shortcut with no target", lnk),
+            ((".url",), "Internet shortcut to nowhere", ("[InternetShortcut]\r\nURL=about:blank\r\n; " + _NOTE
+                                                          + "\r\n").encode()),
+            ((".py", ".pyw"), "inert Python", f"# {_NOTE}\nok = 1\n".encode()),
+            ((".sh",), "inert shell", f"#!/bin/sh\n# {_NOTE}\nexit 0\n".encode()),
+            ((".wsf",), "inert WSF", f'<job><!-- {_NOTE} --><script language="JScript">var ok = 1;</script></job>'
+             .encode()),
+            ((".psm1", ".psd1"), "inert PowerShell", f"# {_NOTE}\r\n".encode()),
+            ((".reg",), "registry file with no keys", f"Windows Registry Editor Version 5.00\r\n\r\n; {_NOTE}\r\n"
+             .encode()),
+            ((".rtf",), "RTF with one line", ("{\\rtf1\\ansi " + _NOTE + "\\par}").encode()),
+            ((".svg",), "SVG with no script", f'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><!-- {_NOTE} --></svg>'
+             .encode()),
+            ((".csv",), "CSV", f"note\r\n{_NOTE}\r\n".encode()),
+            ((".au3",), "inert AutoIt", f"; {_NOTE}\r\nLocal $ok = 1\r\n".encode()),
+            ((".lua",), "inert Lua", f"-- {_NOTE}\nlocal ok = 1\n".encode())):
         for e in exts:
             _BUILTIN[e] = (e, f"built-in: {label}", data)
     return _BUILTIN

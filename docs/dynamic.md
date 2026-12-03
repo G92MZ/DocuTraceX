@@ -240,13 +240,17 @@ them off):
 | `.ps1`, `.js`, `.vbs`, `.bat`, `.hta` / `.html` | a harmless script of that language (a comment and one line) |
 | `.zip` | a ZIP with a text file |
 | `.png`, `.pdf` | a 1×1 PNG, an empty PDF |
-| `.txt`, `.cfg`, `.ini`, `.json`, `.xml` | text, JSON or XML |
+| `.txt`, `.cfg`, `.ini`, `.json`, `.xml`, `.csv` | text, JSON, XML or CSV |
+| `.py`, `.sh`, `.wsf`, `.psm1`, `.au3`, `.lua`, `.reg` | a harmless script of that language (a `.reg` with no keys) |
+| `.docx` / `.docm`, `.xlsx` / `.xlsm`, `.rtf` | a Word document with one line, an empty workbook, an RTF with one line (no macros) |
+| `.jar`, `.7z`, `.gz` / `.tgz`, `.tar` | a JAR with only its manifest, an empty 7z, a tar (gzip'd or not) with a text file |
+| `.lnk`, `.url`, `.svg` | a shortcut with no target, an Internet shortcut to `about:blank`, an SVG with no script |
 
 Each one carries the note *DocuTraceX simulated download: inert, made by the sandbox*. They let a loader go on
 past "download, check it is a PE, write it, run it", so the rest of its behaviour shows. They are not what the
 server sends, so a decision the sample takes on the content (a key, a configuration) can differ. The trace marks
 them (*answered with a built-in inert file*), and files the sample writes with that content never go to Nested.
-Other downloads (`.php`, `.bin`, no extension, GIF / JPG) get the emulator's usual answer. They answer WinInet and WinHTTP reads (`InternetReadFile`, `WinHttpReadData`) and
+Other downloads (`.php`, `.bin`, no extension, GIF / JPG; also `.msi`, `.rar`, `.iso`, `.cab`, which are not made up here) get the emulator's usual answer. They answer WinInet and WinHTTP reads (`InternetReadFile`, `WinHttpReadData`) and
 `URLDownloadToFile` / `URLDownloadToCacheFile`, which then write your file where the sample asked. What the
 sample does next (it decodes the stage, writes it, loads it) shows in the trace, and the files it writes go to
 **Nested**. The trace says which downloads were answered with which file (*download(s) answered with your
