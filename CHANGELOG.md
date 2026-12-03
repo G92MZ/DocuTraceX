@@ -4,6 +4,14 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.308.0 — 2026-12-03 (#399)
+
+**Memory and CPU limits on the tools that parse binaries**
+
+- GoReSym, rizin and the Garble emulator now run with memory and CPU time limits that Windows (or Linux) enforces. A file crafted to exhaust memory or loop forever only stops that tool, not your PC.
+- When a limit stops a tool, its result says which one (memory, CPU or time) instead of failing silently.
+- The limits can be changed with `DOCUTRACEX_GO_MEM_MB`, `DOCUTRACEX_GO_CPU_S`, `DOCUTRACEX_EMU_MEM_MB` and `DOCUTRACEX_EMU_CPU_S`.
+
 ## 1.307.0 — 2026-12-03 (#398)
 
 **LuaJIT FFI loaders resolved statically**
