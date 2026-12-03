@@ -130,7 +130,7 @@ code). What it writes is a stage with its recipe (`the script's own file → bas
 `echo … | powershell -`, `mshta`, `certutil -urlcache`, `bitsadmin`, `curl`), and a command read
 from the machine (`for /f` over `reg query`) is a dynamic call not resolved.
 
-## PHP, Perl, Ruby, Lua, Tcl, shell, AutoIt and AutoHotkey resolved statically
+## PHP, Perl, Ruby, Lua, Tcl, shell, AppleScript, AutoIt and AutoHotkey resolved statically
 
 The languages without an engine of their own are evaluated too (nothing runs):
 
@@ -147,7 +147,16 @@ The languages without an engine of their own are evaluated too (nothing runs):
   pipes — `echo … | base64 -d | gunzip | sh`, `printf '\x…'`, `xxd -r -p`, `openssl enc -d`, `rev`,
   `tr`; `curl` / `wget` downloads (saved, made executable, run), `python -c` / `perl -e` stages and
   `/dev/tcp` reverse shells. The commands the other languages run (`system`, `os.execute`,
-  backticks, `exec`) go through the same reading.
+  backticks, `exec`) go through the same reading. `osascript -e '…'` (or `| osascript`) hands
+  AppleScript to the next stage (`-l JavaScript`: JXA).
+- **AppleScript** (macOS droppers and stealers): `set` / `copy`, `&`, `as text`, `quoted form of`,
+  `ASCII character` / `character id {…}`, `reverse of characters of`, `text items` with
+  `AppleScript's text item delimiters`, `items … thru …`, handlers (`on f(x)` … `return`) and `repeat`
+  loops. What reaches `do shell script` (or Terminal's `do script`) goes through the shell reading
+  (its downloads, `| sh`…), and its output is used when it can be worked out (`echo … | base64 -D`);
+  what reaches `run script` is the next stage (an `.applescript` child). A dialog's answer, `the
+  clipboard` and `path to …` stay unknown. Fake password dialogs (`with hidden answer`), commands
+  run `with administrator privileges` and keychain reads are flagged.
 - **Tcl**: `[…]` / `$var` substitution, `eval` / `uplevel`, `binary decode`, `zlib`, `string reverse`
   / `map`, `format %c`, `exec`, `open` + `puts`, `http::geturl`.
 - **AutoIt** runs the script's top level on the same evaluator that decrypts its strings: `Execute`,
@@ -170,6 +179,7 @@ request (`RegRead`, `$_POST`, `$env(…)`, a file) makes the call a dynamic call
 | Batch | `cmd /c`, files written with `echo` / `certutil -decode` / `copy /b` / `more`, `echo … \| powershell -` | `%var:~s,l%`, `%var:a=b%`, `set /a`, `!var!`, `certutil -decode` / `-decodehex` | `for /f` over a command's output, `reg query`, `set /p` (what the user types); lines over 8191 characters (cmd's own limit) |
 | PHP / Perl / Ruby / Lua / AutoHotkey | `eval` / `assert` / `create_function` / `preg_replace /e`, `load`, `instance_eval`; commands; written files | base64, gz*, `str_rot13`, `strrev`, `pack` / `unpack`, `openssl_decrypt`, `s///`, `tr`, `string.char`, XOR loops | the web request (`$_POST`, `$_GET`), extensions / gems / rocks not in the file, object-oriented frameworks |
 | Shell | `\| sh`, `eval`, `sh -c`, `python -c` / `perl -e`, written files, `curl` / `wget` | `base64 -d`, `gunzip` / `xz` / `bzip2`, `xxd -r`, `openssl enc -d`, `printf`, `rev`, `tr`, `sed s///` | commands whose output only the machine knows (`uname`, `cat /etc/…`) |
+| AppleScript | `do shell script` / `do script`, `run script`, `osascript -e` from the shell | `&`, `character id`, `ASCII character` / `ASCII number` loops, `reverse`, `text items` / delimiters, `quoted form of`, handlers | dialogs (what the user types), `the clipboard`, application objects (`tell application …` properties) |
 | Tcl | `eval` / `uplevel`, `exec`, `open \|…`, `puts` | `binary decode`, `zlib`, `string reverse` / `map`, `format %c` | Tk widgets, packages not in the file |
 | AutoIt | `Execute`, `Run` / `ShellExecute`, `InetGet`, `FileWrite`, shellcode in `VirtualAlloc` memory | the script's own decoder functions, `_Crypt_DecryptData`, `BinaryToString`, `StringReverse` | `Exit` at the top, UDFs from `#include`s not in the file |
 
@@ -235,7 +245,7 @@ an array (a long decoder) is not cut.
 
 A `.txt`, `.dat`, `.log` or a file with no extension that holds a script — on its own or inside
 an archive, an attachment, an installer — is recognised **by its content**: PowerShell,
-JavaScript, VBScript, batch, Python, Perl, PHP, Ruby, Lua, Tcl, shell, AutoIt or AutoHotkey, by
+JavaScript, VBScript, batch, Python, Perl, PHP, Ruby, Lua, Tcl, shell, AppleScript, AutoIt or AutoHotkey, by
 the constructs that belong to each (`[Convert]::` and `-bxor` are PowerShell; `Dim` and
 `End Sub` VBScript; `@echo off` batch…). Long encoded blobs are left out of the judgement. Only
 the engines of that language read it, so no VBScript or batch rule fires on PowerShell code, and

@@ -4,6 +4,15 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.304.0 — 2026-12-03 (#395)
+
+**AppleScript is resolved statically: what macOS droppers hand to the shell**
+
+- AppleScript files (`.applescript`, or recognised by their content) are evaluated without running them: concatenations, character codes, reversed text, text item delimiters, handlers and loops are followed to what reaches `do shell script` and `run script`.
+- The shell commands go through the shell resolution (downloads, `| sh`, `base64 -D`…), and `run script` code becomes a new stage in **Nested**; `osascript -e` in a shell script does the same.
+- New findings: fake password dialogs (*script_password_prompt*), commands run as root (*script_admin_shell*) and keychain reads (*script_keychain_access*).
+- New sample `other-scripts/sample_applescript_dropper.applescript`.
+
 ## 1.303.0 — 2026-12-03 (#394)
 
 **macOS installer packages (.pkg) are opened and their install scripts flagged**

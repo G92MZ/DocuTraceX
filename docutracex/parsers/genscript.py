@@ -16,7 +16,8 @@ from typing import Any
 
 LANGS = {".au3": "AutoIt", ".ahk": "AutoHotkey", ".lua": "Lua", ".rb": "Ruby", ".rbw": "Ruby",
          ".pl": "Perl", ".pm": "Perl", ".tcl": "Tcl", ".tk": "Tcl", ".sh": "shell", ".bash": "shell",
-         ".php": "PHP", ".cjs": "JavaScript (Node.js)", ".r": "R", ".jl": "Julia"}
+         ".php": "PHP", ".cjs": "JavaScript (Node.js)", ".r": "R", ".jl": "Julia",
+         ".applescript": "AppleScript"}
 MAX_BYTES = 96 * 1024 * 1024
 _KEEP = 80_000
 
@@ -36,7 +37,8 @@ RULES: list[tuple[str, str, str, re.Pattern[str]]] = [
     ("script_exec", "medium", "runs commands or programs",
      re.compile(r"(?i)\b(?:Run(?:Wait)?\s*[,(]|ShellExecute(?:Wait)?\s*\(|system\s*\(|exec\s*[\s(]|popen\s*\(|os\.execute|"
                 r"io\.popen|shell_exec|passthru|proc_open|child_process|spawn\s*\(|execSync|IO\.popen|Open3|"
-                r"Kernel\.(?:system|exec)|ComObjCreate|ObjCreate\s*\(\s*['\"]WScript\.Shell)")),
+                r"Kernel\.(?:system|exec)|ComObjCreate|ObjCreate\s*\(\s*['\"]WScript\.Shell|do\s+shell\s+script|"
+                r"do\s+script|run\s+script|osascript\s+-e)")),
     ("script_eval", "medium", "evaluates code built at run time",
      re.compile(r"(?i)\b(?:Execute\s*\(|eval\s*[\s(]|loadstring\s*\(|load\s*\(\s*\w+|instance_eval|class_eval|"
                 r"assert\s*\(\s*\$|create_function|new\s+Function\s*\(|vm\.runIn\w+|uplevel|interp\s+eval)")),
@@ -50,6 +52,14 @@ RULES: list[tuple[str, str, str, re.Pattern[str]]] = [
      re.compile(r"(?i)\b(?:avp|avpui|bdagent|bdservicehost|avastui|avastsvc|avgui|msmpeng|mssense|ekrn|egui|"
                 r"mbam|mbamservice|sophos\w*|savservice|cylancesvc|csfalconservice|sentinelagent|"
                 r"xagt|tmbmsrv|ntrtscan|wrsa|hmpalert)\.exe\b")),
+    ("script_password_prompt", "high", ("asks the user for a password in a fake dialog (credential theft, "
+                                         "as macOS stealers do)"),
+     re.compile(r"(?is)\bdisplay\s+dialog\b[^\n]{0,600}\bhidden\s+answer\b|\bdscl\s+\.\s+-authonly\b")),
+    ("script_keychain_access", "high", "reads the macOS keychain or browser credential stores",
+     re.compile(r"(?i)\bsecurity\s+(?:find-generic-password|find-internet-password|dump-keychain|unlock-keychain)\b|"
+                r"login\.keychain(?:-db)?|Library/Keychains/|Chrome Safe Storage")),
+    ("script_admin_shell", "medium", "runs a shell command as root (asks for the administrator password)",
+     re.compile(r"(?i)\bwith\s+administrator\s+privileges\b")),
     ("script_persistence", "medium", "persistence (Run key, scheduled task, startup folder)",
      re.compile(r"(?i)CurrentVersion\\+Run|schtasks|RegWrite|@StartupDir|\\Startup\\|crontab|systemctl\s+enable")),
 ]
@@ -319,9 +329,9 @@ def _lua_host(code: str, decoded: list[str]) -> str:
 
 
 _LANG_EXT = {"PHP": ".php", "Perl": ".pl", "Ruby": ".rb", "Lua": ".lua", "AutoHotkey": ".ahk", "shell": ".sh",
-             "Tcl": ".tcl", "AutoIt": ".au3"}
+             "Tcl": ".tcl", "AutoIt": ".au3", "AppleScript": ".applescript"}
 _PREFIX = {"PHP": "php", "Perl": "perl", "Ruby": "ruby", "Lua": "lua", "AutoHotkey": "ahk", "shell": "sh",
-           "Tcl": "tcl", "AutoIt": "au3"}
+           "Tcl": "tcl", "AutoIt": "au3", "AppleScript": "applescript"}
 
 
 def _resolve_script(lang: str, code: str, loc: str, alt: str | None) -> dict[str, Any] | None:
@@ -333,6 +343,9 @@ def _resolve_script(lang: str, code: str, loc: str, alt: str | None) -> dict[str
     elif lang == "shell":
         from ..resolve import sh_eval
         fn = sh_eval.resolve
+    elif lang == "AppleScript":
+        from ..resolve import as_eval
+        fn = as_eval.resolve
     elif lang == "Tcl":
         from ..resolve import tcl_eval
         fn = tcl_eval.resolve
