@@ -4,6 +4,13 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.310.0 — 2026-12-03 (#401)
+
+**Dynamic: more built-in answers for downloads**
+
+- Built-in inert answers now also cover Office documents (`.docx`, `.xlsx`, `.rtf`), archives (`.jar`, `.7z`, `.gz`, `.tar`), shortcuts (`.lnk`, `.url`), `.svg`, `.csv` and more scripts (`.py`, `.sh`, `.wsf`, `.au3`, `.lua`, `.reg`).
+- Every one is a valid, harmless file of its type with the sandbox's note inside.
+
 ## 1.309.0 — 2026-12-03 (#400)
 
 **Dynamic: built-in inert answers for downloads**
