@@ -29,6 +29,13 @@ The **Diagnostics** tab shows which ones are available; a **Retry** button on a 
 | Network checks | Playwright + Chromium, DB-IP (CC BY 4.0), iptoasn.com, the IANA TLD list, ProxyScrape |
 | Web / AI | FastAPI, Uvicorn, Jinja2, the MCP Python SDK |
 
+**Limits on the tools that parse a binary.** GoReSym, rizin and the Garble emulator run in their own
+process with limits the system enforces, so a file crafted to exhaust memory or loop forever only stops
+that tool. On Windows this is a Job Object: a per-process memory limit, a CPU time limit, and the tool is
+killed if DocuTraceX closes. On Linux / macOS it is `RLIMIT_DATA` / `RLIMIT_CPU`. A watchdog also checks
+the resident memory. The tool's record says its limits and which one stopped it (`limit_hit`: `memory` /
+`cpu` / `time`), and the Go and code-analysis results show it as the error.
+
 ## Licences
 
 DocuTraceX is Apache-2.0 and ships no GPL code. GPL/LGPL tools (pcodedmp,
@@ -91,5 +98,6 @@ when possible, skipped cleanly when absent.
 | `DOCUTRACEX_DOTNET`, `DOCUTRACEX_ILSPYCMD`, `DOCUTRACEX_DE4DOT` | an existing `dotnet` host, `ilspycmd.dll` and `de4dot.exe` for the .NET decompilation |
 | `DOCUTRACEX_CODE_AUTO` | `0` turns the automatic code analysis off (default on) |
 | `DOCUTRACEX_CODE_BUDGET_MIN`, `DOCUTRACEX_CODE_MAX_MIN`, `DOCUTRACEX_CODE_MEM_MB` | code analysis limits per binary: budget (30 min), hard limit while still producing (40 min), memory (3072 MB) |
+| `DOCUTRACEX_GO_MEM_MB`, `DOCUTRACEX_GO_CPU_S`, `DOCUTRACEX_EMU_MEM_MB`, `DOCUTRACEX_EMU_CPU_S` | memory and CPU time limits, enforced by the system, for GoReSym (2048 MB, 300 s) and the Garble emulator (4096 MB, 300 s; Unicorn reserves about 1 GB up front). `0` turns one off. rizin gets an OS memory limit too (`DOCUTRACEX_CODE_MEM_MB`) |
 | `DOCUTRACEX_CODE_CACHE`, `DOCUTRACEX_CODE_CACHE_MB` | reuse the code analysis of a binary already analysed in another case (on; `0` turns it off) and the cache size (2048 MB, oldest out first; under the cases folder, `.code-cache/`) |
 | `DOCUTRACEX_CODE_OBJECTS`, `DOCUTRACEX_CODE_DECOMPILE` | binaries analysed per case (3) and functions decompiled automatically per binary (100; the rest on demand) |

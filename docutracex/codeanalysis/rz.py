@@ -100,9 +100,11 @@ def run(binary: Path, commands: list[tuple[str, str]], timeout: float, mem_mb: i
     killed: list[str] = []
     try:
         # DWARF types confuse rz-ghidra on Go (it gives up silently): read code without them
-        proc = subprocess.Popen([str(exe), "-q", "-e", "bin.dbginfo=false", "-i", script, str(binary)],
-                                stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, env=env(exe))
+        from .. import limits
+        lim = limits.Limits(mem_mb=mem_mb)       # its own wall-clock timeout below (rizin may use several threads)
+        lp = limits.spawn([str(exe), "-q", "-e", "bin.dbginfo=false", "-i", script, str(binary)], lim,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, env=env(exe))
+        proc = lp.proc
     except Exception as exc:  # noqa: BLE001
         with contextlib.suppress(OSError):
             os.unlink(script)
@@ -130,8 +132,15 @@ def run(binary: Path, commands: list[tuple[str, str]], timeout: float, mem_mb: i
             time.sleep(0.25)
     w = threading.Thread(target=watch, daemon=True)
     w.start()
-    out_b, err_b = proc.communicate()
+    try:
+        out_b, err_b = proc.communicate()
+    finally:
+        lp.close()
     w.join(timeout=2)
+    if not killed:
+        hit = limits.cause(lp, False, err_b)
+        if hit:
+            killed.append(limits.describe(hit, lim))
     with contextlib.suppress(OSError):
         os.unlink(script)
     out = out_b.decode("utf-8", "replace")

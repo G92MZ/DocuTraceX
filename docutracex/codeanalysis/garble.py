@@ -64,11 +64,22 @@ def recover(full: dict[str, Any], data: bytes, binf, names: list[dict[str, Any]]
     job = {"sections": secs, "jobs": [{"entry": f["addr"]} for f in cands], "sbts": sbts,
            "functions": [n["start"] for n in names], "max_insn": 200000}
     script = Path(__file__).with_name("garble_emu.py")
+    from .. import limits
+    lim = limits.default("emu")
     try:
-        p = subprocess.run([sys.executable, "-I", str(script)], input=json.dumps(job), capture_output=True,
-                           text=True, timeout=TIMEOUT, check=False)
-        out = json.loads(p.stdout or "[]")
-    except (subprocess.TimeoutExpired, ValueError, OSError) as exc:
+        lp = limits.spawn([sys.executable, "-I", str(script)], lim, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE)
+        out_b, err_b, timed_out = limits.communicate(lp, TIMEOUT, json.dumps(job).encode())
+        hit = limits.cause(lp, timed_out, err_b)
+        if hit:
+            res.update(status="failed", detail="emulator " + limits.describe(hit, lim, TIMEOUT), limit_hit=hit)
+            return res
+        if lp.proc.returncode:
+            err = (err_b or b"").decode("utf-8", "replace").strip().splitlines()
+            res.update(status="failed", detail=f"emulator: {(err[-1] if err else 'exit code ' + str(lp.proc.returncode))}"[:300])
+            return res
+        out = json.loads((out_b or b"[]").decode("utf-8", "replace") or "[]")
+    except (ValueError, OSError) as exc:
         res.update(status="failed", detail=f"emulator: {exc}"[:300])
         return res
     by = {f["addr"]: f for f in cands}

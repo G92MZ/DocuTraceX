@@ -125,17 +125,21 @@ def env() -> dict[str, str]:
 
 def run(cmd: list[str], shown: str, timeout: int = tmo(180), cwd: Path | None = None,
         bound: int = OUTPUT_BOUND, extra_env: dict[str, str] | None = None,
-        input_text: str | None = None) -> dict[str, Any]:
+        input_text: str | None = None, limits: Any = None) -> dict[str, Any]:
     """Run ``cmd``; return {command, returncode, output, stderr, duration_s, ...}.
 
     ``shown`` is the human-readable command stored for the UI (tool name and the
-    file name, not full local paths). Never raises.
+    file name, not full local paths). ``limits`` (:class:`docutracex.limits.Limits`): memory / CPU limits
+    the system enforces; the record then says them (``limits``) and which one stopped the tool
+    (``limit_hit``, with ``error``). Never raises.
     """
     e = env()
     if extra_env:
         e.update(extra_env)
     t0 = time.perf_counter()
     rec: dict[str, Any] = {"command": shown}
+    if limits is not None:
+        return _run_limited(cmd, shown, timeout, cwd, bound, e, input_text, limits, rec, t0)
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
                               errors="replace", timeout=timeout, env=e,
@@ -147,6 +151,31 @@ def run(cmd: list[str], shown: str, timeout: int = tmo(180), cwd: Path | None = 
         out = exc.stdout.decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
         rec.update(error=f"timed out after {timeout}s", timed_out=True)
         bounded(rec, out, shown, bound)
+    except Exception as exc:  # noqa: BLE001
+        rec["error"] = str(exc)
+    rec["duration_s"] = round(time.perf_counter() - t0, 2)
+    return rec
+
+
+def _run_limited(cmd: list[str], shown: str, timeout: int, cwd: Path | None, bound: int, e: dict[str, str],
+                 input_text: str | None, lim: Any, rec: dict[str, Any], t0: float) -> dict[str, Any]:
+    from . import limits as L
+    try:
+        lp = L.spawn(cmd, lim, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=e,
+                     cwd=str(cwd) if cwd else None,
+                     stdin=subprocess.PIPE if input_text is not None else subprocess.DEVNULL)
+        out_b, err_b, timed_out = L.communicate(lp, timeout, input_text.encode("utf-8") if input_text is not None else None)
+        out = (out_b or b"").decode("utf-8", "replace")
+        err = (err_b or b"").decode("utf-8", "replace")
+        rec["returncode"] = lp.proc.returncode
+        rec["limits"] = lim.public()
+        hit = L.cause(lp, timed_out, err)
+        if hit:
+            rec["limit_hit"] = hit
+            rec["error"] = L.describe(hit, lim, timeout)
+            if hit == "time":
+                rec["timed_out"] = True
+        bounded(rec, out, shown, bound, err)
     except Exception as exc:  # noqa: BLE001
         rec["error"] = str(exc)
     rec["duration_s"] = round(time.perf_counter() - t0, 2)
