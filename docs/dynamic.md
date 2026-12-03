@@ -245,12 +245,14 @@ them off):
 | `.docx` / `.docm`, `.xlsx` / `.xlsm`, `.rtf` | a Word document with one line, an empty workbook, an RTF with one line (no macros) |
 | `.jar`, `.7z`, `.gz` / `.tgz`, `.tar` | a JAR with only its manifest, an empty 7z, a tar (gzip'd or not) with a text file |
 | `.lnk`, `.url`, `.svg` | a shortcut with no target, an Internet shortcut to `about:blank`, an SVG with no script |
+| `.cab`, `.rar` | a CAB with a text file (stored), an empty RAR5 |
+| `.msi` / `.msp`, `.iso` / `.img` | **signature only**: the header a program checks (`D0 CF 11 E0…`, `CD001`) and nothing in it |
 
 Each one carries the note *DocuTraceX simulated download: inert, made by the sandbox*. They let a loader go on
 past "download, check it is a PE, write it, run it", so the rest of its behaviour shows. They are not what the
 server sends, so a decision the sample takes on the content (a key, a configuration) can differ. The trace marks
 them (*answered with a built-in inert file*), and files the sample writes with that content never go to Nested.
-Other downloads (`.php`, `.bin`, no extension, GIF / JPG; also `.msi`, `.rar`, `.iso`, `.cab`, which are not made up here) get the emulator's usual answer. They answer WinInet and WinHTTP reads (`InternetReadFile`, `WinHttpReadData`) and
+Other downloads (`.php`, `.bin`, no extension, GIF / JPG) get the emulator's usual answer. An MSI or ISO is opened by Windows programs the emulator does not run (`msiexec`, mounting the image), so the trace only shows that the sample launches them; the signature-only answers are for a sample that checks the file's header first. They answer WinInet and WinHTTP reads (`InternetReadFile`, `WinHttpReadData`) and
 `URLDownloadToFile` / `URLDownloadToCacheFile`, which then write your file where the sample asked. What the
 sample does next (it decodes the stage, writes it, loads it) shows in the trace, and the files it writes go to
 **Nested**. The trace says which downloads were answered with which file (*download(s) answered with your

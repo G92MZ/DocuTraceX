@@ -147,3 +147,22 @@ def test_more_builtin_types_are_valid_files() -> None:
     for ext in (".py", ".sh", ".wsf", ".reg", ".rtf", ".svg", ".url", ".au3", ".lua", ".csv"):
         assert b"DocuTraceX simulated download" in T[ext][2], ext
     assert b"<script" not in T[".svg"][2].lower()
+
+
+def test_cab_rar_and_signature_only_types() -> None:
+    import shutil
+    import subprocess
+    T = _block()["_builtin_table"]()
+    assert T[".cab"][2][:4] == b"MSCF" and T[".rar"][2].startswith(b"Rar!\x1a\x07\x01\x00")
+    assert T[".msi"][2][:8] == bytes.fromhex("d0cf11e0a1b11ae1") and "signature only" in T[".msi"][1]
+    assert T[".iso"][2][0x8001:0x8006] == b"CD001" and "signature only" in T[".iso"][1]
+    seven = shutil.which("7z") or shutil.which("7zz")
+    if seven:
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            for ext in (".cab", ".rar"):
+                p = Path(d) / f"t{ext}"
+                p.write_bytes(T[ext][2])
+                r = subprocess.run([seven, "t", str(p)], capture_output=True, text=True, check=False)
+                assert r.returncode == 0 and "Everything is Ok" in r.stdout, (ext, r.stdout[-400:])
