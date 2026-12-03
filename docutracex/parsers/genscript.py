@@ -257,6 +257,13 @@ def analyze(original: Path, extracted_dir: Path | None = None,
                                           f"distinct strings) with {fns}",
                                 "location": f"file:{original.name}", "evidence": "\n".join(uniq[:200]),
                                 "attack": "T1027"})
+    lua = _lua_host(code, res.get("decoded_strings") or [])
+    if lua:
+        hits.append({"rule": "script_lua_host", "severity": "high", "label": lua, "line_no": 0, "line": "",
+                     "match": ""})
+        res["findings"].append({"tool": "script", "rule": "script_lua_host", "severity": "high",
+                                "detail": f"{lang} script {lua}", "location": f"file:{original.name}",
+                                "evidence": lua, "attack": "T1059"})
     if len({h["rule"] for h in hits} & {"script_shellcode_loader", "script_download", "script_exec", "script_eval"}) >= 2:
         res["findings"].append({"tool": "script", "rule": "script_attack_chain", "severity": "high",
                                 "detail": f"{lang} script chains "
@@ -285,6 +292,30 @@ def analyze(original: Path, extracted_dir: Path | None = None,
         res["findings"].extend({"tool": "script", **f} for f in resolved["findings"])
     res["scripts"].append(sc)
     return res
+
+
+_LUA_API = re.compile(r"\bluaL?_(?:loadfile|loadfilex|loadbuffer|loadbufferx|loadstring|dostring|dofile|"
+                      r"pcall|call|newstate|openlibs)\b")
+_FILE_NAME = re.compile(r"[\w .-]+\.[A-Za-z0-9]{1,6}$")
+
+
+def _lua_host(code: str, decoded: list[str]) -> str:
+    """'' or what the script does with an embedded Lua runtime: a host (AutoIt, AutoHotkey…) that opens a Lua
+    DLL with DllOpen / DllCall and has it load and run a Lua script — the real payload is that script."""
+    texts = [code[:2_000_000], *decoded]
+    apis = sorted({m.group(0) for t in texts for m in _LUA_API.finditer(t)})
+    if not any(a.endswith(("loadfile", "loadfilex", "loadbuffer", "loadbufferx", "loadstring", "dostring",
+                           "dofile")) for a in apis) or not re.search(r"\bDll(?:Open|Call)\b|LoadLibrary", code, re.IGNORECASE):
+        return ""
+    names = [d.strip().rsplit("\\", 1)[-1] for d in decoded if _FILE_NAME.search(d.strip().rsplit("\\", 1)[-1])]
+    dlls = [n for n in names if n.lower().endswith(".dll")]
+    scripts = [n for n in names if not n.lower().endswith((".dll", ".exe"))]
+    out = "loads a Lua runtime and runs a Lua script through it (" + ", ".join(apis[:6]) + ")"
+    if dlls:
+        out += f"; the runtime: {', '.join(dict.fromkeys(dlls))}"
+    if scripts:
+        out += f"; the script: {', '.join(dict.fromkeys(scripts))}"
+    return out + " — the payload is that script"
 
 
 _LANG_EXT = {"PHP": ".php", "Perl": ".pl", "Ruby": ".rb", "Lua": ".lua", "AutoHotkey": ".ahk", "shell": ".sh",
