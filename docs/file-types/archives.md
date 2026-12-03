@@ -14,6 +14,12 @@ with a `.lnk` and a `.bat` (the Mark-of-the-Web bypass) shows both with what the
 
 ![An ISO image with a shortcut and a batch file](../assets/shots/archives/iso.webp){ .shot }
 
+**macOS installer packages.** A `.pkg` (a XAR archive) opens like any archive, and so do the
+gzip'd cpio archives inside it (`Scripts`, `Payload`). The `preinstall` / `postinstall` scripts run as
+root while the package installs, and are reported as *pkg_install_scripts*; each one is analysed as a
+script in **Nested**. JavaScript in the `Distribution` file that runs commands (`system.run`) is
+*pkg_distribution_script* (high), and the package identifier and install location are *pkg_info*.
+
 **Portable interpreters.** An archive (or an installer, see *Installers*) that brings its own
 interpreter — the embeddable Python (`pythonw.exe` + `python3XX._pth` / `.zip` / `.dll`),
 `node.exe`, a private JRE (`javaw.exe` + `jvm.dll`), `AutoIt3.exe`, AutoHotkey, portable Ruby,

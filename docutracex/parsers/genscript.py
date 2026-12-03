@@ -17,7 +17,7 @@ from typing import Any
 LANGS = {".au3": "AutoIt", ".ahk": "AutoHotkey", ".lua": "Lua", ".rb": "Ruby", ".rbw": "Ruby",
          ".pl": "Perl", ".pm": "Perl", ".tcl": "Tcl", ".tk": "Tcl", ".sh": "shell", ".bash": "shell",
          ".php": "PHP", ".cjs": "JavaScript (Node.js)", ".r": "R", ".jl": "Julia",
-         ".applescript": "AppleScript"}
+         ".applescript": "AppleScript", ".scpt": "AppleScript"}
 MAX_BYTES = 96 * 1024 * 1024
 _KEEP = 80_000
 
@@ -206,6 +206,15 @@ def analyze(original: Path, extracted_dir: Path | None = None,
     if not original.is_file():
         return res
     if not lang:
+        from . import scpt
+        try:
+            with original.open("rb") as fh:
+                if scpt.is_compiled(fh.read(8)):
+                    lang = "AppleScript"           # a compiled AppleScript, by its FasdUAS header
+                    res["sniffed"] = lang
+        except OSError:
+            return res
+    if not lang:
         # no telling extension (a renamed script): recognised by its content
         if original.stat().st_size > SNIFF_MAX:
             return res
@@ -219,9 +228,26 @@ def analyze(original: Path, extracted_dir: Path | None = None,
     except OSError:
         return res
     from ..contentcheck import is_text
-    if not is_text(blob):
+    from . import scpt
+    compiled = None
+    if lang == "AppleScript" and scpt.is_compiled(blob):
+        # compiled: its literals and commands, written out as AppleScript for the evaluator and the rules
+        compiled = scpt.read(blob)
+        code = compiled["text"]
+        res["findings"].append({"tool": "script", "rule": "applescript_compiled",
+                                "severity": "medium" if compiled["run_only"] else "low",
+                                "detail": ("run-only compiled AppleScript (its source was not saved: "
+                                           "what it does is only readable from the compiled data)"
+                                           if compiled["run_only"] else "compiled AppleScript")
+                                + f"; {len(compiled['literals'])} literal(s), commands: "
+                                + (", ".join(compiled["commands"]) or "none found")
+                                + " — read without decompiling; the Script tab shows the reconstruction",
+                                "location": f"file:{original.name}",
+                                "evidence": "\n".join(compiled["literals"][:60]), "attack": "T1059.002"})
+    elif not is_text(blob):
         return res                      # binary under a script name: not code (see contentcheck)
-    code = blob.decode("utf-8", "replace")
+    else:
+        code = blob.decode("utf-8", "replace")
     orig = code
     deob: dict[str, Any] = {}
     if lang == "AutoIt" and "func" in code[:4_000_000].lower():
@@ -279,7 +305,7 @@ def analyze(original: Path, extracted_dir: Path | None = None,
                                 "detail": f"{lang} script chains "
                                           + ", ".join(sorted({h['rule'][7:] for h in hits})),
                                 "location": f"file:{original.name}", "evidence": ""})
-    sc = {"id": 1, "kind": lang + (" (by content)" if res.get("sniffed") else ""), "origin": f"file:{original.name}",
+    sc = {"id": 1, "kind": lang + (" (compiled, reconstructed)" if compiled else " (by content)" if res.get("sniffed") else ""), "origin": f"file:{original.name}",
           "location": f"file:{original.name}", "size": len(orig),
           "code": code[:_KEEP], "code_truncated": len(code) > _KEEP,
           "hits": hits, "_full_code": orig,

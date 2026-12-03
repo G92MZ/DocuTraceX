@@ -4,6 +4,15 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.305.0 — 2026-12-03 (#396)
+
+**Compiled AppleScript (.scpt) is read, and macOS packages are documented**
+
+- Compiled AppleScript (`.scpt`, or any file with the `FasdUAS` header) is read without decompiling: its texts and the commands it uses are rebuilt as AppleScript and resolved like the source (downloads, `run script` stages).
+- Run-only scripts, saved without their source, are flagged (*applescript_compiled*).
+- The archives page now explains macOS `.pkg` installers.
+- New sample `other-scripts/sample_applescript_compiled.scpt`.
+
 ## 1.304.0 — 2026-12-03 (#395)
 
 **AppleScript is resolved statically: what macOS droppers hand to the shell**
