@@ -475,6 +475,8 @@ def _scan_node(abs_path: Path, name: str, paths: CasePaths, depth: int, chain: s
             add_findings(sideload.findings(ents, f"nested:{this_chain}"), "archive")
             from . import macpkg
             add_findings(macpkg.findings(ents, f"nested:{this_chain}", name), "archive")
+            from . import macplist
+            add_findings(macplist.findings(ents, f"nested:{this_chain}"), "archive")
         elif kind in ("ooxml", "ole"):
             from .parsers import oletools_suite
             with timed("oletools"):
