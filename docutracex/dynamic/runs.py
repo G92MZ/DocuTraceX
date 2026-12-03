@@ -34,6 +34,8 @@ XTOOLS: dict = {}                 # tests only: stand-ins for box-js / pwsh / bo
 RESCUE = 30                     # after Stop, the runner reports what it saw if the emulator has not stopped
 STALL = 120                     # no new API call, instruction or phase for this long: the run looks stuck
 MAX_OUTPUT = 512 << 20          # a compromised run cannot flood DocuTraceX: past this it is killed
+RESULT_WAIT = 900               # the result is on its way (large: trace + files + memory dump): wait this long for it
+RESULT_IDLE = 30                # … as long as bytes keep coming at least this often
 MAX_API_CALLS = 5_000_000
 PYTHON = {"pe": "/opt/dtx/speakeasy/bin/python", "shellcode": "/opt/dtx/speakeasy/bin/python",
           "elf": "/opt/dtx/qiling/bin/python", "js": "/usr/bin/python3", "ps": "/usr/bin/python3"}
@@ -438,6 +440,8 @@ def _talk(proc, data: bytes, out: dict, timeout: int, cancel, on_progress, soft_
         if on_progress:
             on_progress(p)
 
+    feed_state = {"last": time.monotonic(), "result": False, "bytes": 0}
+
     def read():
         total, buf = 0, b""
         while True:
@@ -445,10 +449,14 @@ def _talk(proc, data: bytes, out: dict, timeout: int, cancel, on_progress, soft_
             if not chunk:
                 break
             total += len(chunk)
+            feed_state["last"] = time.monotonic()
+            feed_state["bytes"] = total
             if total > MAX_OUTPUT:
                 flood.set()
                 break
             buf += chunk
+            if not feed_state["result"] and (b"@@DTX result " in buf or b"@@DTX error " in buf):
+                feed_state["result"] = True          # the final line has started: do not cut it off
             *done, buf = buf.split(b"\n")
             for line in done:
                 if line.startswith(b"@@DTX progress "):
@@ -482,11 +490,15 @@ def _talk(proc, data: bytes, out: dict, timeout: int, cancel, on_progress, soft_
             out["error"] = f"the run wrote more than {MAX_OUTPUT >> 20} MB: killed"
             break
         elif asked is not None and now - asked > GRACE:
+            # the result is still arriving (a big one through WSL's pipe is slow): let it finish
+            if feed_state["result"] and now - feed_state["last"] < RESULT_IDLE and now - asked < GRACE + RESULT_WAIT:
+                time.sleep(0.5)
+                continue
             hard_stop()
             proc.kill()
             break
         time.sleep(0.5)
-    threads[1].join(timeout=10)
+    threads[1].join(timeout=RESULT_WAIT if feed_state["result"] else 10)
     try:
         out["stderr"] = proc.stderr.read().decode("utf-8", "replace")[-4000:]
     except Exception:  # noqa: BLE001, S110
@@ -497,14 +509,25 @@ def _talk(proc, data: bytes, out: dict, timeout: int, cancel, on_progress, soft_
             f"the sample may loop in code the emulator does not count, or the emulator hung.")
     for line in lines:
         if line.startswith(b"@@DTX result "):
-            out["result"] = json.loads(line[13:])
+            try:
+                out["result"] = json.loads(line[13:])
+            except ValueError:
+                out["state"] = why or "failed"
+                out["error"] = (f"the run's result arrived incomplete ({len(line) / 1048576:.1f} MB received"
+                                + (f", the run was {why}" if why else "") + "): it was cut off while being sent. "
+                                "A big memory dump or many written files make it large; run it again, without the "
+                                "memory dump if it is not needed.")
+                return
             if out["result"].get("rescued"):
                 out.setdefault("warnings", []).append("Partial result: " + str(out["result"]["rescued"]) + ".")
             stopped = out["result"].get("stopped")
             out["state"] = why or ("stopped" if stopped else "done")
             return
         if line.startswith(b"@@DTX error "):
-            err = json.loads(line[12:])
+            try:
+                err = json.loads(line[12:])
+            except ValueError:
+                err = {"error": "the runner's error report arrived incomplete"}
             out["error"], out["stderr"] = err.get("error", ""), err.get("trace", "") or out["stderr"]
             return
     out["state"] = why or "failed"

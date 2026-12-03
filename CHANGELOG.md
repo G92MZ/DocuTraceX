@@ -4,6 +4,13 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.313.1 — 2026-12-03 (#405)
+
+**Dynamic: big results are no longer cut off**
+
+- A run that is stopped (or reaches its time limit) while sending a large result (a memory dump, many written files) now waits for it instead of being killed halfway.
+- If a result ever arrives incomplete, the run says so clearly instead of showing a JSON error ("Unterminated string…").
+
 ## 1.313.0 — 2026-12-03 (#404)
 
 **macOS: launchd persistence and suspicious apps found in archives**
