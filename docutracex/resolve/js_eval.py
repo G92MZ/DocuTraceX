@@ -1040,6 +1040,8 @@ class Interp:  # noqa: PLR0904
             return s.vars[name]
         if name in self.builtins:
             return self.builtins[name]
+        if name == "$" and "ObjC." in (self.top_source or ""):
+            return self.objc_bridge()                      # JXA's Objective-C bridge (after ObjC.import)
         if name in ("window", "self", "globalThis", "top", "parent", "this", "frames"):
             return self.glob
         if quiet:
@@ -2210,6 +2212,10 @@ class Interp:  # noqa: PLR0904
                                   lambda a, n: Host("HTTP", progid="XMLHttpRequest"))
         B["ActiveXObject"] = nat("ActiveXObject", lambda t, a, n: self.com(a0(a), n), lambda a, n: self.com(a0(a), n))
         B["GetObject"] = nat("GetObject", lambda t, a, n: self.com(a0(a), n))
+        # JXA (JavaScript for Automation, macOS: osascript -l JavaScript)
+        B["Application"] = nat("Application", lambda t, a, n: Host("JXAApp", name=to_str(a0(a)) if a else ""),
+                               currentApplication=nat("currentApplication", lambda t, a, n: Host("JXAApp", name="")))
+        B["ObjC"] = Host("ObjC")
         B["WScript"] = Host("WScript")
         B["WSH"] = B["WScript"]
         B["document"] = Host("document")
@@ -2480,6 +2486,8 @@ class Interp:  # noqa: PLR0904
                 return s.vars[k]
             if k in self.builtins:
                 return self.builtins[k]
+            if k == "$" and "ObjC." in (self.top_source or ""):
+                return self.objc_bridge()                  # JXA's Objective-C bridge (after ObjC.import)
             if k in ("window", "self", "globalThis", "top", "parent"):
                 return self.glob
             return Unk(f"'{k}' ({_LIB_UNKNOWN})", quiet=True)
@@ -2520,6 +2528,8 @@ class Interp:  # noqa: PLR0904
                     return tag(argv.path_of(i), ("its command-line argument: the sample that started it",))
                 return Unk("the script's command-line arguments")
             return mth(arg)
+        if kind in ("JXAApp", "ObjC", "ObjCClass", "ObjCObj"):
+            return self.jxa_get(h, k, kl, mth)
         if kind == "Shell":
             return self.shell_get(h, k, kl, mth)
         if kind == "FSO":
@@ -2968,6 +2978,143 @@ class Interp:  # noqa: PLR0904
         if k in ("cookie", "referrer", "domain", "URL"):
             return Unk(f"document.{k} (the page)")
         return Unk(f"document.{k}", quiet=True)
+
+    # -- JXA (macOS) -------------------------------------------------------------------------------------
+    def objc_bridge(self) -> Native:
+        b = getattr(self, "_objc", None)
+        if b is None:
+            def call(this: Any, a: list, n: Any) -> Any:          # $(x): an Objective-C object of a JS value
+                return Host("ObjCObj", value=a[0] if a else UNDEF)
+            props: dict[str, Any] = {c: Host("ObjCClass", name=c) for c in (
+                "NSString", "NSData", "NSTask", "NSURL", "NSFileManager", "NSMutableData", "NSMutableString",
+                "NSAppleScript", "NSWorkspace", "NSPipe", "NSFileHandle", "NSURLRequest", "NSURLSession")}
+            props.update(NSUTF8StringEncoding=4, NSASCIIStringEncoding=1, NSDataBase64DecodingIgnoreUnknownCharacters=1)
+            props["system"] = Native("system", lambda this, a, n: self.jxa_shell(a[0] if a else "", "$.system", n) and 0)
+            props["popen"] = Native("popen", lambda this, a, n: self.jxa_shell(a[0] if a else "", "$.popen", n) and 0)
+            b = self._objc = Native("$", call, None, props)
+        return b
+
+    def jxa_shell(self, cmd: Any, via: str, n: Any) -> Any:
+        """A shell command from JXA (doShellScript, $.system, NSTask /bin/sh -c): through the shell reading; its
+        output when it can be worked out (echo … | base64 -D)."""
+        line = self.line(n)
+        if isinstance(cmd, Unk) and cmd == f"<{cmd.why}>":
+            self.sinks.unresolved_(self.text(n), cmd.why, "the command it runs is computed at run time", line)
+            return Unk(f"the output of {via}")
+        from . import sh_eval
+        if isinstance(cmd, Unk):
+            self.sinks.unresolved_(self.text(n), cmd.why, "part of the command is computed at run time (the rest "
+                                   "was followed)", line)
+        out = sh_eval.run_command(self.sinks, to_str(cmd), rec(cmd) + (via,), line, via=via)
+        if out is not None and not isinstance(cmd, Unk):
+            return tag(out.decode("utf-8", "replace").rstrip("\n"), rec(cmd) + (f"output of {via}",))
+        return Unk(f"the output of {via}")
+
+    def jxa_get(self, h: Host, k: str, kl: str, mth: Callable[..., Any]) -> Any:
+        def unwrap(v: Any) -> Any:
+            return unwrap(v.st.get("value")) if isinstance(v, Host) and v.kind == "ObjCObj" else v
+        if h.kind == "JXAApp":
+            app = h.st.get("name") or "the current application"
+            if kl in ("doshellscript", "doscript"):
+                def sh(a: list, n: Any) -> Any:
+                    opts = a[1] if len(a) > 1 else None
+                    admin = isinstance(opts, JSObj) and truthy(opts.get("administratorPrivileges", False))
+                    return self.jxa_shell(a[0] if a else "", ("doShellScript" if kl == "doshellscript" else
+                                                             f"{app}.doScript") + (" (as administrator)" if admin else ""), n)
+                return mth(sh)
+            if kl in ("displaydialog", "displayalert", "chooseFromList".lower(), "choosefile"):
+                return mth(lambda a, n: Unk("what the user types in a dialog"))
+            if kl in ("openlocation",):
+                return mth(lambda a, n: self.download(a[0] if a else "", f"{app}.openLocation",
+                                                      "opens it in the browser", self.line(n)) or UNDEF)
+            if kl == "runscript":
+                def run(a: list, n: Any) -> Any:
+                    code = a[0] if a else ""
+                    if isinstance(code, Unk):
+                        self.sinks.exec_(Value.unknown(code.why), "runScript", self.line(n))
+                    else:
+                        before = len(self.sinks.stages)
+                        self.sinks.exec_(Value("str", to_str(code), rec(code)), "runScript", self.line(n))
+                        if len(self.sinks.stages) > before:
+                            self.sinks.stages[-1].ext = ".applescript"
+                    return Unk("the result of runScript")
+                return mth(run)
+            if kl == "includestandardadditions":
+                return True
+            return Unk(f"{app}.{k} (an application's property)", quiet=True)
+        if h.kind == "ObjC":
+            if kl == "import":
+                return mth(lambda a, n: UNDEF)
+            if kl in ("unwrap", "deepunwrap", "castrefptr"):
+                return mth(lambda a, n: unwrap(a[0]) if a else UNDEF)
+            if kl == "wrap":
+                return mth(lambda a, n: Host("ObjCObj", value=a[0] if a else UNDEF))
+            return Unk(f"ObjC.{k}", quiet=True)
+        if h.kind == "ObjCClass" or (h.kind == "ObjCObj" and h.st.get("cls")):
+            cls = h.st.get("cls") or h.st.get("name", "")
+            if kl in ("alloc", "new", "init"):
+                return h if kl == "alloc" else Host("ObjCObj", cls=cls, value=h.st.get("value", UNDEF))
+            if kl.startswith(("initwith", "stringwith", "datawith", "urlwith")) or kl == "fileurlwithpath":
+                def init(a: list, n: Any) -> Any:
+                    v = unwrap(a[0]) if a else UNDEF
+                    if "base64" in kl and not isinstance(v, Unk):
+                        try:
+                            v = tag(base64.b64decode(to_str(v) + "=" * (-len(to_str(v)) % 4)).decode("latin-1"),
+                                    rec(v) + ("base64 (NSData)",))
+                        except (ValueError, TypeError):
+                            v = Unk("bad base64")
+                    elif "contentsofurl" in kl:
+                        u = unwrap(v)
+                        self.download(u, f"{cls}.{k}", "returns it to the script", self.line(n))
+                        v = Unk(f"the content downloaded from {to_str(u) if not isinstance(u, Unk) else u.why}")
+                    elif "contentsoffile" in kl:
+                        v = Unk(f"the file {to_str(v) if not isinstance(v, Unk) else '?'}")
+                    elif "data" in kl and not ("base64" in kl) and len(a) > 0:
+                        v = unwrap(a[0])                       # initWithDataEncoding(data, enc): the same text
+                    return Host("ObjCObj", value=v, kind_cls=cls)
+                return mth(init)
+            if cls.lower() == "nstask" and kl.startswith(("launchedtaskwithlaunchpath", "launchedtaskwithexecutableurl")):
+                def launched(a: list, n: Any) -> Any:
+                    return self.jxa_task(unwrap(a[0]) if a else "", unwrap(a[1]) if len(a) > 1 else [], n)
+                return mth(launched)
+        if h.kind == "ObjCObj":
+            v = h.st.get("value", UNDEF)
+            if kl in ("js", "utf8string", "description", "absolutestring", "path"):
+                return v
+            if kl in ("launch", "launchandreturnerror", "run", "waituntilexit"):
+                # JXA calls a method with no arguments on property access too (task.launch): run it now, once
+                if not h.st.get("launched") and kl != "waituntilexit":
+                    h.st["launched"] = True
+                    self.jxa_task(unwrap(h.props.get("launchPath", h.props.get("executableURL", ""))),
+                                  unwrap(h.props.get("arguments", [])), None)
+                return mth(lambda a, n: UNDEF)
+            if kl.startswith(("writetofile", "writetourl")):
+                def write(a: list, n: Any) -> Any:
+                    path = unwrap(a[0]) if a else ""
+                    if not isinstance(v, Unk) and v is not UNDEF:
+                        self.sinks.write(Value("str", to_str(v), rec(v)), to_str(path), f"{k}", self.line(n))
+                    return True
+                return mth(write)
+            if kl in ("length",):
+                return len(to_str(v)) if isinstance(v, str) else UNDEF
+            return Unk(f"an Objective-C method {k}", quiet=True)
+        return Unk(f"{h.kind}.{k}", quiet=True)
+
+    def jxa_task(self, path: Any, args: Any, n: Any) -> Any:
+        """NSTask: /bin/sh -c CMD (or bash / zsh / osascript…): the command through the shell reading."""
+        items = [x for x in (args if isinstance(args, list) else [args])]
+        if isinstance(path, Unk) or any(isinstance(x, Unk) and x == f"<{x.why}>" for x in items):
+            why = path.why if isinstance(path, Unk) else next(x.why for x in items if isinstance(x, Unk))
+            self.sinks.unresolved_(self.text(n), why, "the program or arguments it runs are computed at run time",
+                                   self.line(n))
+            return Unk("the output of NSTask")
+        p = to_str(path)
+        base = p.rsplit("/", 1)[-1]
+        strs = [to_str(x) for x in items]
+        if base in ("sh", "bash", "zsh", "dash") and "-c" in strs and strs.index("-c") + 1 < len(strs):
+            return self.jxa_shell(items[strs.index("-c") + 1], f"NSTask {p} -c", n)
+        import shlex
+        return self.jxa_shell(" ".join(shlex.quote(x) for x in [p, *strs]), "NSTask", n)
 
     def shell_get(self, h: Host, k: str, kl: str, mth: Callable[..., Any]) -> Any:
         if kl in ("run", "exec"):

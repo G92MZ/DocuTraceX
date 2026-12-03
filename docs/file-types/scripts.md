@@ -159,6 +159,9 @@ The languages without an engine of their own are evaluated too (nothing runs):
   what reaches `run script` is the next stage (an `.applescript` child). A dialog's answer, `the
   clipboard` and `path to …` stay unknown. Fake password dialogs (`with hidden answer`), commands
   run `with administrator privileges` and keychain reads are flagged.
+  **JXA** (JavaScript for Automation, `osascript -l JavaScript`) goes through the JavaScript evaluator:
+  `Application(…).doShellScript` / `doScript`, and the `$` Objective-C bridge after `ObjC.import` (`$.NSTask`
+  with `/bin/sh -c`, `$.system`, `$.NSData` base64 and `dataWithContentsOfURL`, `writeToFile…`).
   A **compiled** script (`.scpt`, or any file with the `FasdUAS` header) is read without decompiling
   it: its literals and the commands it sends (event codes such as `syso`/`exec` = `do shell script`)
   are written out as a reconstruction that the same evaluator reads. A **run-only** script (saved
