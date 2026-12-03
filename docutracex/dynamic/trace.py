@@ -470,6 +470,14 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
                                 "text": f"{len(stubbed)} API(s) with no emulation answered 1 blindly ("
                                         + ", ".join(f"{k} ×{v}" for k, v in sorted(stubbed.items())[:12])
                                         + "): what the sample did after them may not be what it does for real"})
+        unwind = sorted(k for k in stubbed if re.search(r"(?i)\bRtl(?:Unwind|VirtualUnwind|LookupFunctionEntry|"
+                                                        r"CaptureContext|RestoreContext)", k))
+        if unwind:
+            t["highlights"].append({"cat": "emulator", "i": None,
+                                    "text": f"exception unwinding is not emulated ({', '.join(unwind)}): an error "
+                                            "raised inside the program (a C++ exception, a Lua error in x64 LuaJIT — "
+                                            "pcall / error) goes wrong from here; what follows in the trace is not "
+                                            "what the program does"})
     if result.get("responses"):
         t["responses"] = list(result["responses"])
         served = result.get("served") or []
