@@ -156,7 +156,7 @@ def _named(p: Path, root: Path, names: dict[str, str] | None) -> str:
 def start(analysis_id: str, rel: str, timeout: int = runs.DEFAULT_TIMEOUT, arch: str | None = None,
           execute=runs.execute, image: str = "", memdump: bool = False, export: str = "",
           with_files: list[str] | None = None, arguments: str = "", names: dict[str, str] | None = None,
-          responses: list[tuple[str, str, bytes]] | None = None):
+          responses: list[tuple[str, str, bytes]] | None = None, builtin_responses: bool = True):
     """Queue a run of ``rel`` (a file inside the case) in the image with SHA-256 ``image`` (default: the newest).
     Returns the task."""
     if image and runs.pick_image(image) is None:
@@ -197,6 +197,8 @@ def start(analysis_id: str, rel: str, timeout: int = runs.DEFAULT_TIMEOUT, arch:
                 extra["arguments"] = arguments
             if responses:
                 extra["responses"] = list(responses)
+            if not builtin_responses:
+                extra["builtin_responses"] = False
             if others:
                 extra["companions"] = [(_named(p, root, names), p.read_bytes()) for p in others]
             out = execute(target.read_bytes(), _named(target, root, names), timeout=timeout, arch=arch, cancel=cancel, **extra,

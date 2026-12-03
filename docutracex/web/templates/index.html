@@ -355,6 +355,7 @@
               <p class="hint-line">Files from your PC that answer the sample's downloads, so it can go on to its next stage
                 (WinInet, WinHTTP, URLDownloadToFile; the one for any URL also answers raw sockets). The sample never
                 reaches the network. Windows programs and shellcode only.</p>
+              <label class="hint-line" title="For the downloads your files do not answer: an EXE that does nothing for .exe, a DLL whose DllMain returns TRUE for .dll, a harmless script for .ps1 / .js / .vbs / .bat / .hta, a ZIP with a text file, a 1x1 PNG, an empty PDF, text / JSON / XML. They are marked as built-in in the trace and never go to Nested."><input type="checkbox" id="dyn-builtin" checked> built-in inert answers by file type (.exe, .dll, scripts, .zip, .png, .pdf, .txt, .json…)</label>
               <div id="dyn-resp" class="dyn-resp"></div>
               <button id="dyn-resp-add" class="btn btn-ghost btn-sm" type="button">＋ Add a response</button></div>
             <div id="dyn-status" class="dyn-status hint-line"></div>
