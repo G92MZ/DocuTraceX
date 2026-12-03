@@ -20,6 +20,13 @@ root while the package installs, and are reported as *pkg_install_scripts*; each
 script in **Nested**. JavaScript in the `Distribution` file that runs commands (`system.run`) is
 *pkg_distribution_script* (high), and the package identifier and install location are *pkg_info*.
 
+**macOS apps and launchd jobs.** Property lists in any archive (XML or binary) are read. A LaunchAgent or
+LaunchDaemon whose job starts at login or boot (`RunAtLoad`), stays alive (`KeepAlive`) or wakes on a timer or
+a path is *macos_launch_persistence* (T1543.001 / T1543.004), with the command it runs; it is high when the
+command goes through a shell, an interpreter, `curl` or a hidden or temporary path. In an app's `Info.plist`,
+*macos_app_hidden* means the app hides from the Dock (`LSUIElement` / `LSBackgroundOnly`), and
+*macos_app_script_executable* (high) means its executable is a script instead of a Mach-O program.
+
 **Portable interpreters.** An archive (or an installer, see *Installers*) that brings its own
 interpreter — the embeddable Python (`pythonw.exe` + `python3XX._pth` / `.zip` / `.dll`),
 `node.exe`, a private JRE (`javaw.exe` + `jvm.dll`), `AutoIt3.exe`, AutoHotkey, portable Ruby,

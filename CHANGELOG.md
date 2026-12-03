@@ -4,6 +4,15 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.313.0 — 2026-12-03 (#404)
+
+**macOS: launchd persistence and suspicious apps found in archives**
+
+- LaunchAgents and LaunchDaemons that start at login or boot are reported as persistence, with the command they run.
+- Apps that hide from the Dock, or whose program is a script instead of a real Mac program, are flagged.
+- Works for XML and binary property lists in any archive (ZIP, DMG, package).
+- New sample `archives/sample_macos_app_launchagent.zip`.
+
 ## 1.312.0 — 2026-12-03 (#403)
 
 **JXA (JavaScript for Automation) droppers for macOS are resolved**
