@@ -1,0 +1,86 @@
+"""Simulated network responses: the analyst's files answer the sample's downloads in the emulator."""
+from __future__ import annotations
+
+import base64
+import io
+import sys
+import zipfile
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_dynamic_crt import _real
+from test_js_techniques import _ms
+
+from docutracex.dynamic import runs, trace
+
+
+def _set() -> dict[str, bytes]:
+    z = zipfile.ZipFile(io.BytesIO(_ms().dynamic_net_fetch_set_zip()))
+    return {n: z.read(n) for n in z.namelist()}
+
+
+def test_clean_responses_and_payload() -> None:
+    got = runs.clean_responses([("  stage2.bin ", "a/b/r.bin", b"x"), ("STAGE2.BIN", "dup", b"y"), ("", "any", b"z")])
+    assert got == [("stage2.bin", "r.bin", b"x"), ("", "any", b"z")]
+    with pytest.raises(ValueError):
+        runs.clean_responses([(str(i), "f", b"") for i in range(runs.MAX_RESPONSES + 1)])
+    p = runs.payload(b"MZ", {"kind": "pe"}, [("c.dll", b"DLL")], got)
+    assert p.endswith(b"MZ" + b"DLL" + b"x" + b"z")
+    assert b'"responses": [{"match": "stage2.bin", "name": "r.bin", "size": 1}' in p
+
+
+def test_api_reads_uploaded_and_case_files(tmp_path, monkeypatch) -> None:
+    from docutracex.api import dynamic_api
+    from docutracex.config import settings
+    monkeypatch.setattr(settings, "cases_dir", tmp_path / "cases")
+    (tmp_path / "cases" / "case1").mkdir(parents=True)
+    (tmp_path / "cases" / "case1" / "r.bin").write_bytes(b"from the case")
+    got = dynamic_api._responses([{"match": ".bin", "name": "up.bin", "data_b64": base64.b64encode(b"up").decode()},
+                                  {"match": "conf", "path": "r.bin"}], "case1")
+    assert got == [(".bin", "up.bin", b"up"), ("conf", "r.bin", b"from the case")]
+    with pytest.raises(ValueError):
+        dynamic_api._responses([{"match": "x", "path": "../../etc/passwd"}], "case1")
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the runner prefix installs seccomp (Linux)")
+def test_downloads_answered_with_the_analysts_files(tmp_path, monkeypatch) -> None:
+    from test_dynamic_runs import Wsl
+    r_ = _real(tmp_path, monkeypatch)
+    files = _set()
+    exe = files["factura_fetch.exe"]
+
+    def run(responses):
+        w = Wsl()
+        r = r_.execute(exe, "factura_fetch.exe", run=w.run, popen=w.popen(tmp_path / "stub"), exe="wsl.exe",
+                       responses=responses)
+        assert r["state"] == "done", (r["error"], r["stderr"][-1500:])
+        res = r["result"]
+        return res, trace.build(res, tmp_path / "t", base64.b64decode(res.get("dropped_zip_b64") or ""), static=[exe])
+
+    res, t = run([])                                           # nothing served: it gives up
+    assert not res.get("served") and any(c["api"].endswith("ExitProcess") and c["args"] == ["0xe0"] for c in t["calls"])
+    res, t = run([("factura-sync.example.net/stage2", "respuesta_stage2.bin", files["respuesta_stage2.bin"]),
+                  ("", "conf.txt", files["conf.txt"])])
+    assert [(s["match"], s["file"]) for s in res["served"]] == [("factura-sync.example.net/stage2", "respuesta_stage2.bin"),
+                                                                ("(any URL)", "conf.txt")]
+    assert res["served"][0]["url"] == "https://factura-sync.example.net/stage2.bin"
+    assert any(c["api"].endswith("ExitProcess") and c["args"] == ["0x2a"] for c in t["calls"])
+    dumps = {d["name"]: d for d in t["dumps"]}
+    assert {"stage2.exe", "conf.txt"} <= set(dumps)
+    assert t["responses"][1]["match"] == "(any URL)"
+    assert any("download(s) answered with your files" in h["text"] for h in t["highlights"])
+
+
+def test_extension_match_and_script_warning(tmp_path, monkeypatch) -> None:
+    """An extension answers the URLs that end in it; a script run says responses do not apply."""
+    src = runs.INSIDE.read_text()
+    block = src[src.index("def pick_response(url):"):src.index("def install_responses(conf):")]
+    g: dict = {"RESPONSES": [(".bin", "e.bin", b"E"), ("", "any", b"A"), ("cdn.example", "c", b"C")], "SERVED": []}
+    exec(compile(block, "inside-responses", "exec"), g)  # noqa: S102
+    assert g["pick_response"]("https://x.example/a.BIN?x=1")[1] == "e.bin"
+    assert g["pick_response"]("https://cdn.example/a.bin")[1] == "c"            # a part of the URL wins
+    assert g["pick_response"]("https://x.example/a.txt")[1] == "any"
+    g["RESPONSES"] = [(".bin", "e.bin", b"E")]
+    assert g["pick_response"]("https://x.example/a.txt") is None              # the emulator's own answer

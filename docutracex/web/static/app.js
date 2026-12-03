@@ -9149,6 +9149,8 @@ async function dynTrace(id, rid) {
     ${t.partial ? `<p class="hint-line">⚠ Partial: ${escapeHtml(t.partial)}.</p>` : ""}
     ${t.arguments ? `<p class="hint-line">Arguments: <span class="mono">${escapeHtml(t.arguments)}</span></p>` : ""}
     ${(t.renamed || []).length ? `<p class="hint-line">Renamed for the program to find them: ${t.renamed.map(escapeHtml).join("; ")}</p>` : ""}
+    ${(t.responses || []).length ? `<p class="hint-line">Simulated responses: ${t.responses.map((r) => `${escapeHtml(r.file)} for <span class="mono">${escapeHtml(r.match)}</span>`).join("; ")}${
+      (t.served || []).length ? ` — served ${t.served.length}: ${t.served.slice(0, 8).map((x) => `<span class="mono">${escapeHtml(x.url)}</span> ← ${escapeHtml(x.file)}`).join(", ")}` : " — none was asked for"}</p>` : ""}
     ${(t.companions || []).length ? sec("Files run together", t.companions.length, tbl(["File", "Size", "Loaded as a DLL"], t.companions.map((c) => [c.name, c.size, c.loaded ? "yes" : ""])), true) : ""}
     ${t.exports ? sec("Exports", t.exports.functions, `<p class="hint-line">${t.exports.requested ? `Ran the export you picked: <b>${escapeHtml(t.exports.requested)}</b>.` : "Ran the likely ones first."} ${t.exports.not_run ? `${t.exports.not_run} exported function(s) not run.` : ""}</p><p class="mono">${escapeHtml((t.exports.ran || []).join(", "))}</p>`, !!t.exports.not_run) : ""}
     ${sec("Files", (t.files || []).length, tbl(["#", "Operation", "Path", "Size", "Written"], (t.files || []).map((x) => [x.i, x.op, x.path, x.size, x.sample])))}
@@ -9201,6 +9203,35 @@ async function dynLive() {
   badge.hidden = !live.length; badge.textContent = live.length ? `${live.length} running` : "";
 }
 
+function dynRespRow() {
+  const box = document.getElementById("dyn-resp");
+  const row = document.createElement("div");
+  row.className = "dyn-form dyn-resp-row";
+  const id = `dyn-resp-${Date.now()}-${box.children.length}`;
+  row.innerHTML = `<input type="file" id="${id}" class="file-native">
+    <label for="${id}" class="btn btn-ghost btn-sm">Choose file…</label><span class="file-name">no file chosen</span>
+    <label class="hint-line" title="The downloads it answers: a part of the URL (factura-sync.example.net/stage2), an extension (.bin) or empty for any URL. The most specific one wins.">for URLs containing
+      <input type="text" class="dyn-min dyn-resp-match" style="width:240px" maxlength="300" placeholder="(empty: any URL)"></label>
+    <button class="btn btn-ghost btn-sm" type="button" title="Remove this response">✕</button>`;
+  const fin = row.querySelector("input[type=file]");
+  fin.addEventListener("change", () => { row.querySelector(".file-name").textContent = fin.files[0] ? fin.files[0].name : "no file chosen"; });
+  row.querySelector("button").addEventListener("click", () => row.remove());
+  box.appendChild(row);
+}
+
+async function dynResponses() {
+  const out = [];
+  for (const row of document.querySelectorAll("#dyn-resp .dyn-resp-row")) {
+    const f = row.querySelector("input[type=file]").files[0];
+    if (!f) continue;
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    out.push({ name: f.name, match: row.querySelector(".dyn-resp-match").value.trim(), data_b64: btoa(bin) });
+  }
+  return out;
+}
+
 (function dynWire() {
   const sw = document.getElementById("dyn-enabled");
   if (!sw) return;
@@ -9219,6 +9250,7 @@ async function dynLive() {
   const fin = document.getElementById("dyn-file-in");
   fin.addEventListener("change", () => { document.getElementById("dyn-file-name").textContent = fin.files[0] ? fin.files[0].name : "no file chosen"; });
   document.getElementById("dyn-res-case").addEventListener("change", (e) => dynRuns(e.target.value));
+  document.getElementById("dyn-resp-add").addEventListener("click", dynRespRow);
   const status = document.getElementById("dyn-status");
   document.getElementById("dyn-run").addEventListener("click", async () => {
     try {
@@ -9227,7 +9259,8 @@ async function dynLive() {
         image: document.getElementById("dyn-run-image").value, memdump: document.getElementById("dyn-memdump").checked,
         export: document.getElementById("dyn-export").value.trim(),
         arguments: document.getElementById("dyn-args").value.trim(), names: DYN.names || {},
-        with_files: [...document.getElementById("dyn-with").selectedOptions].map((o) => o.value) });
+        with_files: [...document.getElementById("dyn-with").selectedOptions].map((o) => o.value),
+        responses: await dynResponses() });
       status.textContent = `Queued (${r.task.id}): follow it in Results.`; dynLive();
       await dynResCase(document.getElementById("dyn-case").value); dynPane("results");
     } catch (e) { status.textContent = e.message; }
@@ -9243,6 +9276,7 @@ async function dynLive() {
     fd.set("arguments", document.getElementById("dyn-args").value.trim());
     fd.set("minutes", String(+document.getElementById("dyn-min").value || 30));
     status.textContent = "Uploading…";
+    try { fd.set("responses", JSON.stringify(await dynResponses())); } catch (e) { status.textContent = e.message; return; }
     try {
       const d = await dynJson("/api/dynamic/upload", { method: "POST", body: fd });
       status.textContent = `${d.cases.length} case(s) created and queued${d.skipped.length ? `; skipped: ${d.skipped.map((s) => s.name || s).join(", ")}` : ""}.`;

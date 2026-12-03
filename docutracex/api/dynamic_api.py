@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import shutil
 import tempfile
@@ -103,6 +104,40 @@ async def set_images_dir(path: str = Body(..., embed=True)) -> dict:
         raise HTTPException(status_code=400, detail=str(e)) from e
 
 
+MAX_RESPONSE_FILE = 16 << 20
+
+
+def _responses(items: list[dict] | None, analysis_id: str = "") -> list[tuple[str, str, bytes]]:
+    """Simulated network responses: ``[{"match", "name", "data_b64"}]`` (a file from the analyst's PC) or
+    ``{"match", "path"}`` (a file of the case) → ``(match, name, data)``."""
+    import base64
+    import binascii
+    out = []
+    for it in items or []:
+        if not isinstance(it, dict):
+            continue
+        match = str(it.get("match") or "")
+        if it.get("data_b64"):
+            try:
+                data = base64.b64decode(str(it["data_b64"]), validate=True)
+            except (binascii.Error, ValueError) as e:
+                raise ValueError("A simulated response file could not be read.") from e
+            name = str(it.get("name") or "response")
+        elif it.get("path") and analysis_id:
+            from ..storage import CasePaths
+            root = CasePaths(analysis_id).root.resolve()
+            p = (root / str(it["path"])).resolve()
+            if root not in p.parents or not p.is_file():
+                raise ValueError(f"No such file in the case: {it['path']}")
+            data, name = p.read_bytes(), p.name
+        else:
+            continue
+        if len(data) > MAX_RESPONSE_FILE:
+            raise ValueError(f"A simulated response file is over {MAX_RESPONSE_FILE >> 20} MB: {name}")
+        out.append((match, name, data))
+    return runs.clean_responses(out)
+
+
 def _timeout(minutes: int) -> int:
     return max(1, min(int(minutes or 30), runs.MAX_TIMEOUT // 60)) * 60
 
@@ -111,18 +146,21 @@ def _timeout(minutes: int) -> int:
 async def run_case_file(analysis_id: str = Body(...), path: str = Body(""), minutes: int = Body(30),
                         image: str = Body(""), memdump: bool = Body(False), export: str = Body(""),
                         with_files: list[str] = Body([]), arguments: str = Body(""),  # noqa: B008
-                        names: dict[str, str] = Body({})) -> dict:  # noqa: B008
+                        names: dict[str, str] = Body({}),  # noqa: B008
+                        responses: list[dict] = Body([])) -> dict:  # noqa: B008
     """Run one file of an existing case (default: its original) in the sandbox. Queued in Tasks. ``with_files``:
     other files of the case placed next to it (its DLLs, data files). ``arguments``: the command line after
     the program (``script.lua``, ``/S``), as the dropper would launch it. ``names``: {case path: name to run it
-    under} (the names the dropper gave the files, see ``/plan``)."""
+    under} (the names the dropper gave the files, see ``/plan``). ``responses``: files that answer the
+    sample's downloads, ``[{"match": part of the URL / .ext / "" (any), "name", "data_b64"}]`` or ``"path"`` of a
+    case file instead of the data."""
     from ..cases import CaseError, get_case
     _need_enabled()
     try:
         rel = path or get_case(analysis_id)["original"]["stored_path"]
         return {"task": queue.start(analysis_id, rel, _timeout(minutes), image=image, memdump=memdump,
                                          export=export, with_files=with_files, arguments=arguments,
-                                         names=names).public()}
+                                         names=names, responses=_responses(responses, analysis_id)).public()}
     except (ValueError, KeyError, OSError, CaseError) as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
 
@@ -131,7 +169,8 @@ async def run_case_file(analysis_id: str = Body(...), path: str = Body(""), minu
 async def upload_and_run(request: Request, file: UploadFile = File(...), password: str = Form(""),  # noqa: B008
                          unwrap: bool = Form(False), minutes: int = Form(30), static: bool = Form(True),
                          image: str = Form(""), memdump: bool = Form(False), export: str = Form(""),
-                         together: bool = Form(False), main: str = Form(""), arguments: str = Form("")) -> dict:
+                         together: bool = Form(False), main: str = Form(""), arguments: str = Form(""),
+                         responses: str = Form("")) -> dict:
     """Upload from the Dynamic tab: the case is marked ``origin: dynamic`` and its file is run. With
     ``unwrap`` every sample inside the archive (password or the usual ones) gets its own case and run. With
     ``together`` the archive is one set: ``main`` (or its only EXE) is run with the other files next to it."""
@@ -144,6 +183,10 @@ async def upload_and_run(request: Request, file: UploadFile = File(...), passwor
     _need_enabled()
     if image and runs.pick_image(image) is None:
         raise HTTPException(status_code=400, detail="That image is not available any more: pick another one.")
+    try:
+        answers = _responses(json.loads(responses) if responses.strip() else [])
+    except (ValueError, TypeError) as e:
+        raise HTTPException(status_code=400, detail=str(e) or "The simulated responses could not be read.") from e
     work = Path(tempfile.mkdtemp(prefix="dtx-dyn-"))
     try:
         up = work / "upload.bin"
@@ -189,7 +232,7 @@ async def upload_and_run(request: Request, file: UploadFile = File(...), passwor
                     with_files.append(f"companions/{dest.name}")
             m["task"] = queue.start(m["analysis_id"], m["original"]["stored_path"], _timeout(minutes),
                                     image=image, memdump=memdump, export=export, with_files=with_files,
-                                    arguments=arguments).public()
+                                    arguments=arguments, responses=answers).public()
             made.append(m)
         return {"cases": made, "skipped": skipped}
     finally:
