@@ -4,6 +4,13 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.311.0 — 2026-12-03 (#402)
+
+**Dynamic: built-in answers for .cab, .rar, .msi and .iso downloads**
+
+- `.cab` and `.rar` downloads now get a valid inert archive.
+- `.msi` and `.iso` get a file with only the right signature, for samples that check the header before launching it.
+
 ## 1.310.0 — 2026-12-03 (#401)
 
 **Dynamic: more built-in answers for downloads**

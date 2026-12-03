@@ -853,6 +853,26 @@ def _builtin_table():
     tar = tb.getvalue()
     tail = b"\x00" * 20                                   # an empty 7z: no files, a valid start header
     sevenz = b"7z\xbc\xaf\x27\x1c\x00\x04" + struct.pack("<I", _zl.crc32(tail) & 0xFFFFFFFF) + tail
+    # CAB: one folder, one stored (uncompressed) text file, no checksum
+    fname = b"readme.txt\x00"
+    hdr_len, fold_len, file_len = 36, 8, 16 + len(fname)
+    data_off = hdr_len + fold_len + file_len
+    cab_body = struct.pack("<IHH", 0, len(text), len(text)) + text
+    cab = (b"MSCF" + struct.pack("<IIIIIBBHHHHH", 0, data_off + len(cab_body), 0, hdr_len + fold_len, 0, 3, 1, 1, 1,
+                                 0, 0, 0)
+           + struct.pack("<IHH", data_off, 1, 0)
+           + struct.pack("<IIHHHH", len(text), 0, 0, 0x5A21, 0, 0x20) + fname + cab_body)
+
+    def rar5_block(kind):
+        body = bytes([3, kind, 0, 0])                         # size, type, header flags, archive / end flags
+        return struct.pack("<I", _zl.crc32(body) & 0xFFFFFFFF) + body
+    rar = b"Rar!\x1a\x07\x01\x00" + rar5_block(1) + rar5_block(5)          # an empty RAR5: main + end headers
+    # signature only: the header a program checks, the rest empty
+    msi = (bytes.fromhex("d0cf11e0a1b11ae1") + b"\x00" * 16 + struct.pack("<HHHHH", 0x3E, 3, 0xFFFE, 9, 6)
+           + b"\x00" * 10 + struct.pack("<IIIIIII", 0, 0xFFFFFFFE, 0, 0x1000, 0xFFFFFFFE, 0, 0xFFFFFFFE) + b"\x00" * 4)
+    msi = msi + b"\xff" * (512 - len(msi)) + _NOTE.encode()
+    iso = (b"\x00" * 0x8000 + (b"\x01CD001\x01" + b"\x00" * 2041) + (b"\xffCD001\x01" + b"\x00" * 2041)
+           + _NOTE.encode())
     name = _NOTE.encode()[:200]                              # a shortcut with no target, only its note as name
     lnk = (struct.pack("<I", 0x4C) + bytes.fromhex("0114020000000000c000000000000046") + struct.pack("<II", 0x4, 0)
            + b"\x00" * 24 + struct.pack("<IIIHHII", 0, 0, 1, 0, 0, 0, 0) + struct.pack("<H", len(name)) + name
@@ -878,6 +898,10 @@ def _builtin_table():
             ((".gz", ".tgz"), "gzip of a text file", _gz.compress(tar, mtime=0)),
             ((".tar",), "tar with a text file", tar),
             ((".lnk",), "shortcut with no target", lnk),
+            ((".cab",), "CAB with a text file", cab),
+            ((".rar",), "empty RAR", rar),
+            ((".msi", ".msp"), "signature only: an MSI header with nothing in it", msi),
+            ((".iso", ".img"), "signature only: ISO 9660 descriptors with nothing in it", iso),
             ((".url",), "Internet shortcut to nowhere", ("[InternetShortcut]\r\nURL=about:blank\r\n; " + _NOTE
                                                           + "\r\n").encode()),
             ((".py", ".pyw"), "inert Python", f"# {_NOTE}\nok = 1\n".encode()),
