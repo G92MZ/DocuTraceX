@@ -290,6 +290,11 @@ def _interpreter_findings(arc: dict[str, Any], files: list[tuple[str, str]], whe
         got += sideload.findings([(n, f) for f, n in files], where)
     except Exception as exc:  # noqa: BLE001
         log.warning("side-loading check skipped: %s", exc)
+    try:  # a macOS .pkg: its install-time scripts and Distribution JavaScript
+        from . import macpkg
+        got += macpkg.findings([(n, f) for f, n in files], where)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("package check skipped: %s", exc)
     if got:
         arc.setdefault("findings", []).extend(got)
         counts = arc.setdefault("counts", {})

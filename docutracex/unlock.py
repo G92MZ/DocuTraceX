@@ -171,6 +171,10 @@ def detect(path: Path) -> dict[str, Any]:
     # Microsoft Cabinet, ISO9660/UDF optical images.
     if head.startswith(b"MSCF"):
         return {"encrypted": False, "kind": "cab", "detail": "Microsoft Cabinet"}
+    if head.startswith(b"xar!"):
+        return {"encrypted": False, "kind": "7zip:xar", "detail": "XAR archive (a macOS .pkg installer)"}
+    if head.startswith((b"070707", b"070701", b"070702", b"\xc7\x71", b"\x71\xc7")):
+        return {"encrypted": False, "kind": "7zip:cpio", "detail": "cpio archive"}
     if head.startswith((b"\x1f\x8b", b"BZh", b"\xfd7zXZ\x00")):
         return {"encrypted": False, "kind": "tar", "detail": "compressed stream / tarball"}
     if len(head) >= 263 and head[257:263] in (b"ustar\x00", b"ustar "):
@@ -963,6 +967,7 @@ def extract_msi(path: Path, out_dir: Path, location: str = "document",
 
 _ARCHIVE_EXTRACTORS.update(zip=_zip_extract, **{"7z": _7z_extract}, rar=_rar_extract,
                            tar=_tar_extract, cab=_cab_extract, iso=_iso_extract)
+_ARCHIVE_EXTRACTORS.update({"7zip:xar": _sevenzip_generic_extract, "7zip:cpio": _sevenzip_generic_extract})
 
 
 def extract_archive(path: Path, out_dir: Path, tries: list[dict[str, str]],

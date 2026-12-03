@@ -270,7 +270,8 @@ def _kind(path: Path, name: str) -> str:
         return "python"
     if ext in (".class", ".jsp", ".jspx", ".jspf"):
         return "java"
-    if ext in (".tar", ".gz", ".tgz", ".bz2", ".tbz2", ".xz", ".txz", ".cab", ".iso", ".img", ".udf", ".rar"):
+    if ext in (".tar", ".gz", ".tgz", ".bz2", ".tbz2", ".xz", ".txz", ".cab", ".iso", ".img", ".udf", ".rar",
+               ".pkg", ".mpkg", ".xar", ".cpio"):
         return "archive"
     if ext in (".one", ".onepkg"):
         return "onenote"
@@ -310,6 +311,8 @@ def _kind(path: Path, name: str) -> str:
         return "archive"  # RAR4 / RAR5 (extracted with 7-Zip)
     if head[:4] == b"MSCF" or head[:2] in (b"\x1f\x8b", b"BZh") or head[:5] == b"\xfd7zXZ":
         return "archive"  # Cabinet / gzip / bzip2 / xz (tar or single stream)
+    if head[:4] == b"xar!" or head[:6] in (b"070707", b"070701", b"070702") or head[:2] in (b"\xc7\x71", b"\x71\xc7"):
+        return "archive"  # XAR (a macOS .pkg installer) / cpio (its Scripts and Payload, inside gzip)
     # Python bytecode has a 4-byte version magic ending in CRLF, followed by
     # a 4-byte flags word (0..3) and an 8-byte timestamp/hash header. This
     # deliberately avoids unmarshalling untrusted bytecode just to identify it.
@@ -470,6 +473,8 @@ def _scan_node(abs_path: Path, name: str, paths: CasePaths, depth: int, chain: s
             ents = [(e["name"], e.get("file")) for e in rec["entries"]]
             add_findings(interpreters.findings(ents, f"nested:{this_chain}"), "archive")
             add_findings(sideload.findings(ents, f"nested:{this_chain}"), "archive")
+            from . import macpkg
+            add_findings(macpkg.findings(ents, f"nested:{this_chain}", name), "archive")
         elif kind in ("ooxml", "ole"):
             from .parsers import oletools_suite
             with timed("oletools"):
