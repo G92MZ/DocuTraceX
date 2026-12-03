@@ -4,6 +4,14 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.312.0 — 2026-12-03 (#403)
+
+**JXA (JavaScript for Automation) droppers for macOS are resolved**
+
+- JavaScript run with `osascript -l JavaScript` is followed to what it runs and downloads: `doShellScript`, Terminal's `doScript`, and the Objective-C bridge (`NSTask`, `$.system`, `NSData` base64 decoding and downloads).
+- A password asked for in a dialog shows as a value only known on the Mac.
+- New sample `javascript/sample_jxa_dropper.js`.
+
 ## 1.311.0 — 2026-12-03 (#402)
 
 **Dynamic: built-in answers for .cab, .rar, .msi and .iso downloads**
