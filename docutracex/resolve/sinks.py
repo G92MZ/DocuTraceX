@@ -29,7 +29,7 @@ from .value import Value
 
 MAX_STAGES = 64
 _SCRIPT_EXT = {".js", ".jse", ".vbs", ".vbe", ".wsf", ".hta", ".ps1", ".psm1", ".bat", ".cmd", ".py", ".pl",
-               ".php", ".rb", ".lua", ".sh", ".html", ".htm", ".svg", ".au3", ".ahk", ".tcl"}
+               ".php", ".rb", ".lua", ".sh", ".html", ".htm", ".svg", ".au3", ".ahk", ".tcl", ".applescript"}
 MAX_TEXT = 8 * 1024 * 1024
 
 

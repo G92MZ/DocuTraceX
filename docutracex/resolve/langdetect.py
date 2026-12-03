@@ -111,6 +111,12 @@ _FEATURES: dict[str, list[tuple[int, str]]] = {
         (4, r"^\s*(?:SetWorkingDir|SendMode|SetBatchLines|DetectHiddenWindows|ListLines)\b"),
         (3, r"\b\w+\s*:=|\bDllCall\s*\(\s*\""),
     ],
+    "applescript": [
+        (7, r"\bdo\s+shell\s+script\b|\brun\s+script\b|^\s*end\s+tell\b|^\s*tell\s+application\s+\""),
+        (4, (r"^\s*set\s+\w+\s+to\s|\bquoted\s+form\s+of\b|\bASCII\s+character\b|\bcharacter\s+id\b|"
+             r"\btext\s+item\s+delimiters\b|\bdisplay\s+dialog\b")),
+        (2, r"^\s*(?:end\s+(?:repeat|if|try)|repeat\s+with\s+\w+\s+(?:in|from)\b|on\s+error\b)"),
+    ],
     "shell": [
         (7, r"^#!\s*/(?:usr/)?bin/(?:env\s+)?(?:ba|z|k|da)?sh\b"),
         (4, r"\|\s*(?:base64\s+(?:-d|--decode)|gunzip|xxd\s+-r|sh|bash)\b|\bchmod\s+\+x\b|\bcurl\s+-[sSkLo]|\bwget\s+-[qO]"),
@@ -148,4 +154,5 @@ def languages(text: str) -> list[str]:
 
 # genscript's language names for the languages it handles
 GENSCRIPT = {"perl": "Perl", "php": "PHP", "ruby": "Ruby", "lua": "Lua", "tcl": "Tcl", "shell": "shell",
-             "autoit": "AutoIt", "autohotkey": "AutoHotkey"}
+             "autoit": "AutoIt", "autohotkey": "AutoHotkey",
+             "applescript": "AppleScript"}

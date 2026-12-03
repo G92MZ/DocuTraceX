@@ -567,6 +567,25 @@ class Interp:
                 self._mark_dl(files[0], f"runs it ({name})")
                 return b""
             return self.exec_code(stdin, f"| {name}")
+        if name == "osascript":
+            # AppleScript (or JXA with -l JavaScript): each -e is one line of the script
+            ext = ".js" if any(x.lower() in ("javascript", "-ljavascript") for x in a) else ".applescript"
+            parts = [args[k + 1] for k, x in enumerate(a) if x == "-e" and k + 1 < len(args)]
+            if parts:
+                unk = next((w.unk for w in parts if w.unk), "")
+                text = "\n".join(w.text for w in parts)
+                recipe = tuple(r for w in parts for r in w.recipe)
+                self.stage(Unk(unk) if unk and len(parts) == 1 else _B(text.encode("utf-8", "replace"), recipe),
+                           "osascript -e", ext)
+                return Unk("the output of osascript")
+            files = [x for x in a if not x.startswith("-") and x.lower() != "javascript"]
+            if files and files[0] in self.files:
+                self.files[files[0]]["run"] = cmd.strip()[:120]
+            elif files:
+                self._mark_dl(files[0], "runs it (osascript)")
+            elif stdin is not None and (not isinstance(stdin, bytes) or stdin):
+                self.stage(stdin, "| osascript", ext)
+            return Unk("the output of osascript")
         if name in _INTERP:
             ext = _INTERP[name]
             flag = {"python": "-c", "python2": "-c", "python3": "-c", "perl": "-e", "php": "-r", "ruby": "-e",
@@ -1353,20 +1372,27 @@ def _glob_re(p: str, greedy: bool = True) -> str:
     return "".join(out)
 
 
-def run_command(sinks: Sinks, cmd: str, recipe: tuple[str, ...] = (), line: int | None = None, via: str = "command") -> None:
+def run_command(sinks: Sinks, cmd: str, recipe: tuple[str, ...] = (), line: int | None = None, via: str = "command") -> Any:
     """A command line another language hands to a shell (``system``, ``os.execute``, backticks): its
-    pipes, downloads and the code it runs, reported to the caller's sinks."""
+    pipes, downloads and the code it runs, reported to the caller's sinks. Returns what it prints when
+    that is computable (``bytes``: ``echo … | base64 -d``), else ``None``."""
     sinks.step(line, f"{via} runs", Value("str", cmd[:300], recipe))
     it = Interp(sinks, cmd)
     it.line = line or 0
     it.depth = sinks.depth
+    n = len(sinks.downloads)
+    out: Any = None
     try:
-        it.run(cmd)
+        out = it.run(cmd)
     except (Limit, _Ret, _Brk):
         pass
     except RecursionError:
         pass
     it.finish()
+    if line is not None:
+        for d in sinks.downloads[n:]:
+            d["line"] = line             # the caller's line, not the command's own
+    return bytes(out) if isinstance(out, (bytes, bytearray)) and not isinstance(out, Unk) else None
 
 
 def resolve(code: str, location: str = "shell") -> Sinks:
