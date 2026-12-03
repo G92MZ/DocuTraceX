@@ -9149,7 +9149,7 @@ async function dynTrace(id, rid) {
     ${t.partial ? `<p class="hint-line">⚠ Partial: ${escapeHtml(t.partial)}.</p>` : ""}
     ${t.arguments ? `<p class="hint-line">Arguments: <span class="mono">${escapeHtml(t.arguments)}</span></p>` : ""}
     ${(t.renamed || []).length ? `<p class="hint-line">Renamed for the program to find them: ${t.renamed.map(escapeHtml).join("; ")}</p>` : ""}
-    ${(t.responses || []).length ? `<p class="hint-line">Simulated responses: ${t.responses.map((r) => `${escapeHtml(r.file)} for <span class="mono">${escapeHtml(r.match)}</span>`).join("; ")}${
+    ${(t.responses || []).length || (t.served || []).length ? `<p class="hint-line">Simulated responses${(t.responses || []).length ? `: ${t.responses.map((r) => `${escapeHtml(r.file)} for <span class="mono">${escapeHtml(r.match)}</span>`).join("; ")}` : ""}${
       (t.served || []).length ? ` — served ${t.served.length}: ${t.served.slice(0, 8).map((x) => `<span class="mono">${escapeHtml(x.url)}</span> ← ${escapeHtml(x.file)}`).join(", ")}` : " — none was asked for"}</p>` : ""}
     ${(t.companions || []).length ? sec("Files run together", t.companions.length, tbl(["File", "Size", "Loaded as a DLL"], t.companions.map((c) => [c.name, c.size, c.loaded ? "yes" : ""])), true) : ""}
     ${t.exports ? sec("Exports", t.exports.functions, `<p class="hint-line">${t.exports.requested ? `Ran the export you picked: <b>${escapeHtml(t.exports.requested)}</b>.` : "Ran the likely ones first."} ${t.exports.not_run ? `${t.exports.not_run} exported function(s) not run.` : ""}</p><p class="mono">${escapeHtml((t.exports.ran || []).join(", "))}</p>`, !!t.exports.not_run) : ""}
@@ -9260,7 +9260,7 @@ async function dynResponses() {
         export: document.getElementById("dyn-export").value.trim(),
         arguments: document.getElementById("dyn-args").value.trim(), names: DYN.names || {},
         with_files: [...document.getElementById("dyn-with").selectedOptions].map((o) => o.value),
-        responses: await dynResponses() });
+        responses: await dynResponses(), builtin_responses: document.getElementById("dyn-builtin").checked });
       status.textContent = `Queued (${r.task.id}): follow it in Results.`; dynLive();
       await dynResCase(document.getElementById("dyn-case").value); dynPane("results");
     } catch (e) { status.textContent = e.message; }
@@ -9277,6 +9277,7 @@ async function dynResponses() {
     fd.set("minutes", String(+document.getElementById("dyn-min").value || 30));
     status.textContent = "Uploading…";
     try { fd.set("responses", JSON.stringify(await dynResponses())); } catch (e) { status.textContent = e.message; return; }
+    fd.set("builtin_responses", document.getElementById("dyn-builtin").checked ? "true" : "false");
     try {
       const d = await dynJson("/api/dynamic/upload", { method: "POST", body: fd });
       status.textContent = `${d.cases.length} case(s) created and queued${d.skipped.length ? `; skipped: ${d.skipped.map((s) => s.name || s).join(", ")}` : ""}.`;

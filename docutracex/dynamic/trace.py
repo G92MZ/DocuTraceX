@@ -253,7 +253,7 @@ def _dump(t: dict, data: bytes, name: str, source: str) -> None:
     if not data or len(data) > MAX_DUMP or t["_dump_bytes"] + len(data) > MAX_DUMPS_TOTAL:
         return
     sha = hashlib.sha256(data).hexdigest()
-    if any(d["sha256"] == sha for d in t["dumps"]):
+    if any(d["sha256"] == sha for d in t["dumps"]) or sha in t.get("_made", ()):
         return
     name = re.sub(r"[^\w.\-]", "_", name)[:80] or "dump.bin"
     if any(d["name"] == name for d in t["dumps"]):
@@ -400,6 +400,8 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
                          "_pending": [], "_dump_bytes": 0, "_memstrings": [], "_static": set()}
     for blob in static or []:
         t["_static"].update(_region_strings(blob, limit=200000))
+    # inert files the sandbox made to answer a download: not the sample's, so not dumps for Nested
+    t["_made"] = {s.get("sha256") for s in result.get("served") or [] if s.get("builtin")}
     if result.get("tool") == "speakeasy":
         _speakeasy(result.get("report") or {}, t)
     elif result.get("tool") == "qiling":
@@ -478,16 +480,24 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
                                             "raised inside the program (a C++ exception, a Lua error in x64 LuaJIT — "
                                             "pcall / error) goes wrong from here; what follows in the trace is not "
                                             "what the program does"})
-    if result.get("responses"):
-        t["responses"] = list(result["responses"])
-        served = result.get("served") or []
+    served = result.get("served") or []
+    if served:
         t["served"] = served
-        if served:
+    if result.get("responses") or served:
+        t["responses"] = list(result.get("responses") or [])
+        mine = [s for s in served if not s.get("builtin")]
+        made = [s for s in served if s.get("builtin")]
+        if mine:
             t["highlights"].append({"cat": "network", "i": None,
-                                    "text": f"{len(served)} download(s) answered with your files ("
-                                            + ", ".join(f"{s['url']} ← {s['file']}" for s in served[:6])
+                                    "text": f"{len(mine)} download(s) answered with your files ("
+                                            + ", ".join(f"{s['url']} ← {s['file']}" for s in mine[:6])
                                             + "): what the sample did next follows from them"})
-        else:
+        if made:
+            t["highlights"].append({"cat": "network", "i": None,
+                                    "text": f"{len(made)} download(s) answered with a built-in inert file ("
+                                            + ", ".join(f"{s['url']} ← {s['file'][len('built-in: '):]}" for s in made[:6])
+                                            + "): not what the server sends; give your own file for a real one"})
+        if not served:
             t["highlights"].append({"cat": "network", "i": None,
                                     "text": "simulated responses were given but the sample asked for no URL they "
                                             "answer (or downloaded nothing)"})
@@ -522,5 +532,6 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
     t.pop("_pending")
     t.pop("_memstrings")
     t.pop("_static")
+    t.pop("_made", None)
     t.pop("_dump_bytes")
     return t

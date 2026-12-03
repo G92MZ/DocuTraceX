@@ -769,9 +769,80 @@ def pick_response(url):
     by_ext = [r for r in RESPONSES if _is_ext(r[0]) and path.endswith(r[0])]
     anyurl = [r for r in RESPONSES if not r[0]]
     got = (by_part or by_ext or anyurl or [None])[0]
+    builtin = False
+    if got is None and CFG.get("builtin_responses"):
+        got = builtin_response(path)
+        builtin = got is not None
     if got is not None and len(SERVED) < 500:
-        SERVED.append({"url": url[:500], "match": got[0] or "(any URL)", "file": got[1], "size": len(got[2])})
+        import hashlib
+        SERVED.append({"url": url[:500], "match": got[0] or "(any URL)", "file": got[1], "size": len(got[2]),
+                       **({"builtin": True, "sha256": hashlib.sha256(got[2]).hexdigest()} if builtin else {})})
     return got
+
+
+_BUILTIN = {}
+_NOTE = "DocuTraceX simulated download: inert, made by the sandbox (not what the server sends)"
+
+
+def _stub_pe(dll):
+    """A minimal PE32 that does nothing: the EXE returns 0 from its entry point, the DLL's DllMain returns TRUE.
+    No imports; the note is in its data so the analyst recognises it."""
+    code = b"\xb8\x01\x00\x00\x00\xc2\x0c\x00" if dll else b"\x31\xc0\xc3"
+    sect = code + b"\x00" * (16 - len(code)) + _NOTE.encode() + b"\x00"
+    raw = sect + b"\x00" * (-len(sect) % 0x200)
+    dos = b"MZ" + b"\x00" * 58 + struct.pack("<I", 0x40)
+    coff = struct.pack("<HHIIIHH", 0x14C, 1, 0, 0, 0, 0xE0, 0x2102 if dll else 0x0103)
+    opt = struct.pack("<HBBIIIIIIIIIHHHHHHIIIIHHIIIIII", 0x10B, 1, 0, len(raw), 0, 0, 0x1000, 0x1000, 0x1000,
+                      0x10000000 if dll else 0x400000, 0x1000, 0x200, 4, 0, 0, 0, 4, 0, 0, 0x2000, 0x200, 0, 2,
+                      0x0140 if dll else 0, 0x100000, 0x1000, 0x100000, 0x1000, 0, 16) + b"\x00" * 128
+    shdr = struct.pack("<8sIIIIIIHHI", b".text", 0x1000, 0x1000, len(raw), 0x200, 0, 0, 0, 0, 0xE0000060)
+    hdr = dos + b"PE\x00\x00" + coff + opt + shdr
+    return hdr + b"\x00" * (0x200 - len(hdr)) + raw
+
+
+def _builtin_table():
+    if _BUILTIN:
+        return _BUILTIN
+    import io as _io
+    import zipfile as _zf
+    import zlib as _zl
+    exe, dll = _stub_pe(False), _stub_pe(True)
+    text = (_NOTE + "\n").encode()
+    z = _io.BytesIO()
+    with _zf.ZipFile(z, "w") as zf:
+        zf.writestr("readme.txt", text)
+    def png():
+        def chunk(t, d):
+            return struct.pack(">I", len(d)) + t + d + struct.pack(">I", _zl.crc32(t + d) & 0xFFFFFFFF)
+        return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0))
+                + chunk(b"IDAT", _zl.compress(b"\x00\x00")) + chunk(b"IEND", b""))
+    pdf = (b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj\n"
+           b"% " + _NOTE.encode() + b"\ntrailer<</Root 1 0 R>>\n%%EOF\n")
+    for exts, label, data in (
+            ((".exe", ".scr", ".com"), "inert EXE (does nothing)", exe),
+            ((".dll", ".ocx", ".cpl"), "inert DLL (DllMain returns TRUE)", dll),
+            ((".ps1",), "inert PowerShell", f"# {_NOTE}\r\nWrite-Output 'ok'\r\n".encode()),
+            ((".js", ".jse"), "inert JScript", f"// {_NOTE}\r\nvar ok = 1;\r\n".encode()),
+            ((".vbs", ".vbe"), "inert VBScript", f"' {_NOTE}\r\nDim ok : ok = 1\r\n".encode()),
+            ((".bat", ".cmd"), "inert batch", f"@echo off\r\nrem {_NOTE}\r\n".encode()),
+            ((".hta", ".html", ".htm"), "inert HTML", f"<html><!-- {_NOTE} --><body>ok</body></html>".encode()),
+            ((".txt", ".cfg", ".ini", ".log"), "text", text),
+            ((".json",), "JSON", b'{"status": "ok", "note": "' + _NOTE.encode() + b'"}'),
+            ((".xml",), "XML", b'<?xml version="1.0"?><ok note="' + _NOTE.encode() + b'"/>'),
+            ((".zip",), "ZIP with a text file", z.getvalue()),
+            ((".png",), "1x1 PNG", png()),
+            ((".pdf",), "empty PDF", pdf)):
+        for e in exts:
+            _BUILTIN[e] = (e, f"built-in: {label}", data)
+    return _BUILTIN
+
+
+def builtin_response(path):
+    """The built-in answer for a URL path by its extension (``None``: none for it)."""
+    tail = path.rsplit("/", 1)[-1]
+    if "." not in tail:
+        return None
+    return _builtin_table().get("." + tail.rsplit(".", 1)[-1])
 
 
 def _is_ext(m):
@@ -781,7 +852,7 @@ def _is_ext(m):
 def install_responses(conf):
     """Simulated network responses: the files the analyst gave answer the sample's downloads (WinInet, WinHTTP,
     URLDownloadToFile / ToCacheFile) by URL; the one for any URL also answers raw sockets (winsock)."""
-    if not RESPONSES:
+    if not RESPONSES and not CFG.get("builtin_responses"):
         return
     import io as _io
     import tempfile
@@ -898,7 +969,7 @@ def run_speakeasy():
         out["exports"] = exports_info
     if STUBBED:
         out["stubbed"] = dict(STUBBED)
-    if RESPONSES:
+    if RESPONSES or CFG.get("builtin_responses"):
         out["served"] = list(SERVED)
     if STATE.get("note"):
         out["note"] = STATE["note"]

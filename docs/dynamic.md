@@ -229,8 +229,24 @@ network responses** you add files from your PC and say which downloads each one 
 - an extension (`.bin`): the URLs whose path ends in it;
 - nothing: any URL. That one also answers raw sockets (winsock `recv`).
 
-A part of the URL wins over an extension, and an extension over *any URL*; with no match the emulator answers
-as usual. They answer WinInet and WinHTTP reads (`InternetReadFile`, `WinHttpReadData`) and
+A part of the URL wins over an extension, and an extension over *any URL*. When none of your files answers a
+download, **built-in inert answers by file type** do (on by default; the *built-in inert answers* box turns
+them off):
+
+| Download | Answer |
+|---|---|
+| `.exe`, `.scr`, `.com` | a PE32 that does nothing (its entry point returns 0) |
+| `.dll`, `.ocx`, `.cpl` | a PE32 DLL whose `DllMain` returns TRUE |
+| `.ps1`, `.js`, `.vbs`, `.bat`, `.hta` / `.html` | a harmless script of that language (a comment and one line) |
+| `.zip` | a ZIP with a text file |
+| `.png`, `.pdf` | a 1×1 PNG, an empty PDF |
+| `.txt`, `.cfg`, `.ini`, `.json`, `.xml` | text, JSON or XML |
+
+Each one carries the note *DocuTraceX simulated download: inert, made by the sandbox*. They let a loader go on
+past "download, check it is a PE, write it, run it", so the rest of its behaviour shows. They are not what the
+server sends, so a decision the sample takes on the content (a key, a configuration) can differ. The trace marks
+them (*answered with a built-in inert file*), and files the sample writes with that content never go to Nested.
+Other downloads (`.php`, `.bin`, no extension, GIF / JPG) get the emulator's usual answer. They answer WinInet and WinHTTP reads (`InternetReadFile`, `WinHttpReadData`) and
 `URLDownloadToFile` / `URLDownloadToCacheFile`, which then write your file where the sample asked. What the
 sample does next (it decodes the stage, writes it, loads it) shows in the trace, and the files it writes go to
 **Nested**. The trace says which downloads were answered with which file (*download(s) answered with your

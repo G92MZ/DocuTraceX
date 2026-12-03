@@ -4,6 +4,14 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.309.0 — 2026-12-03 (#400)
+
+**Dynamic: built-in inert answers for downloads**
+
+- Downloads that none of your files answer now get a harmless file of the right type: an EXE or DLL that does nothing, a short script, a ZIP, a PNG, a PDF, or text / JSON.
+- A loader can now go past "download, check, write, run" without you preparing anything.
+- The trace marks these answers as built-in, and they never go to Nested. A checkbox in Run turns them off.
+
 ## 1.308.0 — 2026-12-03 (#399)
 
 **Memory and CPU limits on the tools that parse binaries**

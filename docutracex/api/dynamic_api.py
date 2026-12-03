@@ -147,20 +147,23 @@ async def run_case_file(analysis_id: str = Body(...), path: str = Body(""), minu
                         image: str = Body(""), memdump: bool = Body(False), export: str = Body(""),
                         with_files: list[str] = Body([]), arguments: str = Body(""),  # noqa: B008
                         names: dict[str, str] = Body({}),  # noqa: B008
-                        responses: list[dict] = Body([])) -> dict:  # noqa: B008
+                        responses: list[dict] = Body([]),  # noqa: B008
+                        builtin_responses: bool = Body(True)) -> dict:
     """Run one file of an existing case (default: its original) in the sandbox. Queued in Tasks. ``with_files``:
     other files of the case placed next to it (its DLLs, data files). ``arguments``: the command line after
     the program (``script.lua``, ``/S``), as the dropper would launch it. ``names``: {case path: name to run it
     under} (the names the dropper gave the files, see ``/plan``). ``responses``: files that answer the
     sample's downloads, ``[{"match": part of the URL / .ext / "" (any), "name", "data_b64"}]`` or ``"path"`` of a
-    case file instead of the data."""
+    case file instead of the data. ``builtin_responses``: inert answers by file type (an EXE that does nothing for
+    ``.exe``, a script, a ZIP…) for the downloads those files do not answer (default on)."""
     from ..cases import CaseError, get_case
     _need_enabled()
     try:
         rel = path or get_case(analysis_id)["original"]["stored_path"]
         return {"task": queue.start(analysis_id, rel, _timeout(minutes), image=image, memdump=memdump,
                                          export=export, with_files=with_files, arguments=arguments,
-                                         names=names, responses=_responses(responses, analysis_id)).public()}
+                                         names=names, responses=_responses(responses, analysis_id),
+                                         builtin_responses=builtin_responses).public()}
     except (ValueError, KeyError, OSError, CaseError) as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
 
@@ -170,7 +173,7 @@ async def upload_and_run(request: Request, file: UploadFile = File(...), passwor
                          unwrap: bool = Form(False), minutes: int = Form(30), static: bool = Form(True),
                          image: str = Form(""), memdump: bool = Form(False), export: str = Form(""),
                          together: bool = Form(False), main: str = Form(""), arguments: str = Form(""),
-                         responses: str = Form("")) -> dict:
+                         responses: str = Form(""), builtin_responses: bool = Form(True)) -> dict:
     """Upload from the Dynamic tab: the case is marked ``origin: dynamic`` and its file is run. With
     ``unwrap`` every sample inside the archive (password or the usual ones) gets its own case and run. With
     ``together`` the archive is one set: ``main`` (or its only EXE) is run with the other files next to it."""
@@ -232,7 +235,8 @@ async def upload_and_run(request: Request, file: UploadFile = File(...), passwor
                     with_files.append(f"companions/{dest.name}")
             m["task"] = queue.start(m["analysis_id"], m["original"]["stored_path"], _timeout(minutes),
                                     image=image, memdump=memdump, export=export, with_files=with_files,
-                                    arguments=arguments, responses=answers).public()
+                                    arguments=arguments, responses=answers,
+                                    builtin_responses=builtin_responses).public()
             made.append(m)
         return {"cases": made, "skipped": skipped}
     finally:

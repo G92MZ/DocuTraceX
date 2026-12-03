@@ -189,7 +189,7 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
             run: wsl.Runner | None = None, popen: Popen | None = None, exe: str | None = None,
             long_run: wsl.Runner | None = None, memdump: bool = False, export: str = "",
             companions: list[tuple[str, bytes]] | None = None, arguments: str = "",
-            responses: list[tuple[str, str, bytes]] | None = None) -> dict:
+            responses: list[tuple[str, str, bytes]] | None = None, builtin_responses: bool = True) -> dict:
     """Run ``sample`` once. Returns {state, kind, distro, image, result, error, stderr, log}; state is
     done / stopped / timeout / failed. Never leaves the disposable distro behind."""
     exe = exe or wsl.executable()
@@ -320,6 +320,8 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
                "max_api_calls": MAX_API_CALLS, "memdump": bool(memdump), "export": (export or "").strip()[:100]}
         if arguments and kind == "pe":
             cfg["arguments"] = arguments
+        if builtin_responses and kind in ("pe", "shellcode"):
+            cfg["builtin_responses"] = True      # inert answers by file type for the downloads nobody answered
         cfg["rescue"] = max(1, min(RESCUE, GRACE - 20))
         if XTOOLS:
             cfg["xtools"] = dict(XTOOLS)
@@ -331,6 +333,7 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
               lambda: run([exe, "-d", distro, "-u", "root", "--exec", "pkill", "-USR1", "-f", "dtxboot"]),
               lambda: run([exe, "--terminate", distro]))
         if isinstance(out.get("result"), dict):
+            out["result"]["builtin_responses"] = bool(builtin_responses and kind in ("pe", "shellcode"))
             for k in ("companions", "arguments", "renamed", "responses"):
                 if out.get(k):
                     out["result"][k] = out[k]

@@ -51,16 +51,21 @@ def test_downloads_answered_with_the_analysts_files(tmp_path, monkeypatch) -> No
     files = _set()
     exe = files["factura_fetch.exe"]
 
-    def run(responses):
+    def run(responses, builtin=True):
         w = Wsl()
         r = r_.execute(exe, "factura_fetch.exe", run=w.run, popen=w.popen(tmp_path / "stub"), exe="wsl.exe",
-                       responses=responses)
+                       responses=responses, builtin_responses=builtin)
         assert r["state"] == "done", (r["error"], r["stderr"][-1500:])
         res = r["result"]
         return res, trace.build(res, tmp_path / "t", base64.b64decode(res.get("dropped_zip_b64") or ""), static=[exe])
 
-    res, t = run([])                                           # nothing served: it gives up
+    res, t = run([], builtin=False)                            # nothing served: it gives up
     assert not res.get("served") and any(c["api"].endswith("ExitProcess") and c["args"] == ["0xe0"] for c in t["calls"])
+    res, t = run([])                                           # built-in answers: conf.txt gets inert text
+    assert [(s["url"].rsplit("/", 1)[-1], s["file"], s.get("builtin")) for s in res["served"]] == \
+        [("conf.txt", "built-in: text", True)]                 # stage2.bin: no built-in for .bin
+    assert "conf.txt" not in {d["name"] for d in t["dumps"]}  # the sandbox's own file is not a dump
+    assert any("answered with a built-in inert file" in h["text"] for h in t["highlights"])
     res, t = run([("factura-sync.example.net/stage2", "respuesta_stage2.bin", files["respuesta_stage2.bin"]),
                   ("", "conf.txt", files["conf.txt"])])
     assert [(s["match"], s["file"]) for s in res["served"]] == [("factura-sync.example.net/stage2", "respuesta_stage2.bin"),
@@ -77,10 +82,50 @@ def test_extension_match_and_script_warning(tmp_path, monkeypatch) -> None:
     """An extension answers the URLs that end in it; a script run says responses do not apply."""
     src = runs.INSIDE.read_text()
     block = src[src.index("def pick_response(url):"):src.index("def install_responses(conf):")]
-    g: dict = {"RESPONSES": [(".bin", "e.bin", b"E"), ("", "any", b"A"), ("cdn.example", "c", b"C")], "SERVED": []}
+    g: dict = {"RESPONSES": [(".bin", "e.bin", b"E"), ("", "any", b"A"), ("cdn.example", "c", b"C")], "SERVED": [],
+               "CFG": {}}
     exec(compile(block, "inside-responses", "exec"), g)  # noqa: S102
     assert g["pick_response"]("https://x.example/a.BIN?x=1")[1] == "e.bin"
     assert g["pick_response"]("https://cdn.example/a.bin")[1] == "c"            # a part of the URL wins
     assert g["pick_response"]("https://x.example/a.txt")[1] == "any"
     g["RESPONSES"] = [(".bin", "e.bin", b"E")]
     assert g["pick_response"]("https://x.example/a.txt") is None              # the emulator's own answer
+
+
+def _block() -> dict:
+    src = runs.INSIDE.read_text()
+    block = src[src.index("def pick_response(url):"):src.index("def install_responses(conf):")]
+    g: dict = {"struct": __import__("struct"), "CFG": {"builtin_responses": True}, "SERVED": [],
+               "RESPONSES": [(".exe", "mine.exe", b"MZmine")]}
+    exec(compile(block, "inside-builtin", "exec"), g)  # noqa: S102
+    return g
+
+
+def test_builtin_answers_by_type_and_yours_first() -> None:
+    g = _block()
+    assert g["pick_response"]("https://a.example/x.exe")[1] == "mine.exe"            # yours win
+    for url, label, head in (("https://a.example/u.dll", "built-in: inert DLL (DllMain returns TRUE)", b"MZ"),
+                             ("https://a.example/p.ps1?x", "built-in: inert PowerShell", b"# DocuTraceX"),
+                             ("https://a.example/a.zip", "built-in: ZIP with a text file", b"PK"),
+                             ("https://a.example/i.png", "built-in: 1x1 PNG", b"\x89PNG"),
+                             ("https://a.example/d.pdf", "built-in: empty PDF", b"%PDF")):
+        got = g["pick_response"](url)
+        assert got[1] == label and got[2].startswith(head), url
+    assert g["pick_response"]("https://a.example/gate.php") is None                  # the emulator's answer
+    assert g["pick_response"]("https://a.example/blob") is None
+    assert all(s.get("builtin") and len(s["sha256"]) == 64 for s in g["SERVED"][1:])
+    g["CFG"]["builtin_responses"] = False
+    assert g["pick_response"]("https://a.example/u.dll") is None
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the runner prefix installs seccomp (Linux)")
+def test_builtin_exe_and_dll_run_cleanly(tmp_path, monkeypatch) -> None:
+    from test_dynamic_runs import Wsl
+    r_ = _real(tmp_path, monkeypatch)
+    table = _block()["_builtin_table"]()
+    for name, data in (("stub.exe", table[".exe"][2]), ("stub.dll", table[".dll"][2])):
+        w = Wsl()
+        r = r_.execute(data, name, run=w.run, popen=w.popen(tmp_path / "stub"), exe="wsl.exe")
+        assert r["state"] == "done", (name, r["error"], r["stderr"][-800:])
+        t = trace.build(r["result"], tmp_path / "t")
+        assert not t["errors"] and not t["exceptions"], (name, t["errors"], t["exceptions"])
