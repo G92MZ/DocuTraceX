@@ -384,11 +384,33 @@ class _Stream(Recorder):
     def Write(self, s):  # noqa: N802
         self._add(s)
 
+    def _codec(self) -> str:
+        cs = str(self.Charset or "").strip().lower().replace("_", "-")
+        if cs in ("utf-8", "utf8", "x-utf-8"):
+            return "utf-8"
+        if cs in ("unicode", "utf-16", "utf-16le", "unicodefffe"):
+            return "utf-16-le"
+        if cs in ("unicodefeff", "utf-16be", "bigendianunicode"):
+            return "utf-16-be"
+        return "latin-1"                     # windows-1252 / us-ascii / iso-8859-1: one byte per character
+
     def LoadFromFile(self, p):  # noqa: N802
-        self._buf = [_read(p).encode("latin-1", "replace")]
+        text = _read(p)
+        if text == _SELF["code"]:
+            # the script reading itself: on disk it is UTF-8 (how it was read here), whatever it carries —
+            # a payload hidden as characters far from ASCII comes back intact through Charset = "utf-8"
+            self._buf = [text.encode("utf-8", "surrogatepass")]
+        else:
+            self._buf = [text.encode("latin-1", "replace")]
 
     def ReadText(self, *a):  # noqa: N802
-        return b"".join(self._buf).decode("latin-1")
+        raw = b"".join(self._buf)
+        codec = self._codec()
+        if codec == "utf-8" and raw[:3] == b"\xef\xbb\xbf":
+            raw = raw[3:]
+        elif codec.startswith("utf-16") and raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+            raw = raw[2:]
+        return raw.decode(codec, "replace")
 
     def Read(self, *a):  # noqa: N802
         return _Bin(b"".join(self._buf))

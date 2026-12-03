@@ -381,6 +381,17 @@ def analyze(path: Path, rel: str, run_tools: bool = True, unpack_dir: Path | Non
         f.append(_finding("pe_masquerade", "medium",
             f"OriginalFilename '{orig}' differs from the file name '{Path(rel).name}'",
             loc, orig, "T1036"))
+    # --- export-name masquerade: a DLL called like a Windows / Visual C++ runtime DLL whose own export table
+    # names another library (a Lua runtime shipped as vcruntime140.dll, a payload as version.dll) ---
+    inner = _export_dll_name(pe)
+    base = re.sub(r"^[0-9a-f]{8}_", "", Path(rel).name.lower())
+    if inner and base.endswith(".dll") and not _same_name(inner, base) and not _tool_named(rel):
+        from ..dynamic import setnames
+        if setnames.RUNTIME.match(base) or setnames._SYSTEM.match(base):
+            f.append(_finding("pe_masquerade", "high",
+                f"named like a Windows / runtime DLL ('{Path(rel).name}') but its export table says it is "
+                f"'{inner}': another library under a trusted name (side-loading or a bundled runtime in disguise)",
+                loc, inner, "T1036.005"))
     for key in ("CompanyName", "ProductName", "OriginalFilename"):
         v = _version_string(pe, key)
         if v:
@@ -626,6 +637,19 @@ def _reproducible(pe: Any) -> bool:
         return any(getattr(d.struct, "Type", None) == 16 for d in getattr(pe, "DIRECTORY_ENTRY_DEBUG", []) or [])
     except Exception:  # noqa: BLE001
         return False
+
+
+def _export_dll_name(pe: Any) -> str:
+    """The DLL's own name in its export directory ('' when none or not a usable name)."""
+    try:
+        if not hasattr(pe, "DIRECTORY_ENTRY_EXPORT"):
+            pe.parse_data_directories(directories=[0])
+        exp = getattr(pe, "DIRECTORY_ENTRY_EXPORT", None)
+        raw = exp.name if exp is not None else None
+    except Exception:  # noqa: BLE001
+        return ""
+    name = (raw or b"").decode("ascii", "replace").strip().rsplit("\\", 1)[-1]
+    return name if re.fullmatch(r"[A-Za-z0-9._ -]{1,100}\.dll", name, re.IGNORECASE) else ""
 
 
 def _same_name(orig: str, name: str) -> bool:

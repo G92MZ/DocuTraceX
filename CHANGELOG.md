@@ -3,6 +3,15 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
+
+## 1.302.0 — 2026-12-03 (#393)
+
+**Scripts that read themselves, Lua hidden behind AutoIt, and runtimes in disguise**
+
+- A JScript that reads its own source as UTF-8 to pull out its payloads now gets them whole; before, every non-ASCII character came back as `?` and the files it wrote were garbage.
+- An AutoIt (or similar) script that opens a Lua DLL and runs a Lua script through it is flagged, naming the runtime and the script that carries the payload.
+- A DLL named like a Windows or Visual C++ runtime whose export table names another library (a Lua runtime as `vcruntime140.dll`) is flagged as a masquerade.
+
 ## 1.301.0 — 2026-12-03 (#392)
 
 **Dynamic analysis: many more C runtime functions emulated, and the trace says what was not**
