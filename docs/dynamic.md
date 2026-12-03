@@ -219,6 +219,25 @@ silently cut. An unknown export fails the run with the list of exports.
 A .NET assembly gets a warning: speakeasy emulates the native stub only, not the CLR, so the trace is short;
 the static analysis (.NET tab, C2) is what covers it.
 
+## Simulated network responses
+
+The sample never reaches the network. A download normally gets the emulator's default data, so a loader that
+fetches its next stage and checks it (an `MZ` header, a key, a decryption) gives up there. In **Run → Simulated
+network responses** you add files from your PC and say which downloads each one answers:
+
+- a part of the URL (`factura-sync.example.net/stage2`), the most specific choice;
+- an extension (`.bin`): the URLs whose path ends in it;
+- nothing: any URL. That one also answers raw sockets (winsock `recv`).
+
+A part of the URL wins over an extension, and an extension over *any URL*; with no match the emulator answers
+as usual. They answer WinInet and WinHTTP reads (`InternetReadFile`, `WinHttpReadData`) and
+`URLDownloadToFile` / `URLDownloadToCacheFile`, which then write your file where the sample asked. What the
+sample does next (it decodes the stage, writes it, loads it) shows in the trace, and the files it writes go to
+**Nested**. The trace says which downloads were answered with which file (*download(s) answered with your
+files*), or that none was asked for. Windows programs and shellcode only: box-js and box-ps only pretend their
+downloads. API: `responses: [{"match", "name", "data_b64"}]` (or `"path"` of a case file) on
+`POST /api/dynamic/runs`, and the same list as JSON in the `responses` field of `/upload`.
+
 ## What the emulator does not emulate
 
 speakeasy answers 1 to an API it has neither a handler nor a declaration for, and on x86 pops four stack slots

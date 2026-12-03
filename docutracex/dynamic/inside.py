@@ -95,13 +95,19 @@ except Exception as _e:  # noqa: BLE001
 CFG_LEN = int.from_bytes(D[:4], "big")  # noqa: F821
 CFG = json.loads(D[4:4 + CFG_LEN])  # noqa: F821
 SAMPLE = D[4 + CFG_LEN:]  # noqa: F821
-# A set (EXE + its DLLs / data files): the companions come after the sample, in the order of CFG["companions"].
+# A set (EXE + its DLLs / data files): the companions come after the sample, in the order of CFG["companions"];
+# then the files to answer its downloads with (simulated network responses), in the order of CFG["responses"].
 COMPANIONS = []
-if CFG.get("companions"):
-    _main = len(SAMPLE) - sum(int(c["size"]) for c in CFG["companions"])
+RESPONSES = []
+SERVED = []
+if CFG.get("companions") or CFG.get("responses"):
+    _main = len(SAMPLE) - sum(int(c["size"]) for c in (CFG.get("companions") or []) + (CFG.get("responses") or []))
     _at = _main
-    for _c in CFG["companions"]:
+    for _c in CFG.get("companions") or []:
         COMPANIONS.append((_c["name"], SAMPLE[_at:_at + int(_c["size"])]))
+        _at += int(_c["size"])
+    for _c in CFG.get("responses") or []:
+        RESPONSES.append((str(_c.get("match") or "").strip().lower(), _c.get("name") or "", SAMPLE[_at:_at + int(_c["size"])]))
         _at += int(_c["size"])
     SAMPLE = SAMPLE[:_main]
 T0 = time.time()
@@ -754,6 +760,89 @@ def _before_run(se):
             pass
 
 
+def pick_response(url):
+    """The file that answers a download of ``url``: a match contained in the URL first, then one that is the
+    URL's extension (``.bin``), then the one for any URL (empty match). ``None``: speakeasy's own answer."""
+    u = (url or "").lower()
+    path = u.split("?", 1)[0].split("#", 1)[0]
+    by_part = [r for r in RESPONSES if r[0] and not _is_ext(r[0]) and r[0] in u]
+    by_ext = [r for r in RESPONSES if _is_ext(r[0]) and path.endswith(r[0])]
+    anyurl = [r for r in RESPONSES if not r[0]]
+    got = (by_part or by_ext or anyurl or [None])[0]
+    if got is not None and len(SERVED) < 500:
+        SERVED.append({"url": url[:500], "match": got[0] or "(any URL)", "file": got[1], "size": len(got[2])})
+    return got
+
+
+def _is_ext(m):
+    return m.startswith(".") and "/" not in m and len(m) <= 12
+
+
+def install_responses(conf):
+    """Simulated network responses: the files the analyst gave answer the sample's downloads (WinInet, WinHTTP,
+    URLDownloadToFile / ToCacheFile) by URL; the one for any URL also answers raw sockets (winsock)."""
+    if not RESPONSES:
+        return
+    import io as _io
+    import tempfile
+
+    from speakeasy.windows import netman
+    from speakeasy.winenv.api import api as _api
+    from speakeasy.winenv.api.usermode import urlmon
+    anyurl = next((r for r in RESPONSES if not r[0]), None)
+    if anyurl is not None:
+        p = os.path.join(tempfile.mkdtemp(prefix="dtx-net-"), "any.bin")
+        with open(p, "wb") as f:
+            f.write(anyurl[2])
+        conf["network"]["winsock"]["responses"] = [{"mode": "default", "path": p, "byte_fill": None}]
+    R = netman.WininetRequest
+    if not getattr(R, "_dtx_orig", None):
+        R._dtx_orig = R.get_response
+
+        def get_response(self):
+            if not self.response:
+                o = self.objname
+                srv = getattr(self.session, "server", "") or ""
+                port = getattr(self.session, "port", 0) or 0
+                scheme = "https" if port == 443 or self.is_secure() else "http"
+                url = f"{scheme}://{srv}{o.path or '/'}" + (f"?{o.query}" if o.query else "")
+                got = pick_response(url)
+                if got is not None:
+                    self.response = _io.BytesIO(got[2])
+            return R._dtx_orig(self)
+        R.get_response = get_response
+    U = urlmon.Urlmon
+    for name, argc, url_i, file_i in (("URLDownloadToFile", 5, 1, 2), ("URLDownloadToCacheFile", 6, 1, None)):
+        attr = name
+        old = getattr(U, attr, None)
+        if old is None or getattr(old, "_dtx", False):
+            continue
+        orig = old.__apihook__[1]
+
+        def handler(self, emu, argv, ctx=_api.NO_CONTEXT, _orig=orig, _url_i=url_i, _file_i=file_i, _name=name):
+            rv = _orig(self, emu, argv, ctx)
+            cw = self.get_char_width(ctx)
+            try:
+                url = self.read_mem_string(argv[_url_i], cw) if argv[_url_i] else ""
+            except Exception:  # noqa: BLE001
+                return rv
+            got = pick_response(url)
+            if got is None:
+                return rv
+            if _file_i is not None and argv[_file_i]:
+                path = self.read_mem_string(argv[_file_i], cw)
+            else:
+                path = "C:\\Windows\\Temp\\urlcache.bin"   # where speakeasy says the cache file is
+            fm = emu.get_file_manager()
+            f = fm.create_file(path)
+            fm.write_file(f, got[2])
+            return rv
+        handler.__name__ = name
+        h = _api.ApiHandler.apihook(name, argc=argc)(handler)
+        h._dtx = True
+        setattr(U, attr, h)
+
+
 def run_speakeasy():
     import speakeasy
     from speakeasy.config import get_default_config_dict
@@ -777,6 +866,10 @@ def run_speakeasy():
         patch_msvcrt()                              # before the emulator builds its API handlers
     except Exception as e:  # noqa: BLE001
         STATE["note"] = f"C runtime additions not loaded: {e!r}"
+    try:
+        install_responses(conf)                     # before the emulator builds its API handlers too
+    except Exception as e:  # noqa: BLE001
+        STATE["note"] = (STATE.get("note", "") + f" Simulated network responses not installed: {e!r}").strip()
     se = LIVE["se"] = speakeasy.Speakeasy(config=conf, exit_event=STOP)
     STOPPERS.append(lambda: LIVE["se"].emu.emu_eng.stop())   # uc_emu_stop: thread-safe, ends the native loop
     STATE["phase"] = "running"
@@ -805,6 +898,8 @@ def run_speakeasy():
         out["exports"] = exports_info
     if STUBBED:
         out["stubbed"] = dict(STUBBED)
+    if RESPONSES:
+        out["served"] = list(SERVED)
     if STATE.get("note"):
         out["note"] = STATE["note"]
     if CFG.get("memdump"):

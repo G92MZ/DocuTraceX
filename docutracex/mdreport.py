@@ -661,6 +661,11 @@ def _dynamic(cid: str) -> str:
             out += ["", f"**Arguments:** `{_md(t['arguments'])}`"]
         if t.get("renamed"):
             out += ["", "**Renamed for the program to find them:** " + "; ".join(_md(x) for x in t["renamed"])]
+        if t.get("responses"):
+            out += ["", "**Simulated network responses:** " + "; ".join(f"{_md(r['file'])} for {_md(r['match'])}"
+                                                                      for r in t["responses"])]
+            for x in (t.get("served") or [])[:20]:
+                out.append(f"- served {_md(x['url'])} ← {_md(x['file'])} ({x['size']} bytes)")
         ex = t.get("exports")
         if ex:
             out += ["", f"**Exports:** {ex.get('functions')} exported functions; ran "

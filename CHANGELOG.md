@@ -4,6 +4,15 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.306.0 — 2026-12-03 (#397)
+
+**Dynamic: answer the sample's downloads with your own files**
+
+- New **Simulated network responses** in Run: add files from your PC and say which downloads they answer (part of the URL, an extension, or any URL).
+- A loader that downloads its next stage can now go on: what it does with your file (decode, write, load) shows in the trace, and the files it writes go to Nested.
+- The trace and the report say which downloads were answered with which file.
+- New sample `archives/sample_dynamic_net_fetch_set.zip`.
+
 ## 1.305.0 — 2026-12-03 (#396)
 
 **Compiled AppleScript (.scpt) is read, and macOS packages are documented**

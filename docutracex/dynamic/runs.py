@@ -89,14 +89,38 @@ MAX_SET = 256 << 20
 MAX_ARGUMENTS = 1000
 
 
-def payload(sample: bytes, cfg: dict, companions: list[tuple[str, bytes]] | None = None) -> bytes:
-    """Runner + config + sample (+ its companion files, listed in ``cfg["companions"]``), for stdin."""
+def payload(sample: bytes, cfg: dict, companions: list[tuple[str, bytes]] | None = None,
+            responses: list[tuple[str, str, bytes]] | None = None) -> bytes:
+    """Runner + config + sample (+ its companion files, listed in ``cfg["companions"]``, + the files that answer
+    its downloads, ``(match, name, data)`` listed in ``cfg["responses"]``), for stdin."""
     code = INSIDE.read_bytes()
     companions = companions or []
+    responses = responses or []
     if companions:
         cfg = dict(cfg, companions=[{"name": n, "size": len(b)} for n, b in companions])
+    if responses:
+        cfg = dict(cfg, responses=[{"match": m, "name": n, "size": len(b)} for m, n, b in responses])
     c = json.dumps(cfg).encode()
-    return len(code).to_bytes(4, "big") + code + len(c).to_bytes(4, "big") + c + sample + b"".join(b for _n, b in companions)
+    return (len(code).to_bytes(4, "big") + code + len(c).to_bytes(4, "big") + c + sample
+            + b"".join(b for _n, b in companions) + b"".join(b for _m, _n, b in responses))
+
+
+MAX_RESPONSES = 16
+
+
+def clean_responses(responses: list[tuple[str, str, bytes]] | None) -> list[tuple[str, str, bytes]]:
+    """``(match, file name, data)``: the match is a part of the URL (``factura-sync.example.net/stage2``), an
+    extension (``.bin``) or empty (any URL); at most one per match, the first wins."""
+    out, seen = [], set()
+    for m, n, b in responses or []:
+        m = " ".join(str(m or "").split())[:300]
+        if b is None or m.lower() in seen:
+            continue
+        seen.add(m.lower())
+        out.append((m, Path(str(n or "response")).name[:100], bytes(b)))
+    if len(out) > MAX_RESPONSES:
+        raise ValueError(f"At most {MAX_RESPONSES} simulated responses.")
+    return out
 
 
 def _popen(args: list[str]) -> subprocess.Popen:
@@ -164,7 +188,8 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
             on_progress: Callable[[dict], None] | None = None,
             run: wsl.Runner | None = None, popen: Popen | None = None, exe: str | None = None,
             long_run: wsl.Runner | None = None, memdump: bool = False, export: str = "",
-            companions: list[tuple[str, bytes]] | None = None, arguments: str = "") -> dict:
+            companions: list[tuple[str, bytes]] | None = None, arguments: str = "",
+            responses: list[tuple[str, str, bytes]] | None = None) -> dict:
     """Run ``sample`` once. Returns {state, kind, distro, image, result, error, stderr, log}; state is
     done / stopped / timeout / failed. Never leaves the disposable distro behind."""
     exe = exe or wsl.executable()
@@ -210,7 +235,12 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
         return out
     log.append(f"image {tar.name} verified ({how}, SHA-256 {image['sha256'][:16]}…)")
     companions = [(Path(n).name, b) for n, b in (companions or []) if b]
-    if len(sample) + sum(len(b) for _n, b in companions) > MAX_SET:
+    try:
+        responses = clean_responses(responses)
+    except ValueError as e:
+        out["error"] = str(e)
+        return out
+    if len(sample) + sum(len(b) for _n, b in companions) + sum(len(b) for _m, _n, b in responses) > MAX_SET:
         out["error"] = f"The sample and its files exceed {MAX_SET >> 20} MB."
         return out
     arguments = " ".join((arguments or "").split())[:MAX_ARGUMENTS]
@@ -241,6 +271,11 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
         out["companions"] = [{"name": n, "size": len(b)} for n, b in companions]
         if kind != "pe":
             out["warnings"].append("Companion files are only used with Windows PE samples (speakeasy).")
+    if responses:
+        out["responses"] = [{"match": m or "(any URL)", "file": n, "size": len(b)} for m, n, b in responses]
+        if kind not in ("pe", "shellcode"):
+            out["warnings"].append("Simulated network responses are only used with Windows PE samples and shellcode "
+                                   "(speakeasy): box-js / box-ps only pretend their downloads.")
     if kind == "pe" and is_dotnet(sample):
         out["warnings"].append(".NET assembly: speakeasy does not emulate the .NET runtime (only the native stub "
                                "runs), so the trace will be short. The static analysis (.NET tab, C2) covers it.")
@@ -291,11 +326,12 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
         prep.step("starting the emulator")
         prep.stop()
         proc = popen(command(exe, distro, kind))
-        _talk(proc, payload(sample, cfg, companions), out, timeout, cancel, on_progress,
+        _talk(proc, payload(sample, cfg, companions, responses if kind in ("pe", "shellcode") else None), out,
+              timeout, cancel, on_progress,
               lambda: run([exe, "-d", distro, "-u", "root", "--exec", "pkill", "-USR1", "-f", "dtxboot"]),
               lambda: run([exe, "--terminate", distro]))
         if isinstance(out.get("result"), dict):
-            for k in ("companions", "arguments", "renamed"):
+            for k in ("companions", "arguments", "renamed", "responses"):
                 if out.get(k):
                     out["result"][k] = out[k]
     except _Stopped:

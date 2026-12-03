@@ -470,6 +470,19 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
                                 "text": f"{len(stubbed)} API(s) with no emulation answered 1 blindly ("
                                         + ", ".join(f"{k} ×{v}" for k, v in sorted(stubbed.items())[:12])
                                         + "): what the sample did after them may not be what it does for real"})
+    if result.get("responses"):
+        t["responses"] = list(result["responses"])
+        served = result.get("served") or []
+        t["served"] = served
+        if served:
+            t["highlights"].append({"cat": "network", "i": None,
+                                    "text": f"{len(served)} download(s) answered with your files ("
+                                            + ", ".join(f"{s['url']} ← {s['file']}" for s in served[:6])
+                                            + "): what the sample did next follows from them"})
+        else:
+            t["highlights"].append({"cat": "network", "i": None,
+                                    "text": "simulated responses were given but the sample asked for no URL they "
+                                            "answer (or downloaded nothing)"})
     if result.get("rescued"):
         t["partial"] = str(result["rescued"])
     if result.get("arguments"):

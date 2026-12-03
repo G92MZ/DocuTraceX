@@ -351,6 +351,12 @@
                 <label class="hint-line" title="DLLs: the export to run after DllMain, by name or #ordinal (like rundll32 dll,Export). Empty: the likely ones first (DllRegisterServer, DllInstall, ServiceMain, Start…), up to 20.">export <input type="text" id="dyn-export" class="dyn-min" style="width:150px" maxlength="100" placeholder="(auto)"></label>
                 <label class="hint-line" title="The command line after the program, as the dropper launches it: a script for an interpreter (AutoIt3.exe script.a3x, pythonw.exe script.py), switches (/S). Files named here are looked for next to the program.">arguments <input type="text" id="dyn-args" class="dyn-min" style="width:220px" maxlength="1000" placeholder="(none)"></label></div>
               <p class="hint-line">Used by both ways of running. Export and arguments only apply to Windows programs.</p></div>
+            <div class="dyn-card"><h3>Simulated network responses</h3>
+              <p class="hint-line">Files from your PC that answer the sample's downloads, so it can go on to its next stage
+                (WinInet, WinHTTP, URLDownloadToFile; the one for any URL also answers raw sockets). The sample never
+                reaches the network. Windows programs and shellcode only.</p>
+              <div id="dyn-resp" class="dyn-resp"></div>
+              <button id="dyn-resp-add" class="btn btn-ghost btn-sm" type="button">＋ Add a response</button></div>
             <div id="dyn-status" class="dyn-status hint-line"></div>
             <details class="dyn-setup"><summary>Running a program that needs its DLLs or files</summary>
               <ol class="hint-line">
