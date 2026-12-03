@@ -4,6 +4,14 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.303.0 — 2026-12-03 (#394)
+
+**macOS installer packages (.pkg) are opened and their install scripts flagged**
+
+- A `.pkg` (XAR) and the cpio archives inside it open in **Nested**, so its `preinstall` / `postinstall` scripts and payload are analysed like any other file.
+- New findings: install-time scripts run as root (*pkg_install_scripts*), JavaScript in the `Distribution` file that runs commands (*pkg_distribution_script*, high) and the package identifier / install location (*pkg_info*).
+- New sample `installers/sample_macos_pkg_install_scripts.pkg`.
+
 ## 1.302.0 — 2026-12-03 (#393)
 
 **Scripts that read themselves, Lua hidden behind AutoIt, and runtimes in disguise**
