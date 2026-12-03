@@ -266,6 +266,12 @@ Any other C runtime call without emulation still answers 1, but as cdecl (the ca
 API that fell back to a blind answer is recorded and highlighted in the trace (*N API(s) with no emulation
 answered 1 blindly*), because what the sample did after them may not be what it does for real.
 
+Exception unwinding (`RtlUnwindEx`, `RtlVirtualUnwind`, `RtlLookupFunctionEntry`) is not emulated either.
+A program that raises an error and catches it (a C++ exception, or a Lua error in x64 LuaJIT through `pcall` /
+`error`) goes wrong from that point. The trace says so in its own highlight. For a LuaJIT loader, the static
+analysis of its Lua script follows the FFI calls (`ffi.C.VirtualAlloc`, `ffi.copy`, `CreateThread`) without
+running it.
+
 Strings of the process memory dump feed the IOCs only when the run produced them: those already in the sample
 or its files as they are on disk (a signed tool's own URLs, its PDB path) are left out, since static analysis
 reports them, and a module image still byte-identical to how it was loaded is marked *(as loaded)*. YARA and the

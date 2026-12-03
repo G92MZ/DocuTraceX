@@ -2103,6 +2103,13 @@ class Interp:  # noqa: PLR0904
                 base[i] = v
         elif isinstance(base, dict):
             base[self.dkey(idx)] = v
+        elif isinstance(base, Obj) and base.kind == "ffimem":
+            i, x = n_(idx), n_(v)
+            if isinstance(i, (int, float)) and isinstance(x, (int, float)) and 0 <= int(i) < _FFI_MAX:
+                data = base.st["data"]
+                if len(data) <= int(i):
+                    data.extend(b"\0" * (int(i) + 1 - len(data)))
+                data[int(i)] = int(x) & 0xFF
 
     def dkey(self, k: Any) -> Any:
         if isinstance(k, float) and k.is_integer():
@@ -2541,6 +2548,10 @@ class Interp:  # noqa: PLR0904
             return base
         if isinstance(idx, Unk):
             return idx
+        if isinstance(base, Obj) and base.kind == "ffimem":
+            i = n_(idx)
+            data = base.st["data"]
+            return data[int(i)] if isinstance(i, (int, float)) and 0 <= int(i) < len(data) else 0
         if isinstance(base, str):
             if isinstance(idx, list) and self.p.name == "ruby":
                 return base[int(n_(idx[0])):int(n_(idx[0])) + int(n_(idx[1]))] if len(idx) > 1 else None
@@ -2658,6 +2669,10 @@ class Interp:  # noqa: PLR0904
             return self.call_func(callee, self.eval_args(argsx, sc), sc)
         if isinstance(callee, Native):
             return callee.fn(self.eval_args(argsx, sc), e, sc)
+        if isinstance(callee, Obj) and callee.kind == "ffifunc":
+            self.eval_args(argsx, sc)
+            _ffi_exec(self, callee.st.get("mem"), "ffi.cast(function pointer)()")
+            return 0
         if isinstance(callee, str) and self.p.name in ("php", "perl"):
             # a variable function: $f = 'base'.'64_decode'; $f($x)
             f = self.funcs.get(self.fkey(callee))
@@ -2758,6 +2773,9 @@ class Interp:  # noqa: PLR0904
         if path is not None:
             obj_name = objx[1] if objx[0] == "name" else None
             known = obj_name is not None and (sc.find(obj_name) or obj_name in self.g.vars)
+            if known and self.p.name == "lua":
+                holder = sc.find(obj_name) or self.g
+                known = holder.vars.get(obj_name) is not None      # local ffi = require "ffi": still the module
             if not known:
                 lib = self.lib_get(path)
                 if lib is not None:
@@ -3387,6 +3405,16 @@ def _library(it: Interp) -> dict[str, Any]:  # noqa: C901, PLR0915
         reg("print require pcall error assert select type setmetatable getmetatable rawget rawset", lambda args, e, sc: a(args, 0) if e[1][1] in ("assert", "pcall") else None)
         reg("http.request socket.http.request", lambda args, e, sc: it.download(a(args, 0, ""), "http.request"))
         reg("os.getenv", lambda args, e, sc: Unk(f"the environment variable {s_(a(args, 0, ''))}"))
+        # LuaJIT FFI: the Windows API from Lua (shellcode / PE loaders)
+        L["ffi.C"] = Obj("ffilib", lib="C")
+        reg("ffi.load", lambda args, e, sc: _ffi_load(it, args))
+        reg("ffi.cdef", lambda args, e, sc: _ffi_cdef(it, args))
+        reg("ffi.new", lambda args, e, sc: _ffi_new(args))
+        reg("ffi.cast", lambda args, e, sc: _ffi_cast(args))
+        reg("ffi.copy", lambda args, e, sc: _ffi_copy(it, args))
+        reg("ffi.string", lambda args, e, sc: _ffi_string(args))
+        reg("ffi.fill ffi.gc ffi.typeof ffi.metatype ffi.sizeof ffi.errno ffi.istype ffi.abi",
+            lambda args, e, sc: a(args, 0))
     if p == "ahk":
         reg("chr", chr_)
         reg("asc ord", ord_)
@@ -4074,6 +4102,155 @@ def _ahk_substr(s: str, args: list) -> str:
     return s[st:]
 
 
+_FFI_MAX = 64 * 1024 * 1024
+_FFI_EXEC = ("createthread", "createremotethread", "ntcreatethreadex", "rtlcreateuserthread", "queueuserapc",
+             "ntqueueapcthread", "callwindowproc", "enumsystemlocales", "enumwindows", "enumchildwindows",
+             "enumdesktops", "enumdateformats", "enumtimeformats", "enumsystemcodepages", "enumfontfamilies",
+             "certenumsystemstore", "enumresourcetypes", "createfiber", "switchtofiber", "settimer",
+             "createtimerqueuetimer", "enumdisplaymonitors", "lineddaenumproc", "cryptenumoids")
+
+
+def _ffi_bytes(v: Any) -> bytes | None:
+    if isinstance(v, Obj) and v.kind == "ffimem":
+        return bytes(v.st["data"])
+    if isinstance(v, (bytes, bytearray)):
+        return bytes(v)
+    if isinstance(v, str) and not isinstance(v, Unk):
+        return v.encode("latin-1", "replace")
+    if isinstance(v, list) and v and all(isinstance(x, (int, float)) for x in v[:64]):
+        try:
+            return bytes(int(x) & 0xFF for x in v)
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def _ffi_mem(data: bytes = b"", **st: Any) -> Obj:
+    return Obj("ffimem", data=bytearray(data[:_FFI_MAX]), **st)
+
+
+def _ffi_load(it: Interp, args: list) -> Obj:
+    name = s_(args[0]) if args and not isinstance(args[0], Unk) else "?"
+    it.sinks.step(getattr(it, "cur_line", None), f"ffi.load {name}", Value("str", name))
+    return Obj("ffilib", lib=name)
+
+
+def _ffi_cdef(it: Interp, args: list) -> None:
+    decl = s_(args[0]) if args and not isinstance(args[0], Unk) else ""
+    names = re.findall(r"\b([A-Za-z_]\w*)\s*\(", decl)
+    if names:
+        it.ffi_decl = sorted(set(getattr(it, "ffi_decl", [])) | set(names))
+        it.sinks.step(getattr(it, "cur_line", None), "ffi.cdef declares " + ", ".join(names[:20]),
+                      Value("str", decl[:400]))
+
+
+def _ffi_new(args: list) -> Obj:
+    init = None
+    for x in args[1:]:
+        b = _ffi_bytes(x)
+        if b is not None and not isinstance(x, (int, float)):
+            init = b
+    size = next((int(n_(x)) for x in args[1:2] if isinstance(n_(x), (int, float))), 0)
+    data = init if init is not None else b""
+    if size and len(data) < size <= _FFI_MAX:
+        data = data + b"\0" * (size - len(data))
+    return _ffi_mem(data)
+
+
+def _ffi_cast(args: list) -> Any:
+    ctype = s_(args[0]) if args and isinstance(args[0], str) else ""
+    v = args[1] if len(args) > 1 else None
+    if "(*)" in ctype.replace(" ", "") or "(__stdcall*)" in ctype.replace(" ", ""):
+        return Obj("ffifunc", mem=v)
+    if isinstance(v, str) and not isinstance(v, Unk) and "*" in ctype:
+        return _ffi_mem(v.encode("latin-1", "replace"))
+    return v
+
+
+def _ffi_copy(it: Interp, args: list) -> None:
+    if len(args) < 2 or not (isinstance(args[0], Obj) and args[0].kind == "ffimem"):
+        return
+    src = _ffi_bytes(args[1])
+    if src is None:
+        if isinstance(args[1], Unk):
+            it.sinks.unresolved_(f"ffi.copy(…, {args[1]})", args[1].why, "the bytes copied into memory are computed "
+                                 "from something not in the script", getattr(it, "cur_line", None))
+        return
+    n = n_(args[2]) if len(args) > 2 else len(src)
+    n = int(n) if isinstance(n, (int, float)) else len(src)
+    data = args[0].st["data"]
+    off = int(args[0].st.get("off", 0))
+    chunk = src[:max(0, min(n, _FFI_MAX))]
+    if len(data) < off + len(chunk):
+        data.extend(b"\0" * (off + len(chunk) - len(data)))
+    data[off:off + len(chunk)] = chunk
+    it.sinks.step(getattr(it, "cur_line", None), f"ffi.copy {len(chunk)} bytes into memory", Value("bytes", bytes(chunk[:64])))
+    return
+
+
+def _ffi_string(args: list) -> Any:
+    b = _ffi_bytes(args[0]) if args else None
+    if b is None:
+        return Unk("memory not known")
+    n = n_(args[1]) if len(args) > 1 else None
+    if isinstance(n, (int, float)):
+        b = b[:int(n)]
+    elif b"\0" in b:
+        b = b[:b.index(b"\0")]
+    return b.decode("latin-1")
+
+
+def _ffi_exec(it: Interp, mem: Any, how: str) -> None:
+    b = _ffi_bytes(mem) if isinstance(mem, Obj) else None
+    line = getattr(it, "cur_line", None)
+    if b and b.strip(b"\0"):
+        it.sinks.load(Value("bytes", b, ("ffi memory",)), how, line=line)
+    elif isinstance(mem, Unk):
+        it.sinks.unresolved_(how, mem.why, "the code it runs is computed from something not in the script", line)
+
+
+def _ffi_api(it: Interp, lib: Obj, name: str, args: list) -> Any:
+    """A Windows API called through LuaJIT's FFI (``ffi.C.X`` / ``ffi.load("kernel32").X``)."""
+    nm = name.lower()
+    line = getattr(it, "cur_line", None)
+    where = f"ffi {lib.st.get('lib', 'C')}.{name}"
+    mems = [x for x in args if isinstance(x, Obj) and x.kind == "ffimem"]
+    if any(k in nm for k in ("virtualalloc", "heapalloc", "ntallocatevirtualmemory", "globalalloc", "localalloc")) \
+            or nm in ("malloc", "calloc"):
+        return _ffi_mem()
+    if any(k in nm for k in ("rtlmovememory", "rtlcopymemory", "memcpy", "memmove", "writeprocessmemory",
+                             "ntwritevirtualmemory")):
+        dst = mems[0] if mems else None
+        srcs = [x for x in args if x is not dst and not isinstance(x, (int, float)) and _ffi_bytes(x) is not None]
+        if dst is not None and srcs:
+            _ffi_copy(it, [dst, srcs[0], *[x for x in args if isinstance(x, (int, float))][-1:]])
+        if "process" in nm and srcs:
+            it.sinks.load(Value("bytes", _ffi_bytes(srcs[0]) or b"", ("ffi memory",)), where, line=line)
+        return 1
+    if any(k in nm for k in _FFI_EXEC):
+        for m in mems:
+            _ffi_exec(it, m, where)
+        for f in (x for x in args if isinstance(x, Obj) and x.kind == "ffifunc"):
+            _ffi_exec(it, f.st.get("mem"), where)
+        return 1
+    if "urldownloadtofile" in nm:
+        url = next((x for x in args if isinstance(x, str) and re.match(r"(?i)https?://", x)), None)
+        if url:
+            dest = next((s_(x) for x in args if isinstance(x, str) and x is not url and ("\\" in x or "/" in x)), "")
+            it.download(url, f"{where}", "saves it", dest)
+        return 0
+    if any(k in nm for k in ("winexec", "shellexecute", "createprocess", "system")):
+        cmd = next((x for x in args if isinstance(x, str) and len(x) > 2 and x.lower() not in ("open", "runas")), None)
+        if cmd is not None:
+            it.launch(cmd, where)
+        return 1
+    if "loadlibrary" in nm:
+        lib_name = next((s_(x) for x in args if isinstance(x, str)), "?")
+        it.sinks.step(line, f"{where} {lib_name}", Value("str", lib_name))
+        return Obj("ffilib", lib=lib_name)
+    return 1
+
+
 def _ahk_dllcall(it: Interp, args: list) -> Any:
     fn = s_(args[0]).lower() if args else ""
     if any(x in fn for x in ("virtualalloc", "heapalloc")):
@@ -4305,6 +4482,8 @@ def _ruby_gsub(it: Interp, s: str, nm: str, args: list, block: Func | None) -> A
 
 def _obj_member(it: Interp, obj: Obj, name: str, args: list) -> Any:
     nm = name.lower()
+    if obj.kind == "ffilib":
+        return _ffi_api(it, obj, name, args)
     if obj.kind == "file":
         parent = obj.st.get("parent")
         if parent is not None and nm in ("read", "readall", "readlines", "lines", "each_line", "gets", "readline"):

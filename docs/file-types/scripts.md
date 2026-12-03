@@ -141,7 +141,9 @@ The languages without an engine of their own are evaluated too (nothing runs):
   carries), Perl (`decode_base64`, `pack` / `unpack`, `s///`, `tr///`, backticks, `open` + `print`,
   `IO::Socket::INET`), Ruby (`Base64.decode64`, `Zlib::Inflate`, `pack`, `map { … }.join`,
   `instance_eval`, `File.binwrite`, `Net::HTTP`), Lua (`load` / `loadstring`, `string.char`,
-  `:reverse()`, `~` XOR loops, `os.execute`, `io.open`) and AutoHotkey (`UrlDownloadToFile`, `Run`,
+  `:reverse()`, `~` XOR loops, `os.execute`, `io.open`, and LuaJIT's FFI: `ffi.cdef`, `ffi.C` / `ffi.load`,
+  `VirtualAlloc` memory filled with `ffi.copy` or byte by byte, run with `CreateThread`, a callback API or a
+  `ffi.cast` to a function pointer → a binary stage) and AutoHotkey (`UrlDownloadToFile`, `Run`,
   `ComObjCreate("WScript.Shell")`, `FileAppend`, `DllCall` + `NumPut`).
 - **Shell (sh / bash)** is read like a shell: quotes, `$var` / `${…}` expansions, `$(…)`, here-documents,
   pipes — `echo … | base64 -d | gunzip | sh`, `printf '\x…'`, `xxd -r -p`, `openssl enc -d`, `rev`,

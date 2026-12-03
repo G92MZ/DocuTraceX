@@ -4,6 +4,15 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.307.0 — 2026-12-03 (#398)
+
+**LuaJIT FFI loaders resolved statically**
+
+- Lua scripts that reach the Windows API through LuaJIT's FFI (`ffi.cdef`, `ffi.C`, `ffi.load`) are followed: memory from `VirtualAlloc` filled with `ffi.copy` or byte by byte, then run with `CreateThread`, a callback API or a cast to a function. The code they run comes out as a new stage in Nested.
+- Downloads and commands made through FFI are reported like any other.
+- Dynamic: the trace now says when exception unwinding was needed (for example a Lua error in 64-bit LuaJIT), because the emulator does not do it and the trace is not reliable after that point.
+- New sample `other-scripts/sample_lua_ffi_loader.lua`.
+
 ## 1.306.0 — 2026-12-03 (#397)
 
 **Dynamic: answer the sample's downloads with your own files**
