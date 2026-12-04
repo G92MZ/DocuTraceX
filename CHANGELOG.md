@@ -4,6 +4,12 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.313.2 — 2026-12-04 (#406)
+
+**Getting started: how to set up the Dynamic sandbox**
+
+- The Getting started page now walks through setting up dynamic analysis on Windows with WSL 2, step by step: the distro, the WSL settings, the preparation script, the checks, the image and a first run.
+
 ## 1.313.1 — 2026-12-03 (#405)
 
 **Dynamic: big results are no longer cut off**

@@ -79,6 +79,53 @@ checks, your own domains and brands, and, under **Detection rules**, your
     only: `*.example` domains, RFC 5737 IP addresses and stub binaries. The password keeps antivirus
     engines from flagging them.
 
+## Dynamic analysis (optional, Windows + WSL 2)
+
+The **Dynamic** tab runs samples in an emulator inside a disposable, isolated copy of a WSL 2 distro made only
+for it. It is off by default and is set up once, on the Windows machine that runs DocuTraceX. The details,
+and what each check means, are in [Dynamic analysis](dynamic.md).
+
+1. **WSL up to date.** In PowerShell or cmd: `wsl --update`. The sandbox needs WSL 2.0 or newer, and the
+   `--name` option below needs a recent one. If WSL is not installed yet, run `wsl --install` first and
+   restart Windows.
+2. **A distro only for the sandbox.** `wsl --install Ubuntu-24.04 --name dtx-sandbox`. When it asks for a
+   user and password, give any; DocuTraceX does not use them. Then close that window.
+3. **Turn the tab on.** **Dynamic** → **Enabled**. Everything below is in **1 · Sandbox**; the two scripts
+   are under *How to prepare a sandbox distro*.
+4. **WSL settings** (`%USERPROFILE%\.wslconfig`, shared by all your distros). Download `wslconfig_dtx.ps1`,
+   read it, and run it from the folder you saved it to:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\wslconfig_dtx.ps1
+   wsl --shutdown
+   ```
+   It turns off WSLg and DNS tunnelling and caps memory at 4 GB (`-Memory 8GB` for another cap). It keeps the
+   rest of the file and a backup.
+5. **Prepare the distro.** Download `prepare_dtx.sh`, read it, and run it from the folder you saved it to. It
+   needs Internet this once, and takes a few minutes:
+   ```powershell
+   type prepare_dtx.sh | wsl -d dtx-sandbox -u root --exec sh -c "tr -d '\r' | sh"
+   wsl --terminate dtx-sandbox
+   ```
+   It installs the emulators (speakeasy for Windows programs and shellcode, Qiling for Linux ELF), box-js and
+   box-ps for JavaScript / PowerShell, and then cuts the distro off: no network, no access to `C:`, no Windows
+   programs, a user without privileges.
+6. **Checks.** Pick `dtx-sandbox` in the list: the checks run. Every blocking one must pass (✓); warnings (⚠)
+   do not block. Each failure shows how to fix it. Warnings about `.wslconfig` go away after step 4 and `wsl --shutdown`.
+7. **Crear imagen** (enabled once every check passes). It exports the prepared distro to an image (in `data/dynamic/`, or the folder you
+   choose). Every run starts from a fresh copy of it, which is deleted afterwards.
+8. **First run.** **2 · Run** → upload `windows-pe/sample_dynamic_inert.exe` from `samples/samples.zip`
+   (password `infected`) → **Run**. **3 · Results** shows the trace: the API calls, the files it wrote and
+   the IOCs it touched.
+
+From then on, a case shows **▶ Run in Dynamic** next to its name in **Components**.
+
+!!! warning "Keep the sandbox distro for the sandbox"
+    Do not use `dtx-sandbox` for anything else, and do not turn its network back on. When an update says
+    *run prepare_dtx.sh again and create a new image* (the checks warn about it), repeat steps 5–7: the
+    [Dynamic analysis](dynamic.md) page explains how to give it network for that one run. While the sandbox is
+    running, the WSL kernel is hardened for every distro: rootless containers in your other distros stop
+    working until the next `wsl --shutdown`, which DocuTraceX runs after each analysis.
+
 ## Where your data lives
 
 | Folder | What |
@@ -87,6 +134,7 @@ checks, your own domains and brands, and, under **Detection rules**, your
 | `yara/` | the YARA rules you upload and the compiled set (folders you add are read in place) |
 | `config/` | settings (proxy, AI endpoint, rule folders' paths) |
 | `tools/` | the portable toolchain and reference data |
+| `data/dynamic/` | the Dynamic sandbox images (another folder can be chosen in **1 · Sandbox**) |
 
 All of them are git-ignored and kept across updates. **Diagnostics** shows every dependency and
 tool, with a **Retry** button to reinstall what is missing; see
