@@ -80,6 +80,20 @@ def _scan_command(command: str, loc: str) -> list[dict[str, Any]]:
     return out
 
 
+def _idlist_path(target: dict) -> str:
+    """The target from the shortcut's IDList (shell items: volume, folders, file), when it has no LinkInfo or
+    environment block — common in crafted shortcuts."""
+    parts: list[str] = []
+    for it in target.get("items") or []:
+        if not isinstance(it, dict):
+            continue
+        if it.get("volume_name"):
+            parts = [str(it["volume_name"]).rstrip("\\")]
+        elif it.get("primary_name") or it.get("long_name"):
+            parts.append(str(it.get("long_name") or it.get("primary_name")))
+    return "\\".join(parts) if len(parts) > 1 else ""
+
+
 def analyze_lnk(path: Path, rel: str) -> dict[str, Any]:
     loc = f"file:{rel}"
     item: dict[str, Any] = {"kind": "lnk", "file": rel, "findings": []}
@@ -99,7 +113,8 @@ def analyze_lnk(path: Path, rel: str) -> dict[str, Any]:
     tracker = extra.get("DISTRIBUTED_LINK_TRACKER_BLOCK") or {}
 
     args = str(data.get("command_line_arguments") or "")
-    target = str(link.get("local_base_path") or "") or str(env.get("target_unicode") or env.get("target_ansi") or "")
+    target = (str(link.get("local_base_path") or "") or str(env.get("target_unicode") or env.get("target_ansi") or "")
+              or _idlist_path(d.get("target") or {}))
     command = (target + " " + args).strip()
     icon = str(data.get("icon_location") or "")
     show = str(hdr.get("windowstyle") or hdr.get("show_command") or "")

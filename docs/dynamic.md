@@ -102,7 +102,7 @@ split in three tabs, in the order you use them:
   the image folder and the images, each with **Delete**.
 - **2 · Run** — *Upload a sample* (password, unwrap archives — a file that is not one is run as it is —, static
   analysis too, run together / main) or *Or a file of a case* (the file, and the case files to put next to it),
-  with the box *As the script runs it* when the case is a dropper script; *Options* shared by both (image,
+  with the box *As the dropper runs it* when the case is a dropper; *Options* shared by both (image,
   time limit, process memory dump, export, arguments); and the guide *Running a program that needs its DLLs or
   files*. Starting a run opens Results.
 - **3 · Results** — the runs in progress (live counter, *no progress* notice, Stop; the tab shows how many are
@@ -110,7 +110,7 @@ split in three tabs, in the order you use them:
   `dropped.zip`, `memdump.zip`.
 
 A case opened in Components shows **▶ Run in Dynamic** next to its name while the Dynamic tab is on (*… (as the
-script does)* when it is a dropper script whose run can be proposed): it opens 2 · Run with that case picked.
+dropper does)* when the case is a dropper whose run can be proposed): it opens 2 · Run with that case picked.
 The same button sits in a script's Resolution when it writes a program.
 
 ## Results
@@ -328,9 +328,18 @@ them. Other files keep their names: take them from the dropper's static analysis
 emulated process gets `"C:\Users\Public\Downloads\<sample>" <arguments>` (GetCommandLine, argv) with that
 folder as current directory, so a relative file name is found next to the sample.
 
-**As the script runs it.** When the case is a dropper script whose static analysis wrote files (Nested, *wrote
-…*) and saw how it starts them (`WScript.Shell.Run`, `Exec`, `ShellExecute`, `Win32_Process.Create`…), picking
-the case in the Dynamic tab — or **▶ Run in Dynamic** at the top of the case or in the script's resolution — shows the proposed run: the
+**As the dropper runs it.** When the case is a dropper whose static analysis saw files written (Nested, *wrote
+…*) and how they are started, picking the case in the Dynamic tab — or **▶ Run in Dynamic** at the top of the
+case or in the script's resolution — shows the proposed run. The droppers it reads:
+
+- **scripts**: JavaScript, VBScript, PowerShell, batch and the languages of the generic resolver (Python,
+  AutoIt, AutoHotkey, Perl, PHP, Ruby, Lua, Tcl…), with what they launch (`WScript.Shell.Run`, `Exec`,
+  `ShellExecute`, `Win32_Process.Create`, `Start-Process`, `subprocess` / `os.system`, AutoIt `Run`…);
+- **Office macros** emulated by ViperMonkey: the files it dropped and the commands it executed;
+- **shortcuts in a container** (ISO / IMG / ZIP…) that launch a file shipped next to them (`rundll32
+  factlib.dll,Start`, `cmd /c start x.exe`): the files keep the names they have in the container.
+
+The proposed run is the
 program it launches as main, the other files it wrote next to it under the names it gave them, and the rest of
 the command line as the arguments (paths reduced to the file names, since everything sits in one folder).
 `rundll32 x.dll,Export` and `regsvr32 x.dll` run the DLL with that export. Without a launch it proposes the only
