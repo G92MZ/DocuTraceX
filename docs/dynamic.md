@@ -281,8 +281,12 @@ newer speakeasy that has one keeps its own):
   `strtok_s`, `wcstok_s`, `_strupr`, `_wcsupr`;
 - time and runtime: `_ftime64`, `_mkgmtime64`, `ctime`, `_ctime64`, `asctime`, `_get_timezone`,
   `_set_abort_behavior`, `_fpreset`, `_resetstkoflw`;
-- floating point (`sqrt`, `pow`, `strtod`, `atof`, `difftime`…) and `bsearch`: the call returns with the stack
-  intact but the result is not computed; they show as `≈name` in the highlight below.
+- floating point computed with real doubles (xmm0–3 on x64, the stack on x86; the result in xmm0 / st(0)):
+  `ldexp`, `frexp`, `modf`, `strtod`, `atof`, `sqrt`, `log`, `log10`, `exp`, `sin`, `cos`, `tan`, `atan`,
+  `atan2` (LuaJIT parses every number literal of a script with `ldexp`: answered blindly, the script's constants
+  were wrong); `pow`, `floor`, `ceil` and `fmod` come from speakeasy;
+- other floating point (`strtof`, `difftime`, `_gcvt`…) and `bsearch`: the call returns with the stack intact but
+  the result is not computed; they show as `≈name` in the highlight below.
 
 Any other C runtime call without emulation still answers 1, but as cdecl (the caller cleans the stack). Every
 API that fell back to a blind answer is recorded and highlighted in the trace (*N API(s) with no emulation
