@@ -38,8 +38,24 @@ def detail(p: dict) -> str:
     return " · ".join(x for x in parts if x)
 
 
+def run_dir(paths: CasePaths, run_id: str) -> Path:
+    """A folder of its own for the run. Task ids start again at task-0001 when DocuTraceX restarts, so a case
+    can already have a run under that id from an earlier session: never overwrite it."""
+    base = paths.root / "dynamic"
+    d = base / run_id
+    if (d / "run.json").exists():
+        stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        d = base / f"{run_id}-{stamp}"
+        n = 2
+        while d.exists():
+            d = base / f"{run_id}-{stamp}-{n}"
+            n += 1
+    return d
+
+
 def save(paths: CasePaths, run_id: str, rel: str, out: dict, static_files: list[Path] | None = None) -> Path:
-    d = paths.root / "dynamic" / run_id
+    d = run_dir(paths, run_id)
+    run_id = d.name
     d.mkdir(parents=True, exist_ok=True)
     res = dict(out.get("result") or {})
     z = res.pop("dropped_zip_b64", "")
@@ -144,7 +160,7 @@ def listing(analysis_id: str) -> list[dict]:
         r = doc.get("result") or {}
         out.append({k: doc.get(k) for k in ("run_id", "file", "state", "kind", "error", "finished_utc", "image",
                                              "dropped_zip", "memdump_zip", "summary", "warnings", "companions")} | {"tool": r.get("tool"), "elapsed": r.get("elapsed")})
-    return out
+    return sorted(out, key=lambda x: str(x.get("finished_utc") or ""))
 
 
 def _named(p: Path, root: Path, names: dict[str, str] | None) -> str:
@@ -207,10 +223,10 @@ def start(analysis_id: str, rel: str, timeout: int = runs.DEFAULT_TIMEOUT, arch:
             _SLOT.release()
         manager.hold_case(task)
         try:
-            save(paths, task.id, rel, out, [target, *others])
+            saved = save(paths, task.id, rel, out, [target, *others]).name
         finally:
             manager.release_case(task)
-        if any(it["filename"].startswith(task.id + "_") for it in nested_items(paths)):
+        if any(it["filename"].startswith(saved + "_") for it in nested_items(paths)):
             # dumps / memory regions → Nested: the case is re-analysed so they get the full static analysis
             manager.submit("rerun", analysis_id, target.name, target="full", cases_dir=settings.cases_dir)
         if out["state"] == "failed":
