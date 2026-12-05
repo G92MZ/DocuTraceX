@@ -258,8 +258,9 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
             out["error"] = "The arguments have an unclosed quote or end in a backslash: fix them and run again."
             return out
         out["arguments"] = arguments
-        if kind != "pe":
-            out["warnings"].append("Arguments are only used with Windows PE samples (speakeasy).")
+        if kind not in ("pe", "elf"):
+            out["warnings"].append("Arguments are only used with programs: Windows PE (speakeasy) and Linux ELF "
+                                   "(Qiling).")
     if kind == "pe":
         companions, renamed, missing = setnames.fix(sample, companions, arguments)
         if renamed:
@@ -325,7 +326,7 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
                             if c.get("warn") and not c["ok"] and c["id"].startswith("host:")]
         cfg = {"kind": kind, "name": Path(name).name[:100] or "sample", "timeout": timeout, "arch": arch,
                "max_api_calls": MAX_API_CALLS, "memdump": bool(memdump), "export": (export or "").strip()[:100]}
-        if arguments and kind == "pe":
+        if arguments and kind in ("pe", "elf"):
             cfg["arguments"] = arguments
         if builtin_responses and kind in ("pe", "shellcode"):
             cfg["builtin_responses"] = True      # inert answers by file type for the downloads nobody answered
