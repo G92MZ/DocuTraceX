@@ -4,6 +4,12 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.313.6 — 2026-12-05 (#410)
+
+**Dynamic: no duplicate host:port URL among the IOCs**
+
+- For Windows programs, the extra `https://host:443/` URL rebuilt from the connection is no longer listed when the sample's real URL to that host is known (1.313.4 only covered scripts).
+
 ## 1.313.5 — 2026-12-05 (#409)
 
 **Dynamic: earlier runs are never overwritten**
