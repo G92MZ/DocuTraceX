@@ -1096,7 +1096,9 @@ def run_qiling():
                 lines.append(record.getMessage())
                 STATE["last"] = lines[-1][:120]
                 STATE["calls"] = len(lines)
-    ql = Qiling([path], "/opt/dtx/qiling-rootfs/" + ROOTFS[key], verbose=QL_VERBOSE.DEFAULT)
+    import shlex
+    argv = [path] + (shlex.split(CFG["arguments"]) if CFG.get("arguments") else [])   # as the dropper runs it
+    ql = Qiling(argv, "/opt/dtx/qiling-rootfs/" + ROOTFS[key], verbose=QL_VERBOSE.DEFAULT)
     ql.log.addHandler(Keep())
     STOPPERS.append(ql.emu_stop)
     STATE["phase"] = "running"

@@ -4,6 +4,14 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.315.0 — 2026-12-05 (#412)
+
+**Dynamic: "Run in Dynamic (as the dropper does)" for installers and Linux droppers**
+
+- Inno Setup and NSIS installers unpacked by the analysis: the program their `[Run]` / `Exec` lines start, with the files they install and the command line.
+- Shell scripts that write a Linux program and run it: the ELF runs in Qiling with the same arguments.
+- Linux programs (ELF) now take arguments in Dynamic runs.
+
 ## 1.314.0 — 2026-12-05 (#411)
 
 **Dynamic: "Run in Dynamic (as the dropper does)" for more droppers**

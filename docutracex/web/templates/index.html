@@ -350,7 +350,7 @@
                 <label class="hint-line" title="Every memory region that belongs to the sample (its image, what it allocates or writes, heaps, stack, what it injects), not the emulator's decoy DLLs or structures. Scanned with the C2 extractors and YARA, and analysed in Nested. Can be tens or hundreds of MB."><input type="checkbox" id="dyn-memdump"> process memory dump</label>
                 <label class="hint-line" title="DLLs: the export to run after DllMain, by name or #ordinal (like rundll32 dll,Export). Empty: the likely ones first (DllRegisterServer, DllInstall, ServiceMain, Start…), up to 20.">export <input type="text" id="dyn-export" class="dyn-min" style="width:150px" maxlength="100" placeholder="(auto)"></label>
                 <label class="hint-line" title="The command line after the program, as the dropper launches it: a script for an interpreter (AutoIt3.exe script.a3x, pythonw.exe script.py), switches (/S). Files named here are looked for next to the program.">arguments <input type="text" id="dyn-args" class="dyn-min" style="width:220px" maxlength="1000" placeholder="(none)"></label></div>
-              <p class="hint-line">Used by both ways of running. Export and arguments only apply to Windows programs.</p></div>
+              <p class="hint-line">Used by both ways of running. The export only applies to Windows DLLs; arguments, to Windows and Linux programs.</p></div>
             <div class="dyn-card"><h3>Simulated network responses</h3>
               <p class="hint-line">Files from your PC that answer the sample's downloads, so it can go on to its next stage
                 (WinInet, WinHTTP, URLDownloadToFile; the one for any URL also answers raw sockets). The sample never
