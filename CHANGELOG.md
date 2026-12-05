@@ -4,6 +4,13 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.313.3 — 2026-12-05 (#407)
+
+**Dynamic: PowerShell scripts run again in extended mode**
+
+- PowerShell samples (box-ps) ended in about a second with an empty trace: PowerShell was stopped by the sandbox's file-size limit before it could start. It now runs normally.
+- If box-js or box-ps is ever stopped like that, the trace now shows it as an error instead of coming back empty.
+
 ## 1.313.2 — 2026-12-04 (#406)
 
 **Getting started: how to set up the Dynamic sandbox**
