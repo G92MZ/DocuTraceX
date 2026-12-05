@@ -1161,6 +1161,9 @@ def run_script():
             raise RuntimeError("PowerShell / box-ps are not installed in this image: run prepare_dtx.sh again and create a new image")
         cmd = [PWSH, "-NoProfile", "-NonInteractive", "-File", BOXPS, "-InFile", src, "-OutDir", out + "/r",
                "-Timeout", str(limit)]
+        # .NET's W^X mode maps code through a memfd it ftruncates to a huge size: over the run's file-size limit
+        # (prlimit --fsize) PowerShell dies of SIGXFSZ before printing anything. The sandbox is the barrier here.
+        env["DOTNET_EnableWriteXorExecute"] = "0"
     STATE["phase"] = "running"
     STATE["last"] = tool
     log_path = os.path.join(work, "tool.log")
@@ -1180,6 +1183,15 @@ def run_script():
     with open(log_path, "rb") as f:
         log = f.read()[-20000:].decode("utf-8", "replace")
     res = {"tool": tool, "exit_code": proc.returncode, "log": log}
+    if proc.returncode and proc.returncode < 0 and not STOP.is_set():
+        import signal as _sig
+        try:
+            sname = _sig.Signals(-proc.returncode).name
+        except ValueError:
+            sname = f"signal {-proc.returncode}"
+        res["tool_error"] = f"{tool} was killed by {sname}" + (" (the run's file-size limit)" if sname == "SIGXFSZ" else "")
+    elif proc.returncode and not log.strip():
+        res["tool_error"] = f"{tool} exited with code {proc.returncode} without writing anything"
     files, total = [], 0
 
     def keep(arc, data, origin):
