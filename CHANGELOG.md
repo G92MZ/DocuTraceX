@@ -4,6 +4,13 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.313.4 — 2026-12-05 (#408)
+
+**Dynamic: fewer false IOCs from the emulator**
+
+- The address the emulator invents when the sample resolves a domain (10.1.2.3) is no longer listed as an IOC.
+- A connection's host and port are no longer listed as an extra URL when the sample's real URL to that host is already there.
+
 ## 1.313.3 — 2026-12-05 (#407)
 
 **Dynamic: PowerShell scripts run again in extended mode**
