@@ -370,7 +370,17 @@ EMULATOR_IPS = {"10.1.2.3"}
 def _iocs(t: dict) -> None:
     texts = []
     from urllib.parse import urlsplit
-    url_hosts = {(urlsplit(str(n.get("url"))).hostname or "").lower() for n in t["network"] if n.get("url")}
+    # hosts of the URLs the sample used: in its network events (box-js / box-ps) or in the API calls' arguments
+    # (speakeasy puts the URL in InternetOpenUrl / URLDownloadToFile, not in its net_http event)
+    seen_urls = [str(n.get("url")) for n in t["network"] if n.get("url")]
+    for c in t["calls"]:
+        seen_urls += re.findall(r"(?i)\bhttps?://[^\s\"'<>]+", " ".join(str(a) for a in c.get("args") or []))
+    url_hosts = set()
+    for u in seen_urls:
+        try:
+            url_hosts.add((urlsplit(u).hostname or "").lower())
+        except ValueError:
+            continue
     for n in t["network"]:
         texts.append(" ".join(str(n.get(k) or "") for k in ("query", "server", "headers", "url", "data")
                               + (() if n.get("op") == "net_dns" else ("response",))))
