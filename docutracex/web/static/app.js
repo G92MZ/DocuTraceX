@@ -4200,7 +4200,7 @@ async function dynCaseButton(line, id) {
   const p = (await fetch(`/api/dynamic/plan/${encodeURIComponent(id)}`).then((r) => (r.ok ? r.json() : {})).catch(() => ({}))).plan;
   const b = document.createElement("button");
   b.className = "btn btn-primary btn-sm dyn-case-btn"; b.type = "button"; b.dataset.dynOpen = "";
-  b.textContent = p ? "▶ Run in Dynamic (as the script does)" : "▶ Run in Dynamic";
+  b.textContent = p ? "▶ Run in Dynamic (as the dropper does)" : "▶ Run in Dynamic";
   b.title = p ? `${p.why}` : "Open this case in the Dynamic tab, ready to run";
   line.append(" ", b);
 }
@@ -9097,7 +9097,7 @@ async function dynPlan(id) {
   box.hidden = true; box.innerHTML = "";
   const p = id ? (await dynJson(`/api/dynamic/plan/${encodeURIComponent(id)}`).catch(() => ({}))).plan : null;
   if (!p) return;
-  box.innerHTML = `<p><strong>As the script runs it</strong> <span class="hint-line">— ${escapeHtml(p.why)}</span></p>
+  box.innerHTML = `<p><strong>As the dropper runs it</strong> <span class="hint-line">— ${escapeHtml(p.why)}</span></p>
     <table class="cases"><thead><tr><th>File in the case</th><th>Runs as</th><th></th></tr></thead><tbody>${p.files.map((f) => `<tr>
       <td class="mono">${escapeHtml(f.rel.split("/").pop())}</td><td class="mono">${escapeHtml(f.as)}</td>
       <td>${f.main ? '<span class="badge badge-bad">main</span>' : f.pe ? `<span class="badge badge-muted">${escapeHtml(f.pe)}</span>` : ""}</td></tr>`).join("")}</tbody></table>
@@ -9112,7 +9112,7 @@ async function dynPlan(id) {
     document.getElementById("dyn-args").value = p.arguments || "";
     document.getElementById("dyn-export").value = p.export || "";
     DYN.names = p.names;
-    document.getElementById("dyn-status").textContent = "Run set up as the script does it: press Run.";
+    document.getElementById("dyn-status").textContent = "Run set up as the dropper does it: press Run.";
   });
 }
 

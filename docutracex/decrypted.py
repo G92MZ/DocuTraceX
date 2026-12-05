@@ -894,14 +894,17 @@ def payloads_from(mods: dict[str, Any], root: Path | None = None) -> list[dict[s
             loc = sc.get("location") or key
             for st in (sc.get("decoded_stages") or [])[:PER_SCRIPT]:
                 text, recipe = st.get("text") or "", list(st.get("recipe") or [])
+                # a file the script wrote: said so, with the path it gave it (as the JS sandbox does), so the
+                # Dynamic tab can run it under that name (dynamic/plan.py)
+                origin = (f"{key} {loc}: wrote {st['written_to']}" if st.get("written_to")
+                          else f"{key} {loc}: {' → '.join(recipe)}")
                 if st.get("data_b64"):                       # a binary stage (shellcode, PE)
                     try:
                         raw = base64.b64decode(st["data_b64"])
                     except (ValueError, TypeError):
                         continue
                     carved_raw.append(raw)
-                    out += payload_children(raw, f"{key}-stage", f"{key} {loc}: {' → '.join(recipe)}",
-                                            recipe=recipe)
+                    out += payload_children(raw, f"{key}-stage", origin, recipe=recipe)
                     continue
                 sext = st.get("ext", ext)           # "": by its content (decoded text that is not code)
                 same = next((o for o in out if o.get("text") is not None and _same_text(o["text"], text)), None)
@@ -913,7 +916,7 @@ def payloads_from(mods: dict[str, Any], root: Path | None = None) -> list[dict[s
                         same["ext"] = sext
                     continue
                 if worth_text_child(text, sext if len(text.strip()) >= 8 else None):
-                    out.append({"how": f"{key}-stage", "origin": f"{key} {loc}: {' → '.join(recipe)}",
+                    out.append({"how": f"{key}-stage", "origin": origin,
                                 "text": text, "ext": sext or None, "recipe": recipe})
 
     # VBA macros carry shellcode as Array(-4, -24, …) / hex strings (Office

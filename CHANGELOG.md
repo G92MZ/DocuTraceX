@@ -4,6 +4,16 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.314.0 — 2026-12-05 (#411)
+
+**Dynamic: "Run in Dynamic (as the dropper does)" for more droppers**
+
+- The run is now proposed for droppers in Python, AutoIt, AutoHotkey, Perl, PHP, Ruby, Lua and Tcl, not only JavaScript, VBScript, PowerShell and batch: the program they write, its files under the names they gave them, and the command line.
+- Shortcuts inside an ISO, IMG or ZIP that launch a file shipped next to them (`rundll32 x.dll,Start`, `cmd /c start x.exe`) are proposed too.
+- Office macros: from what ViperMonkey saw the macro drop and run.
+- Shortcuts whose target is only in their item list now show it (target and command were empty).
+- New samples: `python/sample_py_drop_launch.py`, `other-scripts/sample_au3_drop_launch.au3`, `disk-images/sample_lnk_rundll32.iso`, `word/sample_macro_drop_launch.docm`.
+
 ## 1.313.6 — 2026-12-05 (#410)
 
 **Dynamic: no duplicate host:port URL among the IOCs**

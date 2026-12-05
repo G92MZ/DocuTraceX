@@ -151,9 +151,11 @@ class Sinks:
                 tail = st.target.replace("/", "\\").rsplit("\\", 1)[-1]
                 ext = "." + tail.rsplit(".", 1)[-1].lower() if "." in tail else ""
                 st.ext = ext if ext in _SCRIPT_EXT else ""     # .tmp, .dat…: by its content
+            # a file the script writes keeps the path it gives it (the name a dropper's next step runs it by)
+            wrote = {"written_to": st.target} if st.kind == "write" and st.target else {}
             if isinstance(st.data, str):
                 out.append({"recipe": recipe, "text": st.data, "sink": st.sink, "resolved": True,
-                            **({"ext": st.ext} if st.kind in ("value", "write") or st.ext else {})})
+                            **({"ext": st.ext} if st.kind in ("value", "write") or st.ext else {}), **wrote})
                 continue
             raw = st.data
             text = None
@@ -161,10 +163,11 @@ class Sinks:
                 text = transforms.as_text(raw, "utf-16-le" if raw[1:2] == b"\x00" else "utf-8")
             if text is not None and st.kind in ("exec", "write"):
                 out.append({"recipe": recipe, "text": text, "sink": st.sink, "resolved": True,
-                            **({"ext": st.ext} if st.kind == "write" or st.ext else {})})
+                            **({"ext": st.ext} if st.kind == "write" or st.ext else {}), **wrote})
             else:
                 out.append({"recipe": recipe, "data_b64": base64.b64encode(raw).decode("ascii"),
-                            "sink": st.sink, "resolved": True, **({"target": st.target} if st.target else {})})
+                            "sink": st.sink, "resolved": True, **({"target": st.target} if st.target else {}),
+                            **wrote})
         return out
 
     def findings(self, loc: str) -> list[dict[str, Any]]:
