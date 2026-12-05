@@ -4,6 +4,14 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.313.5 — 2026-12-05 (#409)
+
+**Dynamic: earlier runs are never overwritten**
+
+- After restarting DocuTraceX, a new run of a case could take the folder of an earlier run of the same case and replace its results. Each run now keeps its own.
+- The runs of a case are listed in the order they finished.
+- Two simulated responses for the same URLs (for example, two with "for URLs containing" empty) now give an error, instead of one of them being ignored without warning.
+
 ## 1.313.4 — 2026-12-05 (#408)
 
 **Dynamic: fewer false IOCs from the emulator**

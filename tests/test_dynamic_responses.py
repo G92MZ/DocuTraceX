@@ -22,8 +22,12 @@ def _set() -> dict[str, bytes]:
 
 
 def test_clean_responses_and_payload() -> None:
-    got = runs.clean_responses([("  stage2.bin ", "a/b/r.bin", b"x"), ("STAGE2.BIN", "dup", b"y"), ("", "any", b"z")])
+    got = runs.clean_responses([("  stage2.bin ", "a/b/r.bin", b"x"), ("", "any", b"z")])
     assert got == [("stage2.bin", "r.bin", b"x"), ("", "any", b"z")]
+    with pytest.raises(ValueError, match="Two simulated responses for any URL"):        # not a silent choice
+        runs.clean_responses([("", "respuesta_stage2.bin", b"x"), ("", "conf.txt", b"y")])
+    with pytest.raises(ValueError, match="URLs containing 'STAGE2'"):
+        runs.clean_responses([("stage2", "a", b"x"), ("STAGE2", "b", b"y")])
     with pytest.raises(ValueError):
         runs.clean_responses([(str(i), "f", b"") for i in range(runs.MAX_RESPONSES + 1)])
     p = runs.payload(b"MZ", {"kind": "pe"}, [("c.dll", b"DLL")], got)

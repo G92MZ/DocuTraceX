@@ -112,13 +112,18 @@ MAX_RESPONSES = 16
 
 def clean_responses(responses: list[tuple[str, str, bytes]] | None) -> list[tuple[str, str, bytes]]:
     """``(match, file name, data)``: the match is a part of the URL (``factura-sync.example.net/stage2``), an
-    extension (``.bin``) or empty (any URL); at most one per match, the first wins."""
-    out, seen = [], set()
+    extension (``.bin``) or empty (any URL); one file per match (two for the same is an error, not a silent
+    choice)."""
+    out, seen = [], {}
     for m, n, b in responses or []:
         m = " ".join(str(m or "").split())[:300]
-        if b is None or m.lower() in seen:
+        if b is None:
             continue
-        seen.add(m.lower())
+        if m.lower() in seen:
+            raise ValueError(f"Two simulated responses for {('URLs containing ' + repr(m)) if m else 'any URL'} "
+                             f"({seen[m.lower()]} and {Path(str(n or 'response')).name}): give each one a different "
+                             "'for URLs containing'.")
+        seen[m.lower()] = Path(str(n or "response")).name
         out.append((m, Path(str(n or "response")).name[:100], bytes(b)))
     if len(out) > MAX_RESPONSES:
         raise ValueError(f"At most {MAX_RESPONSES} simulated responses.")
