@@ -363,11 +363,19 @@ def _emulator_string(s: str) -> bool:
     return "=" in low and key in _ENV_KEYS
 
 
+# the addresses speakeasy answers DNS queries with (its default network config): made up, not the sample's
+EMULATOR_IPS = {"10.1.2.3"}
+
+
 def _iocs(t: dict) -> None:
     texts = []
+    from urllib.parse import urlsplit
+    url_hosts = {(urlsplit(str(n.get("url"))).hostname or "").lower() for n in t["network"] if n.get("url")}
     for n in t["network"]:
-        texts.append(" ".join(str(n.get(k) or "") for k in ("query", "response", "server", "headers", "url", "data")))
-        if n.get("server"):
+        texts.append(" ".join(str(n.get(k) or "") for k in ("query", "server", "headers", "url", "data")
+                              + (() if n.get("op") == "net_dns" else ("response",))))
+        # host:port of a raw connection; not when the sample's own URL to that host is already there
+        if n.get("server") and str(n["server"]).lower() not in url_hosts:
             texts.append(f"{n.get('proto') or 'tcp'}://{n['server']}:{n.get('port')}/")
     # what the sample did, not the emulator's own environment (in-memory strings list its fake user / paths)
     texts += [" ".join(str(a) for a in c["args"]) for c in t["calls"]]
@@ -385,7 +393,8 @@ def _iocs(t: dict) -> None:
     # the emulator's own image path and hex renderings of buffers are not indicators
     own = {str(p.get("path") or "").lower() for p in t["processes"] if p.get("path")}
     t["iocs"] = [dict(i, seen_in_emulation=True) for i in found.get("iocs") or []
-                 if i.get("type") != "hash_like" and str(i.get("value", "")).lower() not in own]
+                 if i.get("type") != "hash_like" and str(i.get("value", "")).lower() not in own
+                 and not (i.get("type") == "ipv4" and str(i.get("value")) in EMULATOR_IPS)]
 
 
 def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_zip: bytes = b"",
