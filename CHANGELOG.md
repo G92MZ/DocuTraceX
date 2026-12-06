@@ -4,13 +4,23 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.316.0 — 2026-12-06 (#413)
+
+**Lua loaders: payloads decoded by the script's own code come out statically**
+
+- A Lua script that decodes its payload in plain Lua (string swaps, Base64 with the `bit` library, rotations) now gives the decoded program as a Nested child, also when it is put in memory with LuaJIT's `ffi.copy` to be injected.
+- Big scripts (hundreds of KB of encoded data) get enough time to finish decoding.
+- More of Lua is followed: block-scoped `local`, `0` and `""` as true, `s:sub()`, `...` / `select`, `pcall`, `require` aliases.
+- New finding when most of a script is code that never runs (decoy functions, copies of a bytecode interpreter): filler that hides the few lines doing the work. Lua, PHP, Perl, Ruby, AutoHotkey, JavaScript, VBScript, PowerShell, AutoIt and Python.
+
 ## 1.315.0 — 2026-12-05 (#412)
 
-**Dynamic: "Run in Dynamic (as the dropper does)" for installers and Linux droppers**
+**Dynamic: runs for installers and Linux droppers, and real floating-point answers**
 
 - Inno Setup and NSIS installers unpacked by the analysis: the program their `[Run]` / `Exec` lines start, with the files they install and the command line.
 - Shell scripts that write a Linux program and run it: the ELF runs in Qiling with the same arguments.
 - Linux programs (ELF) now take arguments in Dynamic runs.
+- Emulated programs get real answers from the C runtime's floating-point functions (`ldexp`, `strtod`, `sqrt`, `sin`…): scripting engines such as LuaJIT no longer read wrong numbers.
 
 ## 1.314.0 — 2026-12-05 (#411)
 

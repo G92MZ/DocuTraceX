@@ -104,6 +104,7 @@ def test_limits_are_shared() -> None:
     """Every evaluator stops at its own step and time budgets (no global hang)."""
     for mod in (py_eval, dyn_eval):
         assert mod.MAX_STEPS <= 10_000_000 and mod.MAX_SECONDS <= 90
+    assert dyn_eval.MAX_STEPS_BIG <= 100_000_000 and dyn_eval.MAX_SECONDS_BIG <= 90   # big payload carriers
     # PowerShell / VBScript ciphers written byte by byte need tens of millions of steps; the time cap still bounds it
     for mod in (ps_eval, vbs_eval, js_eval):
         assert mod.MAX_STEPS <= 60_000_000 and mod.MAX_SECONDS <= 90
