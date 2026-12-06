@@ -44,6 +44,11 @@ from .value import Value
 
 MAX_STEPS = 4_000_000
 MAX_SECONDS = 30.0
+# A big script (a payload carrier: hundreds of KB of encoded data decoded character by character in the script's
+# own code) gets a bigger budget, or the decoder never finishes.
+BIG_SOURCE = 150_000
+MAX_STEPS_BIG = 100_000_000
+MAX_SECONDS_BIG = 90.0
 MAX_LOOP = 2_000_000
 MAX_DEPTH = 12
 MAX_CALL_DEPTH = 80
@@ -589,6 +594,7 @@ class Parser:
         self.t = toks
         self.i = 0
         self.p = prof
+        self.spans: dict[int, int] = {}
 
     def peek(self, k: int = 0) -> Tok:
         return self.t[min(self.i + k, len(self.t) - 1)]
@@ -634,6 +640,8 @@ class Parser:
     def safe_stmt(self) -> Any:
         start = self.i
         line = self.peek().line
+        saved = getattr(self, "_in_args", False)
+        self._in_args = False                  # a statement inside a function passed as an argument: f(function() … end)
         try:
             return self.stmt()
         except (SyntaxError, IndexError, RecursionError) as exc:
@@ -644,6 +652,8 @@ class Parser:
             if self.isop("}") and self.i == start:
                 self.next()
             return ("error", line, str(exc)[:200])
+        finally:
+            self._in_args = saved
 
     def block(self) -> list:
         """``{ … }`` or a statement list up to end / else / elsif / elseif (keyword blocks)."""
@@ -695,6 +705,19 @@ class Parser:
             if p == "lua" and wl == "local" and self.isid("function", k=1):
                 self.next()
                 return self.funcdef()
+            if p == "lua" and wl == "local" and self.peek(1).k == "id":
+                self.next()                                    # local a, b = …: names of this block only
+                names = [self.next().v]
+                while self.isop("<") and self.peek(1).k == "id" and self.isop(">", k=2):
+                    self.i += 3                                # <const> / <close>
+                while self.eat(","):
+                    names.append(self.next().v)
+                    while self.isop("<") and self.peek(1).k == "id" and self.isop(">", k=2):
+                        self.i += 3
+                rhs = None
+                if self.eat("="):
+                    rhs = self.expr_list()
+                return ("expr", line, ("lua_local", names, rhs))
             if p == "ahk" and self.peek(1).k == "op" and self.peek(1).v == "(" and self._ahk_funcdef():
                 return self.funcdef(ahk=True)
             if wl in ("if", "unless") and p != "ahk" or (p == "ahk" and wl == "if"):
@@ -1001,6 +1024,17 @@ class Parser:
         return ("cfor", line, init, cond, stp, body)
 
     def funcdef(self, ahk: bool = False) -> Any:
+        start = self.i
+        node = self._funcdef(ahk)
+        self._span(node[4], start)
+        return node
+
+    def _span(self, body: Any, start: int) -> None:
+        """How many tokens a function's code takes (for the code defined and never called)."""
+        if isinstance(body, list):
+            self.spans[id(body)] = self.i - start
+
+    def _funcdef(self, ahk: bool = False) -> Any:
         line = self.peek().line
         if not ahk:
             self.next()
@@ -1312,6 +1346,8 @@ class Parser:
                 return ("var", (sig, name))
             return ("var", (sig, name))
         if t.k == "op":
+            if t.v == "..." and p == "lua":                    # the vararg expression
+                return ("name", "...")
             if t.v == "(":
                 if self.isop(")"):
                     self.next()
@@ -1457,6 +1493,12 @@ class Parser:
         return ("table", items)
 
     def anon_func(self, kind: str) -> Any:
+        start = self.i
+        node = self._anon_func(kind)
+        self._span(node[2], start)
+        return node
+
+    def _anon_func(self, kind: str) -> Any:
         params: list = []
         if self.isop("("):
             self.next()
@@ -1621,6 +1663,13 @@ class Interp:  # noqa: PLR0904
         self.g = Scope()
         self.funcs: dict[str, Func] = {}
         self.steps = 0
+        self.spans: dict[int, int] = {}
+        self.defined: dict[int, int] = {}
+        self.called: set[int] = set()
+        self.total_tokens = 0
+        big = len(source) >= BIG_SOURCE if isinstance(source, str) else False
+        self.max_steps = MAX_STEPS_BIG if big else MAX_STEPS
+        self.max_seconds = MAX_SECONDS_BIG if big else MAX_SECONDS
         self.t0 = time.monotonic()
         self.depth = 0
         self.call_depth = 0
@@ -1640,7 +1689,33 @@ class Interp:  # noqa: PLR0904
 
     # -- running ---------------------------------------------------------------------------------
     def parse(self, code: str) -> list:
-        return Parser(tokenize(code, self.p), self.p).program()
+        toks = tokenize(code, self.p)
+        ps = Parser(toks, self.p)
+        prog = ps.program()
+        self.spans.update(ps.spans)
+        if not self.total_tokens:
+            self.total_tokens = len(toks)
+            if self.p.name == "lua":           # a Lua 5.1 bytecode VM: its opcode-name table, however escaped
+                self.lua_vms = sum(1 for i, t in enumerate(toks[:-4]) if t.k == "str" and t.v == "MOVE"
+                                   and toks[i + 2].k == "str" and toks[i + 2].v == "LOADK"
+                                   and toks[i + 4].k == "str" and toks[i + 4].v == "LOADBOOL")
+        return prog
+
+    def made(self, body: Any) -> None:
+        if id(body) in self.spans:
+            self.defined.setdefault(id(body), self.spans[id(body)])
+
+    def unused_code(self) -> dict[str, Any] | None:
+        """Functions the script defines and never calls, by their share of the script's code: filler (decoy
+        copies of a decoder or a bytecode VM) that buries the few lines doing the work."""
+        left = [n for k, n in self.defined.items() if k not in self.called]
+        if not left or not self.total_tokens:
+            return None
+        out: dict[str, Any] = {"functions": len(left), "tokens": sum(left),
+                               "share": round(sum(left) / self.total_tokens, 2)}
+        if getattr(self, "lua_vms", 0):
+            out["lua_vms"] = self.lua_vms
+        return out
 
     def run(self, code: str) -> None:
         try:
@@ -1659,9 +1734,9 @@ class Interp:  # noqa: PLR0904
 
     def tick(self) -> None:
         self.steps += 1
-        if self.steps > MAX_STEPS:
+        if self.steps > self.max_steps:
             raise Limit("steps")
-        if not self.steps & 0x3FFF and time.monotonic() - self.t0 > MAX_SECONDS:
+        if not self.steps & 0x3FFF and time.monotonic() - self.t0 > self.max_seconds:
             raise Limit("time")
 
     def hoist(self, stmts: list) -> None:
@@ -1669,6 +1744,7 @@ class Interp:  # noqa: PLR0904
             if st and st[0] == "func":
                 _, _line, name, params, body = st
                 self.funcs[self.fkey(name)] = Func(name, params, body, self.source)
+                self.made(body)
             elif st and st[0] == "block":
                 self.hoist(st[2])
 
@@ -1681,6 +1757,8 @@ class Interp:  # noqa: PLR0904
 
     # -- statements ---------------------------------------------------------------------------------
     def block(self, stmts: list, sc: Scope, top: bool = False) -> None:
+        if self.p.name == "lua" and not top:
+            sc = Scope(sc)                     # a Lua block: its locals end with it (a local D does not hide D after)
         for st in stmts:
             if st is None:
                 continue
@@ -1716,7 +1794,7 @@ class Interp:  # noqa: PLR0904
                         except Exception:  # noqa: BLE001
                             pass
                     return
-                if truthy(v):
+                if self.truthy(v):
                     self.block(body, sc)
                     return
             if st[3]:
@@ -1787,6 +1865,7 @@ class Interp:  # noqa: PLR0904
         elif k == "func":
             _, _, name, params, body = st
             self.funcs[self.fkey(name)] = Func(name, params, body, self.source)
+            self.made(body)
         elif k == "return":
             raise _Return(self.eval(st[2], sc) if st[2] is not None else None)
         elif k == "break":
@@ -1815,6 +1894,12 @@ class Interp:  # noqa: PLR0904
         elif k == "error":
             self.errors.append(f"line {line}: not parsed: {st[2]}"[:300])
 
+    def truthy(self, v: Any) -> bool:
+        """Lua: only nil and false are false (0 and "" are true)."""
+        if self.p.name == "lua" and not isinstance(v, Unk):
+            return v is not None and v is not False
+        return truthy(v)
+
     def loop(self, cond: Callable[[], Any], body: list, sc: Scope, line: int | None,
              after: Callable[[], Any] | None = None, first: bool = False,
              before: Callable[[], Any] | None = None) -> None:
@@ -1830,7 +1915,7 @@ class Interp:  # noqa: PLR0904
                     if isinstance(c, Unk):
                         if n > 3:
                             break
-                    elif not truthy(c):
+                    elif not self.truthy(c):
                         break
                 if before:
                     before()
@@ -2026,6 +2111,8 @@ class Interp:  # noqa: PLR0904
             sc.vars[name] = v
             return
         s = sc.find(name)
+        if s is None and self.p.name == "lua":
+            s = self.g                         # Lua: a name never declared local is a global
         (s or sc).vars[name] = v
 
     def label(self, name: str, v: Any) -> Any:
@@ -2218,6 +2305,10 @@ class Interp:  # noqa: PLR0904
                     seq = False
                     kv = self.eval(x[1], sc)
                     d[self.dkey(kv) if not isinstance(kv, Unk) else "?"] = self.eval(x[2], sc)
+                elif x == ("name", "...") and self.p.name == "lua":     # {...}: every extra argument
+                    for v in self.eval(x, sc) or []:
+                        d[n] = v
+                        n += 1
                 else:
                     d[n] = self.eval(x, sc)
                     n += 1
@@ -2231,6 +2322,20 @@ class Interp:  # noqa: PLR0904
             old = self.eval(e[2], sc)
             self.assign(e[2], (n_(old) + (1 if e[1] == "+=" else -1)), sc)
             return old
+        if k == "lua_local":
+            names, rhs = e[1], e[2]
+            if rhs is None:
+                vs: list = []
+            elif rhs[0] == "list":
+                vs = [self.eval(x, sc) for x in rhs[1]]
+                if isinstance(vs[-1], RList) and rhs[1][-1][0] in ("call", "mcall") and len(vs) < len(names):
+                    vs = vs[:-1] + list(vs[-1])                # the last call gives the rest
+            else:
+                v = self.eval(rhs, sc)
+                vs = list(v) if len(names) > 1 and isinstance(v, list) else [v]
+            for i, n in enumerate(names):
+                self.set_name(n, vs[i] if i < len(vs) else None, sc, local=True)
+            return None
         if k == "massign":
             vals = self.eval(e[2], sc)
             vs = list(vals) if isinstance(vals, list) else [vals]
@@ -2245,7 +2350,7 @@ class Interp:  # noqa: PLR0904
                 return v
             op = e[1]
             if op in ("!", "not"):
-                return not truthy(v)
+                return not self.truthy(v)
             if op == "-":
                 return -n_(v)
             if op == "+":
@@ -2255,13 +2360,15 @@ class Interp:  # noqa: PLR0904
             return v
         if k == "len":
             v = self.eval(e[1], sc)
+            if isinstance(v, dict) and self.p.name == "lua":
+                return _lua_border(v)                         # #t: the sequence 1..n of a Lua table
             return len(v) if isinstance(v, (str, list, dict)) else 0
         if k == "cond":
             c = self.eval(e[1], sc)
-            return self.eval(e[2] if truthy(c) else e[3], sc)
+            return self.eval(e[2] if self.truthy(c) else e[3], sc)
         if k == "elvis":
             a = self.eval(e[1], sc)
-            return a if truthy(a) else self.eval(e[2], sc)
+            return a if self.truthy(a) else self.eval(e[2], sc)
         if k == "index":
             if self.p.name == "perl" and e[1][0] == "var" and e[1][1][0] == "$":
                 # $l[1] is an element of @l and $h{k} one of %h — not of the scalar $l / $h
@@ -2284,6 +2391,7 @@ class Interp:  # noqa: PLR0904
             return self.rblock(e, sc)
         if k == "lambda":
             params, body, is_expr = e[1], e[2], e[3]
+            self.made(body)
             return Func("anonymous", params, body, self.source, expr=is_expr, closure=sc)
         if k == "perlblock":
             return Func("block", [], e[1], self.source, closure=sc)
@@ -2319,11 +2427,11 @@ class Interp:  # noqa: PLR0904
             return v
         cur = self.eval(lhs, sc)
         if op in ("||=", "//=", "??="):
-            if truthy(cur) if op == "||=" else cur is not None:
+            if self.truthy(cur) if op == "||=" else cur is not None:
                 return cur
             v = self.eval(rhs, sc)
         elif op == "&&=":
-            if not truthy(cur):
+            if not self.truthy(cur):
                 return cur
             v = self.eval(rhs, sc)
         else:
@@ -2416,10 +2524,10 @@ class Interp:  # noqa: PLR0904
     def binop(self, op: str, a: Any, b: Any, sc: Scope) -> Any:
         if op in ("&&", "and"):
             x = self.eval(a, sc)
-            return self.eval(b, sc) if truthy(x) else x
+            return self.eval(b, sc) if self.truthy(x) else x
         if op in ("||", "or"):
             x = self.eval(a, sc)
-            return x if truthy(x) else self.eval(b, sc)
+            return x if self.truthy(x) else self.eval(b, sc)
         if op == "//":
             if self.p.name == "perl":
                 x = self.eval(a, sc)
@@ -2585,6 +2693,10 @@ class Interp:  # noqa: PLR0904
         if isinstance(obj, dict):
             if name in obj:
                 return obj[name]
+        if isinstance(obj, Obj) and obj.kind == "module" and self.p.name == "lua":
+            path = obj.st["path"] + "." + name                 # an alias of a library: local ffi = require("ffi")
+            lib = self.lib_get(path)
+            return lib if lib is not None else Obj("module", path=path)
         if isinstance(obj, Obj):
             got = obj.st.get(name.lower())
             if got is not None:
@@ -2644,6 +2756,10 @@ class Interp:  # noqa: PLR0904
             lib = self.lib_get(name)
             if lib is None and fn[0] == "member":
                 obj = self.eval(fn[1], sc)
+                if isinstance(obj, Obj) and obj.kind == "module" and isinstance(fn[2], str):
+                    lib = self.lib_get(obj.st["path"] + "." + fn[2])     # local bit = require("bit"); bit.band()
+                    if lib is not None:
+                        return self.invoke(lib, argsx, sc, e)
                 if isinstance(obj, (Obj, str, list, dict)) and not (isinstance(obj, Obj) and obj.kind == "module"):
                     return self.call_method(obj, fn[2] if isinstance(fn[2], str) else "?", argsx, sc, e)
             if lib is not None:
@@ -2705,11 +2821,14 @@ class Interp:  # noqa: PLR0904
             if self.p.name == "perl" and isinstance(v, list) and a[0] in ("var", "call", "paren", "list") and \
                     not (a[0] == "var" and a[1][0] == "$"):
                 out.extend(v)
+            elif a == ("name", "...") and self.p.name == "lua" and isinstance(v, list):
+                out.extend(v)                                  # f(...): the extra arguments, one by one
             else:
                 out.append(v)
         return out
 
     def call_func(self, f: Func, args: list, sc: Scope | None) -> Any:
+        self.called.add(id(f.body))
         if self.call_depth >= MAX_CALL_DEPTH:
             raise Limit("call depth")
         new = Scope(f.closure if f.closure is not None else (self.g if self.p.name != "ahk" else self.g))
@@ -2817,6 +2936,7 @@ class Interp:  # noqa: PLR0904
 
     def block_value(self, f: Func, args: list) -> Any:
         """A block / lambda's value: its last expression."""
+        self.called.add(id(f.body))
         new = Scope(f.closure)
         for i, (pn, _d) in enumerate(f.params):
             new.vars[pn] = args[i] if i < len(args) else None
@@ -3393,9 +3513,10 @@ def _library(it: Interp) -> dict[str, Any]:  # noqa: C901, PLR0915
         reg("string.lower", guard(lambda args, e, sc: s_(args[0]).lower()))
         reg("string.gmatch", lambda args, e, sc: _lua_gmatch(args))
         reg("table.concat", guard(lambda args, e, sc: _implode(it, [a(args, 1, ""), args[0]])))
-        reg("table.insert", lambda args, e, sc: (args[0].append(args[-1]) if isinstance(args[0], list) else None))
+        reg("table.insert", lambda args, e, sc: _lua_insert(args))
         reg("tonumber", guard(lambda args, e, sc: int(s_(args[0]), int(n_(args[1]))) if len(args) > 1 else n_(args[0])))
-        reg("tostring", guard(lambda args, e, sc: s_(args[0])))
+        reg("tostring", guard(lambda args, e, sc: ("true" if args[0] else "false") if isinstance(args[0], bool)
+                              else "nil" if args[0] is None else s_(args[0])))
         reg("bit32.bxor bit.bxor", guard(lambda args, e, sc: _red(args, lambda x, y: x ^ y)))
         reg("bit32.band bit.band", guard(lambda args, e, sc: _red(args, lambda x, y: x & y)))
         reg("bit32.bor bit.bor", guard(lambda args, e, sc: _red(args, lambda x, y: x | y)))
@@ -3403,6 +3524,15 @@ def _library(it: Interp) -> dict[str, Any]:  # noqa: C901, PLR0915
         reg("io.open", lambda args, e, sc: _file_open(it, args, sc, e))
         reg("pairs ipairs", lambda args, e, sc: a(args, 0))
         reg("print require pcall error assert select type setmetatable getmetatable rawget rawset", lambda args, e, sc: a(args, 0) if e[1][1] in ("assert", "pcall") else None)
+        reg("require", lambda args, e, sc: _lua_require(a(args, 0, "")))
+        reg("pcall", lambda args, e, sc: _lua_pcall(it, args, sc))
+        reg("xpcall", lambda args, e, sc: _lua_pcall(it, args[:1] + args[2:], sc))
+        reg("select", guard(lambda args, e, sc: _lua_select(args)))
+        reg("bit.lshift bit32.lshift", guard(lambda args, e, sc: _tobit(int(n_(args[0])) << (int(n_(args[1])) & 31))))
+        reg("bit.rshift bit32.rshift", guard(lambda args, e, sc: (int(n_(args[0])) & 0xFFFFFFFF) >> (int(n_(args[1])) & 31)))
+        reg("bit.arshift bit32.arshift", guard(lambda args, e, sc: _tobit(int(n_(args[0]))) >> (int(n_(args[1])) & 31)))
+        reg("bit.bnot bit32.bnot", guard(lambda args, e, sc: _tobit(~int(n_(args[0])))))
+        reg("bit.tobit", guard(lambda args, e, sc: _tobit(int(n_(args[0])))))
         reg("http.request socket.http.request", lambda args, e, sc: it.download(a(args, 0, ""), "http.request"))
         reg("os.getenv", lambda args, e, sc: Unk(f"the environment variable {s_(a(args, 0, ''))}"))
         # LuaJIT FFI: the Windows API from Lua (shellcode / PE loaders)
@@ -3974,6 +4104,70 @@ def _ruby_read(it: Interp, args: list, e: tuple) -> Any:
     return tag(parent, _PARENT_REC)
 
 
+_LUA_MODULES = {"ffi", "bit", "bit32", "string", "table", "math", "os", "io"}
+
+
+def _lua_require(name: Any) -> Any:
+    """require("bit") and the like give the library, so an alias (``local K = require("bit")``) reaches it."""
+    n = s_(name) if isinstance(name, str) else ""
+    return Obj("module", path=n) if n in _LUA_MODULES else None
+
+
+def _lua_select(args: list) -> Any:
+    if args and s_(args[0]) == "#":
+        return len(args) - 1
+    i = int(n_(args[0]))
+    rest = args[1:]
+    return rest[i - 1] if 0 < i <= len(rest) else (rest[i] if -len(rest) <= i < 0 else None)
+
+
+def _lua_border(d: dict) -> int:
+    n = len(d)
+    if n in d and n + 1 not in d:                              # the usual case, no scan
+        return n
+    n = 0
+    while n + 1 in d:
+        n += 1
+    return n
+
+
+def _lua_insert(args: list) -> None:
+    """table.insert(t, v) / table.insert(t, pos, v) on a list or on a table that started empty ({} is a dict)."""
+    t = args[0] if args else None
+    if isinstance(t, list):
+        if len(args) >= 3:
+            t.insert(max(0, int(n_(args[1])) - 1), args[2])
+        elif len(args) == 2:
+            t.append(args[1])
+    elif isinstance(t, dict) and len(args) >= 2:
+        if len(args) >= 3:
+            pos, n = int(n_(args[1])), _lua_border(t)
+            for i in range(n, pos - 1, -1):
+                t[i + 1] = t[i]
+            t[pos] = args[2]
+        else:
+            t[_lua_border(t) + 1] = args[1]
+
+
+def _lua_pcall(it: Interp, args: list, sc: Scope) -> Any:
+    """pcall(f, …) runs f (the code behind it is what the script does): status, then f's results."""
+    f = args[0] if args else None
+    if not isinstance(f, (Func, Native, str, Unk)):
+        return RList([False])
+    try:
+        v = _call_value(it, f, args[1:], None, sc)
+    except (Limit, _Die):
+        raise
+    except Exception:  # noqa: BLE001 - an error inside f is pcall's false
+        return RList([False])
+    return RList([True, *(v if isinstance(v, RList) else [v])])
+
+
+def _tobit(v: int) -> int:
+    v &= 0xFFFFFFFF
+    return v - (1 << 32) if v >> 31 else v
+
+
 def _lua_load(it: Interp, args: list, sc: Scope) -> Any:
     code = args[0] if args else ""
     if isinstance(code, Func):
@@ -4185,7 +4379,17 @@ def _ffi_copy(it: Interp, args: list) -> None:
         data.extend(b"\0" * (off + len(chunk) - len(data)))
     data[off:off + len(chunk)] = chunk
     it.sinks.step(getattr(it, "cur_line", None), f"ffi.copy {len(chunk)} bytes into memory", Value("bytes", bytes(chunk[:64])))
+    if _is_pe(bytes(chunk)):                  # a whole program put in memory: a loader / injector's payload
+        it.sinks.load(Value("bytes", bytes(chunk), ("ffi memory",)), "ffi.copy (a PE image into memory)",
+                      line=getattr(it, "cur_line", None))
     return
+
+
+def _is_pe(b: bytes) -> bool:
+    if len(b) < 0x100 or b[:2] != b"MZ":
+        return False
+    e = int.from_bytes(b[0x3C:0x40], "little")
+    return 0 < e <= len(b) - 4 and b[e:e + 4] == b"PE\0\0"
 
 
 def _ffi_string(args: list) -> Any:
@@ -4313,7 +4517,7 @@ def _methods(it: Interp, obj: Any, name: str, args: list, block: Func | None) ->
         if nm in ("unpack", "unpack1"):
             out = _unpack_step([s_(args[0]) if args else "", s])
             return out[0] if nm == "unpack1" or (out and len(out) == 1 and isinstance(out[0], str)) else out
-        if nm in ("gsub", "sub", "tr", "delete", "squeeze"):
+        if nm in ("gsub", "sub", "tr", "delete", "squeeze") and not (p == "lua" and nm in ("sub", "gsub")):
             return _ruby_gsub(it, s, nm, args, block)
         if nm in ("chars", "each_char", "split"):
             if nm == "split" and args:
@@ -4540,6 +4744,9 @@ def resolve_lang(code: str, lang: str, location: str = "") -> Sinks:
         it.errors.append("recursion")
     s.errors = it.errors  # type: ignore[attr-defined]
     s.stats = {"steps": it.steps, "seconds": round(time.monotonic() - it.t0, 2)}  # type: ignore[attr-defined]
+    unused = it.unused_code()
+    if unused:
+        s.stats["unused_code"] = unused  # type: ignore[attr-defined]
     return s
 
 

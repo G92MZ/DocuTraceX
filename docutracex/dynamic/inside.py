@@ -331,16 +331,21 @@ def use_real_dlls(dlls):
 # x86, pops four stack slots as if stdcall: for a cdecl C runtime call that is a wrong answer AND a broken stack.
 # feof / ferror answering 1 right after fopen made every program that reads a file in a loop give up (an
 # interpreter reading its script). These are real handlers, added to speakeasy's msvcrt (the UCRT api sets map
-# to it) before the emulator starts; float results are not computed (APPROX: only the stack stays right).
+# to it) before the emulator starts. MATH computes the floating-point ones (xmm0 / x87); for the rest of APPROX
+# the result is not computed, only the stack stays right.
 STUBBED = {}
-APPROX = ("difftime", "strtod", "atof", "strtof", "modf", "sqrt", "log", "exp", "cos", "sin", "pow", "fmod",
-          "floor", "ceil", "_gcvt", "_ecvt", "_fcvt", "bsearch")
+MATH = ("ldexp", "frexp", "modf", "sqrt", "log", "log10", "exp", "sin", "cos", "tan", "atan", "atan2", "strtod",
+        "atof")
+APPROX = ("difftime", "strtof", "pow", "fmod", "floor", "ceil", "_gcvt", "_ecvt", "_fcvt", "bsearch")
 
 
 def patch_msvcrt():
     import calendar
     import io as _io
+    import math
     import ntpath
+    import re as _re
+    import struct
     import time as _time
 
     from speakeasy.winenv.api import api as _api
@@ -704,16 +709,141 @@ def patch_msvcrt():
     add("_fpreset", 0, lambda self, emu, argv, ctx=_api.NO_CONTEXT: 0)
     add("_resetstkoflw", 0, lambda self, emu, argv, ctx=_api.NO_CONTEXT: 1)
 
+    # -- floating point computed: doubles come in xmm0-3 (x64) or on the stack (x86), the result goes back in
+    # xmm0 / st(0). LuaJIT parses number literals with ldexp: a blind answer corrupts the script's constants.
+    from speakeasy.winenv import arch as _arch
+    F = _arch.CALL_CONV_FLOAT
+
+    def fargs(emu, spec):
+        """The arguments by type: 'd' a double, 'i' an int or pointer."""
+        out = []
+        if emu.get_arch() == _arch.ARCH_AMD64:
+            gpr = (_arch.AMD64_REG_RCX, _arch.AMD64_REG_RDX, _arch.AMD64_REG_R8, _arch.AMD64_REG_R9)
+            xmm = (_arch.X86_REG_XMM0, _arch.X86_REG_XMM1, _arch.X86_REG_XMM2, _arch.X86_REG_XMM3)
+            for i, t in enumerate(spec):
+                v = emu.reg_read(xmm[i] if t == "d" else gpr[i]) & 0xFFFFFFFFFFFFFFFF
+                out.append(struct.unpack("<d", v.to_bytes(8, "little"))[0] if t == "d" else v)
+            return out
+        sp = emu.reg_read(_arch.X86_REG_ESP) + 4
+        for t in spec:
+            n = 8 if t == "d" else 4
+            b = bytes(emu.mem_read(sp, n))
+            out.append(struct.unpack("<d", b)[0] if t == "d" else int.from_bytes(b, "little"))
+            sp += n
+        return out
+
+    def dbl(x):
+        return struct.unpack("<Q", struct.pack("<d", x))[0]
+
+    def fadd(name, spec, fn):
+        if name in getattr(M, "_dtx_added", ()) or any(getattr(getattr(M, a, None), "__apihook__", (None,))[0] == name
+                                                      for a in dir(M) if not a.startswith("__")):
+            return
+        def handler(self, emu, argv, ctx=_api.NO_CONTEXT, _fn=fn, _spec=spec):
+            try:
+                return dbl(_fn(self, emu, *fargs(emu, _spec)))
+            except (ValueError, OverflowError, struct.error):
+                return dbl(float("nan"))
+        handler.__name__ = "dtx_" + name.strip("_")
+        setattr(M, "dtx_" + name, hook(name, argc=len(spec), conv=F)(handler))
+        M._dtx_added = (*getattr(M, "_dtx_added", ()), name)
+
+    def i32(v):
+        v &= 0xFFFFFFFF
+        return v - (1 << 32) if v >> 31 else v
+    fadd("ldexp", "di", lambda self, emu, x, e: math.ldexp(x, max(-2000, min(2000, i32(e)))))
+
+    def frexp(self, emu, x, p):
+        m, e = math.frexp(x)
+        if p:
+            self.mem_write(p, (e & 0xFFFFFFFF).to_bytes(4, "little"))
+        return m
+    fadd("frexp", "di", frexp)
+
+    def modf(self, emu, x, p):
+        f, i = math.modf(x)
+        if p:
+            self.mem_write(p, struct.pack("<d", i))
+        return f
+    fadd("modf", "di", modf)
+    for name, fn in (("sqrt", math.sqrt), ("log", math.log), ("log10", math.log10), ("exp", math.exp),
+                     ("sin", math.sin), ("cos", math.cos), ("tan", math.tan), ("atan", math.atan)):
+        fadd(name, "d", lambda self, emu, x, _f=fn: _f(x))
+    fadd("atan2", "dd", lambda self, emu, y, x: math.atan2(y, x))
+    num = _re.compile(rb"\s*([+-]?(?:0[xX](?:[0-9a-fA-F]+\.?[0-9a-fA-F]*|\.[0-9a-fA-F]+)(?:[pP][+-]?\d+)?|"
+                      rb"(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|inf(?:inity)?|nan))", _re.IGNORECASE)
+
+    def parse(self, s):
+        raw = bytes(self.mem_read(s, 128)).split(b"\0", 1)[0] if s else b""
+        m = num.match(raw)
+        if not m:
+            return 0.0, 0
+        t = m.group(1).decode()
+        hexa = t.lower().lstrip("+-").startswith("0x")
+        return (float.fromhex(t) if hexa else float(t)), m.end()
+
+    def strtod(self, emu, s, end):
+        v, n = parse(self, s)
+        if end:
+            self.mem_write(end, (s + n).to_bytes(emu.get_ptr_size(), "little"))
+        return v
+    fadd("strtod", "ii", strtod)
+    fadd("atof", "i", lambda self, emu, s: parse(self, s)[0])
+
     # -- floating point: the result is not computed (x87 / xmm), but the call returns with the stack intact
     def approx(name):
         def f(self, emu, argv, ctx=_api.NO_CONTEXT):
             STUBBED["≈" + name] = STUBBED.get("≈" + name, 0) + 1
             return 0
         return f
-    for name, argc in (("difftime", 4), ("strtod", 2), ("atof", 1), ("strtof", 2), ("modf", 3), ("sqrt", 2),
-                       ("log", 2), ("exp", 2), ("cos", 2), ("sin", 2), ("pow", 4), ("fmod", 4), ("floor", 2),
+    for name, argc in (("difftime", 4), ("strtof", 2), ("pow", 4), ("fmod", 4), ("floor", 2),
                        ("ceil", 2), ("_gcvt", 4), ("_ecvt", 5), ("_fcvt", 5), ("bsearch", 5)):
         add(name, argc, approx(name))
+
+
+# NtQueryVirtualMemory is not in speakeasy: the blind stub answers STATUS_SUCCESS and leaves the structure as the
+# program cleared it (base 0, size 0), so a program that walks memory region by region (to find what to patch:
+# AMSI, ETW, EDR hooks; shellcode looking for a module) asks about address 0 forever. Answered like VirtualQuery.
+STATUS = {"ok": 0, "info_length": 0xC0000004, "invalid_parameter": 0xC000000D, "invalid_info_class": 0xC0000003}
+
+
+def patch_ntdll():
+    from speakeasy.winenv.api import api as _api
+    from speakeasy.winenv.api.usermode import ntdll as _n
+    from speakeasy.winenv.arch import CALL_CONV_STDCALL as STD
+
+    N = _n.Ntdll
+    if any(getattr(getattr(N, a, None), "__apihook__", (None,))[0] == "NtQueryVirtualMemory"
+           for a in dir(N) if not a.startswith("__")):
+        return                                         # speakeasy has it (a newer version): keep its own
+
+    def query(self, emu, argv, ctx=_api.NO_CONTEXT):
+        """NTSTATUS NtQueryVirtualMemory(HANDLE, PVOID BaseAddress, MEMORY_INFORMATION_CLASS, PVOID, SIZE_T,
+        PSIZE_T ReturnLength) — MemoryBasicInformation (0) through kernel32's VirtualQuery / VirtualQueryEx."""
+        hproc, addr, cls, buf, length, ret_len = (list(argv) + [0] * 6)[:6]
+        if cls != 0:
+            return STATUS["invalid_info_class"]
+        k32 = emu.api.load_api_handler("kernel32")
+        ptr = emu.get_ptr_size()
+        need = 0x30 if ptr == 8 else 0x1C
+        if length < need or not buf:
+            if ret_len:
+                self.mem_write(ret_len, need.to_bytes(ptr, "little"))
+            return STATUS["info_length"]
+        current = hproc in (0xFFFFFFFFFFFFFFFF, 0xFFFFFFFF, 0) or hproc == (1 << (8 * ptr)) - 1
+        got = (k32.VirtualQuery(emu, [addr, buf, length]) if current
+               else k32.VirtualQueryEx(emu, [hproc, addr, buf, length]))
+        if not got:
+            return STATUS["invalid_parameter"]         # past the top of user space, as Windows answers
+        if ret_len:
+            self.mem_write(ret_len, int(got).to_bytes(ptr, "little"))
+        return STATUS["ok"]
+    query.__name__ = "dtx_NtQueryVirtualMemory"
+    hooked = _api.ApiHandler.apihook("NtQueryVirtualMemory", argc=6, conv=STD)(query)
+    N.dtx_NtQueryVirtualMemory = hooked
+    zw = _api.ApiHandler.apihook("ZwQueryVirtualMemory", argc=6, conv=STD)(
+        lambda self, emu, argv, ctx=_api.NO_CONTEXT: query(self, emu, argv, ctx))
+    N.dtx_ZwQueryVirtualMemory = zw
 
 
 def note_stubs(se):
@@ -1020,6 +1150,7 @@ def run_speakeasy():
                           api_loop_calls=CFG["max_api_calls"], instructions=0)
     try:
         patch_msvcrt()                              # before the emulator builds its API handlers
+        patch_ntdll()
     except Exception as e:  # noqa: BLE001
         STATE["note"] = f"C runtime additions not loaded: {e!r}"
     try:
