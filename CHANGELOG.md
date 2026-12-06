@@ -4,6 +4,14 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.316.0 — 2026-12-06 (#413)
+
+**Lua loaders: payloads decoded by the script's own code come out statically**
+
+- A Lua script that decodes its payload in plain Lua (string swaps, Base64 with the `bit` library, rotations) now gives the decoded program as a Nested child, also when it is put in memory with LuaJIT's `ffi.copy` to be injected.
+- Big scripts (hundreds of KB of encoded data) get enough time to finish decoding.
+- More of Lua is followed: block-scoped `local`, `0` and `""` as true, `s:sub()`, `...` / `select`, `pcall`, `require` aliases.
+
 ## 1.315.0 — 2026-12-05 (#412)
 
 **Dynamic: runs for installers and Linux droppers, and real floating-point answers**

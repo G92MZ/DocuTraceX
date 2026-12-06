@@ -296,7 +296,10 @@ Exception unwinding (`RtlUnwindEx`, `RtlVirtualUnwind`, `RtlLookupFunctionEntry`
 A program that raises an error and catches it (a C++ exception, or a Lua error in x64 LuaJIT through `pcall` /
 `error`) goes wrong from that point. The trace says so in its own highlight. For a LuaJIT loader, the static
 analysis of its Lua script follows the FFI calls (`ffi.C.VirtualAlloc`, `ffi.copy`, `CreateThread`) without
-running it.
+running it. That is also the way out when the script hides its payload behind a decoder written in Lua itself
+(hundreds of KB decoded character by character): interpreted inside the emulator it can need more than the
+run's time, while the static evaluator decodes it in well under a minute (big scripts get a bigger budget) and
+gives the program it copies into memory (`ffi.copy (a PE image into memory)`) as a Nested child.
 
 Strings of the process memory dump feed the IOCs only when the run produced them: those already in the sample
 or its files as they are on disk (a signed tool's own URLs, its PDB path) are left out, since static analysis
