@@ -594,6 +594,7 @@ class Parser:
         self.t = toks
         self.i = 0
         self.p = prof
+        self.spans: dict[int, int] = {}
 
     def peek(self, k: int = 0) -> Tok:
         return self.t[min(self.i + k, len(self.t) - 1)]
@@ -1023,6 +1024,17 @@ class Parser:
         return ("cfor", line, init, cond, stp, body)
 
     def funcdef(self, ahk: bool = False) -> Any:
+        start = self.i
+        node = self._funcdef(ahk)
+        self._span(node[4], start)
+        return node
+
+    def _span(self, body: Any, start: int) -> None:
+        """How many tokens a function's code takes (for the code defined and never called)."""
+        if isinstance(body, list):
+            self.spans[id(body)] = self.i - start
+
+    def _funcdef(self, ahk: bool = False) -> Any:
         line = self.peek().line
         if not ahk:
             self.next()
@@ -1481,6 +1493,12 @@ class Parser:
         return ("table", items)
 
     def anon_func(self, kind: str) -> Any:
+        start = self.i
+        node = self._anon_func(kind)
+        self._span(node[2], start)
+        return node
+
+    def _anon_func(self, kind: str) -> Any:
         params: list = []
         if self.isop("("):
             self.next()
@@ -1645,6 +1663,10 @@ class Interp:  # noqa: PLR0904
         self.g = Scope()
         self.funcs: dict[str, Func] = {}
         self.steps = 0
+        self.spans: dict[int, int] = {}
+        self.defined: dict[int, int] = {}
+        self.called: set[int] = set()
+        self.total_tokens = 0
         big = len(source) >= BIG_SOURCE if isinstance(source, str) else False
         self.max_steps = MAX_STEPS_BIG if big else MAX_STEPS
         self.max_seconds = MAX_SECONDS_BIG if big else MAX_SECONDS
@@ -1667,7 +1689,33 @@ class Interp:  # noqa: PLR0904
 
     # -- running ---------------------------------------------------------------------------------
     def parse(self, code: str) -> list:
-        return Parser(tokenize(code, self.p), self.p).program()
+        toks = tokenize(code, self.p)
+        ps = Parser(toks, self.p)
+        prog = ps.program()
+        self.spans.update(ps.spans)
+        if not self.total_tokens:
+            self.total_tokens = len(toks)
+            if self.p.name == "lua":           # a Lua 5.1 bytecode VM: its opcode-name table, however escaped
+                self.lua_vms = sum(1 for i, t in enumerate(toks[:-4]) if t.k == "str" and t.v == "MOVE"
+                                   and toks[i + 2].k == "str" and toks[i + 2].v == "LOADK"
+                                   and toks[i + 4].k == "str" and toks[i + 4].v == "LOADBOOL")
+        return prog
+
+    def made(self, body: Any) -> None:
+        if id(body) in self.spans:
+            self.defined.setdefault(id(body), self.spans[id(body)])
+
+    def unused_code(self) -> dict[str, Any] | None:
+        """Functions the script defines and never calls, by their share of the script's code: filler (decoy
+        copies of a decoder or a bytecode VM) that buries the few lines doing the work."""
+        left = [n for k, n in self.defined.items() if k not in self.called]
+        if not left or not self.total_tokens:
+            return None
+        out: dict[str, Any] = {"functions": len(left), "tokens": sum(left),
+                               "share": round(sum(left) / self.total_tokens, 2)}
+        if getattr(self, "lua_vms", 0):
+            out["lua_vms"] = self.lua_vms
+        return out
 
     def run(self, code: str) -> None:
         try:
@@ -1696,6 +1744,7 @@ class Interp:  # noqa: PLR0904
             if st and st[0] == "func":
                 _, _line, name, params, body = st
                 self.funcs[self.fkey(name)] = Func(name, params, body, self.source)
+                self.made(body)
             elif st and st[0] == "block":
                 self.hoist(st[2])
 
@@ -1816,6 +1865,7 @@ class Interp:  # noqa: PLR0904
         elif k == "func":
             _, _, name, params, body = st
             self.funcs[self.fkey(name)] = Func(name, params, body, self.source)
+            self.made(body)
         elif k == "return":
             raise _Return(self.eval(st[2], sc) if st[2] is not None else None)
         elif k == "break":
@@ -2341,6 +2391,7 @@ class Interp:  # noqa: PLR0904
             return self.rblock(e, sc)
         if k == "lambda":
             params, body, is_expr = e[1], e[2], e[3]
+            self.made(body)
             return Func("anonymous", params, body, self.source, expr=is_expr, closure=sc)
         if k == "perlblock":
             return Func("block", [], e[1], self.source, closure=sc)
@@ -2777,6 +2828,7 @@ class Interp:  # noqa: PLR0904
         return out
 
     def call_func(self, f: Func, args: list, sc: Scope | None) -> Any:
+        self.called.add(id(f.body))
         if self.call_depth >= MAX_CALL_DEPTH:
             raise Limit("call depth")
         new = Scope(f.closure if f.closure is not None else (self.g if self.p.name != "ahk" else self.g))
@@ -2884,6 +2936,7 @@ class Interp:  # noqa: PLR0904
 
     def block_value(self, f: Func, args: list) -> Any:
         """A block / lambda's value: its last expression."""
+        self.called.add(id(f.body))
         new = Scope(f.closure)
         for i, (pn, _d) in enumerate(f.params):
             new.vars[pn] = args[i] if i < len(args) else None
@@ -4691,6 +4744,9 @@ def resolve_lang(code: str, lang: str, location: str = "") -> Sinks:
         it.errors.append("recursion")
     s.errors = it.errors  # type: ignore[attr-defined]
     s.stats = {"steps": it.steps, "seconds": round(time.monotonic() - it.t0, 2)}  # type: ignore[attr-defined]
+    unused = it.unused_code()
+    if unused:
+        s.stats["unused_code"] = unused  # type: ignore[attr-defined]
     return s
 
 

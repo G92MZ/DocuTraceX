@@ -38,12 +38,34 @@ def run(resolve: Callable[..., Any], code: str, loc: str, prefix: str, alt: str 
         ev = "\n".join(f"{r['sink']}: {r['size']} bytes {r['type']} · {' → '.join(r['recipe'])}" for r in rows[:10])
         findings.insert(0, {"rule": f"{prefix}_resolved_stages", "severity": "high" if binaries else "medium",
                             "detail": detail, "evidence": ev})
+    # only for a script that does something (a library of functions nobody calls here is not filler)
+    active = bool(rows or sinks.downloads or sinks.unresolved
+                  or any(str(x.get("what", "")).endswith((" launches", " runs")) for x in sinks.steps))
+    decoy = _decoy(prefix, getattr(sinks, "stats", {}).get("unused_code")) if active else None
+    if decoy:
+        findings.append(decoy)
     summary = {"stages": rows, "downloads": sinks.downloads, "unresolved": sinks.unresolved,
                "steps": sinks.steps[:600], "errors": getattr(sinks, "errors", [])[:40],
                "stats": getattr(sinks, "stats", {})}
     if not rows and not sinks.downloads and not sinks.unresolved:
-        return {"stages": [], "findings": [], "summary": summary}
+        return {"stages": [], "findings": [decoy] if decoy else [], "summary": summary}
     return {"stages": stages, "findings": findings, "summary": summary}
+
+
+DECOY_SHARE = 0.4             # of the script's code, in functions defined and never called
+DECOY_TOKENS = 5000
+
+
+def _decoy(prefix: str, u: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Much of the script is code that never runs: filler to bury the few lines that do the work."""
+    if not u or u.get("share", 0) < DECOY_SHARE or u.get("tokens", 0) < DECOY_TOKENS:
+        return None
+    vms = u.get("lua_vms", 0)
+    detail = (f"{round(u['share'] * 100)}% of the script is code that never runs: {u['functions']} function(s) "
+              "defined and never called" + (f", including {vms} embedded Lua bytecode interpreter(s)" if vms else "")
+              + " — filler that buries the few lines doing the work (anti-analysis)")
+    return {"rule": f"{prefix}_decoy_code", "severity": "medium", "attack": "T1027", "detail": detail,
+            "evidence": f"{u['tokens']} tokens of never-called code"}
 
 
 def merge(mine: list[dict[str, Any]], theirs: list[dict[str, Any]]) -> list[dict[str, Any]]:

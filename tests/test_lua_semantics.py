@@ -54,7 +54,19 @@ def test_hollowing_loader_sample(tmp_path: Path) -> None:
     p.write_bytes(data)
     r = genscript.analyze(p)
     rules = {f["rule"] for f in r["findings"]}
-    assert {"script_process_injection", "lua_resolved_stages"} <= rules
+    assert {"script_process_injection", "lua_resolved_stages", "lua_decoy_code"} <= rules
+    decoy = next(f for f in r["findings"] if f["rule"] == "lua_decoy_code")
+    assert "8 embedded Lua bytecode interpreter(s)" in decoy["detail"]
     st = [s for s in r["scripts"][0]["decoded_stages"] if s.get("sink") == "ffi.copy (a PE image into memory)"]
     pe = base64.b64decode(st[0]["data_b64"])
     assert pe[:2] == b"MZ" and b"inert DocuTraceX hollowing payload" in pe
+
+
+def test_library_of_functions_is_not_filler() -> None:
+    from docutracex.resolve import report
+    code = "\n".join(f"local function helper{i}(a, b)\n  local t = {{}}\n  for k = 1, 10 do t[k] = a + b * k end\n"
+                     f"  return t\nend" for i in range(400))
+    got = report.run(LUA, code, "t", "lua")
+    assert not any(f["rule"] == "lua_decoy_code" for f in got["findings"])       # nothing done: no verdict
+    got = report.run(LUA, code + '\nos.execute("calc.exe")', "t", "lua")
+    assert any(f["rule"] == "lua_decoy_code" for f in got["findings"])
