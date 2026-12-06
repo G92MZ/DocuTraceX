@@ -292,7 +292,12 @@ Any other C runtime call without emulation still answers 1, but as cdecl (the ca
 API that fell back to a blind answer is recorded and highlighted in the trace (*N API(s) with no emulation
 answered 1 blindly*), because what the sample did after them may not be what it does for real.
 
-Exception unwinding (`RtlUnwindEx`, `RtlVirtualUnwind`, `RtlLookupFunctionEntry`) is not emulated either.
+`NtQueryVirtualMemory` / `ZwQueryVirtualMemory` (MemoryBasicInformation) are answered from the emulator's memory
+map, as `VirtualQuery` is: a program that walks memory region by region (a loader looking for AMSI / ETW / EDR
+code to patch, shellcode looking for a module) gets each region's base, size, state and protection and moves on.
+Unanswered, it asked about address 0 until the run timed out.
+
+Exception unwinding (`RtlUnwindEx`, `RtlVirtualUnwind`, `RtlLookupFunctionEntry`) is not emulated.
 A program that raises an error and catches it (a C++ exception, or a Lua error in x64 LuaJIT through `pcall` /
 `error`) goes wrong from that point. The trace says so in its own highlight. For a LuaJIT loader, the static
 analysis of its Lua script follows the FFI calls (`ffi.C.VirtualAlloc`, `ffi.copy`, `CreateThread`) without

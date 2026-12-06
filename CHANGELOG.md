@@ -4,6 +4,12 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.317.0 — 2026-12-06 (#414)
+
+**Dynamic: programs that walk memory no longer get stuck**
+
+- `NtQueryVirtualMemory` now answers with the real memory layout of the emulated process. Loaders that scan memory for what to patch (AMSI, ETW, EDR hooks) used to loop on address 0 until the run timed out; now they move on and the trace shows what they do next.
+
 ## 1.316.0 — 2026-12-06 (#413)
 
 **Lua loaders: payloads decoded by the script's own code come out statically**
