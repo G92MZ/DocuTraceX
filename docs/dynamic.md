@@ -301,7 +301,8 @@ running it. That is also the way out when the script hides its payload behind a 
 run's time, while the static evaluator decodes it in well under a minute (big scripts get a bigger budget) and
 gives the program it copies into memory (`ffi.copy (a PE image into memory)`) as a Nested child. Filler the
 script never calls (decoy copies of a bytecode interpreter, say) costs nothing there, and is reported as
-`<lang>_decoy_code` with its share of the script.
+`<lang>_decoy_code` with its share of the script (JavaScript, VBScript, PowerShell, AutoIt and Python read it
+from the text: functions nothing reachable names, even in a string).
 
 Strings of the process memory dump feed the IOCs only when the run produced them: those already in the sample
 or its files as they are on disk (a signed tool's own URLs, its PDB path) are left out, since static analysis

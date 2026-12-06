@@ -11,7 +11,7 @@ the entries between the version you had and the new one.
 - A Lua script that decodes its payload in plain Lua (string swaps, Base64 with the `bit` library, rotations) now gives the decoded program as a Nested child, also when it is put in memory with LuaJIT's `ffi.copy` to be injected.
 - Big scripts (hundreds of KB of encoded data) get enough time to finish decoding.
 - More of Lua is followed: block-scoped `local`, `0` and `""` as true, `s:sub()`, `...` / `select`, `pcall`, `require` aliases.
-- New finding when most of a script is code that never runs (decoy functions, copies of a bytecode interpreter): filler that hides the few lines doing the work. Lua, PHP, Perl, Ruby and AutoHotkey.
+- New finding when most of a script is code that never runs (decoy functions, copies of a bytecode interpreter): filler that hides the few lines doing the work. Lua, PHP, Perl, Ruby, AutoHotkey, JavaScript, VBScript, PowerShell, AutoIt and Python.
 
 ## 1.315.0 — 2026-12-05 (#412)
 

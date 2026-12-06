@@ -9,8 +9,10 @@ the same stage.
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
+from . import decoy as decoy_mod
 from . import transforms
 
 
@@ -41,7 +43,14 @@ def run(resolve: Callable[..., Any], code: str, loc: str, prefix: str, alt: str 
     # only for a script that does something (a library of functions nobody calls here is not filler)
     active = bool(rows or sinks.downloads or sinks.unresolved
                   or any(str(x.get("what", "")).endswith((" launches", " runs")) for x in sinks.steps))
-    decoy = _decoy(prefix, getattr(sinks, "stats", {}).get("unused_code")) if active else None
+    decoy = None
+    if active:
+        u = getattr(sinks, "stats", {}).get("unused_code")
+        if u is None and prefix in decoy_mod.LANGS:
+            u = decoy_mod.static(code, prefix)
+            if u and isinstance(getattr(sinks, "stats", None), dict):
+                sinks.stats["unused_code"] = u  # type: ignore[attr-defined]
+        decoy = _decoy(getattr(sinks, "lang", prefix) or prefix, u)
     if decoy:
         findings.append(decoy)
     summary = {"stages": rows, "downloads": sinks.downloads, "unresolved": sinks.unresolved,
@@ -53,19 +62,23 @@ def run(resolve: Callable[..., Any], code: str, loc: str, prefix: str, alt: str 
 
 
 DECOY_SHARE = 0.4             # of the script's code, in functions defined and never called
-DECOY_TOKENS = 5000
+DECOY_TOKENS = 5000           # generic evaluator (measured while it runs)
+DECOY_CHARS = 20000           # the other languages (read from the text)
 
 
 def _decoy(prefix: str, u: dict[str, Any] | None) -> dict[str, Any] | None:
     """Much of the script is code that never runs: filler to bury the few lines that do the work."""
-    if not u or u.get("share", 0) < DECOY_SHARE or u.get("tokens", 0) < DECOY_TOKENS:
+    if not u or u.get("share", 0) < DECOY_SHARE:
+        return None
+    if u.get("tokens", 0) < DECOY_TOKENS and u.get("chars", 0) < DECOY_CHARS:
         return None
     vms = u.get("lua_vms", 0)
     detail = (f"{round(u['share'] * 100)}% of the script is code that never runs: {u['functions']} function(s) "
               "defined and never called" + (f", including {vms} embedded Lua bytecode interpreter(s)" if vms else "")
               + " — filler that buries the few lines doing the work (anti-analysis)")
     return {"rule": f"{prefix}_decoy_code", "severity": "medium", "attack": "T1027", "detail": detail,
-            "evidence": f"{u['tokens']} tokens of never-called code"}
+            "evidence": f"{u['tokens']} tokens of never-called code" if "tokens" in u
+            else f"{u['chars']} characters in functions nothing reaches"}
 
 
 def merge(mine: list[dict[str, Any]], theirs: list[dict[str, Any]]) -> list[dict[str, Any]]:
