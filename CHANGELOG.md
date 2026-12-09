@@ -4,6 +4,14 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.326.0 — 2026-12-09 (#423)
+
+**Python .pyc read by DocuTraceX itself, any version 3.8–3.14 (first step to replace pycdc)**
+
+- Compiled Python files now come back as readable pseudo-source — imports, calls with their arguments, functions and classes — even without pycdc and whatever Python version made them.
+- Bytecode from another Python version no longer falls back to bare strings.
+- While pycdc is installed, the script note compares the calls each one recovered.
+
 ## 1.325.0 — 2026-12-09 (#422)
 
 **Own PDF object parser (first step to replace peepdf, pdfid and pdf-parser)**

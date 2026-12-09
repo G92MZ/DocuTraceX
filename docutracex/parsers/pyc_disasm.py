@@ -1,0 +1,876 @@
+"""Python bytecode, any CPython 3.8–3.14, read in pure Python (own code; replaces pycdc).
+
+The analysing interpreter's ``marshal`` / ``dis`` only understand their own
+version and can crash natively on foreign bytecode, so this module does it all
+by hand:
+
+* ``loads`` — a bounds-checked reader of the marshal format (refs, interned
+  strings, small tuples, code objects of every layout 3.8 → 3.14);
+* the opcode tables of each release (``pyc_opcodes.json``, extracted from the
+  CPython ``opcode`` modules), with EXTENDED_ARG and the 3.11+ inline caches;
+* ``pseudo_source`` — a stack simulation that turns the instructions back into
+  statements: imports, assignments, calls with their arguments and keywords,
+  f-strings, ``def`` / ``class`` with their bodies, conditions and loops as flat
+  lines. Not a full decompiler (no nested blocks), but every call, string and
+  name is there, readable and scannable by the behaviour rules.
+
+Nothing is executed and the reader never trusts a size or an index.
+
+A new CPython release: ``python scripts/pyc_opcodes.py 3.15`` extracts its
+table and reports what the reader still lacks (see that script's docstring).
+"""
+
+from __future__ import annotations
+
+import json
+import struct
+from pathlib import Path
+from typing import Any
+
+_TABLES: dict[str, dict[str, Any]] = json.loads(
+    (Path(__file__).with_name("pyc_opcodes.json")).read_text(encoding="utf-8"))
+# first magic of each release line (the json holds the final one)
+_FIRST_MAGIC = {"3.8": 3400, "3.9": 3420, "3.10": 3430, "3.11": 3450, "3.12": 3500, "3.13": 3550,
+                "3.14": 3600}
+_MAX_DEPTH = 200
+_MAX_ITEMS = 1_000_000
+_MAX_LINES = 20_000
+
+
+def _vt(ver: str) -> tuple[int, ...]:
+    return tuple(int(x) for x in ver.split("."))
+
+
+def version_for_magic(magic: int) -> str | None:
+    for ver, first in sorted(_FIRST_MAGIC.items(), key=lambda kv: kv[1], reverse=True):
+        if magic >= first:
+            return ver if magic <= _TABLES[ver]["magic"] + 40 else None
+    return None
+
+
+def pyc_version(blob: bytes) -> str | None:
+    if len(blob) < 16 or blob[2:4] != b"\r\n":
+        return None
+    return version_for_magic(struct.unpack_from("<H", blob, 0)[0])
+
+
+# --- marshal ------------------------------------------------------------------
+
+class Code:
+    """A code object, version-neutral."""
+
+    def __init__(self) -> None:
+        self.argcount = self.posonly = self.kwonly = self.flags = self.firstlineno = 0
+        self.code = b""
+        self.consts: list[Any] = []
+        self.names: list[str] = []
+        self.varnames: list[str] = []
+        self.cellvars: list[str] = []
+        self.freevars: list[str] = []
+        self.localsplus: list[str] = []
+        self.name = self.qualname = self.filename = ""
+
+    def __repr__(self) -> str:
+        return f"<code {self.qualname or self.name}>"
+
+
+class _Null:
+    def __repr__(self) -> str:
+        return "<NULL>"
+
+
+NULL = _Null()
+
+
+class MarshalError(ValueError):
+    pass
+
+
+class _Reader:
+    def __init__(self, data: bytes, ver: str) -> None:
+        self.d, self.i, self.ver = data, 0, tuple(int(x) for x in ver.split("."))
+        self.refs: list[Any] = []
+        self.items = 0
+
+    def take(self, n: int) -> bytes:
+        if n < 0 or self.i + n > len(self.d):
+            raise MarshalError("truncated")
+        b = self.d[self.i:self.i + n]
+        self.i += n
+        return b
+
+    def i32(self) -> int:
+        return struct.unpack("<i", self.take(4))[0]
+
+    def u32(self) -> int:
+        return struct.unpack("<I", self.take(4))[0]
+
+    def byte(self) -> int:
+        return self.take(1)[0]
+
+    def obj(self, depth: int = 0) -> Any:
+        if depth > _MAX_DEPTH:
+            raise MarshalError("too deep")
+        self.items += 1
+        if self.items > _MAX_ITEMS:
+            raise MarshalError("too many items")
+        code = self.byte()
+        flag, t = code & 0x80, chr(code & 0x7F)
+        slot = None
+        if flag and t not in "r":
+            slot = len(self.refs)
+            self.refs.append(None)
+
+        def keep(v: Any) -> Any:
+            if slot is not None:
+                self.refs[slot] = v
+            return v
+
+        if t == "0":
+            return NULL
+        if t == "N":
+            return None
+        if t == "F":
+            return False
+        if t == "T":
+            return True
+        if t == ".":
+            return Ellipsis
+        if t == "S":
+            return StopIteration
+        if t == "i":
+            return keep(self.i32())
+        if t == "I":
+            return keep(struct.unpack("<q", self.take(8))[0])
+        if t == "l":
+            n = self.i32()
+            digits = [struct.unpack("<H", self.take(2))[0] for _ in range(min(abs(n), 100_000))]
+            v = sum(dg << (15 * k) for k, dg in enumerate(digits))
+            return keep(-v if n < 0 else v)
+        if t == "g":
+            return keep(struct.unpack("<d", self.take(8))[0])
+        if t == "f":
+            return keep(float(self.take(self.byte()).decode("ascii", "replace") or 0))
+        if t == "y":
+            return keep(complex(*struct.unpack("<dd", self.take(16))))
+        if t == "x":
+            re_ = float(self.take(self.byte()) or 0)
+            return keep(complex(re_, float(self.take(self.byte()) or 0)))
+        if t == "s":
+            return keep(self.take(self.u32()))
+        if t in "tu":
+            return keep(self.take(self.u32()).decode("utf-8", "surrogatepass"))
+        if t in "aA":
+            return keep(self.take(self.u32()).decode("latin-1"))
+        if t in "zZ":
+            return keep(self.take(self.byte()).decode("latin-1"))
+        if t == "r":
+            k = self.u32()
+            if k >= len(self.refs):
+                raise MarshalError("bad ref")
+            return self.refs[k]
+        if t in "([<>":
+            n = self.u32()
+            if n > len(self.d):
+                raise MarshalError("bad size")
+            lst: list[Any] = []
+            keep(lst if t == "[" else ())
+            for _ in range(n):
+                lst.append(self.obj(depth + 1))
+            v = lst if t == "[" else tuple(lst) if t == "(" else frozenset(_hashable(x) for x in lst)
+            return keep(v)
+        if t == ")":
+            n = self.byte()
+            lst = [self.obj(depth + 1) for _ in range(n)]
+            return keep(tuple(lst))
+        if t == "{":
+            dct: dict[Any, Any] = {}
+            keep(dct)
+            while True:
+                k = self.obj(depth + 1)
+                if k is NULL:
+                    return dct
+                dct[_hashable(k)] = self.obj(depth + 1)
+        if t == ":":                                     # slice (3.14)
+            return keep(slice(self.obj(depth + 1), self.obj(depth + 1), self.obj(depth + 1)))
+        if t == "c":
+            co = Code()
+            keep(co)
+            self._code(co, depth)
+            return co
+        raise MarshalError(f"unknown marshal type {t!r} at {self.i - 1}")
+
+    def _code(self, co: Code, depth: int) -> None:
+        co.argcount = self.i32()
+        co.posonly = self.i32()
+        co.kwonly = self.i32()
+        if self.ver < (3, 11):
+            self.i32()                                   # nlocals
+        self.i32()                                       # stacksize
+        co.flags = self.i32()
+        co.code = self.obj(depth + 1)
+        co.consts = list(self.obj(depth + 1) or ())
+        co.names = [str(x) for x in self.obj(depth + 1) or ()]
+        if self.ver < (3, 11):
+            co.varnames = [str(x) for x in self.obj(depth + 1) or ()]
+            co.freevars = [str(x) for x in self.obj(depth + 1) or ()]
+            co.cellvars = [str(x) for x in self.obj(depth + 1) or ()]
+            co.filename = str(self.obj(depth + 1))
+            co.name = co.qualname = str(self.obj(depth + 1))
+            co.firstlineno = self.i32()
+            self.obj(depth + 1)                          # lnotab / linetable
+        else:
+            co.localsplus = [str(x) for x in self.obj(depth + 1) or ()]
+            kinds = self.obj(depth + 1) or b""
+            co.varnames = [n for n, k in zip(co.localsplus, kinds) if k & 0x20]
+            co.filename = str(self.obj(depth + 1))
+            co.name = str(self.obj(depth + 1))
+            co.qualname = str(self.obj(depth + 1))
+            co.firstlineno = self.i32()
+            self.obj(depth + 1)                          # linetable
+            self.obj(depth + 1)                          # exceptiontable
+        if not isinstance(co.code, bytes):
+            raise MarshalError("code without bytes")
+
+
+def _hashable(x: Any) -> Any:
+    try:
+        hash(x)
+        return x
+    except TypeError:
+        return repr(x)
+
+
+def loads(data: bytes, ver: str) -> Any:
+    return _Reader(data, ver).obj()
+
+
+def load_pyc(blob: bytes) -> tuple[Code, str]:
+    ver = pyc_version(blob)
+    if ver is None:
+        raise MarshalError("not a .pyc of CPython 3.8–3.14")
+    co = loads(blob[16:], ver)
+    if not isinstance(co, Code):
+        raise MarshalError("no code object")
+    return co, ver
+
+
+# --- instructions -------------------------------------------------------------
+
+class Instr:
+    __slots__ = ("arg", "offset", "op", "opname")
+
+    def __init__(self, offset: int, op: int, opname: str, arg: int) -> None:
+        self.offset, self.op, self.opname, self.arg = offset, op, opname, arg
+
+
+def instructions(co: Code, ver: str) -> list[Instr]:
+    tab = _TABLES[ver]
+    names = {v: k for k, v in tab["opmap"].items()}
+    cache = tab.get("cache", {})
+    have = tab["have_argument"]
+    code, out, ext, i = co.code, [], 0, 0
+    while i + 1 < len(code):
+        op, arg = code[i], code[i + 1]
+        name = names.get(op, f"<{op}>")
+        start = i
+        i += 2
+        if name == "EXTENDED_ARG":
+            ext = (ext | arg) << 8
+            continue
+        full = ext | arg if op >= have else 0
+        ext = 0
+        out.append(Instr(start, op, name, full))
+        i += 2 * cache.get(name, 0)
+    return out
+
+
+def jump_target(ins: Instr, ver: str) -> int | None:
+    tab = _TABLES[ver]
+    unit = 2 if _vt(ver) >= (3, 10) else 1
+    if ins.op in tab["hasjabs"]:
+        return ins.arg * unit
+    if ins.op in tab["hasjrel"]:
+        cache = tab.get("cache", {}).get(ins.opname, 0)
+        nxt = ins.offset + 2 + 2 * cache
+        back = "BACKWARD" in ins.opname or ins.opname in ("JUMP_BACKWARD_NO_INTERRUPT",)
+        return nxt - ins.arg * unit if back else nxt + ins.arg * unit
+    return None
+
+
+# --- pseudo source ------------------------------------------------------------
+
+class V:
+    """A stack value: its source text, the Python constant when known, a kind."""
+
+    __slots__ = ("extra", "kind", "py", "text")
+
+    def __init__(self, text: str, py: Any = None, kind: str = "expr", extra: Any = None) -> None:
+        self.text, self.py, self.kind, self.extra = text, py, kind, extra
+
+    def __repr__(self) -> str:
+        return self.text
+
+
+_BIN = {"ADD": "+", "SUBTRACT": "-", "MULTIPLY": "*", "TRUE_DIVIDE": "/", "FLOOR_DIVIDE": "//",
+        "MODULO": "%", "POWER": "**", "LSHIFT": "<<", "RSHIFT": ">>", "AND": "&", "OR": "|", "XOR": "^",
+        "MATRIX_MULTIPLY": "@"}
+_LOADS = {"LOAD_NAME", "LOAD_GLOBAL", "LOAD_FAST", "LOAD_DEREF", "LOAD_CLASSDEREF", "LOAD_FAST_CHECK",
+          "LOAD_FAST_AND_CLEAR", "LOAD_FAST_BORROW", "LOAD_FROM_DICT_OR_GLOBALS", "LOAD_FROM_DICT_OR_DEREF",
+          "LOAD_CLOSURE"}
+_STORES = {"STORE_NAME", "STORE_GLOBAL", "STORE_FAST", "STORE_DEREF"}
+_QUIET = {"NOP", "CACHE", "RESUME", "PRECALL", "TO_BOOL", "NOT_TAKEN", "COPY_FREE_VARS", "MAKE_CELL",
+          "RETURN_GENERATOR", "SETUP_ANNOTATIONS", "GEN_START", "EXTENDED_ARG", "INTERPRETER_EXIT",
+          "POP_BLOCK", "SETUP_LOOP", "JUMP_FORWARD", "JUMP_BACKWARD", "JUMP_ABSOLUTE", "JUMP",
+          "JUMP_NO_INTERRUPT", "JUMP_BACKWARD_NO_INTERRUPT", "END_FOR", "POP_ITER", "END_SEND",
+          "ASYNC_GEN_WRAP"}
+_RESET = {"SETUP_FINALLY", "SETUP_EXCEPT", "PUSH_EXC_INFO", "POP_EXCEPT", "RERAISE", "CHECK_EXC_MATCH",
+          "WITH_EXCEPT_START", "END_FINALLY", "BEGIN_FINALLY", "CALL_FINALLY", "POP_FINALLY",
+          "WITH_CLEANUP_START", "WITH_CLEANUP_FINISH", "JUMP_IF_NOT_EXC_MATCH", "CLEANUP_THROW",
+          "SEND", "YIELD_FROM", "GET_YIELD_FROM_ITER", "SETUP_ASYNC_WITH", "BEFORE_ASYNC_WITH",
+          "GET_AWAITABLE", "GET_AITER", "GET_ANEXT", "END_ASYNC_FOR"}
+
+
+_CLASS_NOISE = {"__module__", "__qualname__", "__firstlineno__", "__classdict__", "__static_attributes__",
+                "__classcell__", "__doc__"}
+
+
+def _lit(v: Any) -> str:
+    if isinstance(v, Code):
+        return f"<code {v.qualname or v.name}>"
+    if isinstance(v, frozenset):
+        return "{" + ", ".join(_lit(x) for x in v) + "}" if v else "frozenset()"
+    if isinstance(v, tuple):
+        return "(" + ", ".join(_lit(x) for x in v) + ("," if len(v) == 1 else "") + ")"
+    r = repr(v)
+    return r if len(r) < 4000 else r[:4000] + "…"
+
+
+class _Sim:
+    def __init__(self, ver: str, out: list[str], depth: int) -> None:
+        self.ver, self.out, self.depth = ver, out, depth
+        self.tab = _TABLES[ver]
+
+    def emit(self, line: str, ind: int) -> None:
+        if len(self.out) < _MAX_LINES:
+            self.out.append("    " * ind + line)
+
+    def run(self, co: Code, ind: int, module: bool = False) -> None:
+        ver = self.ver
+        v = tuple(int(x) for x in ver.split("."))
+        stack: list[V] = []
+        kwnames: tuple = ()
+        pending: tuple[str, V] | None = None             # for / with waiting for their target
+        locs = co.localsplus if v >= (3, 11) else co.varnames
+        cells = co.localsplus if v >= (3, 11) else co.cellvars + co.freevars
+        try:
+            ins_list = instructions(co, ver)
+        except Exception:  # noqa: BLE001
+            self.emit("# (bytecode unreadable)", ind)
+            return
+
+        def pop() -> V:
+            return stack.pop() if stack else V("?")
+
+        def popn(n: int) -> list[V]:
+            n = max(0, min(n, 10_000))
+            got = [pop() for _ in range(n)]
+            return got[::-1]
+
+        def name(k: int) -> str:
+            return co.names[k] if 0 <= k < len(co.names) else f"name_{k}"
+
+        def local(k: int) -> str:
+            return locs[k] if 0 <= k < len(locs) else f"local_{k}"
+
+        def cell(k: int) -> str:
+            return cells[k] if 0 <= k < len(cells) else f"cell_{k}"
+
+        def const(k: int) -> V:
+            c = co.consts[k] if 0 <= k < len(co.consts) else None
+            if isinstance(c, Code):
+                return V(_lit(c), c, "code")
+            return V(_lit(c), c, "const")
+
+        def store(target: str, val: V) -> None:
+            nonlocal pending
+            if val.kind == "unpack":
+                grp = val.extra
+                k = len(grp["names"])
+                grp["names"].append(("*" if k == grp["star"] else "") + target)
+                if len(grp["names"]) < grp["n"]:
+                    return
+                tgt = ", ".join(grp["names"])
+                if pending and pending[0] == "for" and grp["src"].text == "<item>":
+                    self.emit(f"for {tgt} in {pending[1].text}:", ind)
+                    pending = None
+                else:
+                    self.emit(f"{tgt} = {grp['src'].text}", ind)
+                return
+            if pending:
+                kind, src = pending
+                pending = None
+                if kind == "for":
+                    self.emit(f"for {target} in {src.text}:", ind)
+                    return
+                if kind == "with":
+                    self.emit(f"with {src.text} as {target}:", ind)
+                    return
+            if val.kind == "import":
+                mod = val.extra
+                if val.py:                                 # fromlist: the module is kept for IMPORT_FROM
+                    return
+                first = mod.split(".")[0]
+                self.emit(f"import {mod}" if target == first else f"import {mod} as {target}", ind)
+                return
+            if val.kind == "importfrom":
+                mod, nm = val.extra
+                self.emit(f"from {mod} import {nm}" + ("" if nm == target else f" as {target}"), ind)
+                return
+            if val.kind == "func":
+                self.function(val.extra, target, ind)
+                return
+            if val.kind == "class":
+                _cname, body, bases = val.extra
+                self.emit(f"class {target}{'(' + bases + ')' if bases else ''}:", ind)
+                if self.depth < 20 and isinstance(body, Code):
+                    _Sim(ver, self.out, self.depth + 1).run(body, ind + 1)
+                return
+            if target in _CLASS_NOISE:
+                return
+            self.emit(f"{target} = {val.text}", ind)
+
+        def load_name(op: str, arg: int) -> str:
+            if op == "LOAD_GLOBAL" and v >= (3, 11):
+                if arg & 1:
+                    stack.append(V("NULL", kind="null"))
+                return name(arg >> 1)
+            if op in ("LOAD_NAME", "LOAD_GLOBAL", "LOAD_FROM_DICT_OR_GLOBALS"):
+                return name(arg)
+            if op in ("LOAD_DEREF", "LOAD_CLASSDEREF", "LOAD_CLOSURE", "LOAD_FROM_DICT_OR_DEREF"):
+                return cell(arg)
+            return local(arg)
+
+        def call(args: list[V], kw: tuple = ()) -> None:
+            nk = len(kw)
+            pos, kws = (args[:-nk], args[-nk:]) if nk else (args, [])
+            f = pop()
+            if f.kind == "null":
+                f = pop()
+            elif stack and stack[-1].kind == "null":
+                pop()
+            if f.kind == "self":                            # 3.11–3.13 [meth, self] pair
+                f = pop() if stack else f
+            parts = [a.text for a in pos] + [f"{k}={a.text}" for k, a in zip(kw, kws)]
+            if f.kind == "enter":                           # 3.14 with: __enter__()
+                nonlocal pending
+                pending = ("with", V(f.text))
+                stack.append(V("<with value>"))
+                return
+            if f.text in ("None", "?", "NULL") or f.text.startswith("<with"):
+                stack.append(V("?"))
+                return
+            if f.text == "__build_class__" and len(pos) >= 2:
+                body = pos[0].extra.get("code") if pos[0].kind == "func" else None
+                cname = pos[1].py if isinstance(pos[1].py, str) else pos[1].text
+                stack.append(V(f"<class {cname}>", kind="class",
+                               extra=(cname, body,
+                                      ", ".join(a.text for a in pos[2:]))))
+                return
+            stack.append(V(f"{f.text}({', '.join(parts)})", kind="call"))
+
+        for ins in ins_list:
+            op, arg = ins.opname, ins.arg
+            try:
+                if op in _QUIET:
+                    continue
+                if op == "LOAD_CONST":
+                    stack.append(const(arg))
+                elif op == "LOAD_SMALL_INT":
+                    stack.append(V(str(arg), arg, "const"))
+                elif op in _LOADS:
+                    stack.append(V(load_name(op, arg)))
+                elif op in ("LOAD_FAST_LOAD_FAST", "LOAD_FAST_BORROW_LOAD_FAST_BORROW"):
+                    stack.append(V(local(arg >> 4)))
+                    stack.append(V(local(arg & 15)))
+                elif op in ("LOAD_ATTR", "LOAD_METHOD"):
+                    obj = pop()
+                    if op == "LOAD_ATTR" and v >= (3, 12):
+                        nm, meth = name(arg >> 1), arg & 1
+                    else:
+                        nm, meth = name(arg), op == "LOAD_METHOD"
+                    expr = V(f"{obj.text}.{nm}", extra=obj)
+                    if meth:
+                        stack.append(V("NULL", kind="null"))
+                    stack.append(expr)
+                elif op == "LOAD_SUPER_ATTR":
+                    popn(3)
+                    if arg & 1:
+                        stack.append(V("NULL", kind="null"))
+                    stack.append(V(f"super().{name(arg >> 2)}"))
+                elif op == "LOAD_BUILD_CLASS":
+                    stack.append(V("__build_class__"))
+                elif op == "LOAD_ASSERTION_ERROR":
+                    stack.append(V("AssertionError"))
+                elif op == "LOAD_LOCALS":
+                    stack.append(V("locals()"))
+                elif op == "LOAD_SPECIAL":                      # 3.14: pops 1, pushes 2
+                    x = pop()
+                    if arg == 0:
+                        stack.append(V("NULL", kind="null"))
+                        stack.append(V(x.text, kind="enter"))
+                    else:
+                        stack.append(V("<with exit>", kind="null"))
+                        stack.append(V("<with exit>", kind="null"))
+                elif op == "PUSH_NULL":
+                    stack.append(V("NULL", kind="null"))
+                elif op in _STORES:
+                    t = cell(arg) if op == "STORE_DEREF" else name(arg) if op in ("STORE_NAME", "STORE_GLOBAL") \
+                        else local(arg)
+                    store(t, pop())
+                elif op == "STORE_FAST_STORE_FAST":
+                    store(local(arg >> 4), pop())
+                    store(local(arg & 15), pop())
+                elif op == "STORE_FAST_LOAD_FAST":
+                    store(local(arg >> 4), pop())
+                    stack.append(V(local(arg & 15)))
+                elif op == "STORE_ATTR":
+                    obj = pop()
+                    val = pop()
+                    self.emit(f"{obj.text}.{name(arg)} = {val.text}", ind)
+                elif op == "STORE_SUBSCR":
+                    key, obj, val = pop(), pop(), pop()
+                    self.emit(f"{obj.text}[{key.text}] = {val.text}", ind)
+                elif op in ("DELETE_NAME", "DELETE_GLOBAL", "DELETE_FAST", "DELETE_DEREF"):
+                    nm = name(arg) if op in ("DELETE_NAME", "DELETE_GLOBAL") else local(arg)
+                    self.emit(f"del {nm}", ind)
+                elif op == "DELETE_ATTR":
+                    self.emit(f"del {pop().text}.{name(arg)}", ind)
+                elif op == "DELETE_SUBSCR":
+                    key, obj = pop(), pop()
+                    self.emit(f"del {obj.text}[{key.text}]", ind)
+                elif op == "IMPORT_NAME":
+                    fromlist, _level = pop(), pop()
+                    mod = name(arg)
+                    stack.append(V(mod, bool(fromlist.py), "import", mod))
+                elif op == "IMPORT_FROM":
+                    top = stack[-1] if stack and stack[-1].kind == "import" else None
+                    mod = top.extra if top else "?"
+                    if top is not None and not top.py and mod.rsplit(".", 1)[-1] == name(arg):
+                        stack.append(V(mod, False, "import", mod))        # import a.b as c
+                    else:
+                        stack.append(V(name(arg), kind="importfrom", extra=(mod, name(arg))))
+                elif op == "IMPORT_STAR" or (op == "CALL_INTRINSIC_1"
+                                             and _intrinsic(self.tab, arg) == "INTRINSIC_IMPORT_STAR"):
+                    m = pop()
+                    self.emit(f"from {m.extra or m.text} import *", ind)
+                    if op == "CALL_INTRINSIC_1":
+                        stack.append(V("None", None, "const"))
+                elif op == "CALL_INTRINSIC_1":
+                    x = pop()
+                    what = _intrinsic(self.tab, arg)
+                    stack.append(V(f"[*{x.text}]" if what == "INTRINSIC_LIST_TO_TUPLE" else x.text,
+                                   x.py, x.kind, x.extra) if what in ("INTRINSIC_LIST_TO_TUPLE", "INTRINSIC_UNARY_POSITIVE")
+                                 else x)
+                elif op == "KW_NAMES":
+                    c = co.consts[arg] if 0 <= arg < len(co.consts) else ()
+                    kwnames = tuple(c) if isinstance(c, tuple) else ()
+                elif op in ("CALL", "CALL_FUNCTION", "CALL_METHOD"):
+                    call(popn(arg), kwnames)
+                    kwnames = ()
+                elif op in ("CALL_FUNCTION_KW", "CALL_KW"):
+                    kn = pop()
+                    names_ = tuple(kn.py) if isinstance(kn.py, tuple) else ()
+                    call(popn(arg), names_)
+                elif op == "CALL_FUNCTION_EX":
+                    kw = pop() if arg & 1 else None
+                    a = pop()
+                    if v >= (3, 14) and kw is None and stack and stack[-1].kind == "null":
+                        pass
+                    f = pop()
+                    if f.kind == "null":
+                        f = pop()
+                    elif stack and stack[-1].kind == "null":
+                        pop()
+                    stack.append(V(f"{f.text}(*{a.text}{', **' + kw.text if kw else ''})", kind="call"))
+                elif op == "MAKE_FUNCTION":
+                    code = pop()
+                    if v < (3, 11) and code.kind != "code":     # qualname on top (≤ 3.10)
+                        code = pop()
+                    fn = {"code": code.py, "defaults": None}
+                    if v < (3, 13):
+                        if arg & 0x08:
+                            pop()
+                        if arg & 0x04:
+                            pop()
+                        if arg & 0x02:
+                            pop()
+                        if arg & 0x01:
+                            fn["defaults"] = pop()
+                    stack.append(V(f"<function {getattr(code.py, 'name', '?')}>", kind="func", extra=fn))
+                elif op == "SET_FUNCTION_ATTRIBUTE":
+                    f = pop()
+                    val = pop()
+                    if f.kind == "func" and arg == 1:
+                        f.extra["defaults"] = val
+                    stack.append(f)
+                elif op == "BINARY_OP":
+                    b, a = pop(), pop()
+                    sym = (self.tab.get("nb_ops") or [])[arg] if arg < len(self.tab.get("nb_ops") or []) else "?"
+                    if sym == "[]":
+                        stack.append(V(f"{a.text}[{b.text}]"))
+                    else:
+                        stack.append(V(f"({a.text} {sym.rstrip('=') if sym.endswith('=') and sym not in ('==',) else sym} {b.text})"))
+                elif op.startswith(("BINARY_", "INPLACE_")) and op.split("_", 1)[1] in _BIN:
+                    b, a = pop(), pop()
+                    stack.append(V(f"({a.text} {_BIN[op.split('_', 1)[1]]} {b.text})"))
+                elif op == "BINARY_SUBSCR":
+                    b, a = pop(), pop()
+                    stack.append(V(f"{a.text}[{b.text}]"))
+                elif op == "BINARY_SLICE":
+                    e, s, a = pop(), pop(), pop()
+                    stack.append(V(f"{a.text}[{_sl(s)}:{_sl(e)}]"))
+                elif op == "STORE_SLICE":
+                    e, s, a, val = pop(), pop(), pop(), pop()
+                    self.emit(f"{a.text}[{_sl(s)}:{_sl(e)}] = {val.text}", ind)
+                elif op == "BUILD_SLICE":
+                    parts = popn(arg)
+                    stack.append(V(":".join(_sl(p) for p in parts)))
+                elif op == "UNARY_NOT":
+                    stack.append(V(f"(not {pop().text})"))
+                elif op == "UNARY_NEGATIVE":
+                    stack.append(V(f"(-{pop().text})"))
+                elif op == "UNARY_INVERT":
+                    stack.append(V(f"(~{pop().text})"))
+                elif op == "UNARY_POSITIVE":
+                    stack.append(V(f"(+{pop().text})"))
+                elif op == "COMPARE_OP":
+                    b, a = pop(), pop()
+                    k = arg >> 5 if v >= (3, 13) else arg >> 4 if v >= (3, 12) else arg
+                    sym = self.tab["cmp_op"][k] if 0 <= k < len(self.tab["cmp_op"]) else "?"
+                    stack.append(V(f"({a.text} {sym} {b.text})"))
+                elif op == "IS_OP":
+                    b, a = pop(), pop()
+                    stack.append(V(f"({a.text} {'is not' if arg else 'is'} {b.text})"))
+                elif op == "CONTAINS_OP":
+                    b, a = pop(), pop()
+                    stack.append(V(f"({a.text} {'not in' if arg else 'in'} {b.text})"))
+                elif op in ("BUILD_TUPLE", "BUILD_LIST", "BUILD_SET"):
+                    items = popn(arg)
+                    t = ", ".join(i.text for i in items)
+                    if op == "BUILD_TUPLE":
+                        stack.append(V(f"({t}{',' if len(items) == 1 else ''})",
+                                       tuple(i.py for i in items) if all(i.kind == "const" for i in items) else None,
+                                       "const" if all(i.kind == "const" for i in items) else "expr"))
+                    else:
+                        stack.append(V(f"[{t}]" if op == "BUILD_LIST" else "{" + t + "}", kind=op))
+                elif op in ("LIST_EXTEND", "SET_UPDATE", "LIST_APPEND", "SET_ADD"):
+                    item = pop()
+                    k = len(stack) - arg
+                    if 0 <= k < len(stack) and op in ("LIST_EXTEND", "SET_UPDATE"):
+                        tgt = stack[k]
+                        inner = item.text[1:-1] if item.text[:1] in "([{" and item.kind == "const" else f"*{item.text}"
+                        body = tgt.text[1:-1]
+                        tgt.text = tgt.text[0] + (body + ", " if body else "") + inner + tgt.text[-1]
+                elif op == "LIST_TO_TUPLE":
+                    x = pop()
+                    stack.append(V(f"({x.text[1:-1]},)" if x.text.startswith("[") else f"tuple({x.text})"))
+                elif op == "BUILD_MAP":
+                    items = popn(2 * arg)
+                    stack.append(V("{" + ", ".join(f"{items[k].text}: {items[k + 1].text}"
+                                                   for k in range(0, len(items), 2)) + "}"))
+                elif op == "BUILD_CONST_KEY_MAP":
+                    keys = pop()
+                    vals = popn(arg)
+                    ks = list(keys.py) if isinstance(keys.py, tuple) else ["?"] * len(vals)
+                    stack.append(V("{" + ", ".join(f"{_lit(k)}: {x.text}" for k, x in zip(ks, vals)) + "}"))
+                elif op in ("DICT_UPDATE", "DICT_MERGE", "MAP_ADD"):
+                    popn(2 if op == "MAP_ADD" else 1)
+                elif op == "FORMAT_VALUE":
+                    spec = pop().text if arg & 4 else ""
+                    x = pop()
+                    conv = {1: "!s", 2: "!r", 3: "!a"}.get(arg & 3, "")
+                    stack.append(V("{" + x.text + conv + (":" + spec.strip("'\"") if spec else "") + "}", kind="fpart"))
+                elif op == "CONVERT_VALUE":
+                    x = pop()
+                    stack.append(V(x.text + {1: "!s", 2: "!r", 3: "!a"}.get(arg, ""), kind="fconv"))
+                elif op == "FORMAT_SIMPLE":
+                    stack.append(V("{" + pop().text + "}", kind="fpart"))
+                elif op == "FORMAT_WITH_SPEC":
+                    spec, x = pop(), pop()
+                    stack.append(V("{" + x.text + ":" + str(spec.py if spec.py is not None else spec.text) + "}",
+                                   kind="fpart"))
+                elif op == "BUILD_STRING":
+                    parts = popn(arg)
+                    s = "".join(p.text if p.kind == "fpart" else str(p.py) if isinstance(p.py, str) else
+                                "{" + p.text + "}" for p in parts)
+                    stack.append(V("f" + repr(s)))
+                elif op == "GET_ITER" or op == "GET_LEN":
+                    x = pop()
+                    stack.append(V(x.text if op == "GET_ITER" else f"len({x.text})", kind="iter"))
+                    if op == "GET_LEN":
+                        stack.insert(-1, x)
+                elif op == "FOR_ITER":
+                    src = stack[-1] if stack else V("?")
+                    pending = ("for", src)
+                    stack.append(V("<item>"))
+                elif op in ("BEFORE_WITH", "SETUP_WITH"):
+                    ctx = pop()
+                    pending = ("with", ctx)
+                    stack.append(V("<with exit>", kind="null"))
+                    stack.append(V("<with value>"))
+                elif op == "POP_TOP":
+                    x = pop()
+                    if pending and pending[0] == "with" and x.text == "<with value>":
+                        self.emit(f"with {pending[1].text}:", ind)
+                        pending = None
+                    elif x.kind == "call" or (x.kind == "expr" and x.text.startswith("(")):
+                        self.emit(x.text, ind)
+                elif op in ("RETURN_VALUE", "RETURN_CONST"):
+                    x = const(arg) if op == "RETURN_CONST" else pop()
+                    if not (x.py is None and x.kind == "const"):
+                        self.emit(f"return {x.text}", ind)
+                    stack.clear()
+                elif op in ("YIELD_VALUE",):
+                    x = pop()
+                    self.emit(f"yield {x.text}", ind)
+                    stack.append(V("None"))
+                elif op == "RAISE_VARARGS":
+                    parts = popn(arg)
+                    self.emit("raise" + (" " + parts[0].text if parts else "")
+                              + (" from " + parts[1].text if len(parts) > 1 else ""), ind)
+                elif "JUMP" in op and ("IF" in op):
+                    cond = stack[-1] if op.startswith("JUMP_IF") and op.endswith("OR_POP") else pop()
+                    neg = "FALSE" in op or ("NOT_NONE" not in op and "NONE" in op and False)
+                    if "NOT_NONE" in op:
+                        test = f"{cond.text} is None"
+                    elif "NONE" in op:
+                        test = f"{cond.text} is not None"
+                    else:
+                        test = cond.text if neg else f"not {cond.text}"
+                    if cond.text != "?":
+                        self.emit(f"if {test}:", ind)
+                elif op in ("DUP_TOP", "COPY"):
+                    k = 1 if op == "DUP_TOP" else arg
+                    if 0 < k <= len(stack):
+                        stack.append(stack[-k])
+                elif op in ("ROT_TWO", "SWAP"):
+                    k = 2 if op == "ROT_TWO" else arg
+                    if 1 < k <= len(stack):
+                        stack[-1], stack[-k] = stack[-k], stack[-1]
+                elif op == "DUP_TOP_TWO":
+                    stack.extend(stack[-2:])
+                elif op in ("UNPACK_SEQUENCE", "UNPACK_EX"):
+                    x = pop()
+                    before, after = (arg & 0xFF, arg >> 8) if op == "UNPACK_EX" else (arg, -1)
+                    n = before + 1 + after if op == "UNPACK_EX" else arg
+                    grp = {"src": x, "n": min(n, 256), "names": [], "star": before if op == "UNPACK_EX" else -1}
+                    stack.extend(V("<unpacked>", kind="unpack", extra=grp) for _ in range(grp["n"]))
+                elif op in ("BUILD_TEMPLATE", "BUILD_INTERPOLATION"):   # 3.14 t-strings
+                    parts = popn(2 if op == "BUILD_TEMPLATE" else 2 + (arg & 1))
+                    stack.append(V(f"t{parts[0].text}" if op == "BUILD_TEMPLATE" else "{" + parts[0].text + "}",
+                                   kind="expr" if op == "BUILD_TEMPLATE" else "fpart"))
+                elif op == "LOAD_COMMON_CONSTANT":
+                    common = ["AssertionError", "NotImplementedError", "tuple", "all", "any"]
+                    stack.append(V(common[arg] if arg < len(common) else f"common_{arg}"))
+                elif op in ("BUILD_TUPLE_UNPACK", "BUILD_TUPLE_UNPACK_WITH_CALL", "BUILD_LIST_UNPACK",
+                            "BUILD_SET_UNPACK"):
+                    items = popn(arg)
+                    stack.append(V("(" + ", ".join("*" + i.text for i in items) + ",)"))
+                elif op in ("BUILD_MAP_UNPACK", "BUILD_MAP_UNPACK_WITH_CALL"):
+                    items = popn(arg)
+                    stack.append(V("{" + ", ".join("**" + i.text for i in items) + "}"))
+                elif op.startswith("MATCH_") or op in ("GET_LEN",):
+                    stack.clear()
+                elif op in ("ROT_THREE", "ROT_FOUR", "ROT_N"):
+                    pass
+                elif op in _RESET:
+                    stack.clear()
+                    pending = None
+                else:
+                    self.emit(f"# {op} {arg}", ind)
+                    stack.clear()
+            except IndexError:
+                stack.clear()
+
+    def function(self, fn: dict[str, Any], target: str, ind: int) -> None:
+        co = fn.get("code")
+        if not isinstance(co, Code):
+            self.emit(f"{target} = <function>", ind)
+            return
+        n = co.argcount + co.kwonly
+        args = (co.localsplus if _vt(self.ver) >= (3, 11) else co.varnames)[:n]
+        defs = fn.get("defaults")
+        vals = list(defs.py) if defs is not None and isinstance(defs.py, tuple) else []
+        sig = []
+        for k, a in enumerate(args[:co.argcount]):
+            j = k - (co.argcount - len(vals))
+            sig.append(f"{a}={_lit(vals[j])}" if 0 <= j < len(vals) else a)
+        if co.kwonly:
+            sig.append("*")
+            sig.extend(args[co.argcount:n])
+        if co.name == "<lambda>":
+            self.emit(f"{target} = lambda {', '.join(sig)}: ...", ind)
+            return
+        self.emit(f"def {target}({', '.join(sig)}):", ind)
+        if self.depth < 20:
+            before = len(self.out)
+            _Sim(self.ver, self.out, self.depth + 1).run(co, ind + 1)
+            if len(self.out) == before:
+                self.emit("pass", ind + 1)
+
+
+def _sl(v: V) -> str:
+    return "" if v.py is None and v.kind == "const" else v.text
+
+
+def _intrinsic(tab: dict[str, Any], arg: int) -> str:
+    lst = tab.get("intrinsic1") or []
+    return lst[arg] if 0 <= arg < len(lst) else ""
+
+
+def pseudo_source(co: Code, ver: str) -> str:
+    out: list[str] = [(f"# Reconstructed from CPython {ver} bytecode by DocuTraceX (pseudo-source: "
+                       "statements in order, blocks flattened — not a decompilation)")]
+    sim = _Sim(ver, out, 0)
+    sim.run(co, 0, module=True)
+    # nested code objects that were not stored as a def/class (lambdas, comprehensions)
+    return "\n".join(out)
+
+
+def strings(co: Code, limit: int = 5000) -> list[str]:
+    """Every string / bytes constant, recursively."""
+    out: list[str] = []
+    seen: set[int] = set()
+
+    def walk(c: Code) -> None:
+        if id(c) in seen or len(out) >= limit:
+            return
+        seen.add(id(c))
+        for k in c.consts:
+            if isinstance(k, str) and k.strip():
+                out.append(k)
+            elif isinstance(k, bytes) and k.strip():
+                out.append(k.decode("latin-1"))
+            elif isinstance(k, Code):
+                walk(k)
+            elif isinstance(k, (tuple, frozenset)):
+                out.extend(x for x in k if isinstance(x, str) and x.strip())
+
+    walk(co)
+    return out
+
+
+def decompile(blob: bytes) -> dict[str, Any]:
+    """``{version, source, strings, error}`` for a ``.pyc`` image."""
+    try:
+        co, ver = load_pyc(blob)
+    except Exception as exc:  # noqa: BLE001  (hostile input must never break the analysis)
+        return {"version": pyc_version(blob), "source": "", "strings": [], "error": str(exc)[:200]}
+    try:
+        src = pseudo_source(co, ver)
+    except Exception as exc:  # noqa: BLE001
+        src, err = "", str(exc)[:200]
+    else:
+        err = ""
+    return {"version": ver, "source": src, "strings": strings(co), "error": err}
