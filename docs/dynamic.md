@@ -281,8 +281,12 @@ newer speakeasy that has one keeps its own):
   `strtok_s`, `wcstok_s`, `_strupr`, `_wcsupr`;
 - time and runtime: `_ftime64`, `_mkgmtime64`, `ctime`, `_ctime64`, `asctime`, `_get_timezone`,
   `_set_abort_behavior`, `_fpreset`, `_resetstkoflw`;
-- floating point (`sqrt`, `pow`, `strtod`, `atof`, `difftime`…) and `bsearch`: the call returns with the stack
-  intact but the result is not computed; they show as `≈name` in the highlight below.
+- floating point computed with real doubles (xmm0–3 on x64, the stack on x86; the result in xmm0 / st(0)):
+  `ldexp`, `frexp`, `modf`, `strtod`, `atof`, `sqrt`, `log`, `log10`, `exp`, `sin`, `cos`, `tan`, `atan`,
+  `atan2` (LuaJIT parses every number literal of a script with `ldexp`: answered blindly, the script's constants
+  were wrong); `pow`, `floor`, `ceil` and `fmod` come from speakeasy;
+- other floating point (`strtof`, `difftime`, `_gcvt`…) and `bsearch`: the call returns with the stack intact but
+  the result is not computed; they show as `≈name` in the highlight below.
 
 Any other C runtime call without emulation still answers 1, but as cdecl (the caller cleans the stack). Every
 API that fell back to a blind answer is recorded and highlighted in the trace (*N API(s) with no emulation
@@ -292,7 +296,13 @@ Exception unwinding (`RtlUnwindEx`, `RtlVirtualUnwind`, `RtlLookupFunctionEntry`
 A program that raises an error and catches it (a C++ exception, or a Lua error in x64 LuaJIT through `pcall` /
 `error`) goes wrong from that point. The trace says so in its own highlight. For a LuaJIT loader, the static
 analysis of its Lua script follows the FFI calls (`ffi.C.VirtualAlloc`, `ffi.copy`, `CreateThread`) without
-running it.
+running it. That is also the way out when the script hides its payload behind a decoder written in Lua itself
+(hundreds of KB decoded character by character): interpreted inside the emulator it can need more than the
+run's time, while the static evaluator decodes it in well under a minute (big scripts get a bigger budget) and
+gives the program it copies into memory (`ffi.copy (a PE image into memory)`) as a Nested child. Filler the
+script never calls (decoy copies of a bytecode interpreter, say) costs nothing there, and is reported as
+`<lang>_decoy_code` with its share of the script (JavaScript, VBScript, PowerShell, AutoIt and Python read it
+from the text: functions nothing reachable names, even in a string).
 
 Strings of the process memory dump feed the IOCs only when the run produced them: those already in the sample
 or its files as they are on disk (a signed tool's own URLs, its PDB path) are left out, since static analysis

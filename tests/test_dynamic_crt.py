@@ -113,3 +113,32 @@ def test_every_addition_registers_on_speakeasy() -> None:
     added = msvcrt.Msvcrt._dtx_added
     assert {"feof", "ferror", "getenv_s", "_wgetcwd", "strtoll", "snprintf", "_wsystem", "sqrt"} <= set(added)
     assert len(added) == len(set(added)) >= 50
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the runner prefix installs seccomp (Linux)")
+def test_floating_point_c_runtime_is_computed(tmp_path, monkeypatch) -> None:
+    """strtod and ldexp answered with real doubles in xmm0 (LuaJIT parses every number literal this way)."""
+    from test_dynamic_runs import Wsl
+    runs = _real(tmp_path, monkeypatch)
+    exe = _ms().dynamic_crt_math_exe()
+    w = Wsl()
+    r = runs.execute(exe, "factura_math.exe", run=w.run, popen=w.popen(tmp_path / "stub"), exe="wsl.exe")
+    assert r["state"] == "done", (r["error"], r["stderr"][-1500:])
+    t = trace.build(r["result"], tmp_path / "t", static=[exe])
+    calls = {c["api"].split(".")[-1]: c for c in t["calls"]}
+    assert calls["ExitProcess"]["args"] == ["0x28"]                    # 2.5 · 2^4 = 40
+    assert not r["result"].get("stubbed")
+
+
+def test_math_handlers_unit() -> None:
+    pytest.importorskip("speakeasy")
+    from docutracex.dynamic import runs
+    src = runs.INSIDE.read_text()
+    block = src[src.index("STUBBED = {}"):src.index("def note_stubs(se):")]
+    g: dict = {"GUEST_DIR": "C:\\Users\\Public\\Downloads"}
+    exec(compile(block, "inside-crt-math", "exec"), g)  # noqa: S102
+    g["patch_msvcrt"]()
+    from speakeasy.winenv.api.usermode import msvcrt
+    assert set(g["MATH"]) <= set(msvcrt.Msvcrt._dtx_added) | {
+        n for a in dir(msvcrt.Msvcrt) if not a.startswith("__")
+        for n in [getattr(getattr(msvcrt.Msvcrt, a, None), "__apihook__", (None,))[0]] if n}
