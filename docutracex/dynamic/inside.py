@@ -1410,6 +1410,31 @@ BOXJS = _XT.get("boxjs") or "/opt/dtx/box-js/node_modules/box-js/run.js"
 OWN_JS: dict = {}                     # the own WSH model's events when box-js also runs
 
 
+def _ps_compare(report: dict, events: list) -> dict:
+    """URLs, processes and written paths: box-ps's report against winmock's PowerShell recorders."""
+    def norm(x) -> str:
+        return _re.sub(r"\s+", " ", str(x)).strip().strip("'\"").lower()[:300]
+    theirs = set()
+    for a in report.get("Actions") or [] if isinstance(report, dict) else []:
+        props = a.get("BehaviorProps") or {}
+        for k in ("uri", "url", "urls", "paths", "processes"):
+            v = props.get(k)
+            for x in v if isinstance(v, list) else [v] if v else []:
+                theirs.add(norm(x))
+    ours = set()
+    for e in events:
+        api, args = str(e.get("api") or ""), e.get("args") or [""]
+        if not api.startswith("powershell.") or api in ("powershell.output", "powershell.Invoke-Expression"):
+            continue
+        if any(t in api for t in ("WebRequest", "RestMethod", "WebClient.", "BitsTransfer", "Start-Process",
+                                  ".Run", ".Exec", ".ShellExecute", "Set-Content", "Add-Content", "Out-File")):
+            ours.add(norm(args[0]))
+    theirs.discard("")
+    ours.discard("")
+    return {"both": sorted(theirs & ours)[:200], "only_boxps": sorted(theirs - ours)[:200],
+            "only_docutracex": sorted(ours - theirs)[:200]}
+
+
 def _wsh_events(text: str) -> list:
     """The own WSH model's events (one JSON line each: {"event": {kind, name, args}})."""
     out = []
@@ -1509,6 +1534,10 @@ def run_script():
     # a PowerShell script that calls Windows through P/Invoke (Add-Type [DllImport], function pointers) runs under
     # winmock's PowerShell adapter, so its memory, threads and processes reach the shared model; others: box-ps
     pinvoke = CFG["kind"] == "ps" and _re.search(rb"DllImport|GetDelegateForFunctionPointer", SAMPLE, _re.IGNORECASE)
+    # without box-ps every PowerShell script runs under winmock's adapter, whose recorders log what the cmdlets
+    # would do (DocuTraceX's own replacement for box-ps); with box-ps the adapter runs first and both are compared
+    if CFG["kind"] == "ps" and not os.path.isfile(BOXPS) and os.path.isfile(PWSH):
+        pinvoke = True
     # a script for Node that loads an FFI package (koffi, ffi-napi) calls Windows directly: winmock's Node adapter
     node_ffi = CFG["kind"] == "js" and _re.search(rb"""require\s*\(\s*['"`](?:koffi|ffi-napi|ffi|node-ffi|"""
                                                    rb"""@lwahonen/ffi-napi)['"`]""", SAMPLE)
@@ -1572,6 +1601,21 @@ def run_script():
         tool = "box-ps"
         if not (os.path.isfile(PWSH) and os.path.isfile(BOXPS)):
             raise RuntimeError("PowerShell / box-ps are not installed in this image: run prepare_dtx.sh again and create a new image")
+        if globals().get("WINMOCK_SRC"):
+            wm = os.path.join(work, "winmock.py")
+            with open(wm, "w", encoding="utf-8") as f:
+                f.write(globals()["WINMOCK_SRC"])
+            own_out = os.path.join(work, "own_ps")
+            os.makedirs(own_out, exist_ok=True)
+            STATE["phase"] = "running"
+            STATE["last"] = "PowerShell recorders"
+            try:
+                subprocess.run([sys.executable, "-I", wm, "ps", src, own_out], cwd=work, capture_output=True,
+                               env=dict(env, WINMOCK_PWSH=PWSH, DOTNET_EnableWriteXorExecute="0"),
+                               stdin=subprocess.DEVNULL, timeout=max(10, limit // 2), check=False)
+            except subprocess.TimeoutExpired:
+                pass
+            OWN_JS["ps_dir"] = own_out
         cmd = [PWSH, "-NoProfile", "-NonInteractive", "-File", BOXPS, "-InFile", src, "-OutDir", out + "/r",
                "-Timeout", str(limit)]
         # .NET's W^X mode maps code through a memfd it ftruncates to a huge size: over the run's file-size limit
@@ -1696,6 +1740,17 @@ def run_script():
             with open(lay, "rb") as f:
                 keep("snippets/layers.ps1", f.read(), "every layer of code the script ran (deobfuscated)")
         res["report"] = _clip(report)
+        own_dir = OWN_JS.get("ps_dir")
+        if own_dir and os.path.isfile(os.path.join(own_dir, "events.json")):
+            with open(os.path.join(own_dir, "events.json"), encoding="utf-8", errors="replace") as f:
+                ev = json.load(f)
+            for it in ev.get("files") or []:
+                fp = os.path.join(own_dir, "files", it["arc"].split("/", 1)[1])
+                if os.path.isfile(fp):
+                    with open(fp, "rb") as f:
+                        keep(it["arc"], f.read(), it.get("origin") or "kept by winmock")
+            res["ps_model"] = _clip(ev.get("events") or [])
+            res["boxps_compare"] = _ps_compare(report, ev.get("events") or [])
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for arc, data, _o in files:

@@ -801,11 +801,81 @@ function global:Add-Type {
   }
   Microsoft.PowerShell.Utility\Add-Type @p
 }
+# --- recorders: what a PowerShell stager does (download, run, write, persist, sleep, layer on layer) is logged
+# by the model instead of happening; Invoke-Expression runs the next layer the same way (DocuTraceX's own
+# replacement for box-ps). Functions win over cmdlets of the same name, and over their aliases (iex, iwr…).
+function global:__Rec([string]$n, [object[]]$a) { [void][WinMockBridge]::Call('ps', $n, [object[]]$a) }
+function global:Invoke-WebRequest { param([Parameter(Position=0)]$Uri, $OutFile, $Method, $Body, $Headers, $UserAgent,
+    $ContentType, $Proxy, $TimeoutSec, [switch]$UseBasicParsing, [switch]$PassThru)
+  __Rec 'Invoke-WebRequest' @("$Uri", "$OutFile", "$Method")
+  [pscustomobject]@{ StatusCode = 200; Content = ''; RawContent = ''; Headers = @{} } }
+function global:Invoke-RestMethod { param([Parameter(Position=0)]$Uri, $OutFile, $Method, $Body, $Headers, $UserAgent,
+    $ContentType, $TimeoutSec, [switch]$UseBasicParsing)
+  __Rec 'Invoke-RestMethod' @("$Uri", "$OutFile", "$Method"); '' }
+function global:Start-BitsTransfer { param([Parameter(Position=0)]$Source, [Parameter(Position=1)]$Destination)
+  __Rec 'Start-BitsTransfer' @("$Source", "$Destination") }
+function global:Start-Process { param([Parameter(Position=0)]$FilePath, [Parameter(Position=1)]$ArgumentList,
+    $WindowStyle, $Verb, $WorkingDirectory, [switch]$Wait, [switch]$PassThru, [switch]$NoNewWindow)
+  __Rec 'Start-Process' @("$FilePath", (@($ArgumentList) -join ' '), "$WindowStyle") }
+function global:Start-Sleep { param([Parameter(Position=0)]$Seconds, $Milliseconds) __Rec 'Start-Sleep' @("$Seconds", "$Milliseconds") }
+function global:Invoke-Expression { param([Parameter(Position=0, ValueFromPipeline=$true)][string]$Command)
+  process { __Rec 'Invoke-Expression' @($Command)
+    $Command = $Command -replace '(?i)\[\s*(?:System\.)?IO\.File\s*\]\s*::\s*(WriteAllBytes|WriteAllText|WriteAllLines|AppendAllText)\s*\(', '__FileWrite ''$1'' @('
+    . ([ScriptBlock]::Create($Command)) } }
+function global:__FileWrite([string]$how, [object[]]$a) { __Write "IO.File.$how" $a[0] $a[1] }
+function global:__Write([string]$cmd, $path, $value) {
+  $v = if ($value -is [psobject]) { $value.psobject.BaseObject } else { $value }
+  $b = if ($v -is [byte[]]) { $v } elseif ($v -is [array] -and $v.Count -and $v[0] -is [byte]) { [byte[]]$v }
+       else { [Text.Encoding]::UTF8.GetBytes((@($value) | Out-String)) }
+  $arr = [object[]]::new(3); $arr[0] = "$path"; $arr[1] = [byte[]]$b; $arr[2] = $cmd
+  [void][WinMockBridge]::Call('ps', 'write', $arr) }
+function global:Set-Content { param([Parameter(Position=0)]$Path, [Parameter(Position=1, ValueFromPipeline=$true)]$Value,
+    $Encoding, $LiteralPath, [switch]$Force, [switch]$NoNewline, [switch]$AsByteStream)
+  begin { $all = @() } process { $all += $Value } end { __Write 'Set-Content' "$Path$LiteralPath" $(if ($all.Count -eq 1) { $all[0] } else { $all }) } }
+function global:Add-Content { param([Parameter(Position=0)]$Path, [Parameter(Position=1, ValueFromPipeline=$true)]$Value, $Encoding)
+  begin { $all = @() } process { $all += $Value } end { __Write 'Add-Content' "$Path" $all } }
+function global:Out-File { param([Parameter(Position=0)]$FilePath, [Parameter(ValueFromPipeline=$true)]$InputObject,
+    $Encoding, [switch]$Append, [switch]$Force, [switch]$NoNewline)
+  begin { $all = @() } process { $all += $InputObject } end { __Write 'Out-File' "$FilePath" $all } }
+function global:Set-ItemProperty { param([Parameter(Position=0)]$Path, [Parameter(Position=1)]$Name, [Parameter(Position=2)]$Value,
+    $Type, $PropertyType, [switch]$Force) __Rec 'Set-ItemProperty' @("$Path", "$Name", "$Value") }
+function global:New-ItemProperty { param([Parameter(Position=0)]$Path, [Parameter(Position=1)]$Name, $Value, $PropertyType,
+    [switch]$Force) __Rec 'Set-ItemProperty' @("$Path", "$Name", "$Value") }
+function global:Register-ScheduledTask { param([Parameter(Position=0)]$TaskName, $Action, $Trigger, $Principal, $Settings,
+    $User, $Description, [switch]$Force) __Rec 'Register-ScheduledTask' @("$TaskName", "$($Action.Execute) $($Action.Arguments)") }
+function global:New-ScheduledTaskAction { param($Execute, $Argument, $WorkingDirectory)
+  [pscustomobject]@{ Execute = "$Execute"; Arguments = "$Argument" } }
+function global:New-ScheduledTaskTrigger { [pscustomobject]@{ Trigger = "$args" } }
+function global:Add-MpPreference { __Rec 'Add-MpPreference' @("$args") }
+function global:Set-MpPreference { __Rec 'Set-MpPreference' @("$args") }
+function global:New-Object { param([Parameter(Position=0)]$TypeName, [Parameter(Position=1)]$ArgumentList, $ComObject,
+    $Property, [switch]$Strict)
+  if ($ComObject) {
+    __Rec 'New-Object' @("COM $ComObject")
+    $o = [pscustomobject]@{ ProgID = "$ComObject" }
+    foreach ($m in 'Run', 'Exec', 'ShellExecute', 'Open', 'Send', 'SaveToFile', 'RegWrite', 'Create') {
+      $o | Add-Member -MemberType ScriptMethod -Name $m -Value ([ScriptBlock]::Create(
+        "__Rec '$ComObject.$m' @(`$args | ForEach-Object { `"`$_`" }); 0")) }
+    return $o }
+  if ("$TypeName" -match '(^|\.)WebClient$') {
+    __Rec 'New-Object' @("$TypeName")
+    $o = [pscustomobject]@{ Headers = @{}; Proxy = $null; Credentials = $null; Encoding = $null }
+    foreach ($m in 'DownloadString', 'DownloadFile', 'DownloadData', 'UploadString', 'UploadData', 'UploadFile',
+                   'OpenRead', 'DownloadStringTaskAsync', 'DownloadFileTaskAsync') {
+      $o | Add-Member -MemberType ScriptMethod -Name $m -Value ([ScriptBlock]::Create(
+        "__Rec 'WebClient.$m' @(`$args | ForEach-Object { `"`$_`" }); if ('$m' -eq 'DownloadData') { ,[byte[]]@() } else { '' }")) }
+    return $o }
+  Microsoft.PowerShell.Utility\New-Object @PSBoundParameters }
 . ([ScriptBlock]::Create((Get-Content -Raw $Script)))
 """
 
 _PS_MARSHAL = re.compile(r"\[\s*(?:System\.)?Runtime\.InteropServices\.Marshal\s*\]\s*::\s*GetDelegateForFunctionPointer",
                          re.IGNORECASE)
+
+
+# [IO.File]::WriteAllBytes($p, $b) → __FileWrite 'WriteAllBytes' @($p, $b): kept as a dump, not written
+_PS_FILE_WRITE = re.compile(r"\[\s*(?:System\.)?IO\.File\s*\]\s*::\s*(WriteAllBytes|WriteAllText|WriteAllLines|AppendAllText)\s*\(",
+                            re.IGNORECASE)
 
 
 def _pwsh() -> str:
@@ -821,6 +891,7 @@ def run_ps(win: Win, path: str) -> None:
     with open(path, "rb") as f:
         code = f.read().decode("utf-8-sig", "replace")
     code = _PS_MARSHAL.sub("[WinMockBridge]::ForPointer", code)
+    code = _PS_FILE_WRITE.sub(lambda m: f"__FileWrite '{m.group(1)}' @(", code)
     env = dict(os.environ, DOTNET_EnableWriteXorExecute="0", POWERSHELL_TELEMETRY_OPTOUT="1",
                DOTNET_CLI_TELEMETRY_OPTOUT="1", POWERSHELL_UPDATECHECK="Off")
     _run_bridged(win, [_pwsh(), "-NoProfile", "-NonInteractive", "-File", "{prelude}", "-Script", "{script}",
@@ -863,6 +934,8 @@ def _run_bridged(win: Win, argv: list[str], texts: dict[str, str], label: str, e
             if msg.get("dll") == "node":
                 win.event(f"node.{msg.get('name')}", msg.get("args") or [], "", "loading")
                 ret = 0
+            elif msg.get("dll") == "ps":
+                ret = _ps_record(win, str(msg.get("name") or ""), msg.get("args") or [], base64)
             else:
                 ret = _ps_answer(win, msg, base64)
             ret = int(ret) if isinstance(ret, int) else 0
@@ -879,6 +952,28 @@ def _run_bridged(win: Win, argv: list[str], texts: dict[str, str], label: str, e
         win.event(f"{label}.output", [text[-2000:]], "", "other")
     if proc.returncode:
         raise RuntimeError(f"{label} exited with code {proc.returncode}")
+
+
+_PS_CAT = {"Invoke-WebRequest": "network", "Invoke-RestMethod": "network", "Start-BitsTransfer": "network",
+           "Start-Process": "process", "Invoke-Expression": "loading", "write": "file", "Set-ItemProperty": "registry",
+           "Register-ScheduledTask": "persistence", "Start-Sleep": "anti-analysis", "Add-MpPreference": "defense-evasion",
+           "Set-MpPreference": "defense-evasion", "New-Object": "loading"}
+
+
+def _ps_record(win: Win, name: str, args: list, base64) -> int:
+    """A PowerShell recorder's event (the cmdlet did not run); files it would write are kept as dumps."""
+    vals = [base64.b64decode(a["b64"]) if isinstance(a, dict) and "b64" in a else a for a in args]
+    if name == "write":
+        path = str(vals[0] if vals else "")
+        data = vals[1] if len(vals) > 1 and isinstance(vals[1], (bytes, bytearray)) else str(vals[1:2]).encode()
+        win.keep(bytes(data), path.replace("\\", "/").rsplit("/", 1)[-1] or "written.bin",
+                 f"file written by the script: {path} ({vals[2] if len(vals) > 2 else 'PowerShell'})")
+        win.event(f"powershell.{vals[2] if len(vals) > 2 else 'write'}", [path, f"{len(data)} bytes"], "", "file")
+        return 0
+    cat = _PS_CAT.get(name) or ("network" if name.startswith("WebClient.") else
+                                "process" if name.endswith((".Run", ".Exec", ".ShellExecute", ".Create")) else "other")
+    win.event(f"powershell.{name}", [str(v) for v in vals], "", cat)
+    return 0
 
 
 def _ps_answer(win: Win, msg: dict, base64) -> int:

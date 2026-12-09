@@ -77,8 +77,12 @@ Runs appear in **Tasks** (`type: dynamic`), one at a time (the others wait as *q
 
 A `.js` / `.jse` sample runs in **DocuTraceX's own WSH / ActiveX model** (the JavaScript tab's sandbox on
 STPyV8, shipped with each run; box-js 1.9.29, while it is still in the image, runs next to it and the two are
-compared — `boxjs_compare`) and a `.ps1` / `.psm1` in **box-ps** on **PowerShell**
-(7.4.6, box-ps at a pinned commit), installed by `prepare_dtx.sh` in `/opt/dtx` (step 4). Unlike the emulators,
+compared — `boxjs_compare`) and a `.ps1` / `.psm1` on **PowerShell** (7.4.6) under winmock's adapter, whose
+**recorders** log what the cmdlets would do instead of doing it (downloads — `Invoke-WebRequest`, `WebClient` —,
+`Start-Process`, COM `Run`, file writes including `[IO.File]::WriteAllBytes`, kept as dumps, Run keys, scheduled
+tasks, Defender exclusions, sleeps) and run every `Invoke-Expression` layer the same way; **box-ps** (pinned
+commit), while it is in the image, runs next to it and the two are compared (`boxps_compare`). Both are installed
+by `prepare_dtx.sh` in `/opt/dtx` (step 4). Unlike the emulators,
 the script **really runs** there: box-js runs the JScript in Node with emulated WScript / ActiveX objects, box-ps
 runs the PowerShell with its cmdlets and .NET calls replaced by recorders. That is why it only happens inside
 the same disposable, isolated copy (no network, non-root, seccomp, namespaces): box-js is never given

@@ -1,3 +1,11 @@
+## 1.349.0 — 2026-12-09 (#446)
+
+**Dynamic tab: PowerShell runs with DocuTraceX's own recorders**
+
+- A `.ps1` in the Dynamic tab runs on PowerShell with DocuTraceX's recorders: downloads, processes, file writes (kept as dumps), Run keys, scheduled tasks, Defender exclusions, sleeps and every `Invoke-Expression` layer are logged instead of happening.
+- box-ps, while it is still installed, runs next to it and both are compared.
+- Fix: P/Invoke PowerShell loaders and Node FFI scripts now get the Windows model in the sandbox.
+
 ## 1.348.0 — 2026-12-09 (#445)
 
 **Python 3.0 and 3.2–3.5 .pyc files read without pycdc**
