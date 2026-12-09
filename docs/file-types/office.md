@@ -28,7 +28,10 @@ extracts each one, deobfuscates it and, for VBA, **emulates** it.
 
     The visible text, **field codes** (`DDEAUTO`, `INCLUDEPICTURE`, `INCLUDETEXT`…) and, for
     workbooks, the **formulas**, **hidden and very-hidden sheets** and **Excel 4.0 (XLM)
-    macro sheets** with their `Auto_Open`, `CALL`, `EXEC`, `WEBSERVICE`…
+    macro sheets** with their `Auto_Open`, `CALL`, `EXEC`, `WEBSERVICE`… The XLM macros are
+    run by DocuTraceX's own evaluator (XLSM, XLS and XLSB): every executed cell deobfuscated,
+    the cells the macro writes for its next stage, and what it does — commands, API calls,
+    downloads, files, environment checks — recorded, never performed.
 
     ![Content tab of sample.docm](../assets/shots/office/content.webp){ .shot }
 
@@ -62,7 +65,7 @@ extracts each one, deobfuscates it and, for VBA, **emulates** it.
 ??? abstract "Tools — every tool's verdict"
 
     The status and detail of each tool that ran on the file: olevba, oleid, mraptor, msodde,
-    oleobj, XLMMacroDeobfuscator, ViperMonkey, msoffcrypto… each with its raw output. The
+    oleobj, the XLM evaluator and XLMMacroDeobfuscator, ViperMonkey, msoffcrypto… each with its raw output. The
     **Didier** tab adds Didier Stevens' oledump / zipdump with their plugins.
 
     ![Tools tab of sample.docm](../assets/shots/office/tools.webp){ .shot }

@@ -1313,12 +1313,53 @@ function paneContent(sem, ole, xlm) {
   if (olevba && olevba.macros) {
     html += `<p class="hint-line">VBA source: see the <strong>VBA</strong> tab (${(olevba.modules || []).length} module(s)).</p>`;
   }
-  if (xlm && xlm.xlm_macros) {
+  if (xlm && xlm.xlm_macros) html += xlmSection(xlm);
+  return html || `<p class="hint-line">No reconstructed content.</p>`;
+}
+
+// Excel 4.0 (XLM): DocuTraceX's own evaluator (executed cells, deobfuscated),
+// what the macro does, and XLMMacroDeobfuscator beside it while it still runs.
+function xlmSection(xlm) {
+  const own = xlm.own;
+  const files = xlm.code_file ? " " + fileActions(xlm.code_file) : "";
+  if (!own) {
     const formulas = xlm.formulas || [];
-    html += `<p class="hint-line">Excel 4.0 (XLM) macros — ${formulas.length} deobfuscated formula(s)${xlm.code_file ? " " + fileActions(xlm.code_file) : ""}</p>
+    return `<p class="hint-line">Excel 4.0 (XLM) macros — ${formulas.length} deobfuscated formula(s) (XLMMacroDeobfuscator)${files}</p>
       <pre class="text-sample">${escapeHtml(formulas.join("\n").slice(0, 8000))}</pre>`;
   }
-  return html || `<p class="hint-line">No reconstructed content.</p>`;
+  const lines = own.trace && own.trace.length ? own.trace : (own.formulas || []);
+  let html = `<p class="hint-line">Excel 4.0 (XLM) macros — DocuTraceX evaluator (${escapeHtml(own.format || "")}):
+    ${(own.macro_sheets || []).length} macro sheet(s) · entry ${escapeHtml((own.entry_points || []).join(", ") || "none")}
+    · ${own.steps || 0} step(s) · ${escapeHtml(own.stopped || "")}${files}</p>
+    <pre class="text-sample">${escapeHtml(lines.join("\n").slice(0, 12000))}</pre>`;
+  const rows = [];
+  (own.exec || []).forEach((c) => rows.push(["EXEC", c]));
+  (own.calls || []).forEach((c) => rows.push([c.via || "CALL", `${c.dll}!${c.function}(${(c.args || []).join(", ")})`]));
+  (own.files || []).forEach((f) => rows.push(["file written", `${f.path} (${f.size} bytes)${f.data ? "\n" + f.data.slice(0, 400) : ""}`]));
+  (own.deleted || []).forEach((p) => rows.push(["file deleted", p]));
+  (own.alerts || []).forEach((t) => rows.push(["ALERT", t]));
+  (own.probes || []).forEach((t) => rows.push(["environment probe", t]));
+  if (rows.length) {
+    html += `<p class="hint-line">What the macro does (recorded, never performed)</p>`
+      + table(["Action", "Detail"], rows.map(([a, d]) => `<tr><td>${escapeHtml(a)}</td><td class="mono">${escapeHtml(d)}</td></tr>`).join(""));
+  }
+  if ((own.written || []).length) {
+    html += `<details class="disclose"><summary>Cells written by the macro (${own.written.length})</summary>
+      <pre class="text-sample">${escapeHtml(own.written.join("\n").slice(0, 8000))}</pre></details>`;
+  }
+  const un = Object.keys(own.unsupported || {});
+  if (un.length) html += `<p class="hint-line">Functions not evaluated: ${escapeHtml(un.join(", "))}</p>`;
+  const cmp = xlm.compare;
+  if (cmp) {
+    const part = (k, label) => `${label} — both: ${cmp[k].both.length}, only DocuTraceX: ${cmp[k].only_docutracex.length}, only XLMMacroDeobfuscator: ${cmp[k].only_xlmdeobfuscator.length}`;
+    const diff = [...cmp.urls.only_xlmdeobfuscator, ...cmp.exec.only_xlmdeobfuscator];
+    html += `<p class="hint-line">Compared with XLMMacroDeobfuscator: ${escapeHtml(part("urls", "URLs"))}; ${escapeHtml(part("exec", "EXEC"))}${diff.length ? ` (only theirs: ${escapeHtml(diff.join(" · "))})` : ""}</p>`;
+  }
+  if ((xlm.tool_formulas || []).length) {
+    html += `<details class="disclose"><summary>XLMMacroDeobfuscator (${xlm.tool_formulas.length} formula(s))</summary>
+      <pre class="text-sample">${escapeHtml(xlm.tool_formulas.join("\n").slice(0, 8000))}</pre></details>`;
+  }
+  return html;
 }
 
 // Collapsible raw output of one external tool run (command, rc, output).
@@ -1429,13 +1470,19 @@ function paneTools(ole, crypto, xlm, vt) {
       : (crypto.error ? "not applicable" : "");
     add("msoffcrypto", st, detail);
   }
-  if (xlm && xlm.available) {
-    const st = xlm.xlm_macros
+  if (xlm && xlm.own) {
+    const o = xlm.own;
+    add("XLM evaluator (DocuTraceX)", '<span class="badge badge-bad">XLM macros</span>',
+      `${(o.formulas || []).length} formula(s), ${o.steps || 0} evaluated step(s) — ${o.stopped || ""}`);
+  }
+  if (xlm && (xlm.tool_available || (xlm.available && !xlm.own))) {
+    const st = (xlm.tool_formulas || []).length || (!xlm.own && xlm.xlm_macros)
       ? '<span class="badge badge-bad">XLM macros</span>'
       : '<span class="badge badge-ok">no XLM</span>';
+    const n = (xlm.tool_formulas || []).length || (xlm.own ? 0 : (xlm.formulas || []).length);
     const detail = xlm.error
       ? xlm.error
-      : (xlm.xlm_macros ? `${(xlm.formulas || []).length} deobfuscated formula(s)` : "no Excel 4.0 macros");
+      : (n ? `${n} deobfuscated formula(s)` : "no Excel 4.0 macros");
     add("XLMMacroDeobfuscator", st, detail);
   }
   if (!rows.length) return `<p class="hint-line">No external tools run.</p>`;
@@ -1444,7 +1491,7 @@ function paneTools(ole, crypto, xlm, vt) {
   const t = (ole && ole.tools) || {};
   ["olevba", "oleid", "mraptor", "msodde", "oleobj"].forEach((n) => { if (t[n]) outs.push([n, t[n]]); });
   if (crypto && crypto.available) outs.push(["msoffcrypto", crypto]);
-  if (xlm && xlm.available) outs.push(["XLMMacroDeobfuscator", xlm]);
+  if (xlm && xlm.tool_available) outs.push(["XLMMacroDeobfuscator", xlm]);
   // OLE structure tools (timeline, metadata, directory, BIFF records).
   const vtools = (vt && vt.tools) || {};
   ["oletimes", "olemeta", "oledir", "oledump plugin_biff -x"].forEach((n) => { if (vtools[n]) outs.push([n, vtools[n]]); });

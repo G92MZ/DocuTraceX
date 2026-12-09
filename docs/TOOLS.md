@@ -11,7 +11,7 @@ The **Diagnostics** tab shows which ones are available; a **Retry** button on a 
 | Area | Projects |
 |---|---|
 | Type identification | libmagic |
-| Office / VBA | oletools (olevba, oleid, mraptor, msodde, oleobj, rtfobj), pcodedmp, pcode2code, ViperMonkey (on PyPy 2.7), msoffcrypto-tool, XLMMacroDeobfuscator, pyxlsb2, OfficeMalScanner / RTFScan |
+| Office / VBA | oletools (olevba, oleid, mraptor, msodde, oleobj, rtfobj), pcodedmp, pcode2code, ViperMonkey (on PyPy 2.7), msoffcrypto-tool, own XLM evaluator (`xlm_eval`), XLMMacroDeobfuscator, pyxlsb2, OfficeMalScanner / RTFScan |
 | PDF | own object parser (`pdf_objects`), pikepdf, peepdf-3, pyHanko, pdfium, zxing-cpp |
 | Email | extract-msg, dkimpy |
 | Didier Stevens Suite | oledump (+ plugins), zipdump, pdfid, pdf-parser, emldump, rtfdump, decode-vbe, 1768 (Cobalt Strike configurations) |

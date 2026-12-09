@@ -636,7 +636,7 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
         if sem is not None and sem.get("module") == "excel":
             from .parsers import xlm
 
-            xlm_res = run("xlmdeobf: XLMMacroDeobfuscator (Excel 4.0 macros)",
+            xlm_res = run("xlmdeobf: XLM evaluator · XLMMacroDeobfuscator (Excel 4.0 macros)",
                           lambda: xlm.analyze(original))
             write_subresult(paths, "xlmdeobf", xlm_res)
             ran.append("xlmdeobf")
@@ -852,7 +852,7 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
 
         # Excel 4.0 (XLM) macros in legacy BIFF .xls (hidden/very-hidden sheets).
         if declared_ext.lower() in (".xls", ".xlt", ".xla", ".xlm"):
-            xlm_res = run("xlmdeobf: XLMMacroDeobfuscator (BIFF XLM macros)",
+            xlm_res = run("xlmdeobf: XLM evaluator · XLMMacroDeobfuscator (BIFF XLM macros)",
                           lambda: xlm.analyze(original))
             write_subresult(paths, "xlmdeobf", xlm_res)
             ran.append("xlmdeobf")
