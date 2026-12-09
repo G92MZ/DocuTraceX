@@ -4,6 +4,14 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.323.0 — 2026-12-09 (#420)
+
+**VBA macros resolved statically (first step to replace ViperMonkey)**
+
+- Office macros are now followed by DocuTraceX's own evaluator: it runs the entry points Office calls (AutoOpen, Document_Open, Workbook_Open, control events) with the document's text, properties, variables, cells and form controls.
+- What the macros download, write or launch appears in the VBScript tab as "VBA macros", and decoded stages go to Nested — without needing ViperMonkey.
+- Where ViperMonkey also runs, the two are compared (URLs found by both, by only one).
+
 ## 1.322.0 — 2026-12-09 (#419)
 
 **Dynamic: Lua and Python scripts run with a simulated Windows (winmock)**
