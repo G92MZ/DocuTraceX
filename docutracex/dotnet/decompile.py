@@ -10,9 +10,10 @@ presses *Decompile*:
   prioritised methods (network, crypto, ``Process.Start``, ``Assembly.Load``,
   registry…) are decompiled: their declaring type is decompiled and the method
   is cut out of it.
-- **Own renamer** (``rename.py``): when an obfuscator was detected, the
-  obfuscated names are made readable in a copy (in place in the #Strings heap),
-  on every platform. ILSpy reads that copy when de4dot is not available.
+- **Own clean-up** (``rename.py`` + ``unflatten.py``): when an obfuscator was
+  detected, the obfuscated names are made readable and ConfuserEx's flattened
+  control flow is rebuilt in a copy (in place: #Strings heap, method bodies), on
+  every platform. ILSpy reads that copy when de4dot is not available.
 - **de4dot** runs only when an obfuscator was detected, and only as
   ``-p un --strtyp none``: the generic deobfuscator (renaming + control-flow
   clean-up). ``--strtyp none`` means it never decrypts strings, so it never
@@ -266,8 +267,9 @@ def _lock(sha: str) -> threading.Lock:
 def _cleaned(case_root: Path, target: Path, sha: str, obfuscated: bool, data: dict[str, Any]) -> Path:
     """The assembly ILSpy reads when an obfuscator was detected: de4dot's output
     (``-p un --strtyp none``) when it is provisioned, else DocuTraceX's own
-    renamed copy (``rename``: readable names written over the obfuscated ones,
-    no control-flow clean-up yet); the original when nothing applies. With both,
+    cleaned copy (``rename``: readable names written over the obfuscated ones;
+    ``unflatten``: ConfuserEx's flattened control flow rebuilt in execution
+    order); the original when nothing applies. With both,
     the obfuscated names each one leaves are compared."""
     if not obfuscated:
         return target
@@ -283,19 +285,27 @@ def _cleaned(case_root: Path, target: Path, sha: str, obfuscated: bool, data: di
         data["renamer"] = (f"own renamer: {own_info['renamed']} name(s) made readable, {own_info['skipped']} "
                            f"skipped, {own_info['left']} still obfuscated")
         data["renamed_map"] = own_info["map"][:300]
+        try:
+            from . import unflatten
+            flat = unflatten.unflatten(own, own)
+            data["renamer"] += (f"; control flow unflattened in {flat['methods']} method(s)" if flat["methods"]
+                                else "; no flattened control flow found")
+            data["unflattened"] = flat["details"][:100]
+        except Exception as exc:  # noqa: BLE001  (the renamed copy is still good)
+            data["renamer"] += f"; control-flow clean-up failed ({str(exc)[:120]})"
     out = _store(case_root) / f"{sha}.de4dot.bin"
     if not out.is_file():
         cmd = de4dot_command()
         if cmd is None:
-            data["de4dot"] = "not provisioned (Windows / Mono only): own renamer used instead (no control-flow clean-up)"
+            data["de4dot"] = "not provisioned (Windows / Mono only): own clean-up used instead"
             return own if own.is_file() else target
         try:
             rc, so, se = _run([*cmd, "-f", str(target), "-o", str(out), *DE4DOT_ARGS], _store(case_root))
         except (OSError, TimeoutError) as exc:
-            data["de4dot"] = f"failed ({exc}); own renamer used instead"
+            data["de4dot"] = f"failed ({exc}); own clean-up used instead"
             return own if own.is_file() else target
         if rc != 0 or not out.is_file():
-            data["de4dot"] = f"failed (exit {rc}: {(se or so).strip()[-300:]}); own renamer used instead"
+            data["de4dot"] = f"failed (exit {rc}: {(se or so).strip()[-300:]}); own clean-up used instead"
             return own if own.is_file() else target
         data["de4dot"] = f"cleaned with de4dot {' '.join(DE4DOT_ARGS)} (renaming + control flow; strings untouched)"
     if own.is_file() and "rename_compare" not in data:
@@ -323,7 +333,7 @@ def decompile(case_root: Path, target: Path, obj: dict[str, Any], methods: list[
         obfuscated = bool((obj.get("result") or {}).get("obfuscators"))
         asm = _cleaned(case_root, target, sha, obfuscated, data)
         data["source"] = ("de4dot output" if asm.name.endswith(".de4dot.bin") else
-                          "own renamer output" if asm != target else "original assembly")
+                          "own clean-up output" if asm != target else "original assembly")
         names_now = _renamed(asm) if asm != target else {}
         by_type: dict[str, list[tuple[str, str]]] = {}
         for full in methods:

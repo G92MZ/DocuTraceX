@@ -1,3 +1,10 @@
+## 1.336.0 — 2026-12-09 (#433)
+
+**ConfuserEx's flattened control flow cleaned up without de4dot**
+
+- When a .NET sample is protected by ConfuserEx, *Decompile* now rebuilds its flattened methods in execution order (the `switch` dispatcher and state variable removed), on any platform, together with the readable names from 1.331.0.
+- The status line says how many methods were unflattened.
+
 ## 1.335.0 — 2026-12-09 (#432)
 
 **Stripped Rust binaries: the author's code apart from the standard library**

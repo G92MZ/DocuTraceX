@@ -49,6 +49,6 @@ def test_decompile_uses_own_copy_without_de4dot(tmp_path: Path, monkeypatch) -> 
     monkeypatch.setattr(decompile, "_store", lambda root: tmp_path)
     data: dict = {}
     asm = decompile._cleaned(tmp_path, _sample(tmp_path), "f" * 64, True, data)
-    assert asm.name.endswith(".renamed.bin") and "own renamer used instead" in data["de4dot"]
+    assert asm.name.endswith(".renamed.bin") and "own clean-up used instead" in data["de4dot"]
     assert data["renamer"].startswith("own renamer: 7 name(s)") and data["renamed_map"][0]["new"] == "method_0"
     assert decompile._renamed(asm)[2].endswith("::method_0")
