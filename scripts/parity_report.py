@@ -92,6 +92,8 @@ PAIRS: list[Pair] = [
     Pair("nuitka-extractor", "nuitka-extractor", "Nuitka onefile reader (parsers/nuitka_read.py)",
          aliases=("nuitka_extractor",)),
     Pair("lnkparse3", "LnkParse3", "MS-SHLLINK reader (parsers/lnk_read.py)", aliases=("pylnk3",)),
+    Pair("officemalscanner", "OfficeMalScanner / RTFScan", "shellcode / embedded-file scan (parsers/embedscan.py)",
+         aliases=("rtfscan",)),
     Pair("decode-vbe", "decode-vbe (Didier Stevens)", "Script Encoder decoder (parsers/script_encoder.py)"),
     Pair("innoextract", "innoextract", "Inno Setup reader (parsers/inno_read.py)"),
     Pair("innounp", "innounp", "Inno Setup reader (parsers/inno_read.py)"),
@@ -107,7 +109,6 @@ PAIRS: list[Pair] = [
     # Not replaced yet: listed so the report shows what is still pending.
 
     Pair("pcodedmp", "pcodedmp / pcode2code", "", "own VBA p-code disassembler pending"),
-    Pair("officemalscanner", "OfficeMalScanner / RTFScan", "", "own shellcode / embedded PE scan pending"),
 ]
 _BY_ID = {p.id: p for p in PAIRS} | {a: p for p in PAIRS for a in p.aliases}
 
@@ -197,6 +198,7 @@ CATEGORY = {"peepdf": "CVEs", "vipermonkey": "URLs", "webcrack_compare": "URLs /
             "cfr_compare": "calls / strings", "decode_vbe_compare": "decoded lines",
             "evb_compare": "virtual files (path + SHA-256)",
             "nuitka_compare": "payload files (path + SHA-256)",
+            "rtfscan_compare": "shellcode patterns / API names / embedded files (key)",
             "lnkparse3_compare": "shortcut fields (target, arguments, tracker, volume, flags)",
             "urls": "URLs", "exec": "commands run"}
 

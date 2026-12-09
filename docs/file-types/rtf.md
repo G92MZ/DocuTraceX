@@ -11,7 +11,12 @@ macros: its danger is in **embedded objects** and **fields**.
     Every `\object` with its class, CLSID, size and flags: **Equation Editor** objects (and the
     junk around their shellcode), **OLE2Link** with `\objupdate` (fetches a remote document on
     open), **OLE Packages** with the file they carry. Each object is carved and analysed as a
-    nested child; RTFScan's verdict is shown next to it.
+    nested child. DocuTraceX's own scan reads each object's data for shellcode patterns
+    (get-EIP, PEB access, API hashing, NOP slides), API names and executables or OLE files
+    hidden in clear or with a one-byte XOR / ADD / ROL key; an encoded executable is decoded
+    and analysed as a nested child too. RTFScan's verdict, when it is installed, is shown next to
+    it and compared. The same scan runs on legacy Office files and on the binary parts of
+    OOXML packages (next to OfficeMalScanner).
 
     ![Objects tab of sample.rtf](../assets/shots/rtf/objects.webp){ .shot }
 

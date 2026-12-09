@@ -578,6 +578,21 @@ def analyze(path: Path, declared_ext: str = ".rtf", extracted_dir: Path | None =
         res["tools"]["rtfobj_error"] = str(exc)
     res["tools"]["rtfobj"] = _rtfobj_cli(path)
     res["tools"]["rtfdump"] = _rtfdump(path)
+    # Own shellcode / embedded-file scan (embedscan) on every object's data; RTFScan compared.
+    from . import embedscan, officemalscanner
+    targets = [(f"object#{o['index']}", o["_blob"]) for o in res["objects"] if o.get("_blob")]
+    own = None
+    if targets:
+        try:
+            own = officemalscanner.own_scan(targets, (extracted_dir / "embedscan") if extracted_dir else None,
+                                            extracted_dir.parent if extracted_dir else None)
+            res["embedscan"] = {"index": own["index"], "targets": own["targets"]}
+            res["carved"] = own["carved"]
+            for x in own["findings"]:
+                x["tool"] = "rtf"
+                res["findings"].append(x)
+        except Exception as exc:  # noqa: BLE001
+            res["tools"]["embedscan_error"] = str(exc)[:300]
     scan = _rtfscan(path, (extracted_dir / "officemalscanner") if extracted_dir else None)
     if scan is not None:
         res["tools"]["rtfscan"] = scan
@@ -585,6 +600,9 @@ def analyze(path: Path, declared_ext: str = ".rtf", extracted_dir: Path | None =
             res["findings"].append(_finding("rtfscan_malicious_index", "medium",
                                             "RTFScan reports a non-zero Malicious Index", "RTFScan",
                                             (scan.get("output") or "")[-600:]))
+        if own is not None:
+            merged = {"hits": [h for t in own["targets"].values() for h in t["hits"]]}
+            res["rtfscan_compare"] = embedscan.compare(merged, scan.get("output") or "")
     _rules(res, declared_ext)
     for o in res["objects"]:
         o.pop("_blob", None)

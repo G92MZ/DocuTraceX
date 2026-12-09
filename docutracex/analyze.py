@@ -688,6 +688,8 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
                   "filename": Path(o["stored_path"]).name}
                  for o in ole_res.get("tools", {}).get("oleobj", {}).get("objects", []) or []
                  if o.get("stored_path")]
+        items += [{"path": str(paths.extracted_dir.parent / c["stored_path"]), "filename": c["filename"]}
+                  for c in oms_res.get("carved") or [] if c.get("stored_path")]   # decoded executables
         if items:
             nested_res = run("nested: recursive scan of embedded OLE objects",
                              lambda: nested.scan_children(items, paths, unlock_ctx={"user": user_pw}))
@@ -722,6 +724,8 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
         items = [{"path": str(paths.extracted_dir.parent / o["stored_path"]),
                   "filename": o.get("filename") or Path(o["stored_path"]).name}
                  for o in rtf_res.get("objects") or [] if o.get("stored_path")]
+        items += [{"path": str(paths.extracted_dir.parent / c["stored_path"]), "filename": c["filename"]}
+                  for c in rtf_res.get("carved") or [] if c.get("stored_path")]   # decoded executables
         if items:
             nested_res = run("nested: recursive scan of embedded RTF objects",
                              lambda: nested.scan_children(items, paths, unlock_ctx={"user": user_pw}))
@@ -881,6 +885,8 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
                   "filename": Path(o["stored_path"]).name}
                  for o in ole_res.get("tools", {}).get("oleobj", {}).get("objects", []) or []
                  if o.get("stored_path")]
+        items += [{"path": str(paths.extracted_dir.parent / c["stored_path"]), "filename": c["filename"]}
+                  for c in oms_res.get("carved") or [] if c.get("stored_path")]   # decoded executables
         if items:
             nested_res = run("nested: recursive scan of embedded OLE objects",
                              lambda: nested.scan_children(items, paths, unlock_ctx={"user": user_pw}))
