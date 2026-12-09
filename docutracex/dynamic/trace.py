@@ -408,9 +408,11 @@ def _iocs(t: dict) -> None:
 
 
 def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_zip: bytes = b"",
-          static: list[bytes] | None = None) -> dict:
+          static: list[bytes] | None = None, files: list[tuple[str, bytes]] | None = None,
+          state: str = "") -> dict:
     """``static``: the sample and its files as on disk; strings they already carry are not reported as seen in
-    emulation (static analysis has them), only what the run produced."""
+    emulation (static analysis has them), only what the run produced. ``files`` (name, bytes) and the run's
+    ``state``: a run that got nowhere inside a script interpreter has its script resolved statically."""
     result = result or {}
     t: dict[str, Any] = {"tool": result.get("tool"), "summary": {"instructions": 0}, "categories": {},
                          "calls": [], "highlights": [], "files": [], "registry": [], "network": [], "processes": [],
@@ -468,6 +470,8 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
         t["highlights"].append({"cat": "loading", "i": None, "text": f"{len(set(t['resolved']))} APIs resolved with GetProcAddress"})
     t["highlights"].sort(key=lambda h: (h["i"] is None, h["i"] or 0))
     t["resolved"] = sorted(set(t["resolved"]))
+    from . import fallback
+    fallback.run(t, result, files, state, _dump)
     _scan_dumps(t, run_dir / "dumps")
     if memdump_zip:
         _memdump(t, memdump_zip, run_dir)

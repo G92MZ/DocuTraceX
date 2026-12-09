@@ -65,13 +65,16 @@ def save(paths: CasePaths, run_id: str, rel: str, out: dict, static_files: list[
     if mz:
         (d / "memdump.zip").write_bytes(mz)
     doc = {k: v for k, v in out.items() if k != "result"}
-    static = []
+    static, files = [], []
     for p in static_files or []:                 # the sample and its files as they are on disk
         try:
-            static.append(p.read_bytes())
+            data = p.read_bytes()
         except OSError:
-            pass
-    t = trace.build(res, d, base64.b64decode(z) if z else b"", mz, static=static)
+            continue
+        static.append(data)
+        files.append((p.name, data))
+    t = trace.build(res, d, base64.b64decode(z) if z else b"", mz, static=static, files=files,
+                    state=str(out.get("state") or ""))
     doc.update(run_id=run_id, file=rel, finished_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                result=res, dropped_zip="dropped.zip" if z else "", memdump_zip="memdump.zip" if mz else "",
                summary=t["summary"])
