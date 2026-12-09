@@ -6,6 +6,7 @@ import zipfile
 from pathlib import Path
 
 import dnfile
+import pytest
 
 from docutracex import dotnet
 from docutracex.dotnet import cil, decompile, unflatten
@@ -62,3 +63,27 @@ def test_decompile_cleanup_runs_both(tmp_path: Path, monkeypatch) -> None:
     assert asm.name.endswith(".renamed.bin")
     assert "control flow unflattened in 1 method(s)" in data["renamer"]
     assert data["unflattened"][0]["method"] == "<Module>::.cctor"
+
+
+def test_expression_predicate(tmp_path: Path) -> None:
+    """ConfuserEx's Expression predicate (an IL expression instead of ``ldc K; xor``) is evaluated."""
+    src = tmp_path / "expr.dll"
+    with zipfile.ZipFile(ROOT / "samples" / "samples.zip") as z:
+        src.write_bytes(z.read("dotnet/sample_dotnet_confuser_expr.dll", pwd=b"infected"))
+    dst = tmp_path / "flat.dll"
+    r = unflatten.unflatten(src, dst)
+    d = r["details"][0]
+    assert d["predicate"] == "expression" and d["method"] == "<Module>::.cctor" and d["blocks"] == 6
+    a = dotnet.parse(src.read_bytes()).get("_confuser_assemblies") or []
+    b = dotnet.parse(dst.read_bytes()).get("_confuser_assemblies") or []
+    assert a and a == b
+    assert a == (dotnet.parse(_mutated(tmp_path).read_bytes()).get("_confuser_assemblies") or [])
+
+
+def test_x86_predicate_emulated() -> None:
+    """The native method of an x86 predicate runs under Unicorn (one int argument, result in eax)."""
+    pytest.importorskip("unicorn")
+    code = bytes.fromhex("8b442404" "69c01b2c0000" "83f051" "83c007" "c3")   # ((x * 0x2C1B) ^ 0x51) + 7
+    for x in (0, 5, 0xFFFFFFFF):
+        assert unflatten.emulate_x86(code, x) == ((x * 0x2C1B ^ 0x51) + 7) & 0xFFFFFFFF
+    assert unflatten.emulate_x86(b"\xeb\xfe", 1) is None                 # never returns: not a predicate
