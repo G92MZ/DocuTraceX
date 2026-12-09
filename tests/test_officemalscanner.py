@@ -15,16 +15,17 @@ CT_BASE = (
 
 
 def test_degrades_without_exe(tmp_path: Path, monkeypatch) -> None:
-    """With no executable provisioned, analyze reports unavailable and never raises."""
+    """With no executable provisioned the own scan still runs (nothing to find here), the
+    tool is reported missing and nothing raises."""
     monkeypatch.setattr(oms, "exe_path", lambda: None)
     pkg = tmp_path / "m.docm"
     with zipfile.ZipFile(pkg, "w") as z:
         z.writestr("[Content_Types].xml", CT_BASE)
     res = oms.analyze(pkg, "ooxml", tmp_path / "extracted")
     assert res["module"] == "officemalscanner"
-    assert res["available"] is False
+    assert res["available"] is True and "not provisioned" in res["tool_error"]
     assert res["findings"] == []
-    assert res["tools"] == {}
+    assert res["tools"] == {} and res["own"]["index"] == 0
 
 
 def test_extract_vba_bins_from_ooxml(tmp_path: Path) -> None:

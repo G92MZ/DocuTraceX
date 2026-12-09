@@ -1,4 +1,10 @@
-"""OfficeMalScanner (external Windows binary, optional).
+"""OfficeMalScanner (external Windows binary, optional) next to DocuTraceX's own scan.
+
+DocuTraceX's own shellcode / embedded-file scan (``embedscan``: code patterns, API names,
+PE / OLE in clear or encoded with a one-byte XOR / ADD / ROL key, decoded and carved) runs
+on every target, on any platform; the encoded executables it carves go to Nested. When
+OfficeMalScanner is provisioned it runs as before and what it reports is compared
+(``compare``: both / only_officemalscanner / only_docutracex).
 
 OfficeMalScanner (Frank Boldewin) scans Office documents for malicious traces:
 shellcode patterns, embedded OLE/PE signatures and brute-forced XOR/ADD/ROL
@@ -21,14 +27,15 @@ from __future__ import annotations
 
 import re
 import subprocess
+
 # AeWckx3pKh
 import zipfile
 from pathlib import Path
 from typing import Any
 
-from ..config import settings
+from ..config import settings, tmo
 from ..logging_config import get_logger
-from ..config import tmo
+from . import embedscan
 
 log = get_logger(__name__)
 
@@ -116,23 +123,70 @@ def _promote_findings(result: dict[str, Any]) -> None:
             })
 
 
+def _targets(original_path: Path, family: str) -> list[tuple[str, bytes]]:
+    """What the own scan reads: the OLE file itself, or an OOXML package's binary parts
+    (vbaProject.bin, embedded OLE objects, ActiveX, printer settings…)."""
+    if family == "ole":
+        return [(original_path.name, original_path.read_bytes())]
+    out: list[tuple[str, bytes]] = []
+    if zipfile.is_zipfile(original_path):
+        with zipfile.ZipFile(original_path) as zf:
+            for info in zf.infolist()[:500]:
+                if info.filename.lower().endswith(".bin") and info.file_size <= embedscan.MAX_SCAN:
+                    out.append((info.filename, zf.read(info)))
+    return out
+
+
+def own_scan(targets: list[tuple[str, bytes]], carve_dir: Path | None, rel_root: Path | None) -> dict[str, Any]:
+    """Run embedscan on each target; carved executables are written to ``carve_dir``."""
+    res: dict[str, Any] = {"targets": {}, "findings": [], "carved": [], "index": 0}
+    for name, data in targets:
+        r = embedscan.scan(data)
+        res["targets"][name] = embedscan.summary(r)
+        res["index"] += r["index"]
+        res["findings"] += embedscan.findings(r, name)
+        for i, c in enumerate(r["carved"]):
+            rec = {k: v for k, v in c.items() if k != "data"} | {"source": name}
+            if carve_dir is not None:
+                carve_dir.mkdir(parents=True, exist_ok=True)
+                tag = "plain" if c["method"] == "none" else f"{c['method']}{c['key']:02x}"
+                stem = re.sub(r"[^A-Za-z0-9._-]", "_", Path(name).name)[:60]
+                dest = carve_dir / f"{stem}_{i:02d}_{tag}_{c['offset']:x}.exe"
+                dest.write_bytes(c["data"])
+                rec["filename"] = dest.name
+                if rel_root is not None:
+                    rec["stored_path"] = dest.relative_to(rel_root).as_posix()
+            res["carved"].append(rec)
+    return res
+
+
 def analyze(original_path: Path, family: str,
             extracted_dir: Path | None = None) -> dict[str, Any]:
-    """Run OfficeMalScanner for *family* and capture raw output. Never raises."""
+    """Own scan, then OfficeMalScanner for *family* when provisioned (raw output). Never raises."""
     result: dict[str, Any] = {
-        "module": "officemalscanner", "available": False,
+        "module": "officemalscanner", "available": True,
         "tools": {}, "findings": [], "error": None,
     }
-    exe = exe_path()
-    if exe is None:
-        result["error"] = "OfficeMalScanner.exe not provisioned (tools/officemalscanner/)"
-        # gmzpt
-        return result
-    result["available"] = True
-
     workdir = (extracted_dir / "officemalscanner") if extracted_dir else None
     if workdir:
         workdir.mkdir(parents=True, exist_ok=True)
+    try:
+        own = own_scan(_targets(original_path, family), (workdir / "carved") if workdir else None,
+                       extracted_dir.parent if extracted_dir else None)
+        result["own"] = {"index": own["index"], "targets": own["targets"]}
+        result["carved"] = own["carved"]
+        result["findings"] += own["findings"]
+    except Exception as exc:  # noqa: BLE001
+        log.warning("own embedded-file scan failed on %s: %s", original_path.name, exc)
+        own = None
+        result["own_error"] = str(exc)[:300]
+    exe = exe_path()
+    if exe is None:
+        result["tool_error"] = "OfficeMalScanner.exe not provisioned (tools/officemalscanner/)"
+        result["counts"] = {"findings": len(result["findings"])}
+        if result["findings"]:
+            result["status"] = "ok_with_findings"
+        return result
 
     if family == "ole":
         result["tools"]["scan"] = _run(exe, original_path, ["scan", "brute"], workdir)
@@ -147,6 +201,10 @@ def analyze(original_path: Path, family: str,
                 result["tools"][f"scan:{b.name}"] = _run(exe, b, ["scan", "brute"], workdir)
 
     _promote_findings(result)
+    if own is not None:
+        scans = "\n".join(t.get("output") or "" for k, t in result["tools"].items() if k.startswith("scan"))
+        merged = {"hits": [h for t in own["targets"].values() for h in t["hits"]]}
+        result["compare"] = embedscan.compare(merged, scans)
     result["counts"] = {"findings": len(result["findings"])}
     if result["findings"]:
         result["status"] = "ok_with_findings"

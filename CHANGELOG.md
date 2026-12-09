@@ -1,3 +1,11 @@
+## 1.344.0 — 2026-12-09 (#441)
+
+**Shellcode and hidden executables in Office / RTF found without OfficeMalScanner**
+
+- Own scan of legacy Office files, OOXML binary parts and RTF objects: shellcode patterns, API names, and executables or OLE files in clear or encoded with a one-byte XOR / ADD / ROL key, on any platform.
+- Encoded executables are decoded and analysed in Nested.
+- OfficeMalScanner and RTFScan, when installed, are compared; new sample `word/sample_rtf_equation_xor_pe.rtf`.
+
 ## 1.343.0 — 2026-12-09 (#440)
 
 **Shortcuts (.lnk) read by DocuTraceX itself, tricks that hide the command flagged**
