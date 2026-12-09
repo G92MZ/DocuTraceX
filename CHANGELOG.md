@@ -1,3 +1,10 @@
+## 1.331.0 — 2026-12-09 (#428)
+
+**Readable names for obfuscated .NET assemblies without de4dot (first step to replace it)**
+
+- When a .NET sample is obfuscated, *Decompile* now gives types, methods and fields readable names (`Class0`, `method_3`, `field_1`…) on any platform, also where de4dot cannot run.
+- While de4dot is installed, the decompile status compares how many obfuscated names each one leaves.
+
 ## 1.330.0 — 2026-12-09 (#427)
 
 **WSH droppers emulated by DocuTraceX's own sandbox (first step to replace box-js)**
