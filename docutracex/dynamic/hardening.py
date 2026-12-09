@@ -38,7 +38,8 @@ WORKER = "dtx"
 PINNED = {"speakeasy-emulator": "2.1.0", "qiling": "1.4.6"}
 # Extended mode (scripts): optional, a missing one only means those scripts cannot run.
 XPINNED = {"box-js": ("box-js", "1.9.29"), "pwsh": ("PowerShell", "7.4.6"),
-           "box-ps": ("box-ps", "f9d9498b98976b026e7ba13ec3e8404fa0e19557"), "lupa": ("winmock", "2.8")}
+           "box-ps": ("box-ps", "f9d9498b98976b026e7ba13ec3e8404fa0e19557"), "lupa": ("winmock", "2.8"),
+           "stpyv8": ("WSH model", "13.1.201.22")}
 TOOLS = {"speakeasy-emulator": ("speakeasy", "/opt/dtx/speakeasy"), "qiling": ("Qiling", "/opt/dtx/qiling")}
 # sysctl → minimum value. Required ones must exist; the others only where this kernel has them.
 SYSCTL_REQUIRED = {"user.max_user_namespaces": 0, "kernel.unprivileged_bpf_disabled": 1, "kernel.kptr_restrict": 2,
@@ -84,6 +85,7 @@ echo "box-js $(node -p "require('/opt/dtx/box-js/node_modules/box-js/package.jso
 echo "pwsh $(timeout 20 /opt/dtx/pwsh/pwsh --version 2>/dev/null | awk '{{print $2}}' | grep . || echo -)"
 echo "box-ps $(git -C /opt/dtx/box-ps rev-parse HEAD 2>/dev/null || echo -)"
 echo "lupa $(/opt/dtx/winmock/bin/python -c "import importlib.metadata as m; print(m.version('lupa'))" 2>/dev/null || echo -)"
+echo "stpyv8 $(/opt/dtx/winmock/bin/python -c "import importlib.metadata as m; print(m.version('stpyv8'))" 2>/dev/null || echo -)"
 echo @@probe; timeout 12 python3 -c "{PROBE}" 2>/dev/null
 echo @@lo; ip -o -4 addr show dev lo 2>/dev/null
 echo @@tcp; cat /proc/net/tcp /proc/net/tcp6 2>/dev/null

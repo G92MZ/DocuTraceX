@@ -1407,6 +1407,67 @@ def run_qiling():
 # ---- extended mode: scripts run by their own sandboxing tools, inside this sandbox (the script really runs here)
 _XT = CFG.get("xtools") or {}               # tests point these at stand-ins; runs never set them
 BOXJS = _XT.get("boxjs") or "/opt/dtx/box-js/node_modules/box-js/run.js"
+OWN_JS: dict = {}                     # the own WSH model's events when box-js also runs
+
+
+def _wsh_events(text: str) -> list:
+    """The own WSH model's events (one JSON line each: {"event": {kind, name, args}})."""
+    out = []
+    for line in (text or "").splitlines():
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(obj, dict) and isinstance(obj.get("event"), dict):
+            out.append(obj["event"])
+    return out
+
+
+def _wsh_keep(events: list, keep) -> None:
+    """Files the script wrote (drop: text, drop_b64: bytes) kept as dumps."""
+    import base64
+    import hashlib
+    for e in events:
+        if e.get("kind") not in ("drop", "drop_b64"):
+            continue
+        a = (e.get("args") or [""])[0]
+        try:
+            data = base64.b64decode(a) if e["kind"] == "drop_b64" else str(a).encode("utf-8")
+        except (ValueError, TypeError):
+            continue
+        path = str(e.get("name") or "")
+        base = _re.sub(r"[^A-Za-z0-9._ -]+", "_", path.replace("/", "\\").rsplit("\\", 1)[-1]).strip(" .") or "file"
+        keep(f"written/{hashlib.sha256(data).hexdigest()[:8]}_{base}", data,
+             f"file written by the script: {path} (WSH model)")
+
+
+def _wsh_compare(iocs: list, events: list) -> dict:
+    """Commands, URLs and written files: box-js IOC.json against the own WSH model."""
+    def norm(x) -> str:
+        return _re.sub(r"\s+", " ", str(x)).strip().lower()[:300]
+    theirs = set()
+    for i in iocs:
+        v = i.get("value") if isinstance(i, dict) else None
+        t = i.get("type") if isinstance(i, dict) else ""
+        if t == "Run" and isinstance(v, dict):
+            theirs.add(norm(v.get("command") or ""))
+        elif t == "UrlFetch" and isinstance(v, dict):
+            theirs.add(norm(v.get("url") or ""))
+        elif t == "FileWrite" and isinstance(v, dict):
+            theirs.add(norm(v.get("file") or ""))
+    ours = set()
+    for e in events:
+        a = e.get("args") or [""]
+        if e.get("kind") == "url":
+            ours.add(norm(a[1] if len(a) > 1 else a[0]))
+        elif e.get("kind") == "call" and _re.search(r"\.(Run|Exec|ShellExecute|Create)$", str(e.get("name"))):
+            ours.add(norm(a[0]))
+        elif e.get("kind") in ("drop", "drop_b64"):
+            ours.add(norm(e.get("name")))
+    theirs.discard("")
+    ours.discard("")
+    return {"both": sorted(theirs & ours)[:200], "only_boxjs": sorted(theirs - ours)[:200],
+            "only_docutracex": sorted(ours - theirs)[:200]}
 PWSH = _XT.get("pwsh") or "/opt/dtx/pwsh/pwsh"
 BOXPS = _XT.get("boxps") or "/opt/dtx/box-ps/box-ps.ps1"
 SCRIPT_MAX = 64 << 20        # what a tool leaves behind and is sent back
@@ -1476,12 +1537,34 @@ def run_script():
                     f.write(cdata)
         cmd = [sys.executable, "-I", wm, lang, src, out]
     elif CFG["kind"] == "js":
-        tool = "box-js"
-        if not os.path.isfile(BOXJS):
-            raise RuntimeError("box-js is not installed in this image: run prepare_dtx.sh again and create a new image")
-        # never --download: box-js then only pretends to fetch URLs; shell commands are logged, not run
-        cmd = [_XT.get("node") or "node", BOXJS, src, "--output-dir=" + out, "--no-kill", "--no-shell-error", "--no-echo",
-               f"--timeout={limit}"]
+        # DocuTraceX's own WSH / ActiveX model (js_sandbox on STPyV8) runs first; box-js, while it is still
+        # in the image, runs next to it and the two are compared. Without STPyV8 only box-js runs.
+        jsb = os.path.join(work, "js_sandbox.py")
+        with open(jsb, "w", encoding="utf-8") as f:
+            f.write(globals().get("JS_SANDBOX_SRC") or "")
+        own_ok = bool(globals().get("JS_SANDBOX_SRC")) and subprocess.run(
+            [sys.executable, "-I", "-c", "import STPyV8"], capture_output=True, check=False).returncode == 0
+        if own_ok and os.path.isfile(BOXJS):
+            STATE["phase"] = "running"
+            STATE["last"] = "WSH model"
+            try:
+                r = subprocess.run([sys.executable, "-I", jsb, src], cwd=work, env=env, stdin=subprocess.DEVNULL,
+                                   capture_output=True, timeout=max(10, limit // 2), check=False)
+                OWN_JS["events"] = _wsh_events(r.stdout.decode("utf-8", "replace"))
+            except subprocess.TimeoutExpired as exc:
+                OWN_JS["events"] = _wsh_events((exc.stdout or b"").decode("utf-8", "replace"))
+                OWN_JS["timed_out"] = True
+        if own_ok and not os.path.isfile(BOXJS):
+            tool = "wsh-model"
+            cmd = [sys.executable, "-I", jsb, src]
+        else:
+            tool = "box-js"
+            if not os.path.isfile(BOXJS):
+                raise RuntimeError("neither STPyV8 (the own WSH model) nor box-js is installed in this image: run "
+                                   "prepare_dtx.sh again and create a new image")
+            # never --download: box-js then only pretends to fetch URLs; shell commands are logged, not run
+            cmd = [_XT.get("node") or "node", BOXJS, src, "--output-dir=" + out, "--no-kill", "--no-shell-error",
+                   "--no-echo", f"--timeout={limit}"]
     else:
         tool = "box-ps"
         if not (os.path.isfile(PWSH) and os.path.isfile(BOXPS)):
@@ -1537,7 +1620,16 @@ def run_script():
                 with open(p, "rb") as f:
                     keep(it["arc"], f.read(), it.get("origin") or "kept by winmock")
         res["report"] = _clip(ev.get("events") or [])
+    elif tool == "wsh-model":
+        with open(log_path, encoding="utf-8", errors="replace") as f:
+            ev = _wsh_events(f.read())
+        _wsh_keep(ev, keep)
+        res["report"] = _clip(ev)
+        res["log"] = ""
     elif tool == "box-js":
+        if OWN_JS.get("events") is not None:
+            _wsh_keep(OWN_JS["events"], keep)
+            res["wsh_model"] = _clip(OWN_JS["events"])
         rdir = next((os.path.join(out, d) for d in os.listdir(out) if d.endswith(".results")), "")
         iocs = []
         if rdir and os.path.isfile(os.path.join(rdir, "IOC.json")):
@@ -1571,6 +1663,8 @@ def run_script():
                  f"file written by the script: {path}" if path else
                  "kept by box-js (a command, download or stream it could not tie to a file name)")
         res["report"] = _clip(iocs)
+        if OWN_JS.get("events") is not None:
+            res["boxjs_compare"] = _wsh_compare(iocs, OWN_JS["events"])
     else:
         rep = os.path.join(out, "r", "report.json")
         report = {}
@@ -1615,7 +1709,7 @@ def rescue_after():  # seconds after Stop: no report from the emulator by then â
 def rescue():
     """Stop was asked and the emulator did not come back (stuck in native code or in a long API handler): report
     what it saw so far from this thread, then end the process. Best effort: the emulator is still busy."""
-    out = {"tool": {"elf": "qiling", "js": "box-js", "ps": "box-ps", "lua": "winmock", "py": "winmock"}.get(
+    out = {"tool": {"elf": "qiling", "js": "WSH model / box-js", "ps": "box-ps", "lua": "winmock", "py": "winmock"}.get(
                CFG["kind"], "speakeasy"), "partial": True,
            "rescued": f"the emulator did not stop within {rescue_after():g} s of Stop: this is what it had seen until then"}
     se = LIVE.get("se")

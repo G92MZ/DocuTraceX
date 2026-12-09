@@ -41,6 +41,7 @@ PYTHON = {"pe": "/opt/dtx/speakeasy/bin/python", "shellcode": "/opt/dtx/speakeas
           "elf": "/opt/dtx/qiling/bin/python", "js": "/usr/bin/python3", "ps": "/usr/bin/python3",
           "lua": "/opt/dtx/winmock/bin/python", "py": "/opt/dtx/winmock/bin/python"}
 WINMOCK = Path(__file__).with_name("winmock.py")
+JS_SANDBOX = Path(__file__).resolve().parents[1] / "js_sandbox.py"
 # Each run: its own empty network namespace (no interface, not even the DNS tunnel), resource limits, then
 # the non-root worker with no capabilities and no_new_privs. Generous limits: they stop a runaway, not the emulation.
 RUNNING = {"running", "en ejecución", "en cours d'exécution", "wird ausgeführt", "in esecuzione", "em execução"}
@@ -101,6 +102,8 @@ def payload(sample: bytes, cfg: dict, companions: list[tuple[str, bytes]] | None
     code = INSIDE.read_bytes()
     if cfg.get("kind") in ("lua", "py"):          # winmock goes with the runner (it has no file in the image)
         code = b"WINMOCK_SRC = " + repr(WINMOCK.read_text(encoding="utf-8")).encode() + b"\n" + code
+    elif cfg.get("kind") == "js":                 # so does the own WSH / ActiveX model (STPyV8)
+        code = b"JS_SANDBOX_SRC = " + repr(JS_SANDBOX.read_text(encoding="utf-8")).encode() + b"\n" + code
     companions = companions or []
     responses = responses or []
     if companions:
@@ -222,12 +225,15 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
         return out
     if kind in ("js", "ps", "lua", "py"):
         tools = image.get("tools") or {}
-        need = {"js": ["box-js"], "ps": ["PowerShell", "box-ps"]}.get(kind, ["winmock"])
+        need = {"js": ["WSH model"], "ps": ["PowerShell", "box-ps"]}.get(kind, ["winmock"])
+        if kind == "js" and tools.get("box-js") and not tools.get("WSH model"):
+            need = ["box-js"]                     # an image from before the own WSH model: box-js alone
         if not all(tools.get(t) for t in need):
             out["error"] = (f"This image has no {' / '.join(need)} (it was created before extended mode): run "
                             f"prepare_dtx.sh again, pass the checks and create a new image.")
             return out
-        how = {"js": "box-js", "ps": "box-ps"}.get(kind, "winmock: its own interpreter, its calls into Windows "
+        how = {"js": "DocuTraceX's WSH / ActiveX model" + (", compared with box-js" if tools.get("box-js") else ""),
+               "ps": "box-ps"}.get(kind, "winmock: its own interpreter, its calls into Windows "
                                                          "answered by a model, code it would run kept, never run")
         out["warnings"].append(f"Extended mode: the script really runs ({how}), "
                                f"inside the isolated copy, with no network; downloads are only pretended.")
