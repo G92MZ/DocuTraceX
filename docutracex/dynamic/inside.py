@@ -846,25 +846,141 @@ def patch_ntdll():
     N.dtx_ZwQueryVirtualMemory = zw
 
 
+# A program going round the same call with the same arguments, and no new call site in between, is not getting
+# anywhere: usually an API the emulator answers wrong (a blind "success" with nothing filled in). For an API with no
+# emulation, its answer changes to a failure once (the code usually checks it and leaves the loop); still going
+# round, or an emulated API, ends the run with the loop named instead of waiting for the time limit.
+LOOP_SAME = 2000
+LOOP_WORK = 5000                                       # instructions per round above which the loop is real work
+FLIPPED = {}                                           # api → the answer it gives after the loop was seen
+UNSTUCK = []
+SIGNED = {}                                            # api → the answer speakeasy gives from its signature only
+_CUR = [""]
+NT_NOT_IMPLEMENTED = 0xC0000002
+
+
+def _native(api_name):
+    """ntdll's Nt* / Zw* (an NTSTATUS answer)."""
+    dll, _, fn = api_name.partition(".")
+    return dll.lower().startswith("ntdll") and fn[:2] in ("Nt", "Zw")
+
+
+def watch_loops(se):
+    emu = se.emu
+    orig = emu.log_api
+    seen_sites = set()
+    counts = {}
+    base = [0]
+
+    def instructions():
+        run = getattr(emu, "curr_run", None)
+        return int(getattr(run, "instr_cnt", 0) or 0)
+
+    def stop(api, ra, n):
+        STATE["stuck"] = {"api": api, "return_address": hex(ra or 0), "calls": n,
+                          "emulated": api not in STUBBED}
+        _on_stop(None, None)
+
+    def log(pc, imp_api, rv, args, *a, **kw):
+        out = orig(pc, imp_api, rv, args, *a, **kw)
+        try:
+            ra = kw.get("return_address")
+            site = (imp_api, ra)
+            if site not in seen_sites:
+                seen_sites.add(site)
+                counts.clear()                         # a new call site: the program moved on
+                base[0] = instructions()
+                return out
+            sig = (imp_api, ra, repr(args))
+            n = counts[sig] = counts.get(sig, 0) + 1
+            if n >= LOOP_SAME and "stuck" not in STATE:
+                flip = _failure_for(imp_api) if imp_api not in FLIPPED else None
+                per_round = (instructions() - base[0]) / n
+                if flip is not None:
+                    FLIPPED[imp_api] = flip
+                    UNSTUCK.append({"api": imp_api, "after": n, "answer": hex(flip),
+                                    "how": "no emulation" if imp_api in STUBBED else "signature only"})
+                    counts.clear()
+                    base[0] = instructions()
+                elif per_round <= LOOP_WORK:
+                    stop(imp_api, ra, n)
+                else:                                  # real work between the calls: let it run
+                    counts.clear()
+                    base[0] = instructions()
+        except Exception:  # noqa: BLE001, S110 - never let the watch break the run
+            pass
+        return out
+    emu.log_api = log
+
+
+def _failure_for(api):
+    """The failure an API with no real emulation gives after a loop on it, or None (nothing better to answer)."""
+    if api in STUBBED:
+        return NT_NOT_IMPLEMENTED if _native(api) else 0
+    if api in SIGNED:
+        d = SIGNED[api]
+        if d == 1:
+            return 0                                   # BOOL success → FALSE
+        if d == 0 and _native(api):
+            return NT_NOT_IMPLEMENTED                  # NTSTATUS success → not implemented
+        if d not in (0, None):
+            return 0                                   # a handle → NULL
+    return None
+
+
+def note_signatures(se):
+    """APIs speakeasy runs from their signature only (success, out buffers zeroed): their answer can change too."""
+    emu = se.emu
+    orig_run, orig_rv = emu._handle_api_from_signature, emu._default_return_for_signature
+
+    def run(dll, name, sig, call_pc):
+        _CUR[0] = f"{dll}.{name}"
+        return orig_run(dll, name, sig, call_pc)
+
+    def rv(sig):
+        d = orig_rv(sig)
+        SIGNED.setdefault(_CUR[0], d)
+        return FLIPPED.get(_CUR[0], d)
+    emu._handle_api_from_signature, emu._default_return_for_signature = run, rv
+
+
+def _stub_answer(api_name):
+    if api_name in FLIPPED:
+        return FLIPPED[api_name]
+    return NT_NOT_IMPLEMENTED if _native(api_name) else 1
+
+
 def note_stubs(se):
-    """Record the APIs that had no emulation at all (speakeasy returned 1 blindly): what follows them may be off."""
+    """Record the APIs that had no emulation at all (speakeasy returned 1 blindly): what follows them may be off.
+    ntdll's Nt* / Zw* answer STATUS_NOT_IMPLEMENTED instead (a "success" with nothing filled in sends callers
+    round in loops); after a loop on it, any of them answers a failure."""
     emu = se.emu
     orig = emu._handle_api_stub
 
     def rec(call):
         STUBBED[call.api_name] = STUBBED.get(call.api_name, 0) + 1
+        rv = _stub_answer(call.api_name)
         dll = call.api_name.split(".", 1)[0].lower()
         if dll.startswith(("msvcrt", "ucrtbase", "api-ms-win-crt", "msvcr", "vcruntime")):
             # the C runtime is cdecl: answer 1 but leave the stack to the caller (the stub pops it as stdcall)
             from speakeasy.winenv.api import sigfmt
             from speakeasy.winenv.arch import CALL_CONV_CDECL
             argv = emu.get_func_argv(CALL_CONV_CDECL, 4)
-            call.frame.argc, call.frame.convention, call.frame.result = 4, CALL_CONV_CDECL, 1
-            emu.log_api(call.call_pc, call.api_name, 1, sigfmt.get_slot_args(argv), run=call.run,
+            call.frame.argc, call.frame.convention, call.frame.result = 4, CALL_CONV_CDECL, rv
+            emu.log_api(call.call_pc, call.api_name, rv, sigfmt.get_slot_args(argv), run=call.run,
                         return_address=call.return_address)
-            emu.do_call_return(4, call.return_address, 1, conv=CALL_CONV_CDECL)
+            emu.do_call_return(4, call.return_address, rv, conv=CALL_CONV_CDECL)
             return None
-        return orig(call)
+        if rv == 1:
+            return orig(call)
+        from speakeasy.winenv.api import sigfmt
+        from speakeasy.winenv.arch import CALL_CONV_STDCALL
+        argv = emu.get_func_argv(CALL_CONV_STDCALL, 4)          # as speakeasy's own stub: stdcall, 4 arguments
+        call.frame.argc, call.frame.convention, call.frame.result = 4, CALL_CONV_STDCALL, rv
+        emu.log_api(call.call_pc, call.api_name, rv, sigfmt.get_slot_args(argv), run=call.run,
+                    return_address=call.return_address)
+        emu.do_call_return(4, call.return_address, rv, conv=CALL_CONV_STDCALL)
+        return None
     emu._handle_api_stub = rec
 
 
@@ -881,6 +997,11 @@ def image_hashes(se):
 def _before_run(se):
     try:
         note_stubs(se)
+    except Exception:  # noqa: BLE001, S110
+        pass
+    try:
+        note_signatures(se)
+        watch_loops(se)
     except Exception:  # noqa: BLE001, S110
         pass
     if CFG.get("memdump"):
@@ -1185,6 +1306,10 @@ def run_speakeasy():
         out["exports"] = exports_info
     if STUBBED:
         out["stubbed"] = dict(STUBBED)
+    if STATE.get("stuck"):
+        out["stuck"] = STATE["stuck"]
+    if UNSTUCK:
+        out["unstuck"] = list(UNSTUCK)
     if RESPONSES or CFG.get("builtin_responses"):
         out["served"] = list(SERVED)
     if STATE.get("note"):
@@ -1436,7 +1561,7 @@ try:
     out = (run_script() if CFG["kind"] in ("js", "ps") else run_qiling() if CFG["kind"] == "elf"
            else run_speakeasy())
     out["elapsed"] = round(time.time() - T0, 1)
-    out["stopped"] = STOP.is_set()
+    out["stopped"] = STOP.is_set() and not STATE.get("stuck")       # a loop stop is the run's own end
     out["sandbox"] = SANDBOX
     emit("result", out)
 except Exception as e:  # noqa: BLE001

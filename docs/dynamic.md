@@ -292,6 +292,17 @@ Any other C runtime call without emulation still answers 1, but as cdecl (the ca
 API that fell back to a blind answer is recorded and highlighted in the trace (*N API(s) with no emulation
 answered 1 blindly*), because what the sample did after them may not be what it does for real.
 
+ntdll's `Nt*` / `Zw*` with no emulation answer `STATUS_NOT_IMPLEMENTED` instead of 1: a "success" with nothing
+filled in sends callers round in loops, a failure is what they check for.
+
+**Loops with no progress.** The same API called from the same place with the same arguments 2000 times, and no
+new call in between, is a program going nowhere — usually an API the emulator answers wrong. If that API has no
+real emulation (a blind answer, or speakeasy's answer from its signature: success, out buffers zeroed), its answer
+becomes a failure (`FALSE`, `STATUS_NOT_IMPLEMENTED`, `NULL`) and the program usually moves on: the trace says so
+(*went round X … answered 0x0 from then on*). Still going round, or round an API that is emulated, the run stops
+right there (*run stopped: no progress — X called 2000 times …*) instead of waiting for the time limit, unless
+real work happens between the calls (more than 5000 instructions a round).
+
 `NtQueryVirtualMemory` / `ZwQueryVirtualMemory` (MemoryBasicInformation) are answered from the emulator's memory
 map, as `VirtualQuery` is: a program that walks memory region by region (a loader looking for AMSI / ETW / EDR
 code to patch, shellcode looking for a module) gets each region's base, size, state and protection and moves on.

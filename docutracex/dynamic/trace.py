@@ -489,8 +489,10 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
     stubbed = result.get("stubbed") or {}
     if stubbed:
         t["stubbed"] = stubbed
+        native = any(re.match(r"(?i)ntdll[^.]*\.(?:Nt|Zw)", k) for k in stubbed)
+        how = "answered blindly (1; ntdll Nt* / Zw*: STATUS_NOT_IMPLEMENTED)" if native else "answered 1 blindly"
         t["highlights"].append({"cat": "emulator", "i": None,
-                                "text": f"{len(stubbed)} API(s) with no emulation answered 1 blindly ("
+                                "text": f"{len(stubbed)} API(s) with no emulation {how} ("
                                         + ", ".join(f"{k} ×{v}" for k, v in sorted(stubbed.items())[:12])
                                         + "): what the sample did after them may not be what it does for real"})
         unwind = sorted(k for k in stubbed if re.search(r"(?i)\bRtl(?:Unwind|VirtualUnwind|LookupFunctionEntry|"
@@ -501,6 +503,21 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
                                             "raised inside the program (a C++ exception, a Lua error in x64 LuaJIT — "
                                             "pcall / error) goes wrong from here; what follows in the trace is not "
                                             "what the program does"})
+    for u in result.get("unstuck") or []:
+        t["highlights"].append({"cat": "emulator", "i": None,
+                                "text": f"the sample went round {u['api']} (no emulation) {u['after']} times with the "
+                                        f"same arguments: it answered {u['answer']} (a failure) from then on, and the "
+                                        "sample moved on — what follows depends on that answer"})
+    stuck = result.get("stuck")
+    if stuck:
+        t["stuck"] = stuck
+        why = ("an API the emulator does answer, so probably a check that never passes here (a wait, a "
+               "condition on the machine)") if stuck.get("emulated") else \
+              "an API with no emulation, even after answering it a failure"
+        t["highlights"].append({"cat": "emulator", "i": None,
+                                "text": f"run stopped: no progress — {stuck['api']} called {stuck['calls']} times from "
+                                        f"{stuck['return_address']} with the same arguments and no new call in "
+                                        f"between ({why}); the rest of the program was not reached"})
     served = result.get("served") or []
     if served:
         t["served"] = served
