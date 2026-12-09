@@ -16,7 +16,8 @@ analysed.
       (forwarders: proxy DLLs).
     - **Packers and installers** detected (Detect It Easy, signatures) and **unpacked**: UPX,
       Inno Setup (its `[Code]` script read too), NSIS, WinRAR / 7-Zip SFX, PyInstaller, Nuitka,
-      AutoIt, Enigma Virtual Box…; protectors such as Themida, VMProtect or .NET virtualisers
+      AutoIt, Enigma Virtual Box (its virtual files read by DocuTraceX itself, aPLib included;
+      evbunpack, when present, adds the restored executable)…; protectors such as Themida, VMProtect or .NET virtualisers
       are named, with why their content cannot be read statically.
     - **Debloat**: padded binaries (hundreds of MB of zeros to evade scanners) are shrunk to
       their real size and analysed.

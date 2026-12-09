@@ -1,3 +1,11 @@
+## 1.341.0 — 2026-12-09 (#438)
+
+**Enigma Virtual Box packages opened by DocuTraceX itself**
+
+- The files an Enigma Virtual Box executable carries are now extracted by DocuTraceX's own reader (compressed ones included), with no extra tool; they go to Nested as before.
+- evbunpack still runs next to it when installed: what both extract is compared, and the executable evbunpack restores is kept.
+- New inert sample `windows-pe/sample_evb_packed.exe`.
+
 ## 1.340.0 — 2026-12-09 (#437)
 
 **Encoded scripts (.vbe / .jse) decoded by DocuTraceX itself**

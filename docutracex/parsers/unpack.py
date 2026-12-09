@@ -20,7 +20,9 @@ Inno Setup          own reader (header, [Code]), then           zlib / GPL
 NSIS, 7z/RAR/ZIP    7-Zip (``7z x``)                            LGPL-2.1
 SFX
 Nuitka onefile      nuitka-extractor                            MIT
-Enigma Virtual Box  evbunpack (portable Python)                 Apache-2.0
+Enigma Virtual Box  own reader (evb_read), then evbunpack       Apache-2.0
+                    (portable Python; compared, adds the
+                    restored EXE)
 ==================  ==========================================  ==============
 
 External unpacker binaries are resolved exclusively from ``tools/`` (never committed).
@@ -734,18 +736,50 @@ def _unpack_nuitka(path: Path, out: Path) -> dict[str, Any]:
 
 
 def _unpack_evb(path: Path, out: Path) -> dict[str, Any]:
-    if not _has_module("evbunpack"):
-        return {"status": "not_provisioned", "tool": "evbunpack",
-                "detail": "evbunpack not installed in the portable Python"}
+    """DocuTraceX's own reader (evb_read) extracts the virtual files; evbunpack, when
+    provisioned, runs next to it (compared) and adds what only it gives — the executable
+    restored without its .enigma sections."""
+    import shutil
+    import time as _time
+
+    from . import evb_read
+    t0 = _time.perf_counter()
     out.mkdir(parents=True, exist_ok=True)
-    r = _run([str(_portable()), "-m", "evbunpack", str(path), str(out)], UNPACK_TIMEOUT)
-    rec = {"tool": "evbunpack", "duration_s": r["duration_s"]}
-    if any(out.rglob("*")):
-        return {**rec, "status": "ok", "detail": "Enigma Virtual Box files / executable restored"}
-    if r.get("timed_out"):
-        return {**rec, "status": "timeout", "detail": f"evbunpack timed out after {UNPACK_TIMEOUT}s"}
-    err = (r.get("err") or "").strip()[-300:]
-    return {**rec, "status": "error", "detail": f"evbunpack failed: {err}"}
+    try:
+        own = evb_read.extract(path.read_bytes(), out)
+    except Exception as exc:  # noqa: BLE001  (never let the reader break the unpack)
+        log.warning("own EVB reader failed on %s: %s", path.name, exc)
+        own = {"files": [], "errors": [f"own EVB reader failed: {exc}"[:300]], "written": []}
+    rec: dict[str, Any] = {"tool": "DocuTraceX EVB reader", "own": evb_read.summary(own),
+                           "duration_s": round(_time.perf_counter() - t0, 3)}
+    detail = (f"{len(own['written'])} virtual file(s) extracted by the own reader"
+              if own.get("written") else "")
+    if _has_module("evbunpack"):
+        tmp = out.parent / f"{out.name}.evbunpack"
+        shutil.rmtree(tmp, ignore_errors=True)
+        tmp.mkdir(parents=True)
+        try:
+            r = _run([str(_portable()), "-m", "evbunpack", str(path), str(tmp)], UNPACK_TIMEOUT)
+            rec["duration_s"] += r["duration_s"]
+            rec["compare"] = evb_read.compare(own, tmp)
+            added = []
+            for p in sorted(tmp.rglob("*")):           # what only evbunpack gave (the restored EXE…)
+                dest = out / p.relative_to(tmp)
+                if p.is_file() and not dest.exists():
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(p, dest)
+                    added.append(p.relative_to(tmp).as_posix())
+            if added:
+                rec["tool"] += " + evbunpack"
+                detail = (detail + "; " if detail else "") + f"evbunpack added {', '.join(added[:5])}"
+            elif r.get("timed_out"):
+                detail = (detail + "; " if detail else "") + f"evbunpack timed out after {UNPACK_TIMEOUT}s"
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    if any(p.is_file() for p in out.rglob("*")):
+        return {**rec, "status": "ok", "detail": detail or "Enigma Virtual Box files extracted"}
+    errs = "; ".join(own.get("errors") or [])[:300]
+    return {**rec, "status": "error", "detail": f"no virtual file extracted: {errs or 'unreadable package'}"}
 
 
 _AHK_RES = (">AUTOHOTKEY SCRIPT<", ">AHK WITH ICON<")
@@ -895,10 +929,11 @@ def process(path: Path, blob: bytes, pe: Any | None, out_dir: Path | None,
             log.warning("unpack %s failed on %s: %s", h["family"], path.name, exc)
             res = {"status": "error", "tool": h["family"], "detail": str(exc)}
         res["family"] = h["family"]
-        if res.get("own"):                       # the own Inno Setup reader's view, whatever the tools did
-            rec["inno"] = res.pop("own")
+        if res.get("own"):                       # the own reader's view (Inno Setup, EVB), whatever the tools did
+            key = "inno" if h["family"] == "inno" else h["family"]
+            rec[key] = res.pop("own")
             if res.get("compare"):
-                rec["inno_compare"] = res.pop("compare")
+                rec[f"{key}_compare"] = res.pop("compare")
         attempts.append(res)
         if res.get("status") == "ok":
             files = _list_files(sub)
