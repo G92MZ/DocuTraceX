@@ -1445,8 +1445,16 @@ def run_script():
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": work, "LANG": "C.UTF-8", "TMPDIR": work,
            "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "POWERSHELL_TELEMETRY_OPTOUT": "1", "DOTNET_NOLOGO": "1",
            "POWERSHELL_UPDATECHECK": "Off", "NO_UPDATE_NOTIFIER": "1"}
-    if CFG["kind"] in ("lua", "py"):
+    # a PowerShell script that calls Windows through P/Invoke (Add-Type [DllImport], function pointers) runs under
+    # winmock's PowerShell adapter, so its memory, threads and processes reach the shared model; others: box-ps
+    pinvoke = CFG["kind"] == "ps" and _re.search(rb"DllImport|GetDelegateForFunctionPointer", SAMPLE, _re.IGNORECASE)
+    if CFG["kind"] in ("lua", "py") or pinvoke:
         tool = "winmock"
+        if pinvoke:
+            if not os.path.isfile(PWSH):
+                raise RuntimeError("PowerShell is not installed in this image: run prepare_dtx.sh again and create a "
+                                   "new image")
+            env.update({"WINMOCK_PWSH": PWSH, "DOTNET_EnableWriteXorExecute": "0"})
         if CFG["kind"] == "lua":
             try:
                 import lupa  # noqa: F401

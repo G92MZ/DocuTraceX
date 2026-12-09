@@ -1,13 +1,13 @@
 """winmock: run a script with its own interpreter, its calls into Windows answered by one model.
 
 Malware that ships an interpreter (LuaJIT, Python…) talks to Windows through the language's native bridge (LuaJIT
-``ffi``, Python ``ctypes``). Inside the sandbox those bridges are replaced by adapters to a single model of the
+``ffi``, Python ``ctypes``, PowerShell ``Add-Type`` P/Invoke). Inside the sandbox those bridges are replaced by adapters to a single model of the
 Windows API: memory (allocations, copies, protections), threads and callbacks (code is never run: the bytes it
 would run become dumps), processes (CreateProcess, hollowing, remote writes), the registry, files and downloads
 (recorded, the network is not there). The script runs at native speed, so a decoder that would take hours
 instruction by instruction in the emulator finishes in seconds; what it does is recorded in order.
 
-Usage (inside the sandbox only): ``python3 winmock.py <lua|py> <script> <out dir>`` → ``<out>/events.json`` and
+Usage (inside the sandbox only): ``python3 winmock.py <lua|py|ps> <script> <out dir>`` → ``<out>/events.json`` and
 ``<out>/files/*`` (+ ``origins.json``). A language adds an adapter, never its own model.
 """
 
@@ -668,13 +668,230 @@ def run_python(win: Win, path: str) -> None:
     import runpy
     runpy.run_path(path, run_name="__main__")
 
+# ---------------------------------------------------------------- PowerShell adapter (P/Invoke → the model)
+# PowerShell reaches Windows through Add-Type C# with [DllImport] externs, and through
+# Marshal.GetDelegateForFunctionPointer. The prelude below (run by pwsh) compiles a small bridge, shadows
+# Add-Type so every extern it declares becomes a method that asks this model over a pipe, and gives the
+# script real memory for its allocations (Marshal.Copy into them works for real); before each call the
+# allocations are mirrored into the model, so what a thread would run / a remote write sends is kept as a dump.
+WINMOCK_BRIDGE_CS = r'''
+using System; using System.IO; using System.Linq; using System.Text; using System.Collections.Generic;
+using System.Runtime.InteropServices; using System.Linq.Expressions; using System.Text.Json;
+using System.Text.RegularExpressions;
+public static class WinMockBridge {
+  static StreamWriter W; static StreamReader R;
+  static readonly Dictionary<long, long> Allocs = new Dictionary<long, long>();
+  static readonly string[] AllocApis = { "virtualalloc", "virtualallocex", "heapalloc", "localalloc", "globalalloc" };
+  public static void Init(string req, string resp) {
+    W = new StreamWriter(new FileStream(req, FileMode.Open, FileAccess.Write)); W.AutoFlush = true;
+    R = new StreamReader(new FileStream(resp, FileMode.Open, FileAccess.Read));
+  }
+  static object Arg(object a) {
+    if (a == null) return 0L;
+    if (a is IntPtr p) return p.ToInt64();
+    if (a is UIntPtr up) return unchecked((long)up.ToUInt64());
+    if (a is byte[] b) return new Dictionary<string, object> { { "b64", Convert.ToBase64String(b) } };
+    if (a is string s) return s;
+    if (a is StringBuilder sb) return sb.ToString();
+    if (a is bool bo) return bo ? 1L : 0L;
+    try { return unchecked(Convert.ToInt64(a)); } catch { return a.ToString(); }
+  }
+  static List<object[]> Mem() {
+    var l = new List<object[]>(); long total = 0;
+    foreach (var kv in Allocs) {
+      if (total + kv.Value > (64L << 20)) break;
+      var buf = new byte[kv.Value]; Marshal.Copy(new IntPtr(kv.Key), buf, 0, (int)kv.Value);
+      l.Add(new object[] { kv.Key, Convert.ToBase64String(buf) }); total += kv.Value;
+    }
+    return l;
+  }
+  static long Send(Dictionary<string, object> msg) {
+    W.WriteLine(JsonSerializer.Serialize(msg));
+    var line = R.ReadLine(); if (line == null) return 0;
+    using (var d = JsonDocument.Parse(line)) return d.RootElement.GetProperty("ret").GetInt64();
+  }
+  public static long Call(string dll, string name, object[] args) {
+    var n = name.ToLowerInvariant(); var key = (n.EndsWith("a") || n.EndsWith("w")) ? n.Substring(0, n.Length - 1) : n;
+    if (AllocApis.Contains(n) || AllocApis.Contains(key)) {
+      int idx = (n == "virtualallocex" || n == "heapalloc") ? 2 : 1;
+      long size = args.Length > idx ? unchecked(Convert.ToInt64(Arg(args[idx]) is long v ? v : 4096)) : 4096;
+      if (size <= 0 || size > (256L << 20)) size = 4096;
+      var p = Marshal.AllocHGlobal(new IntPtr(size)); Marshal.Copy(new byte[size], 0, p, (int)size);
+      Allocs[p.ToInt64()] = size;
+      Send(new Dictionary<string, object> { { "dll", dll }, { "name", name }, { "args", args.Select(Arg).ToList() },
+                                            { "real", p.ToInt64() }, { "size", size } });
+      return p.ToInt64();
+    }
+    return Send(new Dictionary<string, object> { { "dll", dll }, { "name", name },
+                                                 { "args", args.Select(Arg).ToList() }, { "mem", Mem() } });
+  }
+  public static long CallPtr(long addr, object[] args) { return Call("ptr", "0x" + addr.ToString("x"), args); }
+  public static T As<T>(long v) {
+    var t = typeof(T); object r;
+    if (t == typeof(IntPtr)) r = new IntPtr(v); else if (t == typeof(UIntPtr)) r = new UIntPtr(unchecked((ulong)v));
+    else if (t == typeof(bool)) r = v != 0; else if (t == typeof(int)) r = unchecked((int)v);
+    else if (t == typeof(uint)) r = unchecked((uint)v); else if (t == typeof(short)) r = unchecked((short)v);
+    else if (t == typeof(ushort)) r = unchecked((ushort)v); else if (t == typeof(byte)) r = unchecked((byte)v);
+    else if (t == typeof(ulong)) r = unchecked((ulong)v); else if (t == typeof(long)) r = v;
+    else if (t == typeof(string)) r = v.ToString(); else r = default(T);
+    return (T)r;
+  }
+  public static Delegate ForPointer(IntPtr addr, Type t) {
+    var inv = t.GetMethod("Invoke");
+    var ps = inv.GetParameters().Select(p => Expression.Parameter(p.ParameterType, p.Name)).ToArray();
+    var arr = Expression.NewArrayInit(typeof(object), ps.Select(p => (Expression)Expression.Convert(p, typeof(object))));
+    Expression call = Expression.Call(typeof(WinMockBridge).GetMethod("CallPtr"), Expression.Constant(addr.ToInt64()), arr);
+    Expression body = inv.ReturnType == typeof(void) ? (Expression)Expression.Block(call, Expression.Empty())
+      : Expression.Call(typeof(WinMockBridge).GetMethod("As").MakeGenericMethod(inv.ReturnType), call);
+    return Expression.Lambda(t, body, ps).Compile();
+  }
+  // [DllImport("kernel32.dll")] public static extern IntPtr VirtualAlloc(IntPtr a, uint s, uint t, uint p);
+  //   → public static IntPtr VirtualAlloc(IntPtr a, uint s, uint t, uint p) { … WinMockBridge.Call(…) … }
+  static readonly Regex Extern = new Regex(
+    @"\[\s*DllImport\s*\(\s*(?:@)?""(?<dll>[^""]+)""(?<opts>[^\]]*)\]\s*(?:\[[^\]]*\]\s*)*(?<mods>(?:(?:public|private|internal|protected|static|extern|unsafe|new)\s+)+)(?<ret>[\w.]+(?:\[\])?)\s+(?<name>\w+)\s*\((?<params>[^)]*)\)\s*;",
+    RegexOptions.IgnoreCase | RegexOptions.Singleline);
+  public static string Rewrite(string src) {
+    return Extern.Replace(src, m => {
+      var entry = Regex.Match(m.Groups["opts"].Value, @"EntryPoint\s*=\s*""([^""]+)""");
+      string api = entry.Success ? entry.Groups[1].Value : m.Groups["name"].Value;
+      string mods = Regex.Replace(m.Groups["mods"].Value, @"\b(extern|unsafe)\b", "").Trim();
+      string ret = m.Groups["ret"].Value, raw = Regex.Replace(m.Groups["params"].Value, @"\[[^\]]*\]", "");
+      var decl = new List<string>(); var pass = new List<string>(); var outs = new List<string>();
+      int i = 0;
+      foreach (var part in raw.Split(',')) {
+        var p = part.Trim(); if (p.Length == 0) continue;
+        var toks = p.Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).ToList();
+        string mod = (toks[0] == "out" || toks[0] == "ref" || toks[0] == "in") ? toks[0] : "";
+        if (mod != "") toks.RemoveAt(0);
+        string type = toks[0], pname = toks.Count > 1 ? toks[1] : "p" + i;
+        decl.Add((mod != "" ? mod + " " : "") + type + " " + pname);
+        if (mod == "out") { outs.Add(pname + " = default(" + type + ");"); pass.Add("null"); } else pass.Add(pname);
+        i++;
+      }
+      string body = string.Join(" ", outs) + " long __r = WinMockBridge.Call(\"" + m.Groups["dll"].Value + "\", \"" + api
+                    + "\", new object[] { " + string.Join(", ", pass) + " });"
+                    + (ret == "void" ? "" : " return WinMockBridge.As<" + ret + ">(__r);");
+      return mods + " " + ret + " " + m.Groups["name"].Value + "(" + string.Join(", ", decl) + ") {" + body + " }";
+    });
+  }
+}
+'''
+
+WINMOCK_PS_PRELUDE = r"""
+param([string]$Script, [string]$Req, [string]$Resp, [string]$Bridge)
+$ErrorActionPreference = 'Continue'
+try { $PSStyle.OutputRendering = 'PlainText' } catch { }
+$BridgeDll = [IO.Path]::ChangeExtension($Bridge, '.dll')
+Microsoft.PowerShell.Utility\Add-Type -TypeDefinition (Get-Content -Raw $Bridge) -Language CSharp -OutputAssembly $BridgeDll
+Microsoft.PowerShell.Utility\Add-Type -Path $BridgeDll
+[WinMockBridge]::Init($Req, $Resp)
+function global:Add-Type {
+  param([string]$Name, [string]$Namespace, [string[]]$MemberDefinition, [string]$TypeDefinition,
+        [string[]]$UsingNamespace, [string[]]$AssemblyName, [string[]]$ReferencedAssemblies, [string]$Language,
+        [switch]$PassThru, [switch]$IgnoreWarnings, [string[]]$Path, $CompilerOptions)
+  $p = @{} + $PSBoundParameters
+  if ($p.ContainsKey('MemberDefinition')) { $p['MemberDefinition'] = [WinMockBridge]::Rewrite(($MemberDefinition -join "`n")) }
+  if ($p.ContainsKey('TypeDefinition')) { $p['TypeDefinition'] = [WinMockBridge]::Rewrite($TypeDefinition) }
+  if ($p.ContainsKey('Path')) {
+    $p.Remove('Path'); $p['TypeDefinition'] = [WinMockBridge]::Rewrite((Get-Content -Raw $Path) -join "`n")
+  }
+  if ($p.ContainsKey('CompilerOptions')) { $p.Remove('CompilerOptions') }
+  if ($p.ContainsKey('MemberDefinition') -or $p.ContainsKey('TypeDefinition')) {
+    $p['ReferencedAssemblies'] = @($ReferencedAssemblies) + @($BridgeDll) | Where-Object { $_ }
+  }
+  Microsoft.PowerShell.Utility\Add-Type @p
+}
+. ([ScriptBlock]::Create((Get-Content -Raw $Script)))
+"""
+
+_PS_MARSHAL = re.compile(r"\[\s*(?:System\.)?Runtime\.InteropServices\.Marshal\s*\]\s*::\s*GetDelegateForFunctionPointer",
+                         re.IGNORECASE)
+
+
+def _pwsh() -> str:
+    import shutil
+    for c in (os.environ.get("WINMOCK_PWSH"), "/opt/dtx/pwsh/pwsh", shutil.which("pwsh")):
+        if c and os.path.isfile(c):
+            return c
+    raise RuntimeError("PowerShell is not installed in this image: run prepare_dtx.sh again and create a new image")
+
+
+def run_ps(win: Win, path: str) -> None:
+    """Run a PowerShell script with pwsh, its P/Invoke calls answered by the model."""
+    import base64
+    import subprocess
+    import threading
+
+    out = win.out
+    with open(path, "rb") as f:
+        code = f.read().decode("utf-8-sig", "replace")
+    code = _PS_MARSHAL.sub("[WinMockBridge]::ForPointer", code)
+    files = {n: os.path.join(out, n) for n in ("script.ps1", "prelude.ps1", "bridge.cs", "req", "resp")}
+    for n, text in (("script.ps1", code), ("prelude.ps1", WINMOCK_PS_PRELUDE), ("bridge.cs", WINMOCK_BRIDGE_CS)):
+        with open(files[n], "w", encoding="utf-8") as f:
+            f.write(text)
+    for n in ("req", "resp"):
+        os.mkfifo(files[n])
+    env = dict(os.environ, DOTNET_EnableWriteXorExecute="0", POWERSHELL_TELEMETRY_OPTOUT="1",
+               DOTNET_CLI_TELEMETRY_OPTOUT="1", POWERSHELL_UPDATECHECK="Off")
+    proc = subprocess.Popen([_pwsh(), "-NoProfile", "-NonInteractive", "-File", files["prelude.ps1"], "-Script",
+                             files["script.ps1"], "-Req", files["req"], "-Resp", files["resp"], "-Bridge",
+                             files["bridge.cs"]], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT)
+    pipes: dict = {}
+
+    def opener() -> None:                          # blocks until pwsh opens its ends
+        pipes["r"] = open(files["req"], encoding="utf-8")  # noqa: SIM115 (kept open for the run)
+        pipes["w"] = open(files["resp"], "w", encoding="utf-8")  # noqa: SIM115
+    t = threading.Thread(target=opener, daemon=True)
+    t.start()
+    while t.is_alive() and proc.poll() is None:
+        t.join(0.2)
+    if "w" in pipes:
+        for line in pipes["r"]:
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                break
+            ret = _ps_answer(win, msg, base64)
+            ret = int(ret) if isinstance(ret, int) else 0
+            ret = ret - (1 << 64) if ret >= 1 << 63 else ret
+            pipes["w"].write(json.dumps({"ret": ret}) + "\n")
+            pipes["w"].flush()
+    try:
+        so = proc.communicate(timeout=30)[0]
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        so = proc.communicate()[0]
+    text = (so or b"").decode("utf-8", "replace").strip()
+    if text:
+        win.event("powershell.output", [text[-2000:]], "", "other")
+    if proc.returncode:
+        raise RuntimeError(f"pwsh exited with code {proc.returncode}")
+
+
+def _ps_answer(win: Win, msg: dict, base64) -> int:
+    args = [base64.b64decode(a["b64"]) if isinstance(a, dict) and "b64" in a else a for a in msg.get("args") or []]
+    if "real" in msg:                               # the script got real memory there: the model mirrors it
+        addr = int(msg["real"])
+        win.mem[addr] = bytearray(int(msg.get("size") or 0))
+        win.event(f"{str(msg.get('dll') or 'kernel32').lower().removesuffix('.dll')}.{msg.get('name')}", args,
+                  hex(addr), "memory")
+        return addr
+    for addr, b64 in msg.get("mem") or []:
+        win.mem[int(addr)] = bytearray(base64.b64decode(b64))
+    if msg.get("dll") == "ptr":
+        return win.run_code("call through a function pointer", int(msg["name"], 16), args)
+    return win.call(str(msg.get("dll") or ""), str(msg.get("name") or ""), args)
+
+
 
 def main() -> int:
     lang, script, out = sys.argv[1], sys.argv[2], sys.argv[3]
     win = Win(out)
     t0 = time.time()
     try:
-        (run_lua if lang == "lua" else run_python)(win, script)
+        {"lua": run_lua, "ps": run_ps}.get(lang, run_python)(win, script)
         status = "finished"
     except SystemExit:
         status = "exited"

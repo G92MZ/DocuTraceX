@@ -103,3 +103,43 @@ def test_checks_report_winmock() -> None:
     from test_dynamic_hardening import HARDENED
     c = {x["id"]: x for x in hardening.judge(HARDENED + "\n@@xtools\nlupa 2.8\n")}
     assert c["tool:winmock"]["ok"] and c["tool:winmock"]["detail"] == "2.8"
+
+
+def _pwsh() -> str | None:
+    import os
+    import shutil
+    p = os.environ.get("WINMOCK_PWSH") or shutil.which("pwsh")
+    return p if p and os.path.isfile(p) else None
+
+
+def test_powershell_pinvoke_adapter(tmp_path, monkeypatch) -> None:
+    """PowerShell's Add-Type [DllImport] externs and GetDelegateForFunctionPointer reach the same model."""
+    pwsh = _pwsh()
+    if not pwsh:
+        pytest.skip("pwsh not available")
+    from docutracex.dynamic import winmock
+    monkeypatch.setenv("WINMOCK_PWSH", pwsh)
+    src = tmp_path / "loader.ps1"
+    src.write_bytes(_sample("powershell/sample_ps_pinvoke_loader.ps1"))
+    out = tmp_path / "out"
+    out.mkdir()
+    win = winmock.Win(str(out))
+    winmock.run_ps(win, str(src))
+    win.save()
+    apis = [e["api"] for e in win.events]
+    for a in ("kernel32.VirtualAlloc", "kernel32.VirtualProtect", "kernel32.CreateThread", "kernel32.GetModuleHandleA",
+              "kernel32.GetProcAddress", "kernel32.WinExec"):
+        assert a in apis, (a, apis)
+    run = next(e for e in win.events if e["api"] == "kernel32.WinExec")
+    assert run["command_line"] == "cmd.exe /c start factura.exe"
+    dump = next(f for f in win.files if "CreateThread" in f["origin"])
+    data = (out / "files" / dump["arc"].split("/", 1)[1]).read_bytes()
+    assert data[:2] == b"MZ" and b"Factura 2026-0187 inert stub" in data
+    assert any(e["api"] == "powershell.output" and "Factura 2026-0187 done" in e["args"][0] for e in win.events)
+
+
+def test_powershell_rewrite_of_externs() -> None:
+    from docutracex.dynamic import winmock
+    assert "class WinMockBridge" in winmock.WINMOCK_BRIDGE_CS and "Rewrite" in winmock.WINMOCK_BRIDGE_CS
+    code = "$d = [System.Runtime.InteropServices.Marshal]::GetDelegateForFunctionPointer($p, [Func[int]])"
+    assert winmock._PS_MARSHAL.sub("[WinMockBridge]::ForPointer", code).startswith("$d = [WinMockBridge]::ForPointer(")
