@@ -1274,7 +1274,7 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
 
     # JavaScript / JScript (PDF /JS, HTML body, attachments, OLE, nested, VBA).
     if run_scripting:
-        js_mods = {m: read_json(paths.subresult(m)) for m in ("pdf", "email", "oletools")}
+        js_mods = {m: read_json(paths.subresult(m)) for m in ("pdf", "pdftools", "email", "oletools")}
         js_res = run("javascript: extraction · static analysis · STPyV8 sandbox",
                      lambda: javascript.analyze(original, paths.extracted_dir,
                                                 {k: v for k, v in js_mods.items() if v},
@@ -2069,7 +2069,7 @@ def _run_module(case_root: Path, module: str) -> dict[str, Any]:
         res = mail.analyze(original, declared_ext, ed)
     elif module == "javascript":
         from .parsers import javascript
-        mods = {m: read_json(paths.subresult(m)) for m in ("pdf", "email", "oletools")}
+        mods = {m: read_json(paths.subresult(m)) for m in ("pdf", "pdftools", "email", "oletools")}
         res = javascript.analyze(original, ed, {k: v for k, v in mods.items() if v})
     elif module in ("powershell", "vbscript", "batch"):
         from .parsers import batch, powershell, vbscript
