@@ -1,3 +1,9 @@
+## 1.337.0 — 2026-12-09 (#434)
+
+**Excel 4.0 macro comparison test fixed**
+
+- The test comparing the own XLM evaluator with XLMMacroDeobfuscator no longer assumes the original tool resolves the staged sample; it checks that nothing is found only by the original.
+
 ## 1.336.0 — 2026-12-09 (#433)
 
 **ConfuserEx's flattened control flow cleaned up without de4dot**
