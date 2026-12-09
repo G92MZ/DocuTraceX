@@ -1,4 +1,4 @@
-## 1.340.0 — 2026-12-09 (#PR)
+## 1.340.0 — 2026-12-09 (#437)
 
 **Encoded scripts (.vbe / .jse) decoded by DocuTraceX itself**
 
