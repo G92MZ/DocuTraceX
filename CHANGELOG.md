@@ -1,3 +1,10 @@
+## 1.332.0 — 2026-12-09 (#429)
+
+**PowerShell loaders that call Windows directly now run under winmock**
+
+- In the Dynamic tab (extended mode), a PowerShell script that uses `Add-Type` / `DllImport` or function pointers runs with its Windows calls answered by winmock: the code it would run in memory becomes a dump and its commands, files and registry writes become events.
+- Scripts without those calls still run in box-ps.
+
 ## 1.331.0 — 2026-12-09 (#428)
 
 **Readable names for obfuscated .NET assemblies without de4dot (first step to replace it)**

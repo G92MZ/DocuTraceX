@@ -313,6 +313,14 @@ done. A decoder that needs hours instruction by instruction in the emulator fini
 every language: a language adds an adapter for its bridge. Needs `prepare_dtx.sh` from this version (it installs
 lupa in `/opt/dtx/winmock`) and a new image; the checks show *winmock installed*.
 
+**PowerShell on P/Invoke (extended mode: winmock).** A `.ps1` that declares `[DllImport]` externs through `Add-Type`
+or calls through `Marshal.GetDelegateForFunctionPointer` goes to winmock's PowerShell adapter instead of box-ps: the
+script runs in the image's PowerShell, `Add-Type` is shadowed so every extern becomes a method that asks the same
+model over a pipe, allocations are real memory (so `Marshal.Copy` into them works) mirrored into the model before
+each call, and a function pointer from `GetProcAddress` is a delegate that calls the model. What a thread would run
+or a process would receive becomes a dump; commands, registry, files and downloads are events. Nothing native runs.
+Scripts without P/Invoke keep going to box-ps.
+
 **A run that gets nowhere inside a script interpreter.** Malware often brings a legitimate interpreter (LuaJIT,
 Python, AutoIt3, AutoHotkey, Node, PHP, Perl, Ruby, Tcl) and a script. When a run times out, or stops on a loop,
 and the files run together hold such an interpreter (by file name, loaded module or `LoadLibrary`), its script —
