@@ -57,8 +57,72 @@ def _ldc(ins: Any) -> int | None:
     return None if v is None else int(v) & MASK
 
 
-def _dispatcher(insns: list[Any], data: bytes) -> dict[str, Any] | None:
-    """The ConfuserEx dispatcher of a method, or None."""
+_UNARY = {"neg": lambda a: -a, "not": lambda a: ~a}
+
+
+def _expression(ops: list[Any], data: bytes, var: int) -> Any:
+    """fn(x) for an IL expression over ``ldloc var`` and constants (ConfuserEx's Expression
+    predicate), or None when it is anything else."""
+    depth = 0
+    for ins in ops:
+        if _ldc(ins) is not None or _local(ins, data, "ld") == var:
+            depth += 1
+        elif ins.opcode.name in _ARITH and depth >= 2:
+            depth -= 1
+        elif ins.opcode.name in _UNARY and depth >= 1:
+            pass
+        else:
+            return None
+    if depth != 1:
+        return None
+
+    def run(x: int) -> int:
+        st: list[int] = []
+        for ins in ops:
+            c = _ldc(ins)
+            if c is not None:
+                st.append(c)
+            elif ins.opcode.name in _UNARY:
+                st.append(_UNARY[ins.opcode.name](st.pop()) & MASK)
+            elif ins.opcode.name in _ARITH:
+                bb, aa = st.pop(), st.pop()
+                st.append(_ARITH[ins.opcode.name](aa, bb) & MASK)
+            else:
+                st.append(x)
+        return st[0] & MASK
+    return run
+
+
+def emulate_x86(code: bytes, arg: int, limit: int = 20000) -> int | None:
+    """eax after running a native 32-bit predicate (ConfuserEx's x86 predicate: one int
+    argument on the stack, result in eax) under Unicorn; None when it cannot run."""
+    try:
+        import unicorn
+        from unicorn import x86_const as x
+    except ImportError:
+        return None
+    base, stack, ret = 0x10000000, 0x20000000, 0x30000000
+    try:
+        mu = unicorn.Uc(unicorn.UC_ARCH_X86, unicorn.UC_MODE_32)
+        mu.mem_map(base, (len(code) + 0xFFF) & ~0xFFF)
+        mu.mem_write(base, code)
+        mu.mem_map(stack, 0x10000)
+        mu.mem_map(ret, 0x1000)
+        sp = stack + 0x8000
+        mu.mem_write(sp, ret.to_bytes(4, "little") + (arg & MASK).to_bytes(4, "little"))
+        mu.reg_write(x.UC_X86_REG_ESP, sp)
+        mu.emu_start(base, ret, count=limit)
+        if mu.reg_read(x.UC_X86_REG_EIP) != ret:
+            return None
+        return mu.reg_read(x.UC_X86_REG_EAX) & MASK
+    except Exception:  # noqa: BLE001  (unicorn.UcError: a method that is not a plain predicate)
+        return None
+
+
+def _dispatcher(insns: list[Any], data: bytes, native: dict[int, bytes] | None = None) -> dict[str, Any] | None:
+    """The ConfuserEx dispatcher of a method, or None. ``f`` turns the value a block leaves into
+    the state: ``x ^ K`` (Normal predicate), an IL expression (Expression predicate) or a native
+    x86 method (x86 predicate, emulated; ``native`` maps its token to its code)."""
     for k, sw in enumerate(insns):
         if sw.opcode.name != "switch" or k < 4:
             continue
@@ -69,13 +133,31 @@ def _dispatcher(insns: list[Any], data: bytes) -> dict[str, Any] | None:
         n = _ldc(ldn)
         if state is None or not isinstance(sw.operand, list) or n != len(sw.operand) or not n:
             continue
-        head_k, key = k - 4, None
+        head_k, key, pred = k - 4, None, "none"
+        f = (lambda v: v & MASK)
         if k >= 6 and insns[k - 5].opcode.name == "xor" and _ldc(insns[k - 6]) is not None:
-            head_k, key = k - 6, _ldc(insns[k - 6])
+            head_k, key, pred = k - 6, _ldc(insns[k - 6]), "normal"
+            f = (lambda v, kk=key: (v ^ kk) & MASK)
+        elif k >= 5 and insns[k - 5].opcode.name == "call" and native and int(insns[k - 5].operand) in native:
+            code = native[int(insns[k - 5].operand)]
+            if emulate_x86(code, 0) is None:
+                continue
+            head_k, pred = k - 5, "x86"
+            f = (lambda v, c=code: emulate_x86(c, v))
+        else:
+            for j in range(k - 5, max(0, k - 40), -1):           # stloc T; <expression of T>; dup …
+                t = _local(insns[j], data, "st")
+                if t is None or t == state:
+                    continue
+                fn = _expression(insns[j + 1:k - 4], data, t)
+                if fn is not None:
+                    head_k, pred, f = j, "expression", fn
+                break
         nxt = insns[k + 1] if k + 1 < len(insns) else None
         default = nxt.operand if nxt is not None and nxt.opcode.name in ("br", "br.s") else None
         end_k = k + 1 + (default is not None)
         return {"head": insns[head_k].offset, "head_k": head_k, "end_k": end_k, "key": key, "n": n,
+                "f": f, "predicate": pred,
                 "state": state, "targets": list(sw.operand), "default": default}
     return None
 
@@ -115,12 +197,12 @@ def _tail(block: list[Any], j: int, data: bytes, state: int) -> tuple[int, Any] 
     return best, run
 
 
-def unflatten_method(body: Any, data: bytes) -> tuple[bytes, dict[str, Any]] | None:
+def unflatten_method(body: Any, data: bytes, native: dict[int, bytes] | None = None) -> tuple[bytes, dict[str, Any]] | None:
     """New code bytes (never longer than the old) for a flattened method, or None."""
     if body.exception_handlers:
         return None
     insns = list(body.instructions)
-    d = _dispatcher(insns, data)
+    d = _dispatcher(insns, data, native)
     if d is None or d["head_k"] < 1:
         return None
     x0 = _ldc(insns[d["head_k"] - 1])
@@ -141,7 +223,9 @@ def unflatten_method(body: Any, data: bytes) -> tuple[bytes, dict[str, Any]] | N
         blocks[s] = [ins for ins in insns[by_off[s]:] if ins.offset < nxt]
 
     def block_for(x: int) -> tuple[int, int] | None:
-        v = (x ^ d["key"]) & MASK if d["key"] is not None else x & MASK
+        v = d["f"](x)
+        if v is None:
+            return None
         i = v % d["n"]
         t = d["targets"][i]
         return (t if t in blocks else None, v) if True else None
@@ -257,7 +341,7 @@ def unflatten_method(body: Any, data: bytes) -> tuple[bytes, dict[str, Any]] | N
                 if tg is None:
                     return None
                 out += ((tg - end) & MASK).to_bytes(4, "little")
-    return bytes(out), {"blocks": len(order), "cases": d["n"], "dispatcher_removed": True,
+    return bytes(out), {"blocks": len(order), "cases": d["n"], "dispatcher_removed": True, "predicate": d["predicate"],
                         "size_before": body.code_size, "size_after": total}
 
 
@@ -294,6 +378,14 @@ def unflatten(src: Path, dst: Path) -> dict[str, Any]:
     if t is not None and t.MethodDef:
         owners = _owners(t)
         reader = _reader_class(pe)
+        native: dict[int, bytes] = {}                        # x86 predicates: native method bodies
+        for rid, m in enumerate(t.MethodDef, 1):
+            if m.Rva and getattr(m.ImplFlags, "miNative", False):    # CodeTypeMask = Native
+                try:
+                    off = pe.get_offset_from_rva(m.Rva)
+                    native[0x06000000 | rid] = bytes(data[off:off + 0x400])
+                except Exception:  # noqa: BLE001, S112
+                    continue
         for rid, m in enumerate(t.MethodDef, 1):
             if not m.Rva:
                 continue
@@ -302,7 +394,7 @@ def unflatten(src: Path, dst: Path) -> dict[str, Any]:
                 insns = list(body.instructions)
                 if not insns:
                     continue
-                got = unflatten_method(body, bytes(data))
+                got = unflatten_method(body, bytes(data), native)
             except Exception:  # noqa: BLE001, S112  (a hostile body is left as it is)
                 continue
             if got is None:

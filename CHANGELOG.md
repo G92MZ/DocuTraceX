@@ -1,3 +1,10 @@
+## 1.346.0 — 2026-12-09 (#443)
+
+**ConfuserEx control flow cleaned up in its Expression and x86 modes too**
+
+- The .NET clean-up now also undoes ConfuserEx's flattening when the state is computed by an IL expression or by a native x86 method (run in an emulator), not only by an XOR key.
+- New sample `dotnet/sample_dotnet_confuser_expr.dll`.
+
 ## 1.345.0 — 2026-12-09 (#442)
 
 **Enigma Virtual Box: the packed program restored and older packages read without evbunpack**
