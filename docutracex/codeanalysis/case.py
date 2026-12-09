@@ -280,7 +280,7 @@ def analyze_native_case(root: Path, original: Path, nested_tree: list[dict[str, 
 
 _LIGHT = ("addr", "name", "size", "blocks", "complexity", "loops", "score", "rank", "categories", "reasons",
           "user", "named", "decompiled", "decompile_note", "instructions", "xor_ops", "traits",
-          "indirect_calls")
+          "indirect_calls", "origin")
 
 
 def load(root: Path, sha256: str, mode: str) -> dict[str, Any] | None:

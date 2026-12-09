@@ -131,6 +131,11 @@ class _Reader:
         off = self.bin.va_to_off(va)
         return self.data[off:off + n] if off is not None and n > 0 else b""
 
+    def is_code(self, va: int) -> bool:
+        """Inside a code section (.text / __text / CODE…)."""
+        return any(sec.size and sec.va <= va < sec.va + sec.size and sec.name.lower().strip(".") in
+                   ("text", "__text", "code", "init", "fini") for sec in self.bin.sections)
+
     def cstring(self, va: int) -> str:
         raw = self.at(va, 512)
         if not raw:
@@ -144,6 +149,11 @@ class _Reader:
 
 _IMM = re.compile(r"mov\s+\w+,\s*(0x[0-9a-f]+|\d+)$")
 _XOR_IMM = re.compile(r"xor\s+(?:byte |word |dword |qword )?[^,]+,\s*(0x[0-9a-f]+|\d+)$")
+
+
+def _is_rust(data: bytes) -> bool:
+    from . import rustlib
+    return rustlib.is_rust(data)
 
 
 def _data_refs(ops: list[dict[str, Any]]) -> tuple[list[list[int | None]], list[int]]:
@@ -234,6 +244,8 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
 
     with rz.exclusive(lock_path):
         prelude: list[str] = ["f- reloc.*"] if mode == "go" else ["aa"]
+        if mode == "native" and _is_rust(data):
+            prelude.append("aac")          # stripped Rust: its functions are only found through the calls
         names_by_addr: dict[int, str] = {}
         fn_list: list[dict[str, Any]] = []
         if mode == "go":
@@ -246,6 +258,18 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
             if len([n for n in names or [] if n.get("user")]) > INVENTORY_MAX:
                 summary["warnings"].append(f"only the first {INVENTORY_MAX} program functions are analysed")
         else:
+            if "aac" in prelude:
+                # Rust's own main is only handed to std::rt::lang_start as a pointer (lea), never called:
+                # define the code the C entry functions point at, so the author's code is a function too
+                r0 = rz.run(path, [("m", "pdfj @ main"), ("e", "pdfj @ entry0")], timeout=min(left(), 120),
+                            mem_mb=MEM_MB, prelude=prelude)
+                ptrs: list[int] = []
+                for key in ("m", "e"):
+                    for op in (rz.as_json(r0["outputs"].get(key)) or {}).get("ops") or []:
+                        p = op.get("ptr")
+                        if op.get("type") == "lea" and isinstance(p, int) and reader.is_code(p) and p not in ptrs:
+                            ptrs.append(p)
+                prelude += [f"af @ {p:#x}" for p in ptrs[:32]]
             r = rz.run(path, [("afl", "aflj")], timeout=min(left(), BUDGET_S), mem_mb=MEM_MB, prelude=prelude)
             afl = rz.as_json(r["outputs"].get("afl")) or []
             if r.get("killed"):
@@ -345,11 +369,17 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
                     functions[c].setdefault("callers", []).append(f["addr"])
         for f in functions.values():
             f["traits"] = _traits(f, mode)
+        if mode == "native":
+            from . import rustlib
+            if _is_rust(data):
+                # stripped Rust: the standard library and the crates apart from the author's code
+                summary["rust"] = rustlib.classify(functions, reader)
         # 3. priority
         for f in functions.values():
             f["score"], f["reasons"], f["categories"] = priority.score(
                 f, f["callee_names"], [s["value"] for s in f["strings"]], mode)
-        ranked = sorted(functions.values(), key=lambda f: (-f["score"], -(f.get("size") or 0)))
+        # the program's own functions first (library ones — FLIRT, std, Rust crates — after, by score)
+        ranked = sorted(functions.values(), key=lambda f: (not f.get("user", True), -f["score"], -(f.get("size") or 0)))
         for k, f in enumerate(ranked):
             f["rank"] = k + 1
 
