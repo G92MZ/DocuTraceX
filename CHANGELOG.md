@@ -4,6 +4,14 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.325.0 — 2026-12-09 (#422)
+
+**Own PDF object parser (first step to replace peepdf, pdfid and pdf-parser)**
+
+- PDF tools has a new *Structure* section: every object, decoded streams, each incremental update, keyword counts, triggers / actions / elements with known CVEs, and the objects behind each dangerous keyword.
+- Actions and JavaScript hidden inside compressed object streams are now found (and the script goes to the JavaScript tab).
+- While peepdf and pdfid are installed, the pane compares their results with the new parser.
+
 ## 1.324.0 — 2026-12-09 (#421)
 
 **obfuscator.io JavaScript unpacked without Node (first step to replace webcrack)**

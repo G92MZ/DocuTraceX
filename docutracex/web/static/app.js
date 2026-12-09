@@ -2006,6 +2006,34 @@ function panePdfTools(pt) {
         <td class="${r.active.length && r.revision ? "bad-text" : ""}">${escapeHtml(r.active.join(", "))}</td>
         <td>${r.signed ? "yes" : ""}</td></tr>`).join(""));
   }
+  const st = pt.structure || {};
+  if ((st.versions || []).length) {
+    const fmt = (o) => Object.entries(o || {}).map(([k, ids]) => `${k} (${ids.join(",")})`).join(" · ");
+    html += `<h3 class="formats-title">Structure (${st.objects} objects · ${st.streams} streams)</h3>`;
+    if ((st.cves || []).length) html += `<p class="bad-text">Known CVEs: ${escapeHtml(st.cves.join(", "))}</p>`;
+    if ((st.hidden_in_objstm || []).length) html += `<p class="bad-text">Active content inside object streams: objects ${escapeHtml(st.hidden_in_objstm.join(", "))}</p>`;
+    html += table(["Version", "Objects", "Triggers", "Actions", "Elements", "JS objects"], st.versions.map((v) =>
+      `<tr><td>${v.version === 0 ? "original" : "update #" + v.version}</td><td>${v.objects}</td>
+        <td class="mono">${escapeHtml(fmt(v.triggers))}</td><td class="mono">${escapeHtml(fmt(v.actions))}</td>
+        <td class="mono">${escapeHtml(fmt(v.elements))}</td><td>${escapeHtml((v.js_objects || []).join(", "))}</td></tr>`).join(""));
+    const c = st.counts || {};
+    const kw = Object.entries(c.keywords || {}).filter(([, v]) => v.count);
+    html += `<p class="hint-line">${escapeHtml(c.header || "no header")} · ${c.eof_markers || 0} %%EOF · ${c.after_last_eof || 0} byte(s) after the last %%EOF · ${c.in_object_streams || 0} object(s) inside object streams${(c.obfuscated_names || []).length ? " · obfuscated names: " + escapeHtml(c.obfuscated_names.join(" ")) : ""}</p>`;
+    if (kw.length) html += `<p class="hint-line mono">${kw.map(([k, v]) => escapeHtml(`${k} ${v.count}${v.obfuscated ? `(${v.obfuscated})` : ""}`)).join(" · ")}</p>`;
+    (st.launch || []).forEach((l) => { html += `<p class="bad-text mono">/Launch (obj ${escapeHtml(l.object)}): ${escapeHtml(`${l.program} ${l.parameters}`.trim())}</p>`; });
+    if ((st.embedded || []).length) html += table(["Object", "File name", "Size", "SHA-256"], st.embedded.map((e) =>
+      `<tr><td>${e.object}</td><td>${escapeHtml(e.filename || "")}</td><td>${e.size}</td><td class="mono">${escapeHtml(e.sha256)}</td></tr>`).join(""));
+    Object.entries(st.dumps || {}).forEach(([k, objs]) => {
+      html += `<details><summary>${escapeHtml(k)} — ${objs.length} object(s)</summary>` + objs.map((o) =>
+        `<p class="hint-line">obj ${o.object} ${o.generation}${o.in_object_stream != null ? ` (in object stream ${o.in_object_stream})` : ""} · ${o.version === 0 ? "original" : "update #" + o.version}${(o.filters || []).length ? " · " + escapeHtml(o.filters.join(", ")) : ""}${o.stream_error ? " · " + escapeHtml(o.stream_error) : ""}</p>
+        <pre class="mono">${escapeHtml(o.dict)}${o.stream ? "\n\n" + escapeHtml(o.stream) : ""}</pre>`).join("") + `</details>`;
+    });
+    const cmp = pt.compare || {};
+    const notes = [];
+    if (cmp.peepdf) notes.push(`peepdf CVEs — both: ${cmp.peepdf.both.length}, only peepdf: ${cmp.peepdf.only_peepdf.join(", ") || "none"}, only here: ${cmp.peepdf.only_docutracex.join(", ") || "none"}`);
+    if (cmp.pdfid) { const d = Object.entries(cmp.pdfid.differences || {}); notes.push(d.length ? `pdfid counts differ: ${d.map(([k, v]) => `${k} ${v.pdfid}→${v.docutracex}`).join(", ")}` : "pdfid counts match"); }
+    if (notes.length) html += `<p class="hint-line">Compared with the tools: ${escapeHtml(notes.join(" · "))}</p>`;
+  }
   const pp = pt.peepdf || {};
   if ((pp.versions || []).length) {
     html += `<h3 class="formats-title">peepdf</h3>`;

@@ -1,5 +1,11 @@
 """PDF tools and DocuTraceX's own PDF rules, alongside the raw-scan PDF parser.
 
+Own object parser (``pdf_objects``): objects, streams and filters, object
+streams, versions, pdfid-style counts, peepdf-style triggers / actions /
+elements / CVEs, pdf-parser-style dumps, JavaScript, URIs, /Launch, embedded
+files. The tools below still run beside it and are compared with it
+(``compare``) until it is validated on real samples.
+
 Tools (separate processes, time limits, raw output kept):
 - peepdf-3 (GPL-3.0, run as a tool): per-version objects, triggers
   (/OpenAction, /AA, /Names), actions (/JS, /Launch...), suspicious elements
@@ -91,7 +97,12 @@ def _peepdf(path: Path, res: dict[str, Any]) -> None:
     res["peepdf"] = {"basic": {k: (pa.get("basic") or {}).get(k) for k in
                                ("pdf_version", "num_objects", "num_streams", "updates", "linearized", "errors")},
                      "versions": versions, "cves": sorted({f"{c} ({n})" for n, c in cves})}
-    if cves:
+    own = set((res.get("structure") or {}).get("cve_ids") or [])
+    theirs = {c for _, c in cves}
+    res.setdefault("compare", {})["peepdf"] = {"both": sorted(own & theirs), "only_peepdf": sorted(theirs - own),
+                                               "only_docutracex": sorted(own - theirs)}
+    if theirs - own:
+        cves = [(n, c) for n, c in cves if c not in own]
         res["findings"].append(_finding("peepdf_known_cve", "high",
                                         f"peepdf associates {len(set(c for _, c in cves))} known CVE(s) "
                                         "with elements of this PDF", "peepdf",
@@ -120,11 +131,48 @@ def _pdfid_extended(path: Path, res: dict[str, Any]) -> None:
     rec = _py(str(script), ["-e", str(path)], f"pdfid.py -e {path.name}", script=True, timeout=tmo(120))
     res["tools"]["pdfid -e"] = rec
     out = rec.get("output") or ""
+    _compare_pdfid(out, res)
     m = re.search(r"After last %%EOF\s+(\d+)", out)
-    if m and int(m.group(1)) > 0:
+    if m and int(m.group(1)) > 0 and not any(f["rule"] == "data_after_eof" for f in res["findings"]):
         res["findings"].append(_finding("data_after_eof", "medium",
                                         f"{m.group(1)} byte(s) after the last %%EOF (appended data)",
                                         "pdfid", m.group(0)))
+
+
+def _compare_pdfid(out: str, res: dict[str, Any]) -> None:
+    """pdfid's keyword counts vs the own parser's (which also sees inside
+    object streams, so it may count more)."""
+    own = ((res.get("structure") or {}).get("counts") or {}).get("keywords") or {}
+    diff = {}
+    for m in re.finditer(r"^\s*(/[A-Za-z0-9]+(?: > 2\^24)?)\s+(\d+)(?:\((\d+)\))?\s*$", out, re.MULTILINE):
+        k, n = m.group(1), int(m.group(2))
+        if k in own and own[k]["count"] != n:
+            diff[k] = {"pdfid": n, "docutracex": own[k]["count"]}
+    res.setdefault("compare", {})["pdfid"] = {"differences": diff}
+
+
+def _structure(data: bytes, res: dict[str, Any]) -> None:
+    """Own object parser (peepdf / pdfid / pdf-parser in DocuTraceX code)."""
+    from . import pdf_objects
+    try:
+        st = pdf_objects.analyze(data)
+    except Exception as exc:  # noqa: BLE001  (never let the parser break the PDF analysis)
+        res["structure_error"] = str(exc)[:300]
+        return
+    res["structure"] = st
+    if st["cves"]:
+        res["findings"].append(_finding("pdf_known_cve", "high",
+                                        f"{len(st['cve_ids'])} known Acrobat CVE(s) tied to elements or "
+                                        "JavaScript APIs of this PDF", "structure", "\n".join(st["cves"])))
+    if st["counts"].get("after_last_eof"):
+        res["findings"].append(_finding("data_after_eof", "medium",
+                                        f"{st['counts']['after_last_eof']} byte(s) after the last %%EOF "
+                                        "(appended data)", "structure"))
+    if st["hidden_in_objstm"]:
+        res["findings"].append(_finding("active_content_in_object_stream", "high",
+                                        "Active content (actions / JavaScript) packed inside compressed object "
+                                        "streams, where byte scanners do not see it", "structure",
+                                        "objects " + ", ".join(map(str, st["hidden_in_objstm"][:30]))))
 
 
 def _signatures(path: Path, res: dict[str, Any]) -> None:
@@ -258,6 +306,7 @@ def analyze(original_path: Path, pdf_res: dict[str, Any] | None = None) -> dict[
         res["status"] = "error"
         res["error"] = str(exc)
         return res
+    _structure(data, res)
     _peepdf(original_path, res)
     _pdfparser_targeted(original_path, res)
     _pdfid_extended(original_path, res)

@@ -214,6 +214,16 @@ def collect(original: Path, extracted_dir: Path, modules: dict[str, Any],
             if code not in known:
                 items.append({"kind": "pdf", "code": code, "origin": "PDF /JS stream",
                               "location": f"pdf:js-stream#{i + 1}"})
+        # the own PDF object parser also sees /JS inside object streams and
+        # behind broken xref tables
+        known |= {it["code"] for it in items}
+        st = (modules.get("pdftools") or {}).get("structure") or {}
+        for i, j in enumerate(st.get("javascript") or []):
+            if j.get("code") and j["code"] not in known:
+                known.add(j["code"])
+                where = " (inside an object stream)" if j.get("in_object_stream") is not None else ""
+                items.append({"kind": "pdf", "code": j["code"], "origin": f"PDF object {j.get('object')}{where}",
+                              "location": f"pdf:obj#{j.get('object')}"})
     email = modules.get("email") or {}
     for i, code in enumerate(scripts_from_html(email.get("html_source_sample") or "")):
         items.append({"kind": "html", "code": code, "origin": "email HTML body", "location": f"body:script#{i + 1}"})
