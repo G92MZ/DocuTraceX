@@ -100,9 +100,10 @@ def payload(sample: bytes, cfg: dict, companions: list[tuple[str, bytes]] | None
     """Runner + config + sample (+ its companion files, listed in ``cfg["companions"]``, + the files that answer
     its downloads, ``(match, name, data)`` listed in ``cfg["responses"]``), for stdin."""
     code = INSIDE.read_bytes()
-    if cfg.get("kind") in ("lua", "py"):          # winmock goes with the runner (it has no file in the image)
+    if cfg.get("kind") in ("lua", "py", "ps", "js"):   # winmock goes with the runner (it has no file in the image):
+        # Lua / Python always, PowerShell with P/Invoke and Node with an FFI package too
         code = b"WINMOCK_SRC = " + repr(WINMOCK.read_text(encoding="utf-8")).encode() + b"\n" + code
-    elif cfg.get("kind") == "js":                 # so does the own WSH / ActiveX model (STPyV8)
+    if cfg.get("kind") == "js":                   # so does the own WSH / ActiveX model (STPyV8)
         code = b"JS_SANDBOX_SRC = " + repr(JS_SANDBOX.read_text(encoding="utf-8")).encode() + b"\n" + code
     companions = companions or []
     responses = responses or []

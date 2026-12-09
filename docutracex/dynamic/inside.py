@@ -1542,13 +1542,16 @@ def run_script():
         jsb = os.path.join(work, "js_sandbox.py")
         with open(jsb, "w", encoding="utf-8") as f:
             f.write(globals().get("JS_SANDBOX_SRC") or "")
+        # STPyV8 lives in the winmock venv (the js runner itself is the system Python)
+        wm_py = _XT.get("wsh_python") or ("/opt/dtx/winmock/bin/python" if os.path.isfile("/opt/dtx/winmock/bin/python")
+                                          else sys.executable)
         own_ok = bool(globals().get("JS_SANDBOX_SRC")) and subprocess.run(
-            [sys.executable, "-I", "-c", "import STPyV8"], capture_output=True, check=False).returncode == 0
+            [wm_py, "-I", "-c", "import STPyV8"], capture_output=True, check=False).returncode == 0
         if own_ok and os.path.isfile(BOXJS):
             STATE["phase"] = "running"
             STATE["last"] = "WSH model"
             try:
-                r = subprocess.run([sys.executable, "-I", jsb, src], cwd=work, env=env, stdin=subprocess.DEVNULL,
+                r = subprocess.run([wm_py, "-I", jsb, src], cwd=work, env=env, stdin=subprocess.DEVNULL,
                                    capture_output=True, timeout=max(10, limit // 2), check=False)
                 OWN_JS["events"] = _wsh_events(r.stdout.decode("utf-8", "replace"))
             except subprocess.TimeoutExpired as exc:
@@ -1556,7 +1559,7 @@ def run_script():
                 OWN_JS["timed_out"] = True
         if own_ok and not os.path.isfile(BOXJS):
             tool = "wsh-model"
-            cmd = [sys.executable, "-I", jsb, src]
+            cmd = [wm_py, "-I", jsb, src]
         else:
             tool = "box-js"
             if not os.path.isfile(BOXJS):
