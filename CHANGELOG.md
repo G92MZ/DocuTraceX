@@ -1,3 +1,11 @@
+## 1.343.0 — 2026-12-09 (#440)
+
+**Shortcuts (.lnk) read by DocuTraceX itself, tricks that hide the command flagged**
+
+- Own reader for every part of a .lnk (all ExtraData blocks, property store, long names, network shares), also for malformed shortcuts; LnkParse3, when installed, is compared.
+- New rules: a text field longer than Windows reads hiding the real arguments, arguments padded with blanks, and data appended after the shortcut.
+- New sample `shortcuts/sample_lnk_hidden_args.pdf.lnk`.
+
 ## 1.342.0 — 2026-12-09 (#439)
 
 **Nuitka onefile executables unpacked without nuitka-extractor**

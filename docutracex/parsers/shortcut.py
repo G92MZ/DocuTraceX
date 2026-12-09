@@ -6,7 +6,9 @@ LOLBin (``powershell``/``cmd``/``mshta``…) with a hidden window and obfuscated
 arguments, or a ``.url`` whose ``URL=`` points to a remote payload (WebDAV/SMB)
 or whose ``IconFile=`` sits on a UNC path to steal NTLM hashes.
 
-We parse the structure (LnkParse3 for ``.lnk``, an INI read for ``.url``),
+We parse the structure (DocuTraceX's own MS-SHLLINK reader, ``lnk_read``, for
+``.lnk`` — compared with LnkParse3 when it is installed, which is used instead only
+when the own reader cannot read the file; an INI read for ``.url``),
 surface the target/arguments/metadata (including the ``.lnk`` tracker block —
 the creating host's machine id, useful for attribution) and, crucially, run the
 **command line through the scripting engine**: the PowerShell/batch it launches
@@ -17,6 +19,7 @@ a standalone script. Nothing is executed.
 from __future__ import annotations
 
 import configparser
+import io
 import re
 from pathlib import Path
 from typing import Any
@@ -80,41 +83,56 @@ def _scan_command(command: str, loc: str) -> list[dict[str, Any]]:
     return out
 
 
-def _idlist_path(target: dict) -> str:
-    """The target from the shortcut's IDList (shell items: volume, folders, file), when it has no LinkInfo or
-    environment block — common in crafted shortcuts."""
-    parts: list[str] = []
-    for it in target.get("items") or []:
-        if not isinstance(it, dict):
-            continue
-        if it.get("volume_name"):
-            parts = [str(it["volume_name"]).rstrip("\\")]
-        elif it.get("primary_name") or it.get("long_name"):
-            parts.append(str(it.get("long_name") or it.get("primary_name")))
-    return "\\".join(parts) if len(parts) > 1 else ""
+def _read_lnk(path: Path) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    """(LnkParse3-shaped dict or None, reader info): the own reader first, LnkParse3 next to it."""
+    from . import lnk_read
+    blob = path.read_bytes()
+    own = lnk_read.parse(blob)
+    info: dict[str, Any] = {"reader": "DocuTraceX"}
+    lp = None
+    try:
+        import warnings
+
+        import LnkParse3
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            lp = LnkParse3.lnk_file(io.BytesIO(blob)).get_json()
+    except Exception as exc:  # noqa: BLE001  (not installed, or it cannot read this one)
+        info["lnkparse3_error"] = str(exc)[:200]
+    readable = bool(own["header"])
+    if lp is not None:
+        info["lnkparse3_compare"] = lnk_read.compare(own if readable else {}, lp)
+    if not readable:
+        if lp is None:
+            return None, {**info, "error": "; ".join(own["errors"])}
+        return lp, {**info, "reader": "LnkParse3", "own_errors": own["errors"]}
+    for k in ("errors", "anomalies", "appended"):
+        if own.get(k):
+            info[k] = own[k]
+    return own, info
 
 
 def analyze_lnk(path: Path, rel: str) -> dict[str, Any]:
     loc = f"file:{rel}"
     item: dict[str, Any] = {"kind": "lnk", "file": rel, "findings": []}
+    from . import lnk_read
     try:
-        import LnkParse3
-        with open(path, "rb") as fh:
-            d = LnkParse3.lnk_file(fh).get_json()
+        d, info = _read_lnk(path)
     except Exception as exc:  # noqa: BLE001
-        item["error"] = f"could not parse .lnk: {exc}"
+        d, info = None, {"error": str(exc)}
+    if d is None:
+        item["error"] = f"could not parse .lnk: {info.get('error', '')}"
         return item
+    item.update({k: v for k, v in info.items() if k != "error"})
 
     data = d.get("data") or {}
     link = d.get("link_info") or {}
     hdr = d.get("header") or {}
     extra = d.get("extra") or {}
-    env = extra.get("ENVIRONMENTAL_VARIABLES_LOCATION_BLOCK") or {}
     tracker = extra.get("DISTRIBUTED_LINK_TRACKER_BLOCK") or {}
 
     args = str(data.get("command_line_arguments") or "")
-    target = (str(link.get("local_base_path") or "") or str(env.get("target_unicode") or env.get("target_ansi") or "")
-              or _idlist_path(d.get("target") or {}))
+    target = lnk_read.target(d)
     command = (target + " " + args).strip()
     icon = str(data.get("icon_location") or "")
     show = str(hdr.get("windowstyle") or hdr.get("show_command") or "")
@@ -140,7 +158,7 @@ def analyze_lnk(path: Path, rel: str) -> dict[str, Any]:
     if _LOLBIN.search(command):
         f.append(_finding("lnk_lolbin_target", "high", "shortcut target is a LOLBin / shell",
                           loc, command[:400], "T1204.002"))
-    if re.search(r"(?i)hidden|minimized", show) or re.search(r"(?i)-w(?:indowstyle)?\s+hidden|-nop\b", args):
+    if re.search(r"(?i)hidden|minimized|minnoactive", show) or re.search(r"(?i)-w(?:indowstyle)?\s+hidden|-nop\b", args):
         f.append(_finding("lnk_hidden_window", "medium", "runs with a hidden/minimized window",
                           loc, (show or args)[:200], "T1564.003"))
     if _DOC_ICON.search(icon) and (_LOLBIN.search(command) or args):
@@ -150,6 +168,20 @@ def analyze_lnk(path: Path, rel: str) -> dict[str, Any]:
         f.append(_finding("lnk_appended_payload", "high",
                           f"unusually large shortcut ({size} bytes) — may carry an appended payload",
                           loc, str(size), "T1027.009"))
+    for note in item.get("anomalies") or []:
+        f.append(_finding("lnk_truncated_string", "high",
+                          "a text field longer than Windows reads: what follows it is taken as the next field "
+                          "(the arguments shown by Explorer are not the ones run)", loc, note, "T1027"))
+    pad = len(args) - len(args.lstrip())
+    if pad >= 64:
+        f.append(_finding("lnk_padded_arguments", "medium",
+                          f"arguments start with {pad} blank characters, which push the command out of view "
+                          "in the shortcut's Properties", loc, args.strip()[:200], "T1027"))
+    app = item.get("appended") or {}
+    if app and not app.get("zeros") and app.get("size", 0) >= 64:
+        f.append(_finding("lnk_appended_data", "high",
+                          f"{app['size']} bytes after the shortcut's last block (offset {app['offset']}): "
+                          "a payload a command in the arguments can carve out", loc, app.get("head", ""), "T1027.009"))
     f.extend(_scan_command(command, loc))
     return item
 
