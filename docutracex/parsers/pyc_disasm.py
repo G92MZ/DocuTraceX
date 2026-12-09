@@ -1,4 +1,4 @@
-"""Python bytecode, CPython 2.7 and 3.6–3.14, read in pure Python (own code; replaces pycdc).
+"""Python bytecode, CPython 2.7, 3.0 and 3.2–3.14, read in pure Python (own code; replaces pycdc).
 
 The analysing interpreter's ``marshal`` / ``dis`` only understand their own
 version and can crash natively on foreign bytecode, so this module does it all
@@ -30,7 +30,7 @@ from typing import Any, Self
 _TABLES: dict[str, dict[str, Any]] = json.loads(
     (Path(__file__).with_name("pyc_opcodes.json")).read_text(encoding="utf-8"))
 # first magic of each release line (the json holds the final one)
-_FIRST_MAGIC = {"3.6": 3360, "3.7": 3390, "3.8": 3400, "3.9": 3420, "3.10": 3430, "3.11": 3450, "3.12": 3500, "3.13": 3550,
+_FIRST_MAGIC = {"3.0": 3000, "3.1": 3141, "3.2": 3160, "3.3": 3190, "3.4": 3250, "3.5": 3320, "3.6": 3360, "3.7": 3390, "3.8": 3400, "3.9": 3420, "3.10": 3430, "3.11": 3450, "3.12": 3500, "3.13": 3550,
                 "3.14": 3600}
 _MAX_DEPTH = 200
 _MAX_ITEMS = 1_000_000
@@ -49,6 +49,8 @@ def version_for_magic(magic: int) -> str | None:
         return "2.7" if "2.7" in _TABLES else None
     for ver, first in sorted(_FIRST_MAGIC.items(), key=lambda kv: kv[1], reverse=True):
         if magic >= first:
+            if ver not in _TABLES:                       # 3.1: no table (its build does not run here)
+                return None
             return ver if magic <= _TABLES[ver]["magic"] + 40 else None
     return None
 
@@ -287,7 +289,7 @@ def loads(data: bytes, ver: str) -> Any:
 def load_pyc(blob: bytes) -> tuple[Code, str]:
     ver = pyc_version(blob)
     if ver is None:
-        raise MarshalError("not a .pyc of CPython 2.7 or 3.6–3.14")
+        raise MarshalError("not a .pyc of CPython 2.7, 3.0 or 3.2–3.14")
     co = loads(blob[header_size(ver):], ver)
     if not isinstance(co, Code):
         raise MarshalError("no code object")
@@ -696,6 +698,8 @@ class _Sim:
                     b = bases.text[1:-1].rstrip(",") if bases.text.startswith("(") else bases.text
                     stack.append(V(f"<class {nm}>", kind="class",
                                    extra=(nm, body.extra if body.kind == "classbody" else None, b)))
+                elif op == "STORE_LOCALS":                      # 3.0–3.3 class body prologue (__locals__)
+                    pop()
                 elif op == "PRINT_ITEM":                        # 2.x print statement
                     print_items.append(pop().text)
                 elif op == "PRINT_ITEM_TO":
