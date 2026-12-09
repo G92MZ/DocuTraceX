@@ -321,6 +321,12 @@ each call, and a function pointer from `GetProcAddress` is a delegate that calls
 or a process would receive becomes a dump; commands, registry, files and downloads are events. Nothing native runs.
 Scripts without P/Invoke keep going to box-ps.
 
+**Node scripts on FFI (extended mode: winmock).** A `.js` that `require`s an FFI package (`koffi`, `ffi-napi`,
+`node-ffi`) goes to winmock's Node adapter instead of box-js: it runs in the image's Node with those packages
+replaced by stand-ins whose functions (`koffi.load(dll).func(…)`, `ffi.Library(dll, {…})`, function pointers) ask
+the same model synchronously over a pipe. Addresses are the model's; buffers passed to a call are its bytes, so a
+`RtlMoveMemory` of a payload and a `CreateThread` on it become a dump. Other `.js` keep going to box-js.
+
 **A run that gets nowhere inside a script interpreter.** Malware often brings a legitimate interpreter (LuaJIT,
 Python, AutoIt3, AutoHotkey, Node, PHP, Perl, Ruby, Tcl) and a script. When a run times out, or stops on a loop,
 and the files run together hold such an interpreter (by file name, loaded module or `LoadLibrary`), its script —
