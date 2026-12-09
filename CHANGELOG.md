@@ -1,3 +1,11 @@
+## 1.340.0 — 2026-12-09 (#437)
+
+**Encoded scripts (.vbe / .jse) decoded by DocuTraceX itself**
+
+- Script Encoder files and `VBScript.Encode` / `JScript.Encode` blocks are decoded by the own decoder: every block of a page (not only the first), with its length and checksum checked.
+- Didier Stevens' decode-vbe still runs next to it; the script's note says whether either decoded a line the other did not.
+- New inert samples `vbscript/sample_encoded_dropper.vbe` and `javascript/sample_encoded_loader.jse`.
+
 ## 1.339.0 — 2026-12-09 (#436)
 
 **Java classes read without a JVM**
