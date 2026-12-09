@@ -18,8 +18,9 @@ analysed.
       Inno Setup (its `[Code]` script read too), NSIS, WinRAR / 7-Zip SFX, PyInstaller, Nuitka onefile (its
       payload read by DocuTraceX itself: every layout, zstd, CRC32, archive mode; nuitka-extractor, when
       present, is compared),
-      AutoIt, Enigma Virtual Box (its virtual files read by DocuTraceX itself, aPLib included;
-      evbunpack, when present, adds the restored executable)…; protectors such as Themida, VMProtect or .NET virtualisers
+      AutoIt, Enigma Virtual Box (its virtual files read by DocuTraceX itself, aPLib and the
+      older layout included, and the packed program restored without its .enigma sections;
+      evbunpack, when present, is compared)…; protectors such as Themida, VMProtect or .NET virtualisers
       are named, with why their content cannot be read statically.
     - **Debloat**: padded binaries (hundreds of MB of zeros to evade scanners) are shrunk to
       their real size and analysed.
