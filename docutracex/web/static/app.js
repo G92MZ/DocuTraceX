@@ -8336,11 +8336,14 @@ function dndShow(box, data) {
   const st = box.querySelector(".dnd-status");
   const t = data.tools || {};
   if (st) st.textContent = !t.ilspy ? "ILSpy CLI not provisioned (Diagnostics → Retry ilspy): IL listing only."
-    : `${data.source ? `Read from the ${data.source}.` : ""} ${data.de4dot ? `de4dot: ${data.de4dot}.` : ""}`;
+    : `${data.source ? `Read from the ${data.source}.` : ""} ${data.de4dot ? `de4dot: ${data.de4dot}.` : ""} ${
+        data.renamer ? `${data.renamer}.` : ""} ${data.rename_compare ? `Obfuscated names left — de4dot: ${
+        data.rename_compare.obfuscated_left_de4dot}, own renamer: ${data.rename_compare.obfuscated_left_docutracex} (of ${
+        data.rename_compare.obfuscated_in_original}).` : ""}`;
   box.querySelectorAll(".dnd-cs[data-dnd-for]").forEach((slot) => {
     const r = (data.methods || {})[slot.getAttribute("data-dnd-for")];
     if (!r) return;
-    slot.innerHTML = r.code ? `<div class="hint-line">C# (ILSpy)${r.renamed ? ` — renamed by de4dot to <span class="mono">${e(r.renamed)}</span>` : ""}${
+    slot.innerHTML = r.code ? `<div class="hint-line">C# (ILSpy)${r.renamed ? ` — renamed to <span class="mono">${e(r.renamed)}</span>` : ""}${
         r.status === "partial" ? ` — ${e(r.detail)}` : ""}</div><pre class="mono cx-small cx-scroll">${e(r.code)}</pre>`
       : `<div class="hint-line">⚠ ${e(r.detail || r.status)}</div>`;
   });

@@ -11,7 +11,9 @@ code is CIL: it is disassembled and read, never run.
       framework APIs it uses (`WebClient`, `Assembly.Load`, `RegistryKey`, cryptography).
     - **Methods of interest**: the loader, network and persistence methods first, each with its
       calls, literals and static arrays — and **C# on demand** (ILSpy, after a de4dot clean-up of
-      names and control flow when it was obfuscated).
+      names and control flow when it was obfuscated; without de4dot — e.g. on Linux / macOS —
+      DocuTraceX's own renamer gives the obfuscated types, methods, fields and parameters readable
+      names in a copy, without moving anything in the file; control flow is not cleaned yet).
     - **Strings decrypted statically**: the assembly's own decryptors (XOR, AES, DES, RC4,
       Base64 chains) are recognised and applied to its literals and static arrays, with the
       routine and key that did it.
