@@ -1,3 +1,10 @@
+## 1.348.0 — 2026-12-09 (#445)
+
+**Python 3.0 and 3.2–3.5 .pyc files read without pycdc**
+
+- The own bytecode reader now also rebuilds .pyc files from CPython 3.0 and 3.2 to 3.5 (old PyInstaller / py2exe payloads); 3.1 is still left to pycdc.
+- New sample `python/sample_pyc_py34_dropper.pyc`.
+
 ## 1.347.0 — 2026-12-09 (#444)
 
 **Dynamic tab: JScript runs in DocuTraceX's own WSH model**

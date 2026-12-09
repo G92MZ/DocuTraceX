@@ -16,7 +16,10 @@ Interpreters come from ``uv`` (``uv python install 3.15`` downloads one) or,
 with ``--python 3.15=/path/to/python3.15``, from a path. uv has no 2.7 / 3.6 /
 3.7: build them from the CPython sources (``git clone --branch v2.7.18
 https://github.com/python/cpython``, ``./configure --prefix=… && make install``,
-a few minutes each) and pass them with ``--python``.
+a few minutes each) and pass them with ``--python``. 3.0–3.5 build with
+``CFLAGS="-O1 -fcommon -std=gnu99" ./configure && make python`` and run from the build tree with
+``-S``: ``--python "3.4=/path/v3.4.10/python -S"`` (3.1's build crashes on current compilers, so
+3.1 has no table).
 
 Adding a new CPython (e.g. 3.15):
 1. run ``python scripts/pyc_opcodes.py 3.15`` — the table is extracted and
@@ -32,9 +35,11 @@ Adding a new CPython (e.g. 3.15):
 from __future__ import annotations
 
 import argparse
+import ast
 import collections
 import json
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -47,7 +52,7 @@ STDLIB_FILES = 120
 
 # Runs INSIDE each target interpreter: prints its opcode table as json.
 _EXTRACT = r'''
-import json, opcode, struct, sys
+import opcode, sys
 try:
     from importlib.util import MAGIC_NUMBER as M
 except ImportError:                       # 2.7 / old 3.x
@@ -55,7 +60,7 @@ except ImportError:                       # 2.7 / old 3.x
     M = imp.get_magic()
 d = {"opmap": dict((k, v) for k, v in opcode.opmap.items() if v < 256), "have_argument": opcode.HAVE_ARGUMENT,
      "hasjrel": sorted(opcode.hasjrel), "hasjabs": sorted(getattr(opcode, "hasjabs", [])),
-     "cmp_op": list(opcode.cmp_op), "magic": struct.unpack("<H", M[:2])[0]}
+     "cmp_op": list(opcode.cmp_op), "magic": M[0] | M[1] << 8}
 ce = getattr(opcode, "_inline_cache_entries", None)
 if isinstance(ce, dict):
     d["cache"] = dict((k, n) for k, n in ce.items() if n)
@@ -68,15 +73,24 @@ if nb:
 intr = getattr(opcode, "_intrinsic_1_descs", None)
 if intr:
     d["intrinsic1"] = list(intr)
-print(json.dumps(d))
+try:
+    import json
+    print(json.dumps(d))
+except ImportError:                       # an old build tree without its extension modules (3.0: no math)
+    print(repr(d))
 '''
 
 # Runs INSIDE each target interpreter: compiles a test program and part of its stdlib.
 _COMPILE = r'''
-import glob, os, py_compile, sys, sysconfig
+import glob, os, py_compile, sys
+try:
+    import sysconfig
+    std = sysconfig.get_paths()["stdlib"]
+except Exception:                         # 3.0 / 3.1: no sysconfig
+    std = os.path.dirname(os.__file__)
 out, test, n = sys.argv[1], sys.argv[2], int(sys.argv[3])
 py_compile.compile(test, cfile=os.path.join(out, "test.pyc"), dfile="test.py", doraise=True)
-for f in sorted(glob.glob(os.path.join(sysconfig.get_paths()["stdlib"], "*.py")))[:n]:
+for f in sorted(glob.glob(os.path.join(std, "*.py")))[:n]:
     try:
         py_compile.compile(f, cfile=os.path.join(out, os.path.basename(f) + "c"), doraise=True)
     except Exception:
@@ -125,7 +139,7 @@ _EXPECT_PY2 = ["import urllib2 as ur", "ur.urlopen(URL, timeout=10).read()", "wi
 
 def interpreter(ver: str, given: dict[str, str]) -> list[str] | None:
     if ver in given:
-        return [given[ver]]
+        return shlex.split(given[ver])          # "PATH -S" for an uninstalled build tree
     try:
         subprocess.run(["uv", "python", "find", ver], check=True, capture_output=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
@@ -151,7 +165,9 @@ def check(ver: str, cmd: list[str]) -> bool:
     with tempfile.TemporaryDirectory() as td:
         test = Path(td) / "test.py"
         py2 = ver.startswith("2.")
-        test.write_text(_TEST_PY2 if py2 else _TEST)
+        old3 = not py2 and tuple(map(int, ver.split("."))) < (3, 6)   # no f-strings before 3.6
+        test.write_text(_TEST_PY2 if py2 else _TEST.replace('print(f"{k}={v!r}")', 'print("%s=%r" % (k, v))')
+                        if old3 else _TEST)
         out = Path(td) / "pyc"
         out.mkdir()
         run_in(cmd, _COMPILE, str(out), str(test), str(STDLIB_FILES))
@@ -191,7 +207,8 @@ def main() -> int:
     if not a.check_only:
         print("extracting opcode tables")
         for ver, cmd in cmds.items():
-            table[ver] = json.loads(run_in(cmd, _EXTRACT))
+            raw = run_in(cmd, _EXTRACT)
+            table[ver] = json.loads(raw) if raw.lstrip().startswith("{\"") else ast.literal_eval(raw.strip())
             print(f"  {ver}: {len(table[ver]['opmap'])} opcodes, magic {table[ver]['magic']}")
         TABLE.write_text(json.dumps(table, separators=(",", ":"), sort_keys=True), encoding="utf-8")
         print(f"  wrote {TABLE.relative_to(ROOT)}")
