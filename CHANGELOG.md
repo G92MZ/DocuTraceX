@@ -4,6 +4,14 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.318.0 — 2026-12-09 (#415)
+
+**Dynamic: loops that go nowhere are answered or stopped**
+
+- A sample repeating the same call with the same arguments, with no progress, gets a failure from an API the emulator does not really implement, and usually moves on; the trace says so.
+- If it is still stuck, the run stops there and names the loop, instead of waiting for the time limit.
+- Native ntdll calls with no emulation now answer "not implemented" instead of a blind success.
+
 ## 1.317.0 — 2026-12-06 (#414)
 
 **Dynamic: programs that walk memory no longer get stuck**
