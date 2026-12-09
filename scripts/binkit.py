@@ -201,8 +201,8 @@ MANIFEST = (b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'
 
 
 def _rsrc(va: int, items: list[tuple]) -> bytes:
-    """Resource tree type → id 1 (or a name) → lang 0x0C0A, one entry per
-    (type, data) or (type, data, name) — named entries as RCDATA "SETTINGS" uses."""
+    """Resource tree type → id 1 (or a name, or a numeric id) → lang 0x0C0A, one entry per
+    (type, data) or (type, data, name / id) — named entries as RCDATA "SETTINGS" uses."""
     n = len(items)
     dir_hdr = lambda named, ids: struct.pack("<IIHHHH", 0, 0, 0, 0, named, ids)  # noqa: E731
     root = dir_hdr(0, n)
@@ -215,7 +215,7 @@ def _rsrc(va: int, items: list[tuple]) -> bytes:
     strings = b""
     name_ref = []
     for it in items:
-        if len(it) > 2 and it[2]:
+        if len(it) > 2 and isinstance(it[2], str) and it[2]:
             name_ref.append(0x80000000 | (str_base + len(strings)))
             strings += struct.pack("<H", len(it[2])) + it[2].encode("utf-16-le")
             strings += b"\x00" * (-len(strings) % 4)
@@ -227,7 +227,8 @@ def _rsrc(va: int, items: list[tuple]) -> bytes:
         typ, data = it[0], it[1]
         root += struct.pack("<II", typ, 0x80000000 | (name_base + 24 * i))
         if name_ref[i] is None:
-            name_dirs += dir_hdr(0, 1) + struct.pack("<II", 1, 0x80000000 | (lang_base + 24 * i))
+            rid = it[2] if len(it) > 2 and isinstance(it[2], int) else 1      # numeric id (Nuitka: 27)
+            name_dirs += dir_hdr(0, 1) + struct.pack("<II", rid, 0x80000000 | (lang_base + 24 * i))
         else:
             name_dirs += dir_hdr(1, 0) + struct.pack("<II", name_ref[i], 0x80000000 | (lang_base + 24 * i))
         lang_dirs += dir_hdr(0, 1) + struct.pack("<II", 0x0C0A, entry_base + 16 * i)

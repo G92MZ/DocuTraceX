@@ -19,7 +19,8 @@ Inno Setup          own reader (header, [Code]), then           zlib / GPL
                     up to 7.1, which innoextract 1.9 cannot read)
 NSIS, 7z/RAR/ZIP    7-Zip (``7z x``)                            LGPL-2.1
 SFX
-Nuitka onefile      nuitka-extractor                            MIT
+Nuitka onefile      own reader (nuitka_read), then              MIT
+                    nuitka-extractor (compared)
 Enigma Virtual Box  own reader (evb_read), then evbunpack       Apache-2.0
                     (portable Python; compared, adds the
                     restored EXE)
@@ -713,26 +714,56 @@ def _unpack_7z(path: Path, out: Path, label: str) -> dict[str, Any]:
 
 
 def _unpack_nuitka(path: Path, out: Path) -> dict[str, Any]:
-    exe = nuitka_exe()
-    if exe is None:
-        return {"status": "not_provisioned", "tool": "nuitka-extractor",
-                "detail": "nuitka-extractor not found (tools/nuitka-extractor/, DOCUTRACEX_NUITKA_EXTRACTOR, PATH)"}
-    # It writes next to its input ("<file>_extracted"): work on a copy (and
-    # without the Authenticode blob, which it does not support).
+    """DocuTraceX's own reader (nuitka_read) extracts the onefile payload; nuitka-extractor,
+    when provisioned, runs next to it (compared) and adds anything only it gives."""
+    import shutil
+    import time as _time
+
+    from . import nuitka_read
+    t0 = _time.perf_counter()
     out.mkdir(parents=True, exist_ok=True)
-    copy = out / ("input" + (path.suffix or ".exe"))
-    _strip_signature(path, copy)
-    r = _run([str(exe), str(copy)], UNPACK_TIMEOUT, cwd=out)
-    copy.unlink(missing_ok=True)
-    rec = {"tool": "nuitka-extractor", "duration_s": r["duration_s"]}
-    produced = out / (copy.name + "_extracted")
-    if produced.is_dir() and any(produced.rglob("*")):
-        return {**rec, "status": "ok",
-                "detail": "Nuitka payload extracted (compiled modules: no Python source)"}
-    if r.get("timed_out"):
-        return {**rec, "status": "timeout", "detail": f"nuitka-extractor timed out after {UNPACK_TIMEOUT}s"}
-    msg = " ".join(l for l in (r.get("out") or "").splitlines() if l.startswith("[!]"))[:300]
-    return {**rec, "status": "error", "detail": f"nuitka-extractor failed: {msg or r.get('error', '')}"}
+    try:
+        own = nuitka_read.extract(path.read_bytes(), out)
+    except Exception as exc:  # noqa: BLE001  (never let the reader break the unpack)
+        log.warning("own Nuitka reader failed on %s: %s", path.name, exc)
+        own = {"files": [], "errors": [f"own Nuitka reader failed: {exc}"[:300]], "written": []}
+    rec: dict[str, Any] = {"tool": "DocuTraceX Nuitka reader", "own": nuitka_read.summary(own),
+                           "duration_s": round(_time.perf_counter() - t0, 3)}
+    detail = (f"{len(own['written'])} file(s) of the Nuitka payload extracted by the own reader "
+              "(compiled modules: no Python source)" if own.get("written") else "")
+    exe = nuitka_exe()
+    if exe is not None:
+        # It writes next to its input ("<file>_extracted"): work on a copy (and without the
+        # Authenticode blob, which it does not support).
+        tmp = out.parent / f"{out.name}.nuitka-extractor"
+        shutil.rmtree(tmp, ignore_errors=True)
+        tmp.mkdir(parents=True)
+        try:
+            copy = tmp / ("input" + (path.suffix or ".exe"))
+            _strip_signature(path, copy)
+            r = _run([str(exe), str(copy)], UNPACK_TIMEOUT, cwd=tmp)
+            rec["duration_s"] += r["duration_s"]
+            produced = tmp / (copy.name + "_extracted")
+            if produced.is_dir():
+                rec["compare"] = nuitka_read.compare(own, produced)
+                added = []
+                for p in sorted(produced.rglob("*")):
+                    dest = out / p.relative_to(produced)
+                    if p.is_file() and not dest.exists():
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(p, dest)
+                        added.append(p.relative_to(produced).as_posix())
+                if added:
+                    rec["tool"] += " + nuitka-extractor"
+                    detail = (detail + "; " if detail else "") + f"nuitka-extractor added {', '.join(added[:5])}"
+            elif r.get("timed_out"):
+                detail = (detail + "; " if detail else "") + f"nuitka-extractor timed out after {UNPACK_TIMEOUT}s"
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    if any(p.is_file() for p in out.rglob("*")):
+        return {**rec, "status": "ok", "detail": detail or "Nuitka payload extracted (compiled modules: no Python source)"}
+    errs = "; ".join(own.get("errors") or [])[:300]
+    return {**rec, "status": "error", "detail": f"no file extracted from the Nuitka payload: {errs or 'unreadable payload'}"}
 
 
 def _unpack_evb(path: Path, out: Path) -> dict[str, Any]:

@@ -1,3 +1,11 @@
+## 1.342.0 — 2026-12-09 (#439)
+
+**Nuitka onefile executables unpacked without nuitka-extractor**
+
+- DocuTraceX reads the Nuitka onefile payload itself (Windows resource, Linux appended, compressed or not, with or without checksums, archive mode, symlinks) and sends the files to Nested.
+- nuitka-extractor, when installed, runs next to it and the files are compared; the parity report covers it.
+- New sample `windows-pe/sample_nuitka_onefile.exe`.
+
 ## 1.341.0 — 2026-12-09 (#438)
 
 **Enigma Virtual Box packages opened by DocuTraceX itself**

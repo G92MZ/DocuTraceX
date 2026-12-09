@@ -89,6 +89,8 @@ PAIRS: list[Pair] = [
     Pair("pycdc", "pycdc", ".pyc reader (parsers/pyc_disasm.py)"),
     Pair("cfr", "CFR", "class reader (parsers/class_disasm.py)"),
     Pair("evbunpack", "evbunpack", "Enigma Virtual Box reader (parsers/evb_read.py)"),
+    Pair("nuitka-extractor", "nuitka-extractor", "Nuitka onefile reader (parsers/nuitka_read.py)",
+         aliases=("nuitka_extractor",)),
     Pair("decode-vbe", "decode-vbe (Didier Stevens)", "Script Encoder decoder (parsers/script_encoder.py)"),
     Pair("innoextract", "innoextract", "Inno Setup reader (parsers/inno_read.py)"),
     Pair("innounp", "innounp", "Inno Setup reader (parsers/inno_read.py)"),
@@ -104,7 +106,6 @@ PAIRS: list[Pair] = [
     # Not replaced yet: listed so the report shows what is still pending.
 
     Pair("pcodedmp", "pcodedmp / pcode2code", "", "own VBA p-code disassembler pending"),
-    Pair("nuitka-extractor", "nuitka-extractor", "", "own Nuitka onefile extractor pending"),
     Pair("officemalscanner", "OfficeMalScanner / RTFScan", "", "own shellcode / embedded PE scan pending"),
     Pair("lnkparse3", "pylnk3 / LnkParse3", "", "own .lnk reader pending"),
 ]
@@ -195,6 +196,7 @@ CATEGORY = {"peepdf": "CVEs", "vipermonkey": "URLs", "webcrack_compare": "URLs /
             "boxjs_compare": "commands / URLs / written files", "pycdc_compare": "calls",
             "cfr_compare": "calls / strings", "decode_vbe_compare": "decoded lines",
             "evb_compare": "virtual files (path + SHA-256)",
+            "nuitka_compare": "payload files (path + SHA-256)",
             "urls": "URLs", "exec": "commands run"}
 
 
