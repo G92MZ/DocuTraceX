@@ -801,6 +801,51 @@ def patch_msvcrt():
         add(name, argc, approx(name))
 
 
+# NtQueryVirtualMemory is not in speakeasy: the blind stub answers STATUS_SUCCESS and leaves the structure as the
+# program cleared it (base 0, size 0), so a program that walks memory region by region (to find what to patch:
+# AMSI, ETW, EDR hooks; shellcode looking for a module) asks about address 0 forever. Answered like VirtualQuery.
+STATUS = {"ok": 0, "info_length": 0xC0000004, "invalid_parameter": 0xC000000D, "invalid_info_class": 0xC0000003}
+
+
+def patch_ntdll():
+    from speakeasy.winenv.api import api as _api
+    from speakeasy.winenv.api.usermode import ntdll as _n
+    from speakeasy.winenv.arch import CALL_CONV_STDCALL as STD
+
+    N = _n.Ntdll
+    if any(getattr(getattr(N, a, None), "__apihook__", (None,))[0] == "NtQueryVirtualMemory"
+           for a in dir(N) if not a.startswith("__")):
+        return                                         # speakeasy has it (a newer version): keep its own
+
+    def query(self, emu, argv, ctx=_api.NO_CONTEXT):
+        """NTSTATUS NtQueryVirtualMemory(HANDLE, PVOID BaseAddress, MEMORY_INFORMATION_CLASS, PVOID, SIZE_T,
+        PSIZE_T ReturnLength) — MemoryBasicInformation (0) through kernel32's VirtualQuery / VirtualQueryEx."""
+        hproc, addr, cls, buf, length, ret_len = (list(argv) + [0] * 6)[:6]
+        if cls != 0:
+            return STATUS["invalid_info_class"]
+        k32 = emu.api.load_api_handler("kernel32")
+        ptr = emu.get_ptr_size()
+        need = 0x30 if ptr == 8 else 0x1C
+        if length < need or not buf:
+            if ret_len:
+                self.mem_write(ret_len, need.to_bytes(ptr, "little"))
+            return STATUS["info_length"]
+        current = hproc in (0xFFFFFFFFFFFFFFFF, 0xFFFFFFFF, 0) or hproc == (1 << (8 * ptr)) - 1
+        got = (k32.VirtualQuery(emu, [addr, buf, length]) if current
+               else k32.VirtualQueryEx(emu, [hproc, addr, buf, length]))
+        if not got:
+            return STATUS["invalid_parameter"]         # past the top of user space, as Windows answers
+        if ret_len:
+            self.mem_write(ret_len, int(got).to_bytes(ptr, "little"))
+        return STATUS["ok"]
+    query.__name__ = "dtx_NtQueryVirtualMemory"
+    hooked = _api.ApiHandler.apihook("NtQueryVirtualMemory", argc=6, conv=STD)(query)
+    N.dtx_NtQueryVirtualMemory = hooked
+    zw = _api.ApiHandler.apihook("ZwQueryVirtualMemory", argc=6, conv=STD)(
+        lambda self, emu, argv, ctx=_api.NO_CONTEXT: query(self, emu, argv, ctx))
+    N.dtx_ZwQueryVirtualMemory = zw
+
+
 def note_stubs(se):
     """Record the APIs that had no emulation at all (speakeasy returned 1 blindly): what follows them may be off."""
     emu = se.emu
@@ -1105,6 +1150,7 @@ def run_speakeasy():
                           api_loop_calls=CFG["max_api_calls"], instructions=0)
     try:
         patch_msvcrt()                              # before the emulator builds its API handlers
+        patch_ntdll()
     except Exception as e:  # noqa: BLE001
         STATE["note"] = f"C runtime additions not loaded: {e!r}"
     try:
