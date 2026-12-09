@@ -1,4 +1,4 @@
-## 1.338.0 — 2026-12-09 (#PR)
+## 1.338.0 — 2026-12-09 (#435)
 
 **Parity report: does the own code find everything the third-party tool finds?**
 
