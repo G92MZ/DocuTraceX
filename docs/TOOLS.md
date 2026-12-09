@@ -45,7 +45,7 @@ separate processes, never shipped in this repository. PowerShell Core, Node and
 webcrack are MIT. webcrack pulls `isolated-vm`, which ships prebuilt binaries
 for Windows x64, Linux and Apple Silicon (elsewhere it builds from source and
 needs Node build tools); if that fails, webcrack stays disabled and the
-pure-Python JavaScript cascade is the fallback. CFR runs on the host's Java or,
+pure-Python JavaScript cascade (which unpacks obfuscator.io on its own) is the fallback. CFR runs on the host's Java or,
 when there is none, on a portable Eclipse Temurin 21 JRE (GPL-2.0 with the
 Classpath Exception) downloaded into `tools/jre/`. `python run.py` provisions
 the optional runtimes on start when they are missing; a failed attempt is not

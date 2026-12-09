@@ -421,7 +421,10 @@ def detect_schemes(code: str) -> list[str]:
 
 # --- driver -------------------------------------------------------------------
 
+from .js_obfio import transforms as _obfio_transforms
+
 _TRANSFORMS: list[tuple[str, Callable[[str], tuple[str, int]]]] = [
+    *_obfio_transforms(),
     ("string-array-inline", _t_inline_string_array),
     ("exec-var-inline", _t_inline_exec_var),
     ("concat-strings", _t_concat_strings),
