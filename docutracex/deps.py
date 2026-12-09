@@ -93,7 +93,7 @@ TOOL_DEPS: list[Dependency] = [
         install_hint="run scripts/setup_portable_python.py (installed into the portable)",
     ),
     Dependency(
-        "LnkParse3", "LnkParse3", "Windows shortcut (.lnk) parsing",
+        "LnkParse3", "LnkParse3", "Windows shortcut (.lnk) parsing — compared with the own reader",
         required=False,
         install_hint="run scripts/setup_portable_python.py (installed into the portable)",
     ),
