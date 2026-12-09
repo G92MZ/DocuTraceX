@@ -4,6 +4,14 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.327.0 — 2026-12-09 (#424)
+
+**Excel 4.0 (XLM) macros run by DocuTraceX itself (first step to replace XLMMacroDeobfuscator)**
+
+- XLM macro sheets in .xlsm, .xls and .xlsb workbooks are now executed by DocuTraceX's own evaluator: every executed cell is shown deobfuscated, including the stages a macro writes for itself with FORMULA and the strings it decodes in loops.
+- What the macro does — commands, Windows API calls, downloads, files written, sandbox checks — is listed and raises its own findings (recorded, never performed).
+- While XLMMacroDeobfuscator is installed, the Content tab compares the URLs and commands each one found.
+
 ## 1.326.0 — 2026-12-09 (#423)
 
 **Python .pyc read by DocuTraceX itself, any version 3.8–3.14 (first step to replace pycdc)**
