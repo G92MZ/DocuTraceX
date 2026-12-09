@@ -524,6 +524,45 @@ def _emulate(res: dict[str, Any], extracted_dir: Path) -> None:
         res["emulation"] = emul
 
 
+def _vba_project(res: dict[str, Any], original: Path, modules: dict[str, Any]) -> None:
+    """The document's VBA project resolved statically (resolve/vba_eval.py, in place of ViperMonkey's emulation):
+    entry points run with the document's text, properties, cells and form controls; what the macros launch,
+    download or write goes to Nested like any script's stages."""
+    olevba = (((modules.get("oletools") or {}).get("tools") or {}).get("olevba") or {})
+    mods = [m for m in olevba.get("modules") or [] if (m.get("code") or "").strip()]
+    if not olevba.get("macros") or not mods:
+        return
+    from ..resolve import report, vba_eval
+    from . import vba_context
+    code = "\n".join(m.get("code") or "" for m in mods)
+    ctx = vba_context.context(original)
+    loc = "VBA project"
+    resolved = report.run(lambda c, _l: vba_eval.resolve(c, ctx, loc), code, loc, "vba")
+    if not resolved:
+        return
+    script = {"id": len(res["scripts"]) + 1, "kind": "vba", "origin": f"VBA macros ({len(mods)} module(s))",
+              "location": loc, "note": "resolved statically from the document's entry points (AutoOpen, "
+              "Document_Open, Workbook_Open…), with its text, properties, cells and form controls",
+              "size": len(code), "code": code[:_KEEP_CODE], "code_truncated": len(code) > _KEEP_CODE,
+              "code_is_deobfuscated": False, "original_code": "", "original_truncated": False, "deob_methods": [],
+              "deob_schemes": [], "decoded_stages": resolved["stages"], "deob_size": 0, "hits": [],
+              "metrics": {}, "resolution": resolved["summary"]}
+    vm = modules.get("vipermonkey") or {}
+    if vm.get("actions"):                              # side by side while ViperMonkey is still run
+        url = re.compile(r"https?://[^\s'\"<>|)]+", re.IGNORECASE)
+        theirs = {u.rstrip(".,;") for a in vm["actions"] for u in url.findall(str(a.get("parameters") or ""))}
+        summ = resolved["summary"]
+        ours = {d.get("url") for d in summ.get("downloads") or [] if d.get("url")}
+        ours |= {u.rstrip(".,;") for x in summ.get("steps") or [] for u in url.findall(str(x.get("value") or ""))}
+        script["vipermonkey"] = {"both": sorted(theirs & ours), "only_vipermonkey": sorted(theirs - ours),
+                                 "only_docutracex": sorted(ours - theirs)}
+        c = script["vipermonkey"]
+        script["note"] += (f" · compared with ViperMonkey: {len(c['both'])} URL(s) in both, "
+                           f"{len(c['only_vipermonkey'])} only in ViperMonkey, {len(c['only_docutracex'])} only here")
+    res["scripts"].append(script)
+    res["findings"].extend(resolved["findings"])
+
+
 def _resolve(code: str, loc: str, alt: str | None) -> dict[str, Any] | None:
     from ..resolve import report, vbs_eval
     if not code.strip():
@@ -589,6 +628,7 @@ def analyze(original: Path, extracted_dir: Path, modules: dict[str, Any],
             res["findings"].append(_finding("vbs_deobfuscated", "medium",
                                             f"[{it['origin']}] VBScript deobfuscated before analysis ({methods})",
                                             loc, (code[:600] or "").strip()))
+    _vba_project(res, original, modules)
     _emulate(res, extracted_dir)
     res["counts"] = {"findings": len(res["findings"]), "scripts": len(res["scripts"])}
     if res["findings"]:

@@ -387,7 +387,8 @@ case or in the script's resolution — shows the proposed run. The droppers it r
 - **scripts**: JavaScript, VBScript, PowerShell, batch and the languages of the generic resolver (Python,
   AutoIt, AutoHotkey, Perl, PHP, Ruby, Lua, Tcl…), with what they launch (`WScript.Shell.Run`, `Exec`,
   `ShellExecute`, `Win32_Process.Create`, `Start-Process`, `subprocess` / `os.system`, AutoIt `Run`…);
-- **Office macros** emulated by ViperMonkey: the files it dropped and the commands it executed;
+- **Office macros**: resolved statically by DocuTraceX's VBA evaluator (what they write with `Open … Print #`,
+  `ADODB.Stream`… and launch with `Shell` / `WScript.Shell.Run`), and by ViperMonkey where it runs;
 - **shortcuts in a container** (ISO / IMG / ZIP…) that launch a file shipped next to them (`rundll32
   factlib.dll,Start`, `cmd /c start x.exe`): the files keep the names they have in the container.
 - **installers** unpacked statically: Inno Setup's `[Run]` entries (`install_script.iss` from innounp) and

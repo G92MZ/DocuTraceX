@@ -1379,6 +1379,8 @@ class Interp:  # noqa: PLR0904
                     return self.index(v, self.eval_args(args, sc))
                 if isinstance(v, J.Host) and args:
                     return self.com_default(v, self.eval_args(args, sc), line)
+                if isinstance(v, dict) and args and callable(v.get("__call__")):
+                    return v["__call__"](self.eval_args(args, sc))
                 if isinstance(v, Ref):
                     return self.call_proc(v.proc, args, sc, line)
                 if isinstance(v, Unk):
@@ -1419,6 +1421,8 @@ class Interp:  # noqa: PLR0904
             vals = self.eval_args(args, sc)
             if isinstance(base, list):
                 return self.index(base, vals)
+            if isinstance(base, dict) and callable(base.get("__call__")):
+                return base["__call__"](vals)
             if isinstance(base, J.Host):
                 return self.com_default(base, vals, line)
             return base
@@ -1451,8 +1455,13 @@ class Interp:  # noqa: PLR0904
             if isinstance(m, list) and vals:
                 return self.index(m, vals)
             return self.from_js(m)
-        if isinstance(obj, dict):
-            return obj.get(name.lower(), EMPTY)
+        if isinstance(obj, dict):                       # plain objects (the Office model of the VBA evaluator)
+            v = obj.get(name.lower(), EMPTY)
+            if callable(v):
+                return v(vals)
+            if vals and isinstance(v, dict) and callable(v.get("__call__")):
+                return v["__call__"](vals)
+            return v
         if obj is EMPTY or obj is NOTHING:
             raise VBError(f"Object required: '{name}'")
         return EMPTY
