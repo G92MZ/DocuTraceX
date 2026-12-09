@@ -384,6 +384,14 @@ def _sandbox_findings(sb: dict[str, Any], loc: str, out: list[dict[str, Any]]) -
         out.append(_finding("js_sandbox_b64_decode", "medium",
                             "Sandbox: decodes binary data through MSXML (dataType bin.base64 / bin.hex)", loc,
                             "\n".join(f"{e['name']}: {' '.join(e['args'])}" for e in decodes[:5])))
+    persist = [e for e in logs if e["kind"] == "call" and (
+        e["name"].endswith(("RegisterTaskDefinition", "CreateShortcut.Save"))
+        or (e["name"].endswith("RegWrite") and re.search(r"\\(Run|RunOnce|Winlogon|Policies\\Explorer\\Run)\b",
+                                                        (e["args"] or [""])[0], re.I)))]
+    if persist:
+        out.append(_finding("js_sandbox_persistence", "high",
+                            "Sandbox: the script sets up persistence (Run key, scheduled task or shortcut)", loc,
+                            "\n".join(f"{e['name']}({', '.join(e['args'])})" for e in persist[:5])))
     exports = [e for e in logs if e["name"] == "this.exportDataObject"]
     if exports:
         out.append(_finding("pdf_js_export_launch", "high", "Sandbox: PDF script exports (and may launch) an attachment",
@@ -428,6 +436,23 @@ def _resolve(code: str, loc: str, alt: str | None) -> dict[str, Any] | None:
     return report.run(js_eval.resolve, code, loc, "js", alt)
 
 
+
+
+def _compare_wsh(boxjs_events: list[dict[str, Any]], sandbox_log: list[dict[str, Any]]) -> dict[str, list[str]]:
+    """Commands, URLs and written files seen by box-js vs the STPyV8 sandbox's WSH model."""
+    def norm(x: str) -> str:
+        return re.sub(r"\s+", " ", str(x)).strip().lower()[:300]
+    theirs = {norm(e.get("detail", "")) for e in boxjs_events if e.get("kind") in ("command", "network", "writes")}
+    ours: set[str] = set()
+    for e in sandbox_log:
+        a = e.get("args") or [""]
+        if e["kind"] == "url" or (e["kind"] == "call" and re.search(r"\.(Run|Exec|ShellExecute|Create)$", e["name"])):
+            ours.add(norm(a[1] if e["kind"] == "url" and len(a) > 1 else a[0]))
+        elif e["kind"] in ("drop", "drop_b64"):
+            ours.add(norm(e["name"]))
+    theirs.discard("")
+    ours.discard("")
+    return {"both": sorted(theirs & ours), "only_boxjs": sorted(theirs - ours), "only_docutracex": sorted(ours - theirs)}
 
 
 def _compare_deob(theirs: str, ours: str) -> dict[str, list[str]]:
@@ -523,6 +548,12 @@ def analyze(original: Path, extracted_dir: Path, modules: dict[str, Any],
         bj = boxjs.run(full, loc) if wanted and boxjs.worth(full) and boxjs.available() else None
         if bj is not None:
             script["boxjs"] = {"events": len(bj["events"]), "stages": len(bj["stages"]), "error": bj["error"]}
+            # box-js and the sandbox's own WSH model live side by side until the own one is
+            # validated on real samples: which commands / URLs / files only one of them saw
+            c = script["boxjs_compare"] = _compare_wsh(bj["events"], (sb or {}).get("log") or [])
+            script["note"] = ((script.get("note") or "") + (" · " if script.get("note") else "")
+                              + f"compared with box-js: {len(c['both'])} in both, {len(c['only_boxjs'])} only in "
+                                f"box-js, {len(c['only_docutracex'])} only here")
             # what the static result already has (same bytes) stays once, with its static recipe
             known = {full.strip(), deob_full.strip()}
             known |= {st["text"].strip() for st in script.get("decoded_stages") or [] if st.get("text")}
