@@ -295,6 +295,12 @@ answered 1 blindly*), because what the sample did after them may not be what it 
 ntdll's `Nt*` / `Zw*` with no emulation answer `STATUS_NOT_IMPLEMENTED` instead of 1: a "success" with nothing
 filled in sends callers round in loops, a failure is what they check for.
 
+**Speed.** speakeasy's defaults hook every instruction three times (code coverage, memory access counts,
+the instruction count): about 0.9 M instructions a second. The runs leave out the two the trace does not use and
+count instructions a basic block at a time: about 7 M a second on the same code (measured on an x64 loop), with
+the same counts and the dumps of code generated at run time kept. A sample that computes for a while (a decoder,
+an interpreter running a script) gets about eight times further in the same time.
+
 **A run that gets nowhere inside a script interpreter.** Malware often brings a legitimate interpreter (LuaJIT,
 Python, AutoIt3, AutoHotkey, Node, PHP, Perl, Ruby, Tcl) and a script. When a run times out, or stops on a loop,
 and the files run together hold such an interpreter (by file name, loaded module or `LoadLibrary`), its script —
