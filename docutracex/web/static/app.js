@@ -2937,7 +2937,35 @@ function paneUnpack(up) {
   const files = itable(["Unpacked file", "Size"], (up.files || []).map((f) => [f.name, f.size]))
     + ((up.files || []).length ? `<p class="hint-line">Each unpacked file is analysed as a child — see the <strong>Nested</strong> tab (recipe <span class="mono">unpack → ${escapeHtml(up.family || up.tool || "")}</span>).</p>` : "");
   return kv([["Status", up.status], ["Detail", up.detail], ["Tool", up.tool],
-             ["No static unpacker", (up.no_static || []).join(", ")]]) + die + det + files;
+             ["No static unpacker", (up.no_static || []).join(", ")]]) + die + det + files + innoOwn(up);
+}
+
+// Inno Setup as DocuTraceX's own reader sees it (setup header, [Code], entry strings),
+// and how it compares with innoextract / innounp while they still run.
+function innoOwn(up) {
+  const o = up.inno;
+  if (!o) return "";
+  const h = o.header || {};
+  const keys = ["AppName", "AppVersion", "AppPublisher", "AppPublisherURL", "AppId", "DefaultDirName", "AppMutex", "SetupMutex"];
+  let html = `<h4>Inno Setup header (DocuTraceX reader)</h4>` + kv([
+    ["Setup data", `${o.setup_id || ""}${o.compression ? " · " + o.compression : ""}${o.encryption && o.encryption !== "none" ? " · encryption: " + o.encryption : ""}`],
+    ...keys.filter((k) => h[k]).map((k) => [k, h[k]]),
+    ["[Code]", o.compiled_code_size ? `compiled Pascal Script, ${o.compiled_code_size} bytes` : "none"],
+    ["Problems", (o.errors || []).join("; ")],
+  ]);
+  const rows = [];
+  (o.executables || []).forEach((s) => rows.push(["executable", s]));
+  (o.paths || []).filter((s) => !(o.executables || []).includes(s)).forEach((s) => rows.push(["path", s]));
+  (o.urls || []).forEach((s) => rows.push(["URL", s]));
+  if (rows.length) html += itable(["Named by the setup", "Value"], rows.slice(0, 200));
+  const c = up.inno_compare;
+  if (c) {
+    const bits = Object.entries(c).filter(([k]) => k !== "tool" && k !== "compiled_code")
+      .map(([k, v]) => `${k}: ${v.same ? "same" : `DocuTraceX "${v.docutracex || ""}" / ${c.tool} "${v[c.tool] || ""}"`}`);
+    if (c.compiled_code) bits.push(`[Code]: ${c.compiled_code.replace(/_/g, " ")}`);
+    html += `<p class="hint-line">Compared with ${escapeHtml(c.tool)}: ${escapeHtml(bits.join(" · ") || "nothing to compare")}</p>`;
+  }
+  return html;
 }
 
 function panePeItem(it, n, fileRec) {

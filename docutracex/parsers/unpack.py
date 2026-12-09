@@ -14,7 +14,8 @@ family              tool                                        license
 ==================  ==========================================  ==============
 UPX                 ``upx -d`` (+ section-name repair retry)    GPL-2.0+
 AutoIt (compiled)   AutoIt-Ripper (portable Python)             MIT
-Inno Setup          innoextract, then innounp (Inno Setup 6.2+  zlib / GPL
+Inno Setup          own reader (header, [Code]), then           zlib / GPL
+                    innoextract, then innounp (Inno Setup 6.2+
                     up to 7.1, which innoextract 1.9 cannot read)
 NSIS, 7z/RAR/ZIP    7-Zip (``7z x``)                            LGPL-2.1
 SFX
@@ -582,9 +583,93 @@ def _inno_script_note(out: Path) -> str:
     return " (install_script.iss recovered" + (": " + "; ".join(p for p in parts if p) if parts else "") + ")"
 
 
+def _inno_own(path: Path) -> dict[str, Any] | None:
+    """DocuTraceX's own Inno Setup reader (setup header, [Code], entry strings)."""
+    from . import inno_read
+    try:
+        return inno_read.read(path.read_bytes())
+    except Exception as exc:  # noqa: BLE001  (never let the reader break the unpack)
+        log.warning("own Inno Setup reader failed on %s: %s", path.name, exc)
+        return {"errors": [f"own Inno Setup reader failed: {exc}"[:300]]}
+
+
+def _inno_summary(own: dict[str, Any]) -> dict[str, Any]:
+    code = own.get("compiled_code") or b""
+    return {"version": own.get("version"), "setup_id": own.get("setup_id"), "encryption": own.get("encryption"),
+            "compression": own.get("compression"), "header": own.get("header") or {},
+            "compiled_code_size": len(code), "paths": (own.get("paths") or [])[:100],
+            "executables": (own.get("executables") or [])[:100], "urls": (own.get("urls") or [])[:100],
+            "strings": len(own.get("strings") or []), "errors": own.get("errors") or []}
+
+
+def _inno_compare(own: dict[str, Any], out: Path, tool: str) -> dict[str, Any]:
+    """The own reader against what innoextract / innounp left in ``out``."""
+    cmp: dict[str, Any] = {"tool": tool}
+    script = next((p for p in out.rglob("install_script.iss")), None)
+    if script is not None:
+        try:
+            text = script.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            text = ""
+        for key in ("AppName", "AppVersion", "AppPublisher", "DefaultDirName"):
+            m = re.search(rf"(?im)^{key}=(.*)$", text)
+            theirs, mine = (m.group(1).strip() if m else None), (own.get("header") or {}).get(key)
+            if theirs is not None or mine:
+                cmp[key] = {"docutracex": mine, tool: theirs, "same": (mine or "") == (theirs or "")}
+    code = next((p for p in out.rglob("CompiledCode.bin")), None)
+    mine_code = own.get("compiled_code") or b""
+    if code is not None or mine_code:
+        try:
+            theirs_code = code.read_bytes() if code is not None else b""
+        except OSError:
+            theirs_code = b""
+        cmp["compiled_code"] = ("same" if theirs_code == mine_code else
+                                "only_docutracex" if not theirs_code else
+                                f"only_{tool}" if not mine_code else "different")
+    return cmp
+
+
+def _inno_write_own(own: dict[str, Any], out: Path) -> list[str]:
+    """What the own reader recovered, laid out as innounp does (the [Setup] view and
+    embedded/CompiledCode.bin), so Nested analyses the compiled [Code]."""
+    from . import inno_read
+    out.mkdir(parents=True, exist_ok=True)
+    written = ["install_script.iss"]
+    (out / "install_script.iss").write_text(inno_read.script_text(own), encoding="utf-8")
+    if own.get("compiled_code"):
+        (out / "embedded").mkdir(exist_ok=True)
+        (out / "embedded" / "CompiledCode.bin").write_bytes(own["compiled_code"])
+        written.append("embedded/CompiledCode.bin")
+    return written
+
+
 def _unpack_inno(path: Path, out: Path) -> dict[str, Any]:
-    """innoextract first; innounp when innoextract is missing or cannot read the setup
-    (Inno Setup 6.2+: "unexpected setup loader revision", checksum mismatch…)."""
+    """DocuTraceX's own reader first (setup header, [Code]); then innoextract, and innounp
+    when innoextract is missing or cannot read the setup (Inno Setup 6.2+: "unexpected
+    setup loader revision", checksum mismatch…). When neither extracts, the own reader's
+    [Setup] view and compiled [Code] are what Nested gets."""
+    own = _inno_own(path)
+    res = _unpack_inno_tools(path, out)
+    if own is None:
+        return res
+    res["own"] = _inno_summary(own)
+    if res["status"] == "ok":
+        res["compare"] = _inno_compare(own, out, res.get("tool", "innounp").split()[0])
+        return res
+    if own.get("header") or own.get("compiled_code"):
+        if out.is_dir():
+            shutil.rmtree(out, ignore_errors=True)
+        written = _inno_write_own(own, out)
+        app = (own.get("header") or {}).get("AppName") or "?"
+        why = res.get("detail", "")
+        return {**res, "status": "ok", "tool": "DocuTraceX Inno Setup reader",
+                "detail": f"Inno Setup {own.get('version')} setup header read by DocuTraceX (AppName {app}; "
+                          f"{', '.join(written)}); files not extracted — {why}",
+                "tried": res.get("tried") or [res]}
+    return res
+
+
+def _unpack_inno_tools(path: Path, out: Path) -> dict[str, Any]:
     first = _innoextract(path, out)
     if first["status"] in ("ok", "timeout"):
         return first
@@ -810,6 +895,10 @@ def process(path: Path, blob: bytes, pe: Any | None, out_dir: Path | None,
             log.warning("unpack %s failed on %s: %s", h["family"], path.name, exc)
             res = {"status": "error", "tool": h["family"], "detail": str(exc)}
         res["family"] = h["family"]
+        if res.get("own"):                       # the own Inno Setup reader's view, whatever the tools did
+            rec["inno"] = res.pop("own")
+            if res.get("compare"):
+                rec["inno_compare"] = res.pop("compare")
         attempts.append(res)
         if res.get("status") == "ok":
             files = _list_files(sub)
