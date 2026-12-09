@@ -253,10 +253,20 @@ def pdf_comparisons(case: Case) -> list[Cmp]:
                     (c.only_original if a > b else c.only_own).append(f"{k}: pdfid {a}, own {b}")
                 out.append(c)
             dumps = st.get("dumps") or {}
-            own_objs = {f"{k} obj {o.get('object')}" for k, lst in dumps.items() for o in lst or []}
-            own_objs |= {f"{w} obj {j.get('object')}" for j in st.get("javascript") or []
-                         for w in ("/JS", "/JavaScript") if j.get("object") is not None}
+            own_objs = set()
+            for k, lst in dumps.items():
+                for o in lst or []:
+                    own_objs.add(f"{k} obj {o.get('object')}")
+                    if o.get("in_object_stream") is not None:          # peepdf names the stream object
+                        own_objs.add(f"{k} obj {o['in_object_stream']}")
+            for j in st.get("javascript") or []:
+                for w in ("/JS", "/JavaScript"):
+                    for n in (j.get("object"), j.get("in_object_stream")):
+                        if n is not None:
+                            own_objs.add(f"{w} obj {n}")
             present = {k for k, v in kw.items() if (v or {}).get("count")}
+            if st.get("embedded"):
+                present.add("/EmbeddedFiles")
             pp = res.get("peepdf") or {}
             if pp.get("versions"):
                 theirs, mine = set(), set()
@@ -268,8 +278,10 @@ def pdf_comparisons(case: Case) -> list[Cmp]:
                                 theirs.add(item)
                                 if item in own_objs or (k not in dumps and k in present):
                                     mine.add(item)
-                    for o in v.get("js_objects") or []:
-                        theirs.add(f"/JS obj {o}")
+                    if v.get("js_objects"):                  # objects holding JavaScript code
+                        theirs.add("JavaScript code")
+                        if st.get("javascript"):
+                            mine.add("JavaScript code")
                     for e in v.get("elements") or []:
                         theirs.add(str(e))
                         if str(e) in present:
@@ -286,12 +298,24 @@ def pdf_comparisons(case: Case) -> list[Cmp]:
                 if not name.startswith("pdf-parser /"):
                     continue
                 key = name.split(" ", 1)[1]
-                theirs |= {f"{key} obj {m}" for m in re.findall(r"(?m)^obj (\d+) \d+", (rec or {}).get("output") or "")}
+                theirs |= {f"{key} obj {n}" for n in pdf_parser_objects((rec or {}).get("output") or "", key)}
             if any(n.startswith("pdf-parser /") for n in tools):
                 keys = {t.split(" obj ")[0] for t in theirs}
                 out.append(sets("pdf-parser", "objects per key", theirs,
                                 {x for x in own_objs if x.split(" obj ")[0] in keys}))
     return out
+
+
+def pdf_parser_objects(output: str, key: str) -> list[str]:
+    """Objects pdf-parser printed for ``--search key`` whose body has ``key`` as a whole name
+    (its search is a substring match: ``/EmbeddedFile`` also finds ``/EmbeddedFiles``)."""
+    found = []
+    parts = re.split(r"(?m)^obj (\d+) \d+\s*$", output)
+    whole = re.compile(re.escape(key) + r"(?![A-Za-z0-9#])")
+    for num, body in zip(parts[1::2], parts[2::2], strict=False):
+        if whole.search(body):
+            found.append(num)
+    return found
 
 
 def _r1c1_to_a1(ref: str) -> str:
@@ -407,7 +431,7 @@ def _cobalt_items(view: dict[str, Any]) -> set[str]:
         v = (view.get("summary") or {}).get(k)
         for x in v if isinstance(v, list) else [v]:
             if x not in (None, ""):
-                items.add(f"{k}: {x}")
+                items.add(f"{k}: {str(x).split(' — ', 1)[0]}")      # the watermark's note is not data
     return items
 
 
@@ -569,10 +593,15 @@ def didier_comparisons(case: Case) -> list[Cmp]:
     if text:
         theirs, theirs_m = parse_oledump(text)
         if theirs:
-            try:
-                mine, mine_m = own_ole(case.original)
-            except Exception:  # noqa: BLE001  (not an OLE / OOXML file for oletools)
-                mine, mine_m = set(), set()
+            mine, mine_m = set(), set()
+            # the app runs oledump on the decrypted copy of an encrypted document
+            for target in [*sorted((case.root / "extracted" / "decrypted").glob("*")), case.original]:
+                try:
+                    mine, mine_m = own_ole(target)
+                except Exception:  # noqa: BLE001, S112  (not an OLE / OOXML file for oletools)
+                    continue
+                if mine:
+                    break
             if not any(t.startswith("|") for t in theirs):          # containers named by zip member
                 mine = {m for m in mine if not m.startswith("|")}
             out.append(sets("oledump", "OLE streams", theirs, mine))
