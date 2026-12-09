@@ -4,6 +4,13 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.321.0 — 2026-12-09 (#418)
+
+**Dynamic: the emulator runs about eight times faster**
+
+- Runs leave out instruction hooks the trace does not use and count instructions by block: about 7 M instructions a second instead of 0.9 M, with the same counts and run-time code dumps.
+- Samples that compute for a while (decoders, script interpreters) get much further before the time limit.
+
 ## 1.320.0 — 2026-12-09 (#417)
 
 **Go: a GoReSym refusal is a note when DocuTraceX read the binary**
