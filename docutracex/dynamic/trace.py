@@ -190,6 +190,34 @@ def _short(v: Any, n: int = 300) -> str:
     return s if len(s) <= n else s[:n] + "…"
 
 
+def _wsh(events: list, t: dict) -> None:
+    """The own WSH / ActiveX model's events (js_sandbox): objects created, calls, URLs, files written."""
+    for e in events if isinstance(events, list) else []:
+        if not isinstance(e, dict):
+            continue
+        kind, name, args = str(e.get("kind") or "?"), str(e.get("name") or ""), e.get("args") or []
+        if kind == "drop_b64":
+            args = [f"{len(str(args[0])) * 3 // 4} bytes"] if args else []
+        low = name.lower()
+        cat = ("network" if kind == "url" or "xmlhttp" in low or "winhttp" in low
+               else "file" if kind in ("drop", "drop_b64") or "filesystemobject" in low or "adodb" in low
+               else "process" if re.search(r"\.(run|exec|shellexecute|create)$", low)
+               else "registry" if ".reg" in low
+               else "discovery" if "wmi" in low or "environment" in low
+               else "loading" if kind == "activex" else "other")
+        n = len(t["calls"])
+        t["calls"].append({"i": n, "run": 0, "api": f"wsh.{name or kind}", "args": [_short(a) for a in args][:6],
+                           "ret": "", "pc": "", "ra": "", "pid": None, "tid": None, "calls": 1, "cat": cat, "note": kind})
+        if cat == "process" and kind == "call" and args:
+            t["processes"].append({"op": "process_create", "i": n, "command_line": str(args[0])})
+        elif kind in ("drop", "drop_b64"):
+            t["files"].append({"op": "file_write", "i": n, "path": name,
+                               "sample": str(args[0])[:256] if kind == "drop" and args else ""})
+        elif kind == "url":
+            t["network"].append({"op": "http_request", "i": n, "url": str(args[1] if len(args) > 1 else (args or [""])[0]),
+                                 "server": "", "query": ""})
+
+
 def _boxjs(iocs: list, t: dict) -> None:
     """box-js IOC.json: what the script did, in order (files it wrote, commands it ran, URLs it fetched…)."""
     for i in iocs if isinstance(iocs, list) else []:
@@ -453,6 +481,8 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
         _qiling(result, t)
     elif result.get("tool") == "box-js":
         _boxjs(result.get("report") or [], t)
+    elif result.get("tool") == "wsh-model":
+        _wsh(result.get("report") or [], t)
     elif result.get("tool") == "box-ps":
         _boxps(result.get("report") or {}, t)
     elif result.get("tool") == "winmock":

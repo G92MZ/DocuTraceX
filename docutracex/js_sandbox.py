@@ -962,7 +962,11 @@ def run(code: str) -> dict:
 
 
 def main() -> int:
-    code = sys.stdin.buffer.read().decode("utf-8", "replace")
+    if len(sys.argv) > 1:                       # the Dynamic tab's runner passes the script's path
+        with open(sys.argv[1], "rb") as f:
+            code = f.read().decode("utf-8", "replace")
+    else:
+        code = sys.stdin.buffer.read().decode("utf-8", "replace")
     print(json.dumps({"done": run(code)}), flush=True)
     return 0
 

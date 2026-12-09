@@ -1,3 +1,10 @@
+## 1.347.0 — 2026-12-09 (#444)
+
+**Dynamic tab: JScript runs in DocuTraceX's own WSH model**
+
+- A `.js` / `.jse` in the Dynamic tab now runs in DocuTraceX's own WScript / ActiveX model inside the sandbox; files it writes become dumps, commands and URLs go to the trace.
+- box-js, while it is still installed, runs next to it and both are compared. Run `prepare_dtx.sh` again and create a new image to get the model.
+
 ## 1.346.0 — 2026-12-09 (#443)
 
 **ConfuserEx control flow cleaned up in its Expression and x86 modes too**
