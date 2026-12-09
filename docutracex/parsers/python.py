@@ -12,9 +12,9 @@ wrappers). ``.pyc`` is recovered in the best available way, recorded in the
 script's ``source`` field:
 
 1. **decompiled** — with ``pycdc`` provisioned (``tools/pycdc``), real source.
-2. **disassembled** — else the code object is unmarshalled and a dotted-call +
-   string listing is reconstructed from the bytecode (works when the analysing
-   interpreter's version matches the ``.pyc``).
+2. **disassembled** — else DocuTraceX's own bytecode reader (``pyc_disasm``)
+   rebuilds pseudo-source (imports, assignments, calls, defs, classes) for any
+   CPython 3.8–3.14, whatever version runs the analysis.
 3. **strings** — else printable string/const runs are carved from the bytes.
 
 The rules run on whatever text is recovered; a suspicious-import scan runs in
@@ -181,38 +181,51 @@ def _reconstruct(code_obj: Any) -> list[str]:
 _INCOMPLETE_MARKERS = ("decompyle incomplete", "could not", "unsupported opcode", "unsupported node")
 
 
-def recover_pyc(path: Path, blob: bytes) -> tuple[str, str, str]:
+def recover_pyc(path: Path, blob: bytes, info: dict[str, Any] | None = None) -> tuple[str, str, str]:
     """Recover a ``.pyc`` into one text that is BOTH shown and scanned (so the
     findings' line numbers always match the displayed code).
 
-    Returns (code, source_kind, py_version). pycdc lags new CPython and often
-    emits only the imports/globals with "# WARNING: Decompyle incomplete",
-    dropping the function body. When that happens the calls reconstructed from
-    the bytecode are appended below the partial source — so the dropped
-    ``subprocess.Popen``/``urlopen``/… are both detected and visible.
+    Returns (code, source_kind, py_version). The own bytecode reader
+    (``pyc_disasm``) works for every CPython 3.8–3.14 whatever the analysing
+    interpreter, so the calls, strings, imports, defs and classes are always
+    there as pseudo-source. pycdc, when provisioned, still runs: its complete
+    output is preferred (nested blocks); when it stops early ("Decompyle
+    incomplete") the own pseudo-source is appended below the partial source.
+    ``info`` receives the comparison between both (names only one of them saw).
     """
+    from . import pyc_disasm
+
     ver = _pyc_version(blob)
-    # Reconstruct dotted calls + strings from the bytecode ONLY when it was
-    # produced by this very interpreter. marshal/dis do not validate bytecode:
-    # code objects from another CPython version (or read at a wrong header
-    # offset) can crash the interpreter natively (0xC0000005 / SIGSEGV), which
-    # no try/except can catch. Foreign versions fall back to pycdc + strings.
-    import importlib.util
-    recon = ""
-    if len(blob) >= 16 and blob[:4] == importlib.util.MAGIC_NUMBER:
-        try:
-            code_obj = marshal.loads(blob[16:])
-            if hasattr(code_obj, "co_code"):
-                recon = "\n".join(_reconstruct(code_obj))
-        except Exception:  # noqa: BLE001
-            recon = ""
+    own = pyc_disasm.decompile(blob)
+    recon = own["source"]
+    if not recon:
+        # Fallback for versions the own reader does not cover: the dotted
+        # calls rebuilt with this interpreter's marshal/dis, ONLY when the
+        # bytecode was produced by this very interpreter (marshal/dis do not
+        # validate foreign bytecode and can crash natively).
+        import importlib.util
+        if len(blob) >= 16 and blob[:4] == importlib.util.MAGIC_NUMBER:
+            try:
+                code_obj = marshal.loads(blob[16:])
+                if hasattr(code_obj, "co_code"):
+                    recon = "\n".join(_reconstruct(code_obj))
+            except Exception:  # noqa: BLE001
+                recon = ""
     src = _decompile(path)                     # pycdc, optional (may be partial)
     complete = bool(src) and not any(m in src.lower() for m in _INCOMPLETE_MARKERS)
+    if info is not None:
+        info["own"] = {"version": own.get("version"), "error": own.get("error"), "lines": len(recon.splitlines())}
+        if src and own["source"]:
+            ids = re.compile(r"[A-Za-z_][\w.]*\(")
+            mine, theirs = set(ids.findall(own["source"])), set(ids.findall(src))
+            info["pycdc_compare"] = {"calls_both": len(mine & theirs),
+                                     "only_pycdc": sorted(theirs - mine)[:50],
+                                     "only_docutracex": sorted(mine - theirs)[:50]}
 
     if complete:
         return src, "decompiled", ver
     if src and recon:
-        joined = (src.rstrip() + "\n\n# --- DocuTraceX: calls recovered from the bytecode "
+        joined = (src.rstrip() + "\n\n# --- DocuTraceX: code recovered from the bytecode "
                   "(the decompiler stopped early) ---\n" + recon)
         return joined, "decompiled + bytecode", ver
     if recon:
@@ -374,7 +387,8 @@ def analyze(original: Path, extracted_dir: Path, modules: dict[str, Any] | None 
             # One text is both shown and scanned, so the findings' line numbers
             # match the displayed code (the bytecode-recovered calls are appended
             # when pycdc stops early).
-            display, source_kind, pyver = recover_pyc(it["path"], it["raw"])
+            pyc_info: dict[str, Any] = {}
+            display, source_kind, pyver = recover_pyc(it["path"], it["raw"], pyc_info)
             code = display[:_MAX_CODE]
         else:
             src = it["raw"].decode("utf-8", "replace")
@@ -416,6 +430,12 @@ def analyze(original: Path, extracted_dir: Path, modules: dict[str, Any] | None 
             "source": source_kind, "python_version": pyver,
             "hits": hits, "metrics": mets, "_full_code": code,
         }
+        if is_pyc and pyc_info.get("pycdc_compare"):
+            # pycdc and the own bytecode reader live side by side until the own
+            # one is validated on real samples: which calls only one of them saw
+            c = script["pycdc_compare"] = pyc_info["pycdc_compare"]
+            script["note"] = (f"compared with pycdc: {c['calls_both']} call(s) in both, "
+                              f"{len(c['only_pycdc'])} only in pycdc, {len(c['only_docutracex'])} only here")
         # static resolution: the script's values and operations followed (never run) to what it
         # execs, loads into memory (ctypes) or writes — each layer, with its recipe
         resolved = _resolve(src if not is_pyc else display, loc)
