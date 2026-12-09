@@ -274,7 +274,12 @@ def parse(blob: bytes, with_data: bool = True) -> dict[str, Any]:
                 raise ValueError(f"unknown node type {kind} for {name!r}")
             seen += 1
     except (struct.error, IndexError, ValueError) as exc:
-        res["errors"].append(f"file table cut short: {exc}"[:200])
+        legacy = _legacy_nodes(blob, base)
+        if legacy and len(legacy) >= len(nodes):
+            nodes = legacy
+            res["layout"] = "legacy (each file's data right after its node)"
+        else:
+            res["errors"].append(f"file table cut short: {exc}"[:200])
     # pre-order → paths
     stack: list[list[Any]] = []                    # [folder name, children left]
     total = 0
@@ -305,6 +310,49 @@ def parse(blob: bytes, with_data: bool = True) -> dict[str, Any]:
     return res
 
 
+def _legacy_nodes(blob: bytes, base: int) -> list[dict[str, Any]]:
+    """The older layout (EVB 7.x): no table up front; every node is ``size`` + 4 bytes long (a
+    file node ends with its sizes) and a file's data follows its node. The first node is
+    the main node (type 0), whose count gives the top level."""
+    pos, nodes, expected, seen = base + _HDR, [], 0, 0
+    try:
+        while len(nodes) < MAX_NODES:
+            origin = pos
+            size, children = struct.unpack_from("<I8xI", blob, pos)
+            end = pos + 16
+            while blob[end:end + 2] != b"\x00\x00":
+                end += 2
+                if end - pos > 2048 or end >= len(blob):
+                    raise ValueError("unterminated node name")
+            name = blob[pos + 16:end].decode("utf-16-le", "replace")
+            kind = blob[end + 2]
+            node_end = origin + size + 4
+            if node_end > len(blob) or size < 12:
+                raise ValueError("node past the end")
+            if kind == 0:                                 # main node
+                expected = children
+                pos = node_end
+                continue
+            if kind == NODE_FILE:
+                opt = node_end - 49                       # 2, original size, 4, 3 FILETIMEs, 7, stored size, 4
+                fsize = struct.unpack_from("<I", blob, opt + 2)[0]
+                stored = struct.unpack_from("<I", blob, opt + 2 + 4 + 4 + 24 + 7)[0]
+                nodes.append({"type": "file", "name": name, "size": fsize, "stored": stored, "at": node_end})
+                pos = node_end + stored
+            elif kind == NODE_FOLDER:
+                nodes.append({"type": "folder", "name": name, "children": children})
+                expected += children
+                pos = node_end
+            else:
+                break
+            seen += 1
+            if expected and seen >= expected:
+                break
+    except (struct.error, IndexError, ValueError):
+        pass
+    return nodes
+
+
 def _file_data(blob: bytes, n: dict[str, Any]) -> bytes:
     at, size, stored = n["at"], n["size"], n["stored"]
     if at + stored > len(blob):
@@ -329,9 +377,20 @@ def _file_data(blob: bytes, n: dict[str, Any]) -> bytes:
     return bytes(out)
 
 
-def extract(blob: bytes, out: Path) -> dict[str, Any]:
-    """Write every file of the package under ``out``; the listing (without the data) is returned."""
+def extract(blob: bytes, out: Path, restored_name: str = "") -> dict[str, Any]:
+    """Write every file of the package under ``out``; the listing (without the data) is returned.
+    With ``restored_name`` the packed program itself, restored (``restore``), is written too."""
     res = parse(blob)
+    if restored_name and blob[:2] == b"MZ":
+        r = restore(blob)
+        if "data" in r:
+            name = Path(restored_name).name or "restored.exe"
+            (out / name).parent.mkdir(parents=True, exist_ok=True)
+            (out / name).write_bytes(r["data"])
+            res["restored"] = {"name": name, "size": len(r["data"]), "notes": r["notes"],
+                               "sha256": hashlib.sha256(r["data"]).hexdigest(), "signature": pe_signature(r["data"])}
+        else:
+            res["restore_error"] = r["error"]
     written = []
     for f in res["files"]:
         data = f.pop("data", None)
@@ -402,9 +461,27 @@ def build(files: dict[str, bytes], compress: set[str] | None = None, chunk: int 
 
 
 def summary(res: dict[str, Any]) -> dict[str, Any]:
-    return {"offset": res.get("offset"), "files": [{k: v for k, v in f.items() if k != "data"}
-                                                   for f in res.get("files") or []][:500],
-            "folders": (res.get("folders") or [])[:200], "errors": res.get("errors") or []}
+    out = {"offset": res.get("offset"), "files": [{k: v for k, v in f.items() if k != "data"}
+                                                  for f in res.get("files") or []][:500],
+           "folders": (res.get("folders") or [])[:200], "errors": res.get("errors") or []}
+    for k in ("layout", "restored", "restore_error"):
+        if res.get(k):
+            out[k] = res[k]
+    return out
+
+
+def pe_signature(b: bytes) -> str:
+    """What a restored program is, independent of header fields a restorer may set differently:
+    its sections (name + SHA-256 of the raw data) and its import / relocation / TLS / exception
+    directories."""
+    try:
+        lay = _pe_layout(b)
+    except (ValueError, struct.error):
+        return ""
+    secs = ",".join(f"{s['name'].decode('latin-1')}:{hashlib.sha256(b[s['rptr']:s['rptr'] + s['rsize']]).hexdigest()[:12]}"
+                    for s in lay["secs"])
+    dirs = ",".join("{:x}/{:x}".format(*struct.unpack_from("<II", b, lay["dirs"] + 8 * i)) for i in (1, 3, 5, 9))
+    return f"{secs}|{dirs}"
 
 
 def compare(own: dict[str, Any], tool_out: Path) -> dict[str, Any]:
@@ -418,5 +495,141 @@ def compare(own: dict[str, Any], tool_out: Path) -> dict[str, Any]:
                 except OSError:
                     continue
     mine = {f"{f['path']} {f['sha256'][:16]}" for f in own.get("files") or [] if f.get("sha256")}
+    rest = own.get("restored") or {}
+    if rest and tool_out.is_dir():
+        # the restored program: compared by what it is (sections + directories), not byte for byte
+        mine.add(f"{rest['name']} (restored program) {rest['signature']}")
+        theirs.discard(next((t for t in theirs if t.startswith(rest["name"] + " ")), ""))
+        theirs_pe = tool_out / rest["name"]
+        if theirs_pe.is_file():
+            theirs.add(f"{rest['name']} (restored program) {pe_signature(theirs_pe.read_bytes())}")
     return {"both": sorted(mine & theirs)[:500], "only_evbunpack": sorted(theirs - mine)[:500],
             "only_docutracex": sorted(mine - theirs)[:500]}
+
+
+# --- restoring the packed program -------------------------------------------------------------
+
+_IMPORT_AT = (84, 80, 76, 120, 108, 104)          # where EVB versions keep the original directories
+
+
+def _pe_layout(b: bytes) -> dict[str, Any]:
+    lfanew = struct.unpack_from("<I", b, 0x3C)[0]
+    if b[:2] != b"MZ" or b[lfanew:lfanew + 4] != b"PE\x00\x00":
+        raise ValueError("not a PE")
+    nsec, = struct.unpack_from("<H", b, lfanew + 6)
+    opt_size, = struct.unpack_from("<H", b, lfanew + 20)
+    opt = lfanew + 24
+    magic, = struct.unpack_from("<H", b, opt)
+    pe64 = magic == 0x20B
+    dirs = opt + (112 if pe64 else 96)
+    sec_tab = opt + opt_size
+    secs = []
+    for i in range(nsec):
+        o = sec_tab + 40 * i
+        name = b[o:o + 8].rstrip(b"\x00")
+        vsize, va, rsize, rptr = struct.unpack_from("<IIII", b, o + 8)
+        secs.append({"name": name, "vsize": vsize, "va": va, "rsize": rsize, "rptr": rptr, "hdr": o})
+    return {"lfanew": lfanew, "opt": opt, "pe64": pe64, "dirs": dirs, "sec_tab": sec_tab, "secs": secs,
+            "nsec_at": lfanew + 6}
+
+
+def _rva_off(lay: dict[str, Any], rva: int, skip: tuple[bytes, ...] = ()) -> int | None:
+    for s in lay["secs"]:
+        if s["name"] in skip:
+            continue
+        if s["va"] <= rva < s["va"] + max(s["vsize"], s["rsize"]) and rva - s["va"] < s["rsize"]:
+            return s["rptr"] + rva - s["va"]
+    return None
+
+
+def _import_ok(b: bytes, lay: dict[str, Any], rva: int, size: int) -> bool:
+    skip = (b".enigma1", b".enigma2")
+    off = _rva_off(lay, rva, skip)
+    if off is None or not 20 <= size <= 0x100000:
+        return False
+    name_rva = struct.unpack_from("<I", b, off + 12)[0]
+    noff = _rva_off(lay, name_rva, skip)
+    if noff is None:
+        return False
+    name = b[noff:noff + 64].split(b"\x00")[0].lower()
+    return name.endswith((b".dll", b".drv", b".exe", b".sys")) and all(32 < c < 127 for c in name)
+
+
+def restore(blob: bytes) -> dict[str, Any]:
+    """The packed program without the EVB layer: ``.enigma1`` / ``.enigma2`` removed (the
+    overlay kept), and the import, relocation, TLS and exception directories EVB moved put
+    back from the copy it keeps at the start of ``.enigma1``. ``{"data", "notes"}`` or
+    ``{"error"}``. The header copy is found by checking each known place (and then every
+    dword) for an import table that really is one, so no version table is needed."""
+    try:
+        lay = _pe_layout(blob)
+    except (ValueError, struct.error) as exc:
+        return {"error": str(exc)}
+    names = [s["name"] for s in lay["secs"]]
+    if names[-2:] != [b".enigma1", b".enigma2"]:
+        return {"error": "the last two sections are not .enigma1 / .enigma2"}
+    e1, e2 = lay["secs"][-2], lay["secs"][-1]
+    head = blob[e1["rptr"]:e1["rptr"] + 0x200]
+    notes: list[str] = []
+    found = None
+    for at in (*_IMPORT_AT, *range(64, 0x100, 4)):
+        if at + 24 > len(head):
+            continue
+        imp, imp_n, rel, rel_n, tls, tls_n = struct.unpack_from("<6I", head, at)
+        if _import_ok(blob, lay, imp, imp_n):
+            found = (at, imp, imp_n, rel, rel_n, tls, tls_n)
+            break
+    if found is None:
+        return {"error": "the original import table was not found in .enigma1"}
+    at, imp, imp_n, rel, rel_n, _tls, _tls_n = found
+    out = bytearray(blob[:e1["rptr"]] + blob[e2["rptr"] + e2["rsize"]:])
+    d = lay["dirs"]
+    struct.pack_into("<II", out, d + 8, imp, imp_n)                      # 1: import
+    struct.pack_into("<II", out, d + 5 * 8, rel, rel_n)                  # 5: base relocation
+    notes.append(f"directories from .enigma1+0x{at:X}: import 0x{imp:X}/{imp_n}, relocations 0x{rel:X}/{rel_n}")
+    keep = (b".enigma1", b".enigma2")
+    # TLS: EVB keeps a copy of the directory at the start of .enigma1; the original is still in a section
+    tls_len = 40 if lay["pe64"] else 24
+    tls_copy = head[:tls_len]
+    tls_rva = 0
+    if tls_copy.strip(b"\x00"):
+        for s in lay["secs"][:-2]:
+            i = blob.find(tls_copy[:12], s["rptr"], s["rptr"] + s["rsize"])
+            if i != -1:
+                tls_rva = s["va"] + i - s["rptr"]
+                break
+    struct.pack_into("<II", out, d + 9 * 8, tls_rva, tls_len if tls_rva else 0)
+    if tls_rva:
+        notes.append(f"TLS directory at 0x{tls_rva:X}")
+    # Exception directory (x64): EVB appends its loader's entries; keep the program's own
+    exc_rva, exc_n = struct.unpack_from("<II", blob, d + 3 * 8)
+    exc_off = _rva_off(lay, exc_rva) if exc_rva else None
+    if exc_off is not None and exc_n:
+        rows = []
+        for i in range(0, exc_n - exc_n % 12, 12):
+            begin = struct.unpack_from("<I", blob, exc_off + i)[0]
+            sec = next((s for s in lay["secs"] if s["va"] <= begin < s["va"] + max(s["vsize"], s["rsize"])), None)
+            if sec is None or sec["name"] in keep:
+                break
+            rows.append(blob[exc_off + i:exc_off + i + 12])
+        table = b"".join(rows)
+        place = None
+        if table and _rva_off(lay, exc_rva, keep) is not None:
+            place = exc_rva                                       # still inside the program's sections
+        elif table:
+            for s in lay["secs"][:-2]:
+                j = out.find(b"\x00" * len(table), s["rptr"], s["rptr"] + s["rsize"])
+                if j != -1:
+                    out[j:j + len(table)] = table
+                    place = s["va"] + j - s["rptr"]
+                    break
+        struct.pack_into("<II", out, d + 3 * 8, place or 0, len(table) if place else 0)
+        notes.append(f"exception directory: {len(rows)} entr(y/ies)" if place else "exception directory dropped")
+    # drop the two section headers, fix the count and the image size
+    for s in (e1, e2):
+        out[s["hdr"]:s["hdr"] + 40] = bytes(40)
+    struct.pack_into("<H", out, lay["nsec_at"], len(lay["secs"]) - 2)
+    sa = struct.unpack_from("<I", blob, lay["opt"] + 32)[0] or 0x1000
+    last = lay["secs"][-3]
+    struct.pack_into("<I", out, lay["opt"] + 56, (last["va"] + max(last["vsize"], last["rsize"]) + sa - 1) // sa * sa)
+    return {"data": bytes(out), "notes": notes}

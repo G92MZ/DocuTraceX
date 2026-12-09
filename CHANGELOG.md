@@ -1,3 +1,11 @@
+## 1.345.0 — 2026-12-09 (#442)
+
+**Enigma Virtual Box: the packed program restored and older packages read without evbunpack**
+
+- DocuTraceX now restores the program inside an Enigma Virtual Box executable itself (sections, imports, relocations, TLS and exception tables back as they were).
+- Packages made with older Enigma Virtual Box versions (7.x) are read too.
+- evbunpack, when installed, is still compared.
+
 ## 1.344.0 — 2026-12-09 (#441)
 
 **Shellcode and hidden executables in Office / RTF found without OfficeMalScanner**

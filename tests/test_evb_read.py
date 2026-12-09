@@ -77,6 +77,51 @@ def test_unpacker_uses_the_own_reader_and_compares(tmp_path: Path, monkeypatch) 
     res = unpack._unpack_evb(SAMPLE, tmp_path / "evb2")
     c = res["compare"]
     assert any(x.startswith("plugins/visor.ini ") for x in c["both"])
+    # the restored program now comes from the own reader; evbunpack's (here a fake) differs
     assert [x.split()[0] for x in c["only_evbunpack"]] == ["sample_evb_packed.exe"]
-    assert (tmp_path / "evb2" / "sample_evb_packed.exe").is_file()     # what only evbunpack gives is kept
-    assert "evbunpack added sample_evb_packed.exe" in res["detail"]
+    assert (tmp_path / "evb2" / "sample_evb_packed.exe").read_bytes()[:2] == b"MZ"
+    assert "packed program restored" in res["detail"] and "evbunpack added" not in res["detail"]
+    (tmp_path / "evb2").joinpath("plugins", "leeme.txt").unlink()
+    tool = tmp_path / "tool"
+    (tool / "plugins").mkdir(parents=True)
+    (tool / "sample_evb_packed.exe").write_bytes((tmp_path / "evb2" / "sample_evb_packed.exe").read_bytes())
+    own = evb.extract(SAMPLE.read_bytes(), tmp_path / "evb3", restored_name=SAMPLE.name)
+    assert any("(restored program)" in x for x in evb.compare(own, tool)["both"])
+
+
+def test_restores_the_packed_program() -> None:
+    import struct
+    sys_path = str(ROOT / "scripts")
+    import sys
+    sys.path.insert(0, sys_path)
+    import binkit as bk
+    orig = bk.pe(bits=32, gui=True, imports={"kernel32.dll": ["GetModuleHandleA", "ExitProcess"]},
+                 strings=["Visor de facturas"])
+    r = evb.restore(SAMPLE.read_bytes())
+    assert "error" not in r, r
+    assert evb.pe_signature(r["data"]) == evb.pe_signature(orig)        # same sections + directories
+    lay = evb._pe_layout(r["data"])
+    assert [s["name"] for s in lay["secs"]] == [b".text", b".rdata", b".idata"]
+    assert struct.unpack_from("<I", r["data"], lay["opt"] + 56)[0] == 0x4000      # SizeOfImage fixed
+    assert evb.restore(orig)["error"].startswith("the last two sections")
+
+
+def _legacy_package(files: dict[str, bytes]) -> bytes:
+    """EVB 7.x layout: every node size-prefixed, a file's data right after its node."""
+    import struct
+
+    def node(name: str, kind: int, children: int, tail: bytes = b"") -> bytes:
+        body = struct.pack("<8xI", children) + name.encode("utf-16-le") + b"\x00\x00" + bytes([kind]) + tail
+        return struct.pack("<I", len(body)) + body
+    out = b"EVB\x00" + bytes(60) + node("", 0, 1) + node("%DEFAULT FOLDER%", 3, len(files), bytes(25))
+    for name, data in files.items():
+        opt = b"\x00\x00" + struct.pack("<I", len(data)) + bytes(4) + bytes(24) + bytes(7) + struct.pack("<I", len(data)) + bytes(4)
+        out += node(name, 2, 0, opt) + data
+    return b"MZ" + bytes(200) + out
+
+
+def test_legacy_layout() -> None:
+    r = evb.parse(_legacy_package({"leeme.txt": b"Factura 2026-0187\r\n", "visor.ini": b"[visor]\r\n"}))
+    assert r["layout"].startswith("legacy") and not r["errors"]
+    assert {f["path"]: f["data"] for f in r["files"]} == {"leeme.txt": b"Factura 2026-0187\r\n",
+                                                          "visor.ini": b"[visor]\r\n"}

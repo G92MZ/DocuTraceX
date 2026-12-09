@@ -21,9 +21,9 @@ NSIS, 7z/RAR/ZIP    7-Zip (``7z x``)                            LGPL-2.1
 SFX
 Nuitka onefile      own reader (nuitka_read), then              MIT
                     nuitka-extractor (compared)
-Enigma Virtual Box  own reader (evb_read), then evbunpack       Apache-2.0
-                    (portable Python; compared, adds the
-                    restored EXE)
+Enigma Virtual Box  own reader (evb_read: files + restored      Apache-2.0
+                    EXE), then evbunpack (portable Python,
+                    compared)
 ==================  ==========================================  ==============
 
 External unpacker binaries are resolved exclusively from ``tools/`` (never committed).
@@ -767,9 +767,9 @@ def _unpack_nuitka(path: Path, out: Path) -> dict[str, Any]:
 
 
 def _unpack_evb(path: Path, out: Path) -> dict[str, Any]:
-    """DocuTraceX's own reader (evb_read) extracts the virtual files; evbunpack, when
-    provisioned, runs next to it (compared) and adds what only it gives — the executable
-    restored without its .enigma sections."""
+    """DocuTraceX's own reader (evb_read) extracts the virtual files (current and legacy
+    layouts) and restores the packed program without its .enigma sections; evbunpack, when
+    provisioned, runs next to it (compared) and adds anything only it gives."""
     import shutil
     import time as _time
 
@@ -777,7 +777,7 @@ def _unpack_evb(path: Path, out: Path) -> dict[str, Any]:
     t0 = _time.perf_counter()
     out.mkdir(parents=True, exist_ok=True)
     try:
-        own = evb_read.extract(path.read_bytes(), out)
+        own = evb_read.extract(path.read_bytes(), out, restored_name=path.name)
     except Exception as exc:  # noqa: BLE001  (never let the reader break the unpack)
         log.warning("own EVB reader failed on %s: %s", path.name, exc)
         own = {"files": [], "errors": [f"own EVB reader failed: {exc}"[:300]], "written": []}
@@ -785,6 +785,8 @@ def _unpack_evb(path: Path, out: Path) -> dict[str, Any]:
                            "duration_s": round(_time.perf_counter() - t0, 3)}
     detail = (f"{len(own['written'])} virtual file(s) extracted by the own reader"
               if own.get("written") else "")
+    if own.get("restored"):
+        detail = (detail + "; " if detail else "") + f"packed program restored ({own['restored']['name']})"
     if _has_module("evbunpack"):
         tmp = out.parent / f"{out.name}.evbunpack"
         shutil.rmtree(tmp, ignore_errors=True)
