@@ -1,3 +1,10 @@
+## 1.334.0 — 2026-12-09 (#431)
+
+**Sample that checks x64 exception unwinding in the Dynamic tab**
+
+- New inert sample that unwinds like LuaJIT does on each Lua error (`RtlAddFunctionTable` → `RtlUnwindEx`): in the Dynamic tab it must print *recovered after the unwind* and exit with 0x187.
+- Confirms the emulator resumes these programs where they ask, so LuaJIT-based loaders are not derailed on their first Lua error.
+
 ## 1.333.0 — 2026-12-09 (#430)
 
 **Node scripts that call Windows through FFI now run under winmock**
