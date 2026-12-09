@@ -15,6 +15,9 @@ by hand:
   name is there, readable and scannable by the behaviour rules.
 
 Nothing is executed and the reader never trusts a size or an index.
+
+A new CPython release: ``python scripts/pyc_opcodes.py 3.15`` extracts its
+table and reports what the reader still lacks (see that script's docstring).
 """
 
 from __future__ import annotations
@@ -319,7 +322,8 @@ _STORES = {"STORE_NAME", "STORE_GLOBAL", "STORE_FAST", "STORE_DEREF"}
 _QUIET = {"NOP", "CACHE", "RESUME", "PRECALL", "TO_BOOL", "NOT_TAKEN", "COPY_FREE_VARS", "MAKE_CELL",
           "RETURN_GENERATOR", "SETUP_ANNOTATIONS", "GEN_START", "EXTENDED_ARG", "INTERPRETER_EXIT",
           "POP_BLOCK", "SETUP_LOOP", "JUMP_FORWARD", "JUMP_BACKWARD", "JUMP_ABSOLUTE", "JUMP",
-          "JUMP_NO_INTERRUPT", "JUMP_BACKWARD_NO_INTERRUPT", "END_FOR", "POP_ITER", "END_SEND"}
+          "JUMP_NO_INTERRUPT", "JUMP_BACKWARD_NO_INTERRUPT", "END_FOR", "POP_ITER", "END_SEND",
+          "ASYNC_GEN_WRAP"}
 _RESET = {"SETUP_FINALLY", "SETUP_EXCEPT", "PUSH_EXC_INFO", "POP_EXCEPT", "RERAISE", "CHECK_EXC_MATCH",
           "WITH_EXCEPT_START", "END_FINALLY", "BEGIN_FINALLY", "CALL_FINALLY", "POP_FINALLY",
           "WITH_CLEANUP_START", "WITH_CLEANUP_FINISH", "JUMP_IF_NOT_EXC_MATCH", "CLEANUP_THROW",
@@ -762,6 +766,10 @@ class _Sim:
                     n = before + 1 + after if op == "UNPACK_EX" else arg
                     grp = {"src": x, "n": min(n, 256), "names": [], "star": before if op == "UNPACK_EX" else -1}
                     stack.extend(V("<unpacked>", kind="unpack", extra=grp) for _ in range(grp["n"]))
+                elif op in ("BUILD_TEMPLATE", "BUILD_INTERPOLATION"):   # 3.14 t-strings
+                    parts = popn(2 if op == "BUILD_TEMPLATE" else 2 + (arg & 1))
+                    stack.append(V(f"t{parts[0].text}" if op == "BUILD_TEMPLATE" else "{" + parts[0].text + "}",
+                                   kind="expr" if op == "BUILD_TEMPLATE" else "fpart"))
                 elif op == "LOAD_COMMON_CONSTANT":
                     common = ["AssertionError", "NotImplementedError", "tuple", "all", "any"]
                     stack.append(V(common[arg] if arg < len(common) else f"common_{arg}"))
