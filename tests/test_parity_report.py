@@ -64,7 +64,7 @@ def test_special_shapes(tmp_path: Path) -> None:
         "golang": {"objects": [{"result": {"contrast": {"rows": [
             {"field": "Go version", "docutracex": "go1.22.5", "goresym": "1.22.5", "agree": True},
             {"field": "main module", "docutracex": "", "goresym": "example.com/invoicesync", "agree": None}]}}}]},
-        "nested": {"items": [{"unpack": {"compare": {"tool": "innounp", "AppName": {
+        "nested": {"items": [{"unpack": {"inno_compare": {"tool": "innounp", "AppName": {
             "docutracex": "Visor Facturas", "innounp": "Visor Facturas", "same": True},
             "compiled_code": "only_docutracex"}}}]},
     }, extra={"dotnet_decompiled/abc.json": {"rename_compare": {"obfuscated_left_de4dot": 0,

@@ -356,7 +356,7 @@ def inno_comparisons(case: Case) -> list[Cmp]:
     out = []
     for _rel, doc in case.docs:
         for path, d in walk(doc):
-            if not (path and path[-1] == "compare" and isinstance(d, dict)
+            if not (path and path[-1] in ("compare", "inno_compare") and isinstance(d, dict)
                     and d.get("tool") in ("innoextract", "innounp")):
                 continue
             tool = d["tool"]
