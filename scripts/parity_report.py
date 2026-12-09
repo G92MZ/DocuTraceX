@@ -87,6 +87,7 @@ PAIRS: list[Pair] = [
     Pair("pdfid", "pdfid", "PDF object parser (parsers/pdf_objects.py)"),
     Pair("pdf-parser", "pdf-parser", "PDF object parser (parsers/pdf_objects.py)"),
     Pair("pycdc", "pycdc", ".pyc reader (parsers/pyc_disasm.py)"),
+    Pair("cfr", "CFR", "class reader (parsers/class_disasm.py)"),
     Pair("innoextract", "innoextract", "Inno Setup reader (parsers/inno_read.py)"),
     Pair("innounp", "innounp", "Inno Setup reader (parsers/inno_read.py)"),
     Pair("de4dot", "de4dot", ".NET renamer + unflattener (dotnet/rename.py, dotnet/unflatten.py)"),
@@ -99,7 +100,7 @@ PAIRS: list[Pair] = [
     Pair("emldump", "emldump (Didier Stevens)", "email parser (parsers/mail.py)"),
     Pair("rtfdump", "rtfdump (Didier Stevens)", "rtfobj (oletools) + parsers/rtf.py"),
     # Not replaced yet: listed so the report shows what is still pending.
-    Pair("cfr", "CFR", "", "own .class / .jar reader pending"),
+
     Pair("pcodedmp", "pcodedmp / pcode2code", "", "own VBA p-code disassembler pending"),
     Pair("decode-vbe", "decode-vbe", "", "own Script Encoder decoder pending"),
     Pair("evbunpack", "evbunpack", "", "own Enigma Virtual Box extractor pending"),
@@ -192,6 +193,7 @@ def walk(obj: Any, path: tuple[str, ...] = ()) -> Iterable[tuple[tuple[str, ...]
 # What the stored comparisons hold, by the key they are stored under.
 CATEGORY = {"peepdf": "CVEs", "vipermonkey": "URLs", "webcrack_compare": "URLs / ProgIDs in the unpacked code",
             "boxjs_compare": "commands / URLs / written files", "pycdc_compare": "calls",
+            "cfr_compare": "calls / strings",
             "urls": "URLs", "exec": "commands run"}
 
 

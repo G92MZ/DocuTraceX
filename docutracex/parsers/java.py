@@ -10,8 +10,11 @@ archive/nested machinery; this module adds the Java-specific understanding:
   classes/methods and string literals are matched against the shared behaviour
   rules (``script_rules`` lang ``JAVA``): ``Runtime.exec``/``ProcessBuilder``,
   ``URL``/``Socket``, reflection/``defineClass``, ``ScriptEngine``, JNDI
-  (Log4Shell), deserialization gadgets, ``Base64``/crypto. With **CFR**
-  provisioned (and a JVM), interesting classes are decompiled to real source.
+  (Log4Shell), deserialization gadgets, ``Base64``/crypto. The own class-file
+  reader (``class_disasm``) rebuilds pseudo-code from the bytecode (calls with
+  their arguments, concatenated strings folded) without a JVM; with **CFR**
+  provisioned (and a JVM), interesting classes are also decompiled to real
+  source and the two are compared (``cfr_compare``).
 - **JSP** — scriptlet text is scanned for webshell patterns
   (``request.getParameter`` → ``Runtime.exec``).
 - **web.xml** — servlet/filter mappings. **Signing** — the presence and signer
@@ -134,21 +137,35 @@ def _decompile(path: Path) -> str:
     return out if out and "class" in out else ""
 
 
+def _own_reader(blob: bytes, loc: str) -> dict[str, Any] | None:
+    """The own class-file reader (class_disasm): pseudo-code without a JVM."""
+    from . import class_disasm
+    try:
+        res = class_disasm.analyze(blob, loc)
+    except Exception:  # noqa: BLE001  (never let the reader break the Java analysis)
+        return None
+    return res if res.get("ok") and res.get("code") else None
+
+
 def scan_class(path: Path, blob: bytes, loc: str, budget: list[int] | None = None) -> tuple[list[dict], dict]:
+    from . import class_disasm
     parsed = parse_class(blob)
     cp_text = class_text(parsed)
-    cp_hits = script_rules.scan(cp_text, script_rules.JAVA)
+    own = _own_reader(blob, loc)
+    own_code = (own or {}).get("code") or ""
+    cp_hits = script_rules.scan(cp_text + "\n" + own_code, script_rules.JAVA)
     # Decompile with CFR only classes that already look suspicious (and within a
-    # budget), so a fat jar does not fire hundreds of JVM subprocesses.
+    # budget), so a fat jar does not fire hundreds of JVM subprocesses. CFR and the
+    # own reader live side by side (compared) until the own one is validated.
     deco = ""
     if cp_hits and (budget is None or budget[0] > 0):
         deco = _decompile(path)
         if deco and budget is not None:
             budget[0] -= 1
-    code = deco or cp_text
+    code = deco or own_code or cp_text
     # Always keep the constant-pool hits (decompiled source may drop references
     # the pool still carries); add the decompiled source's hits on top.
-    hits = cp_hits if not deco else script_rules.scan(cp_text + "\n" + deco, script_rules.JAVA)
+    hits = cp_hits if not deco else script_rules.scan(cp_text + "\n" + own_code + "\n" + deco, script_rules.JAVA)
     findings: list[dict] = []
     by_rule: dict[str, list] = {}
     for h in hits:
@@ -159,11 +176,26 @@ def scan_class(path: Path, blob: bytes, loc: str, budget: list[int] | None = Non
     chain = script_rules.risk_escalation(hits)
     if chain:
         findings.append(_finding(chain["rule"], chain["severity"], f"[{loc}] {chain['label']}", loc, chain["detail"]))
-    script = {"kind": "java", "origin": loc, "location": loc, "source": "decompiled" if deco else "constant-pool",
+    runs = [b for b in (own or {}).get("behaviours") or [] if b["kind"] == "exec" and '"' in b["text"]]
+    if runs:
+        findings.append(_finding("java_resolved_exec", "high",
+                                 f"[{loc}] runs a process with a command line read from the bytecode "
+                                 f"({len(runs)} call(s))", loc, "\n".join(b["text"] for b in runs[:6])))
+    script = {"kind": "java", "origin": loc, "location": loc,
+              "source": "decompiled" if deco else "own class reader" if own_code else "constant-pool",
               "this_class": parsed.get("this", ""), "size": len(blob),
               "code": code[:_KEEP_CODE], "code_truncated": len(code) > _KEEP_CODE,
-              "code_is_deobfuscated": bool(deco), "original_code": "", "deob_methods": [],
+              "code_is_deobfuscated": bool(deco or own_code), "original_code": "", "deob_methods": [],
               "hits": hits, "metrics": javascript.metrics(code), "_full_code": code}
+    if own:
+        script["own_reader"] = {"summary": class_disasm.summary_line(own), "java": own.get("java"),
+                                "behaviours": own.get("behaviours", [])[:60], "strings": own.get("strings", [])[:200]}
+        if deco:
+            # CFR's source stays the main view; the own pseudo-code is kept next to it
+            script["own_code"] = own_code[:_KEEP_CODE]
+            c = script["cfr_compare"] = class_disasm.compare(deco, own)
+            script["note"] = (f"compared with CFR: {len(c['both'])} call(s) / string(s) in both, "
+                              f"{len(c['only_cfr'])} only in CFR, {len(c['only_docutracex'])} only here")
     return findings, script
 
 

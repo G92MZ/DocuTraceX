@@ -189,7 +189,7 @@ Applied by the Python engine to ``.py`` source and to ``.pyc`` recovered by deco
 
 ## Java rules
 
-Applied by the Java engine to `.class` files (matched on the constant pool — referenced classes/methods and string literals — and, with **CFR** provisioned, on the decompiled source) and to JSP scriptlet text. `.jar`/`.war`/`.ear` are unpacked and recursed; the module also surfaces `java_main_class`/`java_signed`/`java_web_descriptor` (info), `java_serialized_object` (high, `AC ED 00 05` stream magic) and the MANIFEST/web.xml/signing metadata.
+Applied by the Java engine to `.class` files (matched on the constant pool — referenced classes/methods and string literals —, on the pseudo-code of the own class reader and, with **CFR** provisioned, on the decompiled source) and to JSP scriptlet text. `.jar`/`.war`/`.ear` are unpacked and recursed; the module also surfaces `java_main_class`/`java_signed`/`java_web_descriptor` (info), `java_serialized_object` (high, `AC ED 00 05` stream magic) and the MANIFEST/web.xml/signing metadata.
 
 | Rule | Severity | ATT&CK | Behaviour |
 |---|---|---|---|
@@ -209,3 +209,4 @@ Applied by the Java engine to `.class` files (matched on the constant pool — r
 | `java_webshell_input` | medium | T1505.003 | reads attacker input (JSP/servlet) |
 | `java_jsp_scriptlet` | medium | T1505.003 | JSP scriptlet / expression |
 | `java_file_write` | medium | T1105 | writes files (FileOutputStream/Files) |
+| `java_resolved_exec` | high | T1059 | `Runtime.exec` / `ProcessBuilder` with a command line read from the bytecode (own class reader) |

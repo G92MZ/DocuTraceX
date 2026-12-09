@@ -1,3 +1,12 @@
+## 1.339.0 — 2026-12-09 (#PR)
+
+**Java classes read without a JVM**
+
+- Every `.class` (loose or inside a `.jar` / `.war`) is now read by DocuTraceX's own class-file reader: pseudo-code with each call and its arguments, strings built in pieces put back together (URLs, command lines), lambdas and reflection chains.
+- New finding *java_resolved_exec* when `Runtime.exec` / `ProcessBuilder` runs a command line that can be read from the bytecode.
+- CFR still decompiles suspicious classes when a JVM is available; the *Code* view then says what only CFR or only the own reader found.
+- New inert sample `java/sample_java_dropper.jar`.
+
 ## 1.338.0 — 2026-12-09 (#435)
 
 **Parity report: does the own code find everything the third-party tool finds?**
