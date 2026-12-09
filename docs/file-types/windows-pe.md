@@ -46,6 +46,12 @@ analysed.
       C2…), the build machine's user (`C:\Users\<user>\.cargo`, `/home/<user>/`) and the
       project's own paths and name. Findings: `pe_rust_binary`, `pe_rust_crates_capabilities`,
       `pe_rust_build_user` (ELF / Mach-O: `native_rust_…`; encryption + file-system walking: *the shape of a locker*). Not mined for IOCs (the strings themselves are).
+    - **Rust in the code analysis** (`codeanalysis/rustlib.py`): a stripped Rust binary is thousands of `fcn.*`
+      functions, most of them the standard library. Rizin also follows the calls (`aac`) to find them, and each
+      function is labelled by the `core::panic::Location` paths it references — `/rustc/…/library/{std,core,alloc}`
+      and `/rust/deps/…` → *std*, `.cargo/registry/…/<crate>-<ver>/` → *crate:<name>*, any other `.rs` → *author*;
+      a function with no path of its own, called only from one library, belongs to it. Library functions are not
+      decompiled automatically, so the budget goes to the author's code; the summary counts author / std / crates.
     - **Rust** (and Go) binaries keep their strings back to back without a NUL: FLOSS's
       *language strings* split them (Rust: also the rustc version), and those are what is
       mined — the static string that merely glues several of them is left out. FLOSS's

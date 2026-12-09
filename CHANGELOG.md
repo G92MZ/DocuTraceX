@@ -1,3 +1,10 @@
+## 1.335.0 — 2026-12-09 (#432)
+
+**Stripped Rust binaries: the author's code apart from the standard library**
+
+- In the Code analysis of a Rust binary without symbols, each function is labelled as the author's, the standard library's or a crate's (from the source paths rustc leaves for panics), and the summary counts them.
+- The automatic decompilation now goes to the author's functions instead of the standard library, and Rizin finds the functions of stripped Rust binaries by following their calls.
+
 ## 1.334.0 — 2026-12-09 (#431)
 
 **Sample that checks x64 exception unwinding in the Dynamic tab**

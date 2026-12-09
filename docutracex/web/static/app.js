@@ -7598,6 +7598,7 @@ function cxSummaryBox(c, sha, mode) {
   return `${goKv([["Code analysis", `<span class="badge badge-${c.status === "ok" ? "ok" : "warn"}">${e(c.status)}</span> ${e(c.engine || "")} ${c.rizin ? "· " + e(c.rizin) : ""}${c.cached ? ' <span class="badge badge-muted" title="the same binary was analysed in another case: its result was reused">cached</span>' : ""}`],
       ["Functions", e(`${c.functions_analyzed || 0} analysed${c.functions_total ? ` of ${c.functions_total}` : ""}`)],
       ["Decompiled", e(`${c.decompiled || 0} (priority order)`)], ["Strings", e(c.strings || 0)],
+      ["Rust code", c.rust ? e(`author ${c.rust.author} · standard library ${c.rust.std}${Object.keys(c.rust.crates || {}).length ? " · crates " + Object.entries(c.rust.crates).map(([k, v]) => `${k} ${v}`).join(", ") : ""} · unknown ${c.rust.unknown} (from the source paths of their panic locations; library code is not decompiled automatically)`) : ""],
       ["Imported APIs", c.apis ? e(c.apis) : ""],
       ["FLOSS tight (priority)", (c.resources || {}).floss_priority_tight != null ? e(`${c.resources.floss_priority_tight} tight string(s) from the priority functions (large file: FLOSS skipped them on the whole binary)`) : ""],
       ["Garble strings", (c.resources || {}).garble_strings ? e(`${c.resources.garble_strings} rebuilt by emulating their decoding closures (Strings tab)`) : ""],
@@ -7642,7 +7643,7 @@ function cxFnRows(d, flt) {
     <div class="cx-scroll"><table class="cases cx-fns"><thead><tr><th>#</th><th>Function</th><th>Address</th><th>Score</th><th>Behaviour</th>
       <th title="bytes">Size</th><th title="basic blocks">Blocks</th><th>Callers</th><th>Callees</th><th>Strings</th><th></th></tr></thead><tbody>${
     shown.map((f) => `<tr class="cx-row" data-cx-open="${f.addr}">
-      <td>${f.rank || ""}</td><td class="mono cx-name" title="${escapeHtml((f.reasons || []).join("\n"))}">${escapeHtml(f.name)}</td>
+      <td>${f.rank || ""}</td><td class="mono cx-name" title="${escapeHtml((f.reasons || []).join("\n"))}">${escapeHtml(f.name)}${f.origin && f.origin !== "unknown" ? ` <span class="badge badge-muted">${escapeHtml(f.origin)}</span>` : ""}</td>
       <td class="mono">${cxHex(f.addr)}</td><td>${f.score || 0}</td><td>${cxCats(f.categories)} ${cxTraits(f.traits)}</td>
       <td>${f.size || ""}</td><td>${f.blocks || ""}</td><td>${f.callers || 0}</td><td>${f.callees || 0}</td><td>${f.strings || 0}</td>
       <td>${f.decompiled ? '<span class="badge badge-ok" title="pseudocode ready">C</span>' : ""}</td></tr>`).join("")}</tbody></table></div>`;
