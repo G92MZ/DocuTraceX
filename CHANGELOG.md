@@ -4,6 +4,13 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.319.0 — 2026-12-09 (#416)
+
+**Dynamic: scripts stuck in their interpreter are resolved statically**
+
+- When a run times out or gets stuck inside a script interpreter the sample brings (LuaJIT, Python, AutoIt, AutoHotkey, Node, PHP, Perl, Ruby, Tcl), its script is analysed statically instead, without running it.
+- What the script decodes appears as dumps of the run (with YARA and C2), and the trace explains it.
+
 ## 1.318.0 — 2026-12-09 (#415)
 
 **Dynamic: loops that go nowhere are answered or stopped**

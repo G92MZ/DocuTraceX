@@ -295,6 +295,14 @@ answered 1 blindly*), because what the sample did after them may not be what it 
 ntdll's `Nt*` / `Zw*` with no emulation answer `STATUS_NOT_IMPLEMENTED` instead of 1: a "success" with nothing
 filled in sends callers round in loops, a failure is what they check for.
 
+**A run that gets nowhere inside a script interpreter.** Malware often brings a legitimate interpreter (LuaJIT,
+Python, AutoIt3, AutoHotkey, Node, PHP, Perl, Ruby, Tcl) and a script. When a run times out, or stops on a loop,
+and the files run together hold such an interpreter (by file name, loaded module or `LoadLibrary`), its script —
+the file the arguments name, else one with the interpreter's extension, else the biggest file that is not a
+program — goes through the static evaluator (no execution). What it decodes becomes dumps of the run (YARA, C2,
+Nested), and the trace says *the run ran out of time inside the Lua interpreter: its script … was resolved
+statically instead*.
+
 **Loops with no progress.** The same API called from the same place with the same arguments 2000 times, and no
 new call in between, is a program going nowhere — usually an API the emulator answers wrong. If that API has no
 real emulation (a blind answer, or speakeasy's answer from its signature: success, out buffers zeroed), its answer
