@@ -4,6 +4,13 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.324.0 — 2026-12-09 (#421)
+
+**obfuscator.io JavaScript unpacked without Node (first step to replace webcrack)**
+
+- Scripts obfuscated with obfuscator.io — encoded string arrays (base64 / RC4), wrappers, proxy objects, flattened control flow — now come out readable from DocuTraceX's own code, also inside nested files and without the portable Node.
+- While webcrack is still installed, the script note compares what each one recovered.
+
 ## 1.323.0 — 2026-12-09 (#420)
 
 **VBA macros resolved statically (first step to replace ViperMonkey)**

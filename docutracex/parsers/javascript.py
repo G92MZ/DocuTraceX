@@ -418,6 +418,18 @@ def _resolve(code: str, loc: str, alt: str | None) -> dict[str, Any] | None:
     return report.run(js_eval.resolve, code, loc, "js", alt)
 
 
+
+
+def _compare_deob(theirs: str, ours: str) -> dict[str, list[str]]:
+    """URLs, paths and ProgIDs as string literals in webcrack's output vs ours."""
+    def grab(code: str) -> set[str]:
+        out = set(re.findall(r"https?://[^\s'\"<>`]+", code or ""))
+        out |= set(re.findall(r"""ActiveXObject\s*\(\s*["']([^"']+)""", code or ""))
+        return out
+    a, b = grab(theirs), grab(ours)
+    return {"both": sorted(a & b), "only_webcrack": sorted(a - b), "only_docutracex": sorted(b - a)}
+
+
 def analyze(original: Path, extracted_dir: Path, modules: dict[str, Any],
             run_sandbox: bool = True, fallback: bool = False,
             fallback_text: str | None = None) -> dict[str, Any]:
@@ -481,6 +493,14 @@ def analyze(original: Path, extracted_dir: Path, modules: dict[str, Any],
                   "hits": hits, "metrics": mets, "metrics_deob": mets_deob, "decoded": decoded, "sandbox": sb,
                   "techniques": techniques,
                   "_full_code": full}
+        if wc.get("changed"):
+            # webcrack and the own obfuscator.io unpacker live side by side until
+            # the own one is validated on real samples: compare what each recovers
+            script["webcrack_compare"] = _compare_deob(wc["code"], js_deobf.deobfuscate(full)["code"])
+            c = script["webcrack_compare"]
+            script["note"] = ((script.get("note") or "") + (" · " if script.get("note") else "")
+                              + f"compared with webcrack: {len(c['both'])} string(s) in both, "
+                                f"{len(c['only_webcrack'])} only in webcrack, {len(c['only_docutracex'])} only here")
         if changed:
             script["_full_deob"] = deob_full
         if resolved:
