@@ -296,7 +296,305 @@ class _Shell(Recorder):
 
     def RegRead(self, k):  # noqa: N802
         _rec("call", "WScript.Shell.RegRead", [k])
+        return _REG.get(str(k).lower(), "")
+
+    def RegWrite(self, k, v="", *a):  # noqa: N802
+        _rec("call", "WScript.Shell.RegWrite", [k, v])
+        _REG[str(k).lower()] = v
+
+    def RegDelete(self, k):  # noqa: N802
+        _rec("call", "WScript.Shell.RegDelete", [k])
+
+    def Run(self, cmd, style=1, wait=False):  # noqa: N802
+        _rec("call", "WScript.Shell.Run", [cmd, style, wait])
+        return 0
+
+    def Exec(self, cmd):  # noqa: N802
+        _rec("call", "WScript.Shell.Exec", [cmd])
+        return _ExecObj()
+
+    def Popup(self, *a):  # noqa: N802
+        _rec("call", "WScript.Shell.Popup", list(a))
+        return 1
+
+    def AppActivate(self, *a):  # noqa: N802
+        return True
+
+    def SendKeys(self, *a):  # noqa: N802
+        _rec("call", "WScript.Shell.SendKeys", list(a))
+
+    def CreateShortcut(self, path):  # noqa: N802
+        _rec("call", "WScript.Shell.CreateShortcut", [path])
+        return _Shortcut(path)
+
+    def LogEvent(self, *a):  # noqa: N802
+        return True
+
+
+class _ExecObj:
+    """WScript.Shell.Exec(): finished, empty output (scripts poll Status / read StdOut)."""
+
+    def __init__(self) -> None:
+        self.Status = 1
+        self.ExitCode = 0
+        self.ProcessID = 4242
+        self.StdOut = _TextStream("<stdout>", False)
+        self.StdErr = _TextStream("<stderr>", False)
+        self.StdIn = _TextStream("<stdin>", True)
+
+    def Terminate(self):  # noqa: N802
+        pass
+
+
+class _Shortcut:
+    """A .lnk being built: what it points to is recorded on Save (persistence via Startup)."""
+
+    def __init__(self, path) -> None:
+        self.FullName = str(path)
+        self.TargetPath = self.Arguments = self.WorkingDirectory = self.IconLocation = self.Description = ""
+        self.WindowStyle = 1
+        self.Hotkey = ""
+
+    def Save(self):  # noqa: N802
+        _rec("call", "WScript.Shell.CreateShortcut.Save",
+             [self.FullName, f"{self.TargetPath} {self.Arguments}".strip()])
+
+
+# --- more ActiveX objects (parity with box-js) --------------------------------
+_REG: dict = {}
+# A request never leaves the sandbox: it is recorded and answered with this inert body,
+# so droppers carry on to the write / run step and those are recorded too.
+SIMULATED_BODY = b"DocuTraceX sandbox: simulated download (nothing was fetched)\r\n"
+
+
+class _Http(Recorder):
+    """MSXML2.XMLHTTP / ServerXMLHTTP / WinHttp.WinHttpRequest: requests recorded, inert answer."""
+
+    def __init__(self, progid) -> None:
+        super().__init__(str(progid))
+        self.readyState = 0
+        self.status = 0
+        self.Status = 0
+        self.statusText = ""
+        self._url = ""
+        self.responseText = ""
+        self.ResponseText = ""
+
+    def open(self, method, url, *a):
+        self._url = str(url)
+        _rec("url", f"{self._name}.open", [method, url])
+        self.readyState = 1
+
+    Open = open
+
+    def setRequestHeader(self, *a):  # noqa: N802
+        _rec("call", f"{self._name}.setRequestHeader", list(a))
+
+    SetRequestHeader = setRequestHeader
+
+    def setOption(self, *a):  # noqa: N802
+        pass
+
+    SetOption = setOption
+    SetTimeouts = setOption
+    setTimeouts = setOption
+    SetProxy = setOption
+
+    def send(self, body=None):
+        if body not in (None, ""):
+            _rec("call", f"{self._name}.send", [self._url, body])
+        self.readyState = 4
+        self.status = self.Status = 200
+        self.statusText = "OK"
+        self.responseText = self.ResponseText = SIMULATED_BODY.decode()
+        self.responseBody = self.ResponseBody = _Bin(SIMULATED_BODY)
+
+    Send = send
+
+    def waitForResponse(self, *a):  # noqa: N802
+        return True
+
+    WaitForResponse = waitForResponse
+
+    def getResponseHeader(self, *a):  # noqa: N802
         return ""
+
+    def getAllResponseHeaders(self):  # noqa: N802
+        return ""
+
+
+class _WmiObj(Recorder):
+    """Win32_Process & co. from WMI: Create() is a command."""
+
+    def Create(self, cmd, *a):  # noqa: N802
+        _rec("call", f"{self._name}.Create", [cmd])
+        return 0
+
+
+class _WmiSvc(Recorder):
+    def __init__(self, moniker) -> None:
+        super().__init__(f"GetObject({moniker})")
+
+    def Get(self, cls, *a):  # noqa: N802
+        _rec("call", f"{self._name}.Get", [cls])
+        return _WmiObj(f"WMI {cls}")
+
+    def ExecQuery(self, q, *a):  # noqa: N802
+        _rec("call", f"{self._name}.ExecQuery", [q])
+        return _Empty()                # no AV, no VM processes: the script goes on
+
+    InstancesOf = ExecQuery
+
+    def ExecNotificationQuery(self, q, *a):  # noqa: N802
+        _rec("call", f"{self._name}.ExecNotificationQuery", [q])
+        return Recorder("WMI event")
+
+
+class _Empty:
+    """An empty WMI / COM collection (length / Count 0, Enumerator at end)."""
+
+    def __init__(self) -> None:
+        self.length = 0
+        self.Count = 0
+
+    def Item(self, *a):  # noqa: N802
+        return None
+
+    def ItemIndex(self, *a):  # noqa: N802
+        return None
+
+
+class _Locator(Recorder):
+    """WbemScripting.SWbemLocator: ConnectServer() is a WMI namespace."""
+
+    def ConnectServer(self, *a):  # noqa: N802
+        _rec("call", "WbemScripting.SWbemLocator.ConnectServer", list(a))
+        return _WmiSvc("winmgmts:" + "\\".join(str(x) for x in a[:2] if x))
+
+
+class _ShellApp(Recorder):
+    def __init__(self) -> None:
+        super().__init__("Shell.Application")
+
+    def ShellExecute(self, f, args="", d="", verb="", show=1):  # noqa: N802
+        _rec("call", "Shell.Application.ShellExecute", [f"{f} {args}".strip(), verb])
+
+    def Namespace(self, p):  # noqa: N802
+        return _Folder(p)
+
+    NameSpace = Namespace
+
+
+class _Folder(Recorder):
+    def __init__(self, p) -> None:
+        super().__init__(f"Shell.Application.Namespace({p})")
+        self.Self = Recorder(str(p))
+        self._path = str(p)
+
+    def CopyHere(self, items, *a):  # noqa: N802
+        _rec("call", "Shell.Application.Namespace.CopyHere", [self._path, items])
+
+    def Items(self):  # noqa: N802
+        return Recorder(f"{self._path}.Items")
+
+
+class _Dictionary:
+    """Scripting.Dictionary — a real one (scripts keep their decoding tables in it)."""
+
+    def __init__(self) -> None:
+        self._d: dict = {}
+        self.CompareMode = 0
+
+    def Add(self, k, v):  # noqa: N802
+        self._d[_key(k)] = (k, v)
+
+    def Exists(self, k):  # noqa: N802
+        return _key(k) in self._d
+
+    def Item(self, k, *v):  # noqa: N802
+        if v:
+            self._d[_key(k)] = (k, v[0])
+            return None
+        return self._d.get(_key(k), (k, None))[1]
+
+    def Remove(self, k):  # noqa: N802
+        self._d.pop(_key(k), None)
+
+    def RemoveAll(self):  # noqa: N802
+        self._d.clear()
+
+    def Keys(self):  # noqa: N802
+        return [k for k, _ in self._d.values()]
+
+    def Items(self):  # noqa: N802
+        return [v for _, v in self._d.values()]
+
+    @property
+    def Count(self):  # noqa: N802
+        return len(self._d)
+
+
+def _key(k):
+    return str(k)
+
+
+class _Network(Recorder):
+    def __init__(self) -> None:
+        super().__init__("WScript.Network")
+        self.ComputerName = "DESKTOP-DTX01"
+        self.UserName = "user"
+        self.UserDomain = "WORKGROUP"
+
+    def MapNetworkDrive(self, *a):  # noqa: N802
+        _rec("call", "WScript.Network.MapNetworkDrive", list(a))
+
+
+class _TaskDef(Recorder):
+    """Schedule.Service task definition: what the task runs is recorded on registration."""
+
+    def __init__(self) -> None:
+        super().__init__("Schedule.Service.NewTask")
+        self.Actions = _TaskActions()
+        self.Triggers = Recorder("Triggers")
+        self.Settings = Recorder("Settings")
+        self.RegistrationInfo = Recorder("RegistrationInfo")
+        self.Principal = Recorder("Principal")
+
+
+class _TaskAction:
+    def __init__(self) -> None:
+        self.Path = self.Arguments = self.WorkingDirectory = self.Id = ""
+
+
+class _TaskActions:
+    def __init__(self) -> None:
+        self.items: list = []
+
+    def Create(self, kind=0):  # noqa: N802
+        a = _TaskAction()
+        self.items.append(a)
+        return a
+
+
+class _TaskFolder(Recorder):
+    def RegisterTaskDefinition(self, name, td, *a):  # noqa: N802
+        acts = [f"{x.Path} {x.Arguments}".strip() for x in getattr(getattr(td, "Actions", None), "items", [])]
+        _rec("call", "Schedule.Service.RegisterTaskDefinition", [name, "; ".join(acts)])
+        return Recorder("RegisteredTask")
+
+
+class _Sched(Recorder):
+    def __init__(self) -> None:
+        super().__init__("Schedule.Service")
+
+    def Connect(self, *a):  # noqa: N802
+        return None
+
+    def GetFolder(self, p):  # noqa: N802
+        return _TaskFolder(f"Schedule.Service.GetFolder({p})")
+
+    def NewTask(self, *a):  # noqa: N802
+        return _TaskDef()
 
 
 class _Bin:
@@ -434,7 +732,45 @@ def _create(progid):
         return _Stream()
     if pid.startswith(("msxml2.domdocument", "microsoft.xmldom", "msxml.domdocument", "msxml2.freethreadeddomdocument")):
         return _XmlDoc(progid)
+    if pid.startswith(("msxml2.xmlhttp", "msxml2.serverxmlhttp", "microsoft.xmlhttp", "winhttp.winhttprequest",
+                       "msxml2.xmlhttp")):
+        return _Http(progid)
+    if pid.startswith("shell.application"):
+        return _ShellApp()
+    if pid == "scripting.dictionary":
+        return _Dictionary()
+    if pid == "wscript.network":
+        return _Network()
+    if pid.startswith("schedule.service"):
+        return _Sched()
+    if pid == "wbemscripting.swbemlocator":
+        return _Locator("WbemScripting.SWbemLocator")
     return Recorder(str(progid))
+
+
+def _get_object(name):
+    """GetObject(): WMI monikers are a namespace (Win32_Process.Create is a command)."""
+    n = str(name)
+    if n.lower().startswith("winmgmts:"):
+        if ":win32_process" in n.lower().replace(" ", ""):
+            return _WmiObj(f"GetObject({n})")
+        return _WmiSvc(n)
+    return Recorder(f"GetObject({n})")
+
+
+class _Args:
+    """WScript.Arguments: none (scripts that need one usually fall back to a default)."""
+
+    def __init__(self) -> None:
+        self.length = 0
+        self.Named = Recorder("WScript.Arguments.Named")
+        self.Unnamed = self
+
+    def Count(self):  # noqa: N802
+        return 0
+
+    def Item(self, i):  # noqa: N802
+        return ""
 
 
 class _WScript(Recorder):
@@ -447,6 +783,9 @@ class _WScript(Recorder):
         self.Name = "Windows Script Host"
         self.Version = "5.812"
         self.Interactive = True
+        self.Arguments = _Args()
+        self.StdOut = _TextStream("<stdout>", True)
+        self.StdErr = _TextStream("<stderr>", True)
 
     def CreateObject(self, progid, *a):  # noqa: N802
         _rec("activex", "WScript.CreateObject", [progid])
@@ -454,7 +793,7 @@ class _WScript(Recorder):
 
     def GetObject(self, *a):  # noqa: N802
         _rec("activex", "WScript.GetObject", list(a))
-        return Recorder("GetObject")
+        return _get_object(a[0] if a else "")
 
     def Sleep(self, ms=0):  # noqa: N802
         # Anti-sandbox defeat: returns at once but advances the virtual clock
@@ -500,7 +839,7 @@ class Host(_Base):
 
     def GetObject(self, name, *a):  # noqa: N802
         _rec("activex", "GetObject", [name, *a])
-        return Recorder(f"GetObject({name})")
+        return _get_object(name)
 
     def __rec(self, kind, name, *args):
         _rec(kind, name, list(args))
@@ -537,6 +876,17 @@ class Host(_Base):
 # Hooks installed in JS before the sample runs.
 PRELUDE = r"""
 (function(g){
+  // JScript's Enumerator over COM collections (WMI results, Drives, Files...)
+  if (typeof g.Enumerator === "undefined") g.Enumerator = function(c){
+    var items = [];
+    try { var n = (c && (c.Count || c.length)) || 0;
+          for (var i = 0; i < n; i++) items.push(c.Item ? c.Item(i) : c[i]); } catch (e) {}
+    var k = 0;
+    this.atEnd = function(){ return k >= items.length; };
+    this.moveNext = function(){ k++; };
+    this.moveFirst = function(){ k = 0; };
+    this.item = function(){ return items[k]; };
+  };
   var _eval = g.eval, _Function = g.Function;
   g.eval = function(c){ _dtx_log('layer', 'eval', String(c)); return _eval(c); };
   g.Function = function(){ var a = Array.prototype.slice.call(arguments);

@@ -1,3 +1,11 @@
+## 1.330.0 — 2026-12-09 (#427)
+
+**WSH droppers emulated by DocuTraceX's own sandbox (first step to replace box-js)**
+
+- The JavaScript sandbox now answers the ActiveX objects droppers use — HTTP requests, ADODB.Stream, WMI, Shell.Application, scheduled tasks, shortcuts, Scripting.Dictionary — so their downloads, commands and files show up without Node.
+- New finding when a script sets up persistence (Run key, Startup shortcut or scheduled task).
+- While box-js is installed, the script note compares what each one saw.
+
 ## 1.329.0 — 2026-12-09 (#426)
 
 **Old Python .pyc files (2.7, 3.6, 3.7) read by DocuTraceX itself**
