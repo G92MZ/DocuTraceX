@@ -5,7 +5,7 @@ Collects the scripts a case carries, wherever they are:
 - email: <script> blocks, on*= handlers and javascript: links of the HTML body;
 - extracted files: attachments, OLE Package objects, PDF embedded files, nested
   children and ViperMonkey artifacts — .js, .jse (Script Encoder, decoded with
-  Didier Stevens' decode-vbe.py), .wsf, .hta, .html/.htm/.svg/.mht...;
+  the own ``script_encoder``, compared with Didier Stevens' decode-vbe.py), .wsf, .hta, .html/.htm/.svg/.mht...;
 - VBA: JScript handed to ScriptControl (``.Language = "JScript"`` + AddCode).
 
 Each script gets a static analysis — dangerous APIs with the exact lines,
@@ -81,16 +81,33 @@ def scripts_from_html(html: str) -> list[str]:
     return out
 
 
+def decode_encoded(path: Path) -> dict[str, Any]:
+    """A Script Encoder file / page (.vbe, .jse, VBScript.Encode / JScript.Encode blocks)
+    → ``{"code", "blocks", "compare"}``: the own decoder (script_encoder), with Didier
+    Stevens' decode-vbe.py run next to it and compared while both are kept."""
+    from . import script_encoder
+    try:
+        text = path.read_bytes()[:_MAX_FILE_BYTES].decode("latin-1")
+    except OSError:
+        return {"code": "", "blocks": 0, "compare": None}
+    blocks = script_encoder.decode_blocks(text)
+    ours = "\n".join(b["code"] for b in blocks)
+    theirs = _decode_vbe_tool(path, text)
+    cmp = script_encoder.compare(theirs, ours) if theirs.strip() else None
+    return {"code": ours or theirs, "blocks": len(blocks), "compare": cmp,
+            "checksum_ok": all(b["checksum_ok"] for b in blocks) if blocks else None}
+
+
 def _decode_jse(path: Path) -> str:
+    return decode_encoded(path)["code"]
+
+
+def _decode_vbe_tool(path: Path, text: str) -> str:
     script = didier_dir() / "decode-vbe.py"
     if not script.is_file():
         return ""
     # Fed through stdin: decode-vbe.py reads files as bytes and then applies a
     # str regex (TypeError on Python 3), while stdin is read as text.
-    try:
-        text = path.read_bytes()[:_MAX_FILE_BYTES].decode("latin-1")
-    except OSError:
-        return ""
     rec = toolrun.run(quiet.python_tool_cmd(str(script), [], script=True),
                       f"decode-vbe.py < {path.name}", timeout=tmo(60), extra_env=toolrun.with_package_path(),
                       input_text=text)
@@ -145,9 +162,12 @@ def _from_file(path: Path, rel: str, force_script: bool = False,
         ext = ".html"
     items: list[dict[str, Any]] = []
     if ext == ".jse" or "#@~^" in text[:4096]:
-        dec = _decode_jse(path)
-        if dec.strip():
-            items.append({"kind": "jscript-encoded", "code": dec, "note": "decoded from Script Encoder (.jse)"})
+        dec = decode_encoded(path)
+        if dec["code"].strip():
+            it = {"kind": "jscript-encoded", "code": dec["code"], "note": "decoded from Script Encoder (.jse)"}
+            if dec["compare"] is not None:
+                it["decode_vbe_compare"] = dec["compare"]
+            items.append(it)
     elif ext == ".js":
         items.append({"kind": "jscript/js", "code": text})
     elif ext in (".wsf", ".wsc", ".sct"):
@@ -528,6 +548,11 @@ def analyze(original: Path, extracted_dir: Path, modules: dict[str, Any],
                   "hits": hits, "metrics": mets, "metrics_deob": mets_deob, "decoded": decoded, "sandbox": sb,
                   "techniques": techniques,
                   "_full_code": full}
+        if it.get("decode_vbe_compare"):          # own Script Encoder decoder next to decode-vbe.py
+            c = script["decode_vbe_compare"] = it["decode_vbe_compare"]
+            script["note"] = ((script.get("note") or "") + f" · compared with decode-vbe: {len(c['both'])} line(s) "
+                              f"in both, {len(c['only_decode-vbe'])} only in decode-vbe, "
+                              f"{len(c['only_docutracex'])} only here")
         if wc.get("changed"):
             # webcrack and the own obfuscator.io unpacker live side by side until
             # the own one is validated on real samples: compare what each recovers

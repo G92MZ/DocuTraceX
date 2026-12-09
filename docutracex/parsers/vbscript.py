@@ -4,7 +4,8 @@ The JS sandbox is a *JScript* engine and ViperMonkey is *VBA*, so standalone
 VBScript (in HTA/WSF or dropped .vbs/.vbe) was never decoded. This module:
 
 - extracts VBScript from ``.vbs``, ``.vbe`` (Microsoft Script Encoder — same
-  scheme as the ``.jse`` we already decode, via Didier Stevens' decode-vbe.py),
+  scheme as the ``.jse``, decoded by the own ``script_encoder`` with Didier Stevens'
+  decode-vbe.py compared next to it),
   and ``<script language="VBScript">`` blocks of HTA / WSF / HTML;
 - applies a static deobfuscator: ``Chr``/``ChrW`` with arithmetic or ``Xor``,
   ``&`` concatenation, ``StrReverse``, ``Replace``/``Mid``/``Join(Array())``,
@@ -409,12 +410,18 @@ def collect(original: Path, extracted_dir: Path, modules: dict[str, Any],
             fallback: bool = False, fallback_text: str | None = None) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
 
-    def add(origin: str, location: str, code: str, note: str = "") -> None:
+    def add(origin: str, location: str, code: str, note: str = "", extra: dict[str, Any] | None = None) -> None:
         if code and code.strip():
             it = {"origin": origin, "location": location, "code": code[:_MAX_FILE_BYTES]}
             if note:
                 it["note"] = note
+            it.update(extra or {})
             items.append(it)
+
+    def add_encoded(p: Path, rel: str, note: str) -> None:
+        dec = javascript.decode_encoded(p)
+        cmp = {"decode_vbe_compare": dec["compare"]} if dec["compare"] is not None else None
+        add(f"file:{rel}", f"file:{rel}", dec["code"], note, cmp)
 
     paths: list[Path] = []
     if extracted_dir.is_dir():
@@ -429,9 +436,7 @@ def collect(original: Path, extracted_dir: Path, modules: dict[str, Any],
         except ValueError:
             rel = p.name
         if ext == ".vbe":
-            dec = javascript._decode_jse(p)
-            if dec.strip():
-                add(f"file:{rel}", f"file:{rel}", dec, "decoded from Script Encoder (.vbe)")
+            add_encoded(p, rel, "decoded from Script Encoder (.vbe)")
             continue
         if ext == ".vbs":
             try:
@@ -447,9 +452,7 @@ def collect(original: Path, extracted_dir: Path, modules: dict[str, Any],
             text = (javascript.decode_mht(raw) if ext in (".mht", ".mhtml")
                     else raw.decode("utf-8", "replace"))
             if "#@~^" in text[:4096]:  # encoded VBScript inside HTML
-                dec = javascript._decode_jse(p)
-                if dec.strip():
-                    add(f"file:{rel}", f"file:{rel}", dec, "decoded from Script Encoder")
+                add_encoded(p, rel, "decoded from Script Encoder")
             for code in _vbscript_from_html(text):
                 add(f"file:{rel}", f"file:{rel}", code)
             continue
@@ -597,6 +600,11 @@ def analyze(original: Path, extracted_dir: Path, modules: dict[str, Any],
                                      for st in deob.get("stages") or []],
                   "deob_size": len(deob_full) if deob["changed"] else 0,
                   "hits": hits, "metrics": mets, "_full_code": full}
+        if it.get("decode_vbe_compare"):          # own Script Encoder decoder next to decode-vbe.py
+            c = script["decode_vbe_compare"] = it["decode_vbe_compare"]
+            script["note"] = ((script.get("note") or "") + f" · compared with decode-vbe: {len(c['both'])} line(s) "
+                              f"in both, {len(c['only_decode-vbe'])} only in decode-vbe, "
+                              f"{len(c['only_docutracex'])} only here")
         if deob["changed"]:
             script["_full_deob"] = deob_full
         if resolved:

@@ -25,7 +25,7 @@ nothing the own code misses.
 | Code analysis | Rizin (LGPL-3.0) with rz-ghidra (LGPL-3.0, embedding the Ghidra decompiler, Apache-2.0), taken from the Cutter release bundle (GPL-3.0) — functions, pseudocode and disassembly of Go and native binaries. On Windows the Microsoft Visual C++ runtime DLLs that ship inside that same bundle (`vc_redist.x64.exe`) are unpacked next to `rizin.exe` (app-local, as Microsoft's redistribution terms allow), so nothing is installed system-wide |
 | Binaries | pefile, LIEF, debloat, FLOSS, capa, UPX, AutoIt-Ripper, own Inno Setup reader (`inno_read`), innoextract, innounp, 7-Zip, nuitka-extractor, evbunpack, Detect It Easy |
 | Python / Java | own bytecode reader (`pyc_disasm`, CPython 2.7 and 3.6–3.14), pycdc, own class-file reader (`class_disasm`, JVM bytecode → pseudo-code), CFR |
-| Scripts | STPyV8 (JavaScript sandbox), webcrack (on a portable Node), box-ps (on portable PowerShell Core) |
+| Scripts | own Script Encoder decoder (`script_encoder`, `.vbe` / `.jse`), STPyV8 (JavaScript sandbox), webcrack (on a portable Node), box-ps (on portable PowerShell Core) |
 | Containers | py7zr, pyzipper, pycdlib |
 | Machine Learning | LightGBM, the EMBER2024 models and feature extractor (Apache-2.0) |
 | Registry | regipy (MIT) — hive identification, transaction logs and the artifact plugins; DuckDB (MIT) — the per-case registry database; the RECmd batch files of Eric Zimmerman (`Kroll_Batch.reb`, `DFIRBatch.reb`, MIT) — bookmarks and catalogue, downloaded into `tools/recmd/` and refreshed weekly |
