@@ -1,0 +1,320 @@
+"""ConfuserEx control-flow flattening undone, in place (own code; de4dot step 2).
+
+ConfuserEx's *control flow* protection cuts a method into blocks and puts them behind
+one ``switch``: every block ends by computing the next state and jumping back to the
+dispatcher::
+
+    ldc.i4 K1                         ; entry state
+    ldc.i4 K2 ; xor ; dup ; stloc S   ; the dispatcher (K2 / xor optional)
+    ldc.i4 N ; rem.un ; switch (B0 … Bn-1) ; br Bdefault
+    B3: …the real code… ; ldloc S ; ldc.i4 A ; mul ; ldc.i4 B ; xor ; br dispatcher
+
+The state arithmetic is constant, so the whole chain can be followed statically:
+from the entry state, each block's tail gives the next state, the next block. The
+method is then rebuilt with the blocks in execution order, each tail replaced by a
+plain ``br`` to the block it leads to, the dispatcher and the state variable gone.
+Branches inside the blocks are re-targeted; instructions are copied byte for byte.
+
+The rebuilt body is written over the old one in the same space (it is always
+smaller: the dispatcher and the tails go away) with the header's code size updated,
+so no RVA, token or size elsewhere changes. Methods with exception handlers, a state that
+cannot be followed, or a result that would not fit are left as they are. Nothing
+is executed.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+MASK = 0xFFFFFFFF
+_SHORT_BR = {0x2B + i: 0x38 + i for i in range(13)}       # br.s … blt.un.s → br … blt.un
+_LONG_BR = set(range(0x38, 0x45))
+_LEAVE_S, _LEAVE = 0xDE, 0xDD
+_ENDS = {"ret", "throw", "rethrow", "br", "br.s", "leave", "leave.s", "endfinally", "jmp"}
+_ARITH = {"mul": lambda a, b: a * b, "xor": lambda a, b: a ^ b, "add": lambda a, b: a + b,
+          "sub": lambda a, b: a - b, "and": lambda a, b: a & b, "or": lambda a, b: a | b,
+          "shl": lambda a, b: a << (b & 31), "shr.un": lambda a, b: a >> (b & 31)}
+
+
+def _local(ins: Any, data: bytes, kind: str) -> int | None:
+    """Local index of an ``ldloc`` / ``stloc`` (kind = "ld" or "st")."""
+    name = ins.opcode.name
+    if not name.startswith(kind + "loc"):
+        return None
+    if name[-2:] in (".0", ".1", ".2", ".3"):
+        return int(name[-1])
+    if name.endswith(".s"):
+        return data[ins.offset + 1]
+    return int.from_bytes(data[ins.offset + 2:ins.offset + 4], "little")
+
+
+def _ldc(ins: Any) -> int | None:
+    try:
+        v = ins.get_ldc()
+    except Exception:  # noqa: BLE001
+        return None
+    return None if v is None else int(v) & MASK
+
+
+def _dispatcher(insns: list[Any], data: bytes) -> dict[str, Any] | None:
+    """The ConfuserEx dispatcher of a method, or None."""
+    for k, sw in enumerate(insns):
+        if sw.opcode.name != "switch" or k < 4:
+            continue
+        rem, ldn, st, dup = insns[k - 1], insns[k - 2], insns[k - 3], insns[k - 4]
+        if rem.opcode.name != "rem.un" or _ldc(ldn) is None or dup.opcode.name != "dup":
+            continue
+        state = _local(st, data, "st")
+        n = _ldc(ldn)
+        if state is None or not isinstance(sw.operand, list) or n != len(sw.operand) or not n:
+            continue
+        head_k, key = k - 4, None
+        if k >= 6 and insns[k - 5].opcode.name == "xor" and _ldc(insns[k - 6]) is not None:
+            head_k, key = k - 6, _ldc(insns[k - 6])
+        nxt = insns[k + 1] if k + 1 < len(insns) else None
+        default = nxt.operand if nxt is not None and nxt.opcode.name in ("br", "br.s") else None
+        end_k = k + 1 + (default is not None)
+        return {"head": insns[head_k].offset, "head_k": head_k, "end_k": end_k, "key": key, "n": n,
+                "state": state, "targets": list(sw.operand), "default": default}
+    return None
+
+
+def _tail(block: list[Any], j: int, data: bytes, state: int) -> tuple[int, Any] | None:
+    """The state expression right before ``block[j]`` (a ``br`` back to the dispatcher): (first index, fn(S))."""
+    best = None
+    for start in range(j - 1, max(-1, j - 8), -1):
+        ops = block[start:j]
+        depth, ok = 0, True
+        for ins in ops:
+            if _ldc(ins) is not None or _local(ins, data, "ld") == state:
+                depth += 1
+            elif ins.opcode.name in _ARITH and depth >= 2:
+                depth -= 1
+            else:
+                ok = False
+                break
+        if ok and depth == 1:
+            best = start
+    if best is None:
+        return None
+    ops = block[best:j]
+
+    def run(s: int) -> int:
+        st: list[int] = []
+        for ins in ops:
+            c = _ldc(ins)
+            if c is not None:
+                st.append(c)
+            elif _local(ins, data, "ld") == state:
+                st.append(s)
+            else:
+                b, a = st.pop(), st.pop()
+                st.append(_ARITH[ins.opcode.name](a, b) & MASK)
+        return st[0]
+    return best, run
+
+
+def unflatten_method(body: Any, data: bytes) -> tuple[bytes, dict[str, Any]] | None:
+    """New code bytes (never longer than the old) for a flattened method, or None."""
+    if body.exception_handlers:
+        return None
+    insns = list(body.instructions)
+    d = _dispatcher(insns, data)
+    if d is None or d["head_k"] < 1:
+        return None
+    x0 = _ldc(insns[d["head_k"] - 1])
+    if x0 is None:
+        return None
+    prefix = insns[:d["head_k"] - 1]
+    code_start, code_end = insns[0].offset, insns[0].offset + body.code_size
+    starts = sorted({t for t in d["targets"] + ([d["default"]] if d["default"] is not None else [])
+                     if code_start <= t < code_end})
+    after_disp = insns[d["end_k"]].offset if d["end_k"] < len(insns) else code_end
+    by_off = {ins.offset: i for i, ins in enumerate(insns)}
+    if any(s not in by_off or d["head"] <= s < after_disp for s in starts):
+        return None
+    blocks: dict[int, list[Any]] = {}
+    bounds = sorted(set(starts) | {d["head"], code_end})
+    for s in starts:
+        nxt = next(b for b in bounds if b > s)
+        blocks[s] = [ins for ins in insns[by_off[s]:] if ins.offset < nxt]
+
+    def block_for(x: int) -> tuple[int, int] | None:
+        v = (x ^ d["key"]) & MASK if d["key"] is not None else x & MASK
+        i = v % d["n"]
+        t = d["targets"][i]
+        return (t if t in blocks else None, v) if True else None
+
+    # follow the states
+    seen: dict[int, int] = {}
+    order: list[int] = []
+    tails: dict[tuple[int, int], tuple[int, int]] = {}       # (block, index of br) → (first tail index, next block)
+    work = [x0]
+    steps = 0
+    while work:
+        steps += 1
+        if steps > 10_000:
+            return None
+        got = block_for(work.pop())
+        if got is None or got[0] is None:
+            return None
+        b, s = got
+        if b in seen:
+            if seen[b] != s:
+                return None                                  # one block, two states: not this pattern
+            continue
+        seen[b] = s
+        order.append(b)
+        blk = blocks[b]
+        for j, ins in enumerate(blk):
+            if ins.opcode.name in ("br", "br.s") and ins.operand == d["head"]:
+                t = _tail(blk, j, data, d["state"])
+                if t is None:
+                    return None
+                nx = t[1](s)
+                nb = block_for(nx)
+                if nb is None or nb[0] is None:
+                    return None
+                tails[(b, j)] = (t[0], nb[0])
+                work.append(nx)
+        last = blk[-1]
+        if last.opcode.name not in _ENDS:                    # falls through into the next original block
+            nxt = next((x for x in starts if x > b), None)
+            if nxt is None:
+                return None
+            if nxt not in seen:
+                seen[nxt] = seen[b]
+                order.append(nxt)
+    # rebuild
+    items: list[tuple] = [("raw", data[i.offset:i.offset + i.size], i.offset) for i in prefix]
+    for b in order:
+        blk = blocks[b]
+        cut = {j: v for (bb, j), v in tails.items() if bb == b}
+        skip = set()
+        for j, (first, _nb) in cut.items():
+            skip.update(range(first, j))
+        for j, ins in enumerate(blk):
+            if j in skip:
+                continue
+            if j in cut:
+                # the tail goes; a branch into it (if / else choosing the next state) lands on its br
+                labels = [blk[x].offset for x in range(cut[j][0], j + 1)]
+                items.append(("br", 0x38, ("block", cut[j][1]), labels))
+                continue
+            items.append(_item(ins, data))
+        if blk[-1].opcode.name not in _ENDS:
+            nxt = next(x for x in starts if x > b)
+            items.append(("br", 0x38, ("block", nxt), None))
+    # a br to the block that comes right after it is just the fall-through: drop it (its labels stay)
+    def labels_of(it: tuple) -> list:
+        return it[-1] if isinstance(it[-1], list) else [it[-1]]
+    for k in range(len(items) - 1):
+        it = items[k]
+        if it[0] == "br" and isinstance(it[2], tuple) and blocks[it[2][1]][0].offset in labels_of(items[k + 1]):
+            items[k] = ("raw", b"", labels_of(it))
+    # layout: offsets of each item; labels = original offsets and block starts
+    first_item = {}
+    pos, where = 0, []
+    for it in items:
+        where.append(pos)
+        for lab in (it[-1] if isinstance(it[-1], list) else [it[-1]]):
+            if lab is not None and lab not in first_item:
+                first_item[lab] = pos
+        pos += _size(it)
+    total = pos
+    if total > body.code_size:
+        return None
+    block_pos = {}
+    for b in order:
+        block_pos[b] = first_item.get(blocks[b][0].offset)
+
+    def target(t: Any) -> int | None:
+        if isinstance(t, tuple):
+            return block_pos.get(t[1])
+        return first_item.get(t)
+    out = bytearray()
+    for it, at in zip(items, where):
+        kind = it[0]
+        if kind == "raw":
+            out += it[1]
+        elif kind == "br":
+            tg = target(it[2])
+            if tg is None:
+                return None
+            out += bytes([it[1]]) + ((tg - (at + 5)) & MASK).to_bytes(4, "little")
+        elif kind == "leave":
+            tg = target(it[2])
+            if tg is None:
+                return None
+            out += bytes([_LEAVE]) + ((tg - (at + 5)) & MASK).to_bytes(4, "little")
+        elif kind == "switch":
+            n = len(it[1])
+            end = at + 5 + 4 * n
+            out += b"\x45" + n.to_bytes(4, "little")
+            for t in it[1]:
+                tg = target(t)
+                if tg is None:
+                    return None
+                out += ((tg - end) & MASK).to_bytes(4, "little")
+    return bytes(out), {"blocks": len(order), "cases": d["n"], "dispatcher_removed": True,
+                        "size_before": body.code_size, "size_after": total}
+
+
+def _item(ins: Any, data: bytes) -> tuple:
+    op = ins.opcode.value
+    if op in _SHORT_BR or op in _LONG_BR:
+        return ("br", _SHORT_BR.get(op, op), ins.operand, ins.offset)
+    if op in (_LEAVE, _LEAVE_S):
+        return ("leave", None, ins.operand, ins.offset)
+    if ins.opcode.name == "switch":
+        return ("switch", list(ins.operand), ins.offset)
+    return ("raw", data[ins.offset:ins.offset + ins.size], ins.offset)
+
+
+def _size(it: tuple) -> int:
+    if it[0] == "raw":
+        return len(it[1])
+    if it[0] == "switch":
+        return 5 + 4 * len(it[1])
+    return 5
+
+
+def unflatten(src: Path, dst: Path) -> dict[str, Any]:
+    """Write ``dst``: ``src`` with its flattened methods rebuilt in execution order."""
+    import dnfile
+    from dncil.cil.body import CilMethodBody
+
+    from .cil import _owners, _reader_class
+
+    data = bytearray(Path(src).read_bytes())
+    pe = dnfile.dnPE(data=bytes(data))
+    t = pe.net.mdtables if pe.net else None
+    done: list[dict[str, Any]] = []
+    if t is not None and t.MethodDef:
+        owners = _owners(t)
+        reader = _reader_class(pe)
+        for rid, m in enumerate(t.MethodDef, 1):
+            if not m.Rva:
+                continue
+            try:
+                body = CilMethodBody(reader(m.Rva))
+                insns = list(body.instructions)
+                if not insns:
+                    continue
+                got = unflatten_method(body, bytes(data))
+            except Exception:  # noqa: BLE001, S112  (a hostile body is left as it is)
+                continue
+            if got is None:
+                continue
+            code, info = got
+            start = insns[0].offset
+            hdr = start - body.header_size
+            if body.header_size == 1:                       # tiny header: the size is in the byte itself
+                data[hdr] = (len(code) << 2) | 2
+            else:                                           # fat header: CodeSize at +4
+                data[hdr + 4:hdr + 8] = len(code).to_bytes(4, "little")
+            data[start:start + body.code_size] = code + b"\x00" * (body.code_size - len(code))
+            done.append(dict(info, method=owners.get(rid, f"#{rid}")))
+    Path(dst).write_bytes(bytes(data))
+    return {"methods": len(done), "details": done[:200]}

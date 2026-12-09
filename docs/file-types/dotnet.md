@@ -13,7 +13,10 @@ code is CIL: it is disassembled and read, never run.
       calls, literals and static arrays — and **C# on demand** (ILSpy, after a de4dot clean-up of
       names and control flow when it was obfuscated; without de4dot — e.g. on Linux / macOS —
       DocuTraceX's own renamer gives the obfuscated types, methods, fields and parameters readable
-      names in a copy, without moving anything in the file; control flow is not cleaned yet).
+      names in a copy, without moving anything in the file, and rebuilds ConfuserEx's flattened control flow — the
+      `switch` dispatcher followed state by state, the blocks laid out in execution order, the dispatcher
+      and state variable removed; methods with exception handlers or a state it cannot follow are left as
+      they are).
     - **Strings decrypted statically**: the assembly's own decryptors (XOR, AES, DES, RC4,
       Base64 chains) are recognised and applied to its literals and static arrays, with the
       routine and key that did it.
