@@ -219,6 +219,30 @@ def _boxjs(iocs: list, t: dict) -> None:
                                       v.get("value") if isinstance(v, dict) else "")})
 
 
+def _winmock(events: list, t: dict) -> None:
+    """winmock: the script ran with its own interpreter; every call into Windows, as the model answered it."""
+    for e in events if isinstance(events, list) else []:
+        if not isinstance(e, dict):
+            continue
+        n = len(t["calls"])
+        t["calls"].append({"i": n, "run": 0, "api": str(e.get("api") or "?"), "args": list(e.get("args") or []),
+                           "ret": e.get("ret") or "", "pc": "", "ra": "", "pid": None, "tid": None, "calls": 1,
+                           "cat": e.get("cat") or "other", "note": e.get("note") or ""})
+        op = e.get("op")
+        if op == "process_create":
+            t["processes"].append({"op": op, "i": n, "command_line": e.get("command_line")})
+        elif op in ("file_write", "file_create"):
+            t["files"].append({"op": op, "i": n, "path": e.get("path")})
+        elif op in ("http_request", "connect"):
+            t["network"].append({"op": op, "i": n, "url": e.get("url"), "server": "", "query": ""})
+        elif op in ("reg_write_value", "reg_open_key"):
+            t["registry"].append({"op": op, "i": n, "path": e.get("path"), "data": ""})
+        if e.get("note") and any(w in e["note"] for w in ("would run", "into another process", "hollowing",
+                                                           "made executable")):
+            t["highlights"].append({"cat": "memory" if "run" in e["note"] else "process", "i": n,
+                                    "text": f"{e.get('api')}: {e['note']}"})
+
+
 def _boxps(report: dict, t: dict) -> None:
     """box-ps report.json: every action of the script (cmdlet / .NET call), with the line that did it."""
     for a in (report or {}).get("Actions") or []:
@@ -431,7 +455,9 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
         _boxjs(result.get("report") or [], t)
     elif result.get("tool") == "box-ps":
         _boxps(result.get("report") or {}, t)
-    if result.get("tool") in ("box-js", "box-ps") and result.get("log"):
+    elif result.get("tool") == "winmock":
+        _winmock(result.get("report") or [], t)
+    if result.get("tool") in ("box-js", "box-ps", "winmock") and result.get("log"):
         t["log"] += [ln for ln in str(result["log"]).splitlines() if ln.strip()][-200:]
     if result.get("tool_error"):
         t["errors"].append({"type": "tool", "message": str(result["tool_error"]) + ": nothing it did was recorded"})

@@ -38,7 +38,9 @@ RESULT_WAIT = 900               # the result is on its way (large: trace + files
 RESULT_IDLE = 30                # … as long as bytes keep coming at least this often
 MAX_API_CALLS = 5_000_000
 PYTHON = {"pe": "/opt/dtx/speakeasy/bin/python", "shellcode": "/opt/dtx/speakeasy/bin/python",
-          "elf": "/opt/dtx/qiling/bin/python", "js": "/usr/bin/python3", "ps": "/usr/bin/python3"}
+          "elf": "/opt/dtx/qiling/bin/python", "js": "/usr/bin/python3", "ps": "/usr/bin/python3",
+          "lua": "/opt/dtx/winmock/bin/python", "py": "/opt/dtx/winmock/bin/python"}
+WINMOCK = Path(__file__).with_name("winmock.py")
 # Each run: its own empty network namespace (no interface, not even the DNS tunnel), resource limits, then
 # the non-root worker with no capabilities and no_new_privs. Generous limits: they stop a runaway, not the emulation.
 RUNNING = {"running", "en ejecución", "en cours d'exécution", "wird ausgeführt", "in esecuzione", "em execução"}
@@ -72,11 +74,12 @@ def is_dotnet(data: bytes) -> bool:
         return False
 
 
-SCRIPT_KINDS = {".js": "js", ".jse": "js", ".ps1": "ps", ".psm1": "ps"}
+SCRIPT_KINDS = {".js": "js", ".jse": "js", ".ps1": "ps", ".psm1": "ps", ".lua": "lua", ".py": "py", ".pyw": "py"}
 
 
 def kind_of(data: bytes, name: str = "") -> str:
-    """pe / elf / shellcode for the emulators; js / ps (extended mode: box-js / box-ps) by the script's extension."""
+    """pe / elf / shellcode for the emulators; js / ps / lua / py (extended mode: box-js / box-ps / winmock) by the
+    script's extension."""
     ext = Path(name or "").suffix.lower()
     if ext in SCRIPT_KINDS and data[:2] != b"MZ" and data[:4] != b"\x7fELF":
         return SCRIPT_KINDS[ext]
@@ -96,6 +99,8 @@ def payload(sample: bytes, cfg: dict, companions: list[tuple[str, bytes]] | None
     """Runner + config + sample (+ its companion files, listed in ``cfg["companions"]``, + the files that answer
     its downloads, ``(match, name, data)`` listed in ``cfg["responses"]``), for stdin."""
     code = INSIDE.read_bytes()
+    if cfg.get("kind") in ("lua", "py"):          # winmock goes with the runner (it has no file in the image)
+        code = b"WINMOCK_SRC = " + repr(WINMOCK.read_text(encoding="utf-8")).encode() + b"\n" + code
     companions = companions or []
     responses = responses or []
     if companions:
@@ -215,14 +220,16 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
     if not image:
         out["error"] = "There is no image yet: create one in the Dynamic tab (Crear imagen)."
         return out
-    if kind in ("js", "ps"):
+    if kind in ("js", "ps", "lua", "py"):
         tools = image.get("tools") or {}
-        need = ["box-js"] if kind == "js" else ["PowerShell", "box-ps"]
+        need = {"js": ["box-js"], "ps": ["PowerShell", "box-ps"]}.get(kind, ["winmock"])
         if not all(tools.get(t) for t in need):
             out["error"] = (f"This image has no {' / '.join(need)} (it was created before extended mode): run "
                             f"prepare_dtx.sh again, pass the checks and create a new image.")
             return out
-        out["warnings"].append(f"Extended mode: the script really runs ({'box-js' if kind == 'js' else 'box-ps'}), "
+        how = {"js": "box-js", "ps": "box-ps"}.get(kind, "winmock: its own interpreter, its calls into Windows "
+                                                         "answered by a model, code it would run kept, never run")
+        out["warnings"].append(f"Extended mode: the script really runs ({how}), "
                                f"inside the isolated copy, with no network; downloads are only pretended.")
         if memdump or (export or "").strip():
             out["warnings"].append("Memory dump and export are only for Windows PE samples (speakeasy).")

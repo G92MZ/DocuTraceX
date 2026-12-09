@@ -29,6 +29,9 @@ PWSH=7.4.6
 PWSH_SHA256_X64=6f6015203c47806c5cc444c19d8ed019695e610fbd948154264bf9ca8e157561
 PWSH_SHA256_ARM64=c0159b03e85f44ae1e7697818a011558da6c813d0aae848bf5ac13bf435d8624
 BOXPS_COMMIT=f9d9498b98976b026e7ba13ec3e8404fa0e19557
+# Extended mode (scripts with their own interpreter): winmock runs Lua (LuaJIT, through lupa) and Python scripts
+# with their calls into Windows answered by a model.
+LUPA=2.8
 
 echo "[3/6] speakeasy $SPEAKEASY and Qiling $QILING, each in its own venv"
 mkdir -p /opt/dtx
@@ -39,7 +42,10 @@ mkdir -p /opt/dtx
 /opt/dtx/qiling/bin/pip install -q --upgrade pip
 /opt/dtx/qiling/bin/pip install -q "qiling==$QILING"
 
-echo "[4/6] extended mode: box-js $BOXJS, PowerShell $PWSH and box-ps (scripts run inside the sandbox)"
+echo "[4/6] extended mode: box-js $BOXJS, PowerShell $PWSH, box-ps and winmock (lupa $LUPA) (scripts run inside the sandbox)"
+[ -x /opt/dtx/winmock/bin/python ] || python3 -m venv /opt/dtx/winmock
+/opt/dtx/winmock/bin/pip install -q --upgrade pip
+/opt/dtx/winmock/bin/pip install -q "lupa==$LUPA"
 mkdir -p /opt/dtx/box-js
 npm install -q --prefix /opt/dtx/box-js --no-audit --no-fund --no-update-notifier "box-js@$BOXJS" >/dev/null
 case "$(uname -m)" in

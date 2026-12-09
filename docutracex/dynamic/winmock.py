@@ -1,0 +1,690 @@
+"""winmock: run a script with its own interpreter, its calls into Windows answered by one model.
+
+Malware that ships an interpreter (LuaJIT, Python…) talks to Windows through the language's native bridge (LuaJIT
+``ffi``, Python ``ctypes``). Inside the sandbox those bridges are replaced by adapters to a single model of the
+Windows API: memory (allocations, copies, protections), threads and callbacks (code is never run: the bytes it
+would run become dumps), processes (CreateProcess, hollowing, remote writes), the registry, files and downloads
+(recorded, the network is not there). The script runs at native speed, so a decoder that would take hours
+instruction by instruction in the emulator finishes in seconds; what it does is recorded in order.
+
+Usage (inside the sandbox only): ``python3 winmock.py <lua|py> <script> <out dir>`` → ``<out>/events.json`` and
+``<out>/files/*`` (+ ``origins.json``). A language adds an adapter, never its own model.
+"""
+
+from __future__ import annotations
+
+import builtins
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+
+MAX_EVENTS = 20000
+MAX_FILES = 64 << 20
+EXEC_APIS = {"createthread", "createremotethread", "createremotethreadex", "ntcreatethreadex", "rtlcreateuserthread",
+             "queueuserapc", "ntqueueapcthread", "enumsystemlocales", "enumsystemlocalesex", "enumwindows",
+             "enumchildwindows", "enumdesktopwindows", "enumdatetimeformats", "enumtimeformats", "enumfonts",
+             "enumfontfamilies", "callwindowproc", "certenumsystemstore", "enumsystemgeoid", "enumuilanguages",
+             "settimer", "createtimerqueuetimer", "createfiber", "switchtofiber", "convertthreadtofiber",
+             "etwregister"}
+
+
+class Win:
+    """The model: fake memory (addresses are numbers of this model), handles and every call in order."""
+
+    def __init__(self, out: str) -> None:
+        self.out, self.events, self.files, self.size = out, [], [], 0
+        self.mem: dict[int, bytearray] = {}
+        self.next = 0x10000000
+        self.handles = 0x400
+        self.procs: dict[int, str] = {-1 & 0xFFFFFFFFFFFFFFFF: "self", 0xFFFFFFFF: "self"}
+        self.funcs: dict[int, tuple[str, str]] = {}
+        self.mods: dict[str, int] = {}
+        self.tick = 1000
+
+    # -- memory
+    def alloc(self, size: int) -> int:
+        size = max(1, min(int(size or 1), 256 << 20))
+        base = self.next
+        self.next += (size + 0xFFFF) & ~0xFFFF
+        self.mem[base] = bytearray(size)
+        return base
+
+    def where(self, addr: int) -> tuple[int, int] | None:
+        for base, buf in self.mem.items():
+            if base <= addr < base + len(buf):
+                return base, addr - base
+        return None
+
+    def write(self, addr: int, data: bytes) -> bool:
+        w = self.where(addr)
+        if not w:
+            return False
+        buf = self.mem[w[0]]
+        end = min(len(buf), w[1] + len(data))
+        buf[w[1]:end] = data[:end - w[1]]
+        return True
+
+    def read(self, addr: int, n: int | None = None) -> bytes:
+        w = self.where(int(addr or 0))
+        if not w:
+            return b""
+        buf = self.mem[w[0]]
+        return bytes(buf[w[1]:] if n is None else buf[w[1]:w[1] + int(n)])
+
+    def text(self, v, wide: bool = False) -> str:
+        """A string argument: bytes, a str, or a model address holding a NUL-terminated string."""
+        if isinstance(v, (bytes, bytearray)):
+            b = bytes(v)
+        elif isinstance(v, str):
+            return v
+        elif isinstance(v, int) and self.where(v):
+            b = self.read(v, 4096)
+        else:
+            return ""
+        if wide or (len(b) > 1 and b[1:2] == b"\0" and b[:1] != b"\0"):
+            b = b[: next((i for i in range(0, len(b) - 1, 2) if b[i:i + 2] == b"\0\0"), len(b))]
+            return b.decode("utf-16-le", "replace")
+        return b.split(b"\0", 1)[0].decode("latin-1")
+
+    def data(self, v, n: int | None = None) -> bytes:
+        if isinstance(v, (bytes, bytearray)):
+            return bytes(v)[: n if n is not None else None]
+        if isinstance(v, int):
+            return self.read(v, n)
+        return b""
+
+    # -- what happened
+    def event(self, api: str, args: list, ret, cat: str = "other", **kw) -> None:
+        if len(self.events) < MAX_EVENTS:
+            self.events.append({"api": api, "args": [_short(a) for a in args], "ret": _short(ret), "cat": cat, **kw})
+
+    def keep(self, data: bytes, name: str, origin: str) -> None:
+        if not data or self.size + len(data) > MAX_FILES:
+            return
+        sha = hashlib.sha256(data).hexdigest()
+        if any(f["sha256"] == sha for f in self.files):
+            return
+        name = re.sub(r"[^A-Za-z0-9._-]+", "_", name)[:60] or "data.bin"
+        arc = f"winmock/{sha[:8]}_{name}"
+        os.makedirs(os.path.join(self.out, "files"), exist_ok=True)
+        with open(os.path.join(self.out, "files", arc.split("/", 1)[1]), "wb") as f:
+            f.write(data)
+        self.files.append({"arc": arc, "origin": origin, "sha256": sha})
+        self.size += len(data)
+
+    def run_code(self, api: str, addr: int, args: list) -> int:
+        """Code is never run: the bytes at ``addr`` (to the end of its allocation) are kept as what would run."""
+        if addr in self.funcs:                         # a function pointer from GetProcAddress: that API
+            dll, name = self.funcs[addr]
+            return self.call(dll, name, args)
+        code = self.read(addr)
+        self.event(api, [hex(addr), *args], 1, "memory", note=f"would run {len(code)} bytes of code")
+        if code.strip(b"\0"):
+            ext = ".exe" if code[:2] == b"MZ" else ".bin"
+            self.keep(code.rstrip(b"\0") or code, f"code_at_{addr:x}{ext}", f"code the script runs through {api}")
+        return 1
+
+    # -- the API
+    def call(self, dll: str, name: str, args: list):
+        api = f"{(dll or 'C').lower().removesuffix('.dll')}.{name}"
+        n = name.lower()
+        key = n[:-1] if n.endswith(("a", "w")) and n[:-1] in _KNOWN else n
+        a = list(args) + [0] * 12
+        if key in ("virtualalloc", "localalloc", "globalalloc"):
+            ret = self.alloc(int(a[1] or 0))
+            self.event(api, args, hex(ret), "memory")
+            return ret
+        if key in ("virtualallocex", "virtualalloc2"):
+            ret = self.alloc(int(a[2] or 0))
+            self.event(api, args, hex(ret), "memory", note=f"in process {self.procs.get(a[0], hex(a[0] or 0))}")
+            return ret
+        if key in ("heapalloc", "rtlallocateheap"):
+            ret = self.alloc(int(a[2] or 0))
+            self.event(api, args, hex(ret), "memory")
+            return ret
+        if key in ("rtlmovememory", "rtlcopymemory", "memcpy", "memmove", "copymemory"):
+            data = self.data(a[1], int(a[2] or 0))
+            self.write(int(a[0] or 0), data) if isinstance(a[0], int) else None
+            self.event(api, [a[0], f"{len(data)} bytes", a[2]], "", "memory")
+            if data[:2] == b"MZ":
+                self.keep(data, "pe_in_memory.exe", f"a program copied into memory ({api})")
+            return a[0]
+        if key in ("virtualprotect", "virtualprotectex", "ntprotectvirtualmemory"):
+            if key == "virtualprotect" and isinstance(a[3], int) and a[3]:
+                self.write(a[3], (0x04).to_bytes(4, "little"))
+            ex = int(a[2 if key == "virtualprotect" else 3] or 0) & 0xF0
+            self.event(api, args, 1, "memory", note="made executable" if ex else "")
+            return 1 if key != "ntprotectvirtualmemory" else 0
+        if key == "writeprocessmemory":
+            data = self.data(a[2], int(a[3] or 0))
+            target = self.procs.get(a[0], hex(a[0] or 0))
+            self.write(int(a[1] or 0), data) if isinstance(a[1], int) else None
+            if isinstance(a[4], int) and a[4]:
+                self.write(a[4], len(data).to_bytes(8, "little"))
+            self.event(api, [target, a[1], f"{len(data)} bytes"], 1, "process",
+                       note=f"writes {len(data)} bytes into another process ({target})")
+            self.keep(data, f"written_into_{_base(target)}{'.exe' if data[:2] == b'MZ' else '.bin'}",
+                      f"bytes written into {target} (WriteProcessMemory)")
+            return 1
+        if key in ("ntwritevirtualmemory",):
+            return self.call(dll, "WriteProcessMemory", args) and 0
+        if key in EXEC_APIS:
+            idx = {"createthread": 2, "createremotethread": 3, "createremotethreadex": 3, "ntcreatethreadex": 4,
+                   "rtlcreateuserthread": 6, "queueuserapc": 0, "ntqueueapcthread": 1, "callwindowproc": 0,
+                   "settimer": 3, "createtimerqueuetimer": 2, "createfiber": 1, "certenumsystemstore": 3,
+                   "enumdatetimeformats": 0, "enumtimeformats": 0}.get(key, 0)
+            target = a[idx]
+            if isinstance(target, int) and target:
+                return self.run_code(api, target, [x for i, x in enumerate(args) if i != idx][:4])
+            self.event(api, args, 1, "process")
+            return 1
+        if key in ("createprocess", "createprocessinternal", "createprocessasuser"):
+            off = 1 if key == "createprocessasuser" else 0
+            app, cmd = self.text(a[off + 0]), self.text(a[off + 1])
+            flags = int(a[off + 5] or 0)
+            h, th, pid = self.handles, self.handles + 4, 4000 + self.handles
+            self.handles += 8
+            line = (cmd or app).strip()
+            self.procs[h] = _base(line.split('"')[1] if line.startswith('"') else line.split(" ")[0]) or "process"
+            pi = a[off + 9]
+            if isinstance(pi, int) and pi:
+                self.write(pi, h.to_bytes(8, "little") + th.to_bytes(8, "little") + pid.to_bytes(4, "little")
+                           + (pid + 4).to_bytes(4, "little"))
+            self.event(api, [line], 1, "process", op="process_create", command_line=line,
+                       note="suspended" if flags & 4 else "")
+            return 1
+        if key in ("ntunmapviewofsection", "zwunmapviewofsection"):
+            self.event(api, args, 0, "process", note="unmaps the image of another process (hollowing)")
+            return 0
+        if key in ("resumethread", "ntresumethread", "setthreadcontext", "getthreadcontext", "wow64setthreadcontext",
+                   "wow64getthreadcontext", "ntsetcontextthread", "ntgetcontextthread"):
+            self.event(api, args, 1, "process")
+            return 1 if not key.startswith("nt") else 0
+        if key in ("winexec", "shellexecute", "shellexecuteex", "system", "_wsystem"):
+            line = " ".join(x for x in (self.text(v) for v in args) if x)
+            self.event(api, [line], 33, "process", op="process_create", command_line=line)
+            return 33
+        if key in ("regsetvalueex", "regsetkeyvalue", "ntsetvaluekey", "regcreatekeyex", "regopenkeyex",
+                   "ntcreatekey", "ntopenkey"):
+            vals = [self.text(v) for v in args if isinstance(v, (bytes, str)) or (isinstance(v, int) and self.where(v))]
+            self.event(api, vals or args, 0, "registry", op="reg_write_value" if "set" in key else "reg_open_key",
+                       path=" ".join(vals)[:300])
+            return 0
+        if key in ("urldownloadtofile", "urldownloadtocachefile", "internetopenurl", "winhttpopenrequest",
+                   "winhttpconnect", "internetconnect", "httpopenrequest"):
+            vals = [self.text(v) for v in args]
+            url = next((v for v in vals if "://" in v or "." in v), "")
+            self.event(api, [v for v in vals if v][:3], 0x80004005, "network", op="http_request", url=url,
+                       note="no network in the sandbox: the download fails")
+            return 0x80004005 if key.startswith("urldownload") else 0
+        if key in ("createfile", "ntcreatefile"):
+            path = self.text(a[0])
+            h = self.handles
+            self.handles += 4
+            self.procs[h] = path or "file"
+            self.event(api, [path], hex(h), "file", op="file_create", path=path)
+            return h
+        if key in ("writefile", "ntwritefile"):
+            data = self.data(a[1], int(a[2] or 0))
+            path = self.procs.get(a[0], hex(a[0] or 0))
+            self.event(api, [path, f"{len(data)} bytes"], 1, "file", op="file_write", path=path)
+            self.keep(data, _base(path) or "file.bin", f"file written by the script: {path}")
+            return 1
+        if key in ("loadlibrary", "loadlibraryex", "getmodulehandle", "ldrloaddll"):
+            mod = _base(self.text(a[0])).lower() or "module"
+            h = self.mods.setdefault(mod, 0x70000000 + 0x100000 * len(self.mods))
+            self.event(api, [mod], hex(h), "loading")
+            return h
+        if key == "getprocaddress":
+            fn = self.text(a[1])
+            mod = next((m for m, h in self.mods.items() if h == a[0]), "module")
+            addr = 0x7F000000 + 0x10 * len(self.funcs)
+            self.funcs[addr] = (mod, fn)
+            self.event(api, [mod, fn], hex(addr), "loading")
+            return addr
+        if key in ("virtualquery", "ntqueryvirtualmemory", "virtualqueryex"):
+            self.event(api, args, 0, "memory", note="outside the model: no region")
+            return 0 if key != "ntqueryvirtualmemory" else 0xC000000D
+        answers = {"getconsolewindow": 0x10010, "showwindow": 1, "freeconsole": 1, "closehandle": 1, "getlasterror": 0,
+                   "getcurrentprocess": -1 & 0xFFFFFFFFFFFFFFFF, "getcurrentprocessid": 4000,
+                   "getcurrentthreadid": 4004, "isdebuggerpresent": 0, "checkremotedebuggerpresent": 1,
+                   "virtualfree": 1, "heapfree": 1, "localfree": 0, "flushinstructioncache": 1,
+                   "waitforsingleobject": 0, "messagebox": 1}
+        if key in ("sleep", "sleepex"):
+            self.event(api, args, "", "other")
+            return 0
+        if key in ("gettickcount", "gettickcount64"):
+            self.tick += 1000
+            return self.tick
+        ret = answers.get(key, 1)
+        self.event(api, args, ret, _CAT.get(key, "other"), note="" if key in answers else "not modelled: answered 1")
+        return ret
+
+    def save(self) -> None:
+        with open(os.path.join(self.out, "events.json"), "w", encoding="utf-8") as f:
+            json.dump({"events": self.events, "files": self.files}, f)
+
+
+_KNOWN = {"createprocess", "loadlibrary", "loadlibraryex", "getmodulehandle", "regsetvalueex", "regcreatekeyex",
+          "regopenkeyex", "urldownloadtofile", "urldownloadtocachefile", "internetopenurl", "createfile",
+          "shellexecute", "shellexecuteex", "messagebox", "enumsystemlocales", "createprocessasuser",
+          "regsetkeyvalue", "internetconnect", "httpopenrequest", "enumdatetimeformats", "enumtimeformats",
+          "enumfonts", "enumfontfamilies", "enumuilanguages", "certenumsystemstore", "callwindowproc"}
+_CAT = {"showwindow": "other", "getconsolewindow": "other"}
+
+
+def _base(p: str) -> str:
+    return str(p or "").replace("/", "\\").rstrip("\\").rsplit("\\", 1)[-1].strip('" ')
+
+
+def _short(v, n: int = 300) -> str:
+    if isinstance(v, (bytes, bytearray)):
+        v = bytes(v[:n]).decode("latin-1")
+    elif isinstance(v, int) and not isinstance(v, bool):
+        v = hex(v)
+    s = str(v if v is not None else "")
+    return s if len(s) <= n else s[:n] + "…"
+
+
+# ---------------------------------------------------------------- LuaJIT adapter (ffi → the model, via lupa)
+LUA_FFI = r'''
+local W = ...
+local ffi = {os = "Windows", arch = "x64"}
+local SIZES = {char=1, uint8_t=1, int8_t=1, unsigned_char=1, BYTE=1, wchar_t=2, WCHAR=2, short=2, uint16_t=2,
+  WORD=2, int=4, uint32_t=4, int32_t=4, DWORD=4, BOOL=4, LONG=4, ULONG=4, float=4, double=8, int64_t=8,
+  uint64_t=8, size_t=8, SIZE_T=8, uintptr_t=8, intptr_t=8, ULONG_PTR=8, HANDLE=8, LPVOID=8, PVOID=8}
+local PTRRET = {}
+local P = {}
+P.__index = function(t, k)
+  if type(k) == "number" then
+    local es = rawget(t, "__es")
+    local b = W.read(t.__addr + k * es, es)
+    local v = 0
+    for i = #b, 1, -1 do v = v * 256 + b:byte(i) end
+    return v
+  end
+  return rawget(t, "__f")[k]
+end
+P.__newindex = function(t, k, v)
+  if type(k) == "number" then
+    local es = rawget(t, "__es")
+    if type(v) ~= "number" then v = (type(v) == "table" and v.__addr) or 0 end
+    local s = {}
+    for i = 1, es do s[i] = string.char(v % 256); v = math.floor(v / 256) end
+    W.write(t.__addr + k * es, table.concat(s))
+  else
+    rawget(t, "__f")[k] = v
+  end
+end
+P.__eq = function(a, b) return rawget(a, "__addr") == rawget(b, "__addr") end
+P.__add = function(a, n) return setmetatable({__addr = a.__addr + n * a.__es, __es = a.__es, __f = {}}, P) end
+P.__tostring = function(t) return string.format("cdata<%s>: 0x%x", t.__ct or "void *", t.__addr) end
+local function esize(ct)
+  ct = tostring(ct):gsub("const ", ""):gsub("%[.*%]", ""):gsub("%s+$", ""):gsub("^%s+", "")
+  if ct:find("%*") then return 8 end
+  return SIZES[ct:gsub(" ", "_")] or 8
+end
+local function ptr(addr, ct) return setmetatable({__addr = addr, __es = esize((ct or ""):gsub("%*%s*$", "")), __ct = ct, __f = {}}, P) end
+local function raw(v)
+  if type(v) == "table" and rawget(v, "__addr") then return v.__addr end
+  if type(v) == "boolean" then return v and 1 or 0 end
+  return v
+end
+local function lib(name)
+  return setmetatable({}, {__index = function(_, fn)
+    return function(...)
+      local args = {...}
+      local n = select("#", ...)
+      for i = 1, n do args[i] = raw(args[i]) end
+      local r = W.call(name, fn, unpack(args, 1, n))
+      if PTRRET[fn] then
+        if r == 0 then return nil end
+        return ptr(r, "void *")
+      end
+      return r
+    end
+  end})
+end
+function ffi.cdef(s)
+  W.note("ffi.cdef", s)
+  for ret, fn in tostring(s):gmatch("([%w_%s%*]-)%s*%f[%w_]([%w_]+)%s*%(") do
+    if ret:find("%*") or ret:find("HANDLE") or ret:find("LPVOID") or ret:find("PVOID") or ret:find("HMODULE")
+       or ret:find("FARPROC") or ret:find("HWND") then PTRRET[fn] = true end
+  end
+end
+function ffi.load(name) W.note("ffi.load", name); return lib(name) end
+ffi.C = lib("C")
+function ffi.new(ct, n, ...)
+  ct = tostring(ct)
+  local count = 1
+  if ct:find("%[%?%]") then count = tonumber(n) or 1 elseif ct:find("%[(%d+)%]") then count = tonumber(ct:match("%[(%d+)%]")) end
+  local es = esize(ct)
+  local size = math.max(es * count, ct:find("%[") and 1 or 512)
+  local p = ptr(W.alloc(size), ct)
+  rawset(p, "__es", es)
+  local init = (ct:find("%[%?%]") and select(1, ...)) or (not ct:find("%[%?%]") and n) or nil
+  if type(init) == "string" then W.write(p.__addr, init) end
+  return p
+end
+function ffi.copy(dst, src, len)
+  if type(src) == "table" then src = W.read(src.__addr, len) end
+  if len then src = tostring(src):sub(1, len) end
+  W.copy(raw(dst), src)
+end
+function ffi.fill(dst, len, c) W.write(raw(dst), string.rep(string.char(c or 0), len)) end
+function ffi.cast(ct, v)
+  ct = tostring(ct)
+  local a = raw(v)
+  if ct:find("%(%s*%*") then
+    return function(...) local args = {...}; for i = 1, select("#", ...) do args[i] = raw(args[i]) end
+      return W.exec("ffi.cast(function pointer)()", a or 0, unpack(args)) end
+  end
+  if ct:find("%*") then return ptr(type(a) == "number" and a or 0, ct) end
+  return type(a) == "number" and a or 0
+end
+function ffi.string(p, n)
+  local a = raw(p)
+  if type(a) == "string" then return n and a:sub(1, n) or a end
+  return W.str(a or 0, n)
+end
+function ffi.sizeof(ct, n) if type(ct) == "table" then return 8 end; return esize(ct) * (n or 1) end
+function ffi.typeof(ct) return function(n, ...) return ffi.new(ct, n, ...) end end
+ffi.metatype = function(ct) return ffi.typeof(ct) end
+function ffi.istype() return false end
+function ffi.abi(x) return x == "64bit" or x == "win" or x == "le" end
+function ffi.gc(o) return o end
+function ffi.offsetof() return 0 end
+function ffi.errno() return 0 end
+return ffi
+'''
+
+
+def run_lua(win: Win, path: str) -> None:
+    from lupa import luajit21 as lupa  # LuaJIT 2.1, as the hosts ship it (bit, unpack, goto, …)
+    L = lupa.LuaRuntime(unpack_returned_tuples=True, register_eval=False, register_builtins=False, encoding=None)
+    g = L.globals()
+
+    class Bridge:
+        def call(self, dll, fn, *args):
+            return win.call(_s(dll), _s(fn), [_s(x) if isinstance(x, (bytes, bytearray)) else x for x in args])
+
+        def exec(self, how, addr, *args):
+            return win.run_code(_s(how), int(addr or 0), list(args))
+
+        def alloc(self, size):
+            return win.alloc(int(size))
+
+        def write(self, addr, data):
+            win.write(int(addr), bytes(data))
+
+        def copy(self, addr, data):
+            data = bytes(data or b"")
+            if isinstance(addr, int):
+                win.write(addr, data)
+            win.event("ffi.copy", [hex(addr) if isinstance(addr, int) else addr, f"{len(data)} bytes"], "", "memory")
+            if data[:2] == b"MZ":
+                win.keep(data, "pe_in_memory.exe", "a program copied into memory (ffi.copy)")
+
+        def read(self, addr, n):
+            return win.read(int(addr), int(n)).ljust(int(n), b"\0")
+
+        def str(self, addr, n=None):
+            b = win.read(int(addr), None if n is None else int(n))
+            return b if n is not None else b.split(b"\0", 1)[0]
+
+        def note(self, what, s):
+            win.event(_s(what), [_s(s)[:300] if isinstance(s, bytes) else s], "", "loading")
+
+    ffi = L.execute(LUA_FFI, Bridge())
+    g.package.loaded[b"ffi"] = ffi
+    g.package.preload[b"ffi"] = L.eval("function(...) return package.loaded.ffi end")
+    os_t = g.os
+    for name in (b"execute", b"remove", b"rename", b"exit", b"tmpname"):
+        os_t[name] = L.eval(f"function(...) return nil, 'blocked by DocuTraceX ({name.decode()})' end")
+
+    def popen(cmd, *_a):
+        win.event("io.popen", [_s(cmd)], "", "process", op="process_create", command_line=_s(cmd))
+    g.io[b"popen"] = popen
+    g.os[b"execute"] = lambda *a: (win.event("os.execute", [_s(x) for x in a], "", "process", op="process_create",
+                                             command_line=" ".join(_s(x) for x in a)), 0)[1]
+    g.package[b"loadlib"] = None
+    g.package[b"cpath"] = b""
+    real_open = g.io.open
+
+    def io_open(name, mode=b"r"):
+        m = _s(mode)
+        if any(c in m for c in "wa+"):
+            buf = []
+
+            class F:
+                def write(self, *parts):
+                    buf.extend(bytes(p) if isinstance(p, (bytes, bytearray)) else str(p).encode() for p in parts[1:] or parts)
+                    return self
+
+                def close(self, *_a):
+                    data = b"".join(buf)
+                    win.event("io.open", [_s(name), m, f"{len(data)} bytes"], "", "file", op="file_write",
+                              path=_s(name))
+                    win.keep(data, _base(_s(name)) or "file.bin", f"file written by the script: {_s(name)}")
+                    return True
+
+                def setvbuf(self, *_a):
+                    return True
+
+                def flush(self, *_a):
+                    return True
+            return F()
+        return real_open(name, mode)
+    g.io[b"open"] = io_open
+    with open(path, "rb") as f:
+        src = f.read()
+    fn = L.eval("function(s, n) return load(s, n) end")(src, b"@" + os.path.basename(path).encode())
+    if isinstance(fn, tuple):
+        fn, err = fn[0], fn[1]
+        if fn is None:
+            raise SyntaxError(_s(err))
+    fn()
+
+
+def _s(v) -> str:
+    return v.decode("latin-1") if isinstance(v, (bytes, bytearray)) else str(v if v is not None else "")
+
+
+# ---------------------------------------------------------------- Python adapter (ctypes → the model)
+def run_python(win: Win, path: str) -> None:
+    import ctypes as real
+    import socket
+    import subprocess
+    import types
+
+    try:
+        from ctypes import wintypes
+    except (ImportError, ValueError):
+        wintypes = None
+    mod = types.ModuleType("ctypes")
+    mod.__dict__.update({k: v for k, v in real.__dict__.items() if not k.startswith("__")})
+    mod.__path__ = list(getattr(real, "__path__", []))   # ctypes.wintypes, ctypes.util still import
+    if wintypes is not None:
+        mod.wintypes = wintypes
+
+    def arg(v):
+        if isinstance(v, (real._SimpleCData,)):
+            return v.value
+        if isinstance(v, (real.Array, real.Structure, real.Union)):
+            return bytes(memoryview(v).cast("B"))
+        if isinstance(v, (real._Pointer, real.c_void_p)):
+            return getattr(v, "value", 0) or 0
+        if isinstance(v, str):
+            return v.encode("utf-16-le") + b"\0\0"
+        return v
+
+    class Func:
+        def __init__(self, dll, name):
+            self.dll, self.name, self.restype, self.argtypes, self.errcheck = dll, name, None, None, None
+
+        def __call__(self, *args):
+            outs, conv = [], []
+            for v in args:
+                obj = getattr(v, "_obj", v) if type(v).__name__ == "CArgObject" else v      # byref(x)
+                if isinstance(obj, (real.Array, real.Structure, real.Union)):
+                    size = real.sizeof(obj)                  # a buffer of the script: through the model and back
+                    addr = win.alloc(size)
+                    win.write(addr, bytes(memoryview(obj).cast("B")))
+                    outs.append((obj, addr, size))
+                    conv.append(addr)
+                else:
+                    conv.append(arg(v))
+            ret = win.call(self.dll, self.name, conv)
+            for obj, addr, size in outs:
+                real.memmove(obj, win.read(addr, size).ljust(size, b"\0"), size)
+            return ret
+
+    class Lib:
+        def __init__(self, name, *_a, **_k):
+            self._name = _base(str(name)).lower()
+
+        def __getattr__(self, fn):
+            if fn.startswith("__"):
+                raise AttributeError(fn)
+            f = Func(self._name, fn)
+            setattr(self, fn, f)
+            return f
+
+        __getitem__ = __getattr__
+
+    class Loader:
+        def __getattr__(self, name):
+            return Lib(name)
+
+        def LoadLibrary(self, name):
+            return Lib(name)
+
+    mod.windll = mod.oledll = mod.cdll = Loader()
+    mod.WinDLL = mod.OleDLL = mod.CDLL = mod.PyDLL = Lib
+    mod.GetLastError = lambda: 0
+    mod.FormatError = lambda *a: "error"
+    mod.WinError = lambda *a: OSError("WinError")
+    mod.get_last_error = lambda: 0
+
+    def memmove(dst, src, n):
+        n = int(n)
+        if isinstance(dst, int):
+            data = win.data(arg(src), n) if not isinstance(src, int) else win.read(src, n)
+            if not win.write(dst, data):
+                raise OSError("DocuTraceX: write outside the model refused")
+            win.event("ctypes.memmove", [hex(dst), f"{len(data)} bytes"], "", "memory")
+            if data[:2] == b"MZ":
+                win.keep(data, "pe_in_memory.exe", "a program copied into memory (ctypes.memmove)")
+            return dst
+        if isinstance(src, int):                     # model → a real buffer of the script
+            data = win.read(src, n).ljust(n, b"\0")
+            return real.memmove(dst, data, n)
+        return real.memmove(dst, src, n)
+    mod.memmove = memmove
+    mod.memset = lambda dst, c, n: (win.write(dst, bytes([c]) * int(n)) if isinstance(dst, int) else real.memset(dst, c, n))
+    mod.string_at = lambda addr, size=-1: (win.read(addr, None if size < 0 else size) if isinstance(addr, int)
+                                           else real.string_at(addr, size))
+
+    def functype(factory):
+        def make(restype, *argtypes, **kw):
+            real_t = factory(restype, *argtypes, **kw)
+
+            class T:
+                def __new__(cls, x=None):
+                    if isinstance(x, int):
+                        return lambda *a: win.run_code("ctypes function pointer()", x, [arg(v) for v in a])
+                    return real_t(x)
+            T._real = real_t
+            return T
+        return make
+    mod.CFUNCTYPE = functype(real.CFUNCTYPE)
+    mod.WINFUNCTYPE = functype(real.CFUNCTYPE)
+
+    def cast(obj, typ):
+        if getattr(typ, "_real", None) is not None:
+            return typ(obj if isinstance(obj, int) else arg(obj))
+        if isinstance(obj, int) and win.where(obj):
+            return obj                               # a model address stays a number
+        return real.cast(obj, typ)
+    mod.cast = cast
+    sys.modules["ctypes"] = mod
+
+    def blocked_run(*a, **k):
+        cmd = a[0] if a else k.get("args")
+        line = cmd if isinstance(cmd, str) else " ".join(map(str, cmd or []))
+        win.event("subprocess", [line], "", "process", op="process_create", command_line=line)
+        raise PermissionError("DocuTraceX: processes are recorded, not started")
+    subprocess.Popen = subprocess.run = subprocess.call = subprocess.check_call = subprocess.check_output = blocked_run
+    os.system = lambda c: (win.event("os.system", [c], "", "process", op="process_create", command_line=c), 0)[1]
+    os.popen = lambda c, *a: (win.event("os.popen", [c], "", "process", op="process_create", command_line=c),
+                              __import__("io").StringIO(""))[1]
+
+    class NoSocket:
+        def __init__(self, *a, **k):
+            pass
+
+        def connect(self, addr):
+            win.event("socket.connect", [str(addr)], "", "network", op="connect", url=str(addr))
+            raise OSError("DocuTraceX: no network")
+
+        def __getattr__(self, n):
+            return lambda *a, **k: None
+    socket.socket = NoSocket
+    real_open = builtins.open
+
+    def _open(file, mode="r", *a, **k):
+        if isinstance(file, str) and any(c in mode for c in "wax+") and not file.startswith(win.out):
+            path = file
+
+            class F:
+                def __init__(self):
+                    self.buf = []
+
+                def write(self, d):
+                    self.buf.append(d.encode() if isinstance(d, str) else bytes(d))
+                    return len(d)
+
+                def close(self):
+                    if self.buf is None:
+                        return
+                    data, self.buf = b"".join(self.buf), None
+                    win.event("open/write", [path, f"{len(data)} bytes"], "", "file", op="file_write", path=path)
+                    win.keep(data, _base(path) or "file.bin", f"file written by the script: {path}")
+
+                def __del__(self):                     # closed when dropped, as a real file is flushed
+                    self.close()
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *e):
+                    self.close()
+            return F()
+        return real_open(file, mode, *a, **k)
+    builtins.open = _open
+    import runpy
+    runpy.run_path(path, run_name="__main__")
+
+
+def main() -> int:
+    lang, script, out = sys.argv[1], sys.argv[2], sys.argv[3]
+    win = Win(out)
+    t0 = time.time()
+    try:
+        (run_lua if lang == "lua" else run_python)(win, script)
+        status = "finished"
+    except SystemExit:
+        status = "exited"
+    except BaseException as e:  # noqa: BLE001 - the script's own error ends it, as it would for real
+        status = f"error: {type(e).__name__}: {str(e)[:300]}"
+    win.event("script", [status], "", "other", note=f"{time.time() - t0:.1f} s")
+    win.save()
+    print(status)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
