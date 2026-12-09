@@ -1448,7 +1448,11 @@ def run_script():
     # a PowerShell script that calls Windows through P/Invoke (Add-Type [DllImport], function pointers) runs under
     # winmock's PowerShell adapter, so its memory, threads and processes reach the shared model; others: box-ps
     pinvoke = CFG["kind"] == "ps" and _re.search(rb"DllImport|GetDelegateForFunctionPointer", SAMPLE, _re.IGNORECASE)
-    if CFG["kind"] in ("lua", "py") or pinvoke:
+    # a script for Node that loads an FFI package (koffi, ffi-napi) calls Windows directly: winmock's Node adapter
+    node_ffi = CFG["kind"] == "js" and _re.search(rb"""require\s*\(\s*['"`](?:koffi|ffi-napi|ffi|node-ffi|"""
+                                                   rb"""@lwahonen/ffi-napi)['"`]""", SAMPLE)
+    lang = "ps" if pinvoke else "node" if node_ffi else CFG["kind"]
+    if CFG["kind"] in ("lua", "py") or pinvoke or node_ffi:
         tool = "winmock"
         if pinvoke:
             if not os.path.isfile(PWSH):
@@ -1470,7 +1474,7 @@ def run_script():
             if not os.path.exists(cp):
                 with open(cp, "wb") as f:
                     f.write(cdata)
-        cmd = [sys.executable, "-I", wm, CFG["kind"], src, out]
+        cmd = [sys.executable, "-I", wm, lang, src, out]
     elif CFG["kind"] == "js":
         tool = "box-js"
         if not os.path.isfile(BOXJS):

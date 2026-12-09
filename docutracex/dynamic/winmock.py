@@ -1,13 +1,13 @@
 """winmock: run a script with its own interpreter, its calls into Windows answered by one model.
 
 Malware that ships an interpreter (LuaJIT, Python…) talks to Windows through the language's native bridge (LuaJIT
-``ffi``, Python ``ctypes``, PowerShell ``Add-Type`` P/Invoke). Inside the sandbox those bridges are replaced by adapters to a single model of the
+``ffi``, Python ``ctypes``, PowerShell ``Add-Type`` P/Invoke, Node ``koffi`` / ``ffi-napi``). Inside the sandbox those bridges are replaced by adapters to a single model of the
 Windows API: memory (allocations, copies, protections), threads and callbacks (code is never run: the bytes it
 would run become dumps), processes (CreateProcess, hollowing, remote writes), the registry, files and downloads
 (recorded, the network is not there). The script runs at native speed, so a decoder that would take hours
 instruction by instruction in the emulator finishes in seconds; what it does is recorded in order.
 
-Usage (inside the sandbox only): ``python3 winmock.py <lua|py|ps> <script> <out dir>`` → ``<out>/events.json`` and
+Usage (inside the sandbox only): ``python3 winmock.py <lua|py|ps|node> <script> <out dir>`` → ``<out>/events.json`` and
 ``<out>/files/*`` (+ ``origins.json``). A language adds an adapter, never its own model.
 """
 
@@ -818,29 +818,36 @@ def _pwsh() -> str:
 
 def run_ps(win: Win, path: str) -> None:
     """Run a PowerShell script with pwsh, its P/Invoke calls answered by the model."""
+    with open(path, "rb") as f:
+        code = f.read().decode("utf-8-sig", "replace")
+    code = _PS_MARSHAL.sub("[WinMockBridge]::ForPointer", code)
+    env = dict(os.environ, DOTNET_EnableWriteXorExecute="0", POWERSHELL_TELEMETRY_OPTOUT="1",
+               DOTNET_CLI_TELEMETRY_OPTOUT="1", POWERSHELL_UPDATECHECK="Off")
+    _run_bridged(win, [_pwsh(), "-NoProfile", "-NonInteractive", "-File", "{prelude}", "-Script", "{script}",
+                       "-Req", "{req}", "-Resp", "{resp}", "-Bridge", "{bridge}"],
+                 {"prelude.ps1": WINMOCK_PS_PRELUDE, "bridge.cs": WINMOCK_BRIDGE_CS, "script.ps1": code},
+                 "powershell", env)
+
+
+def _run_bridged(win: Win, argv: list[str], texts: dict[str, str], label: str, env: dict) -> None:
+    """Start the interpreter with its prelude and answer its calls (JSON lines over two FIFOs) until it ends."""
     import base64
     import subprocess
     import threading
 
     out = win.out
-    with open(path, "rb") as f:
-        code = f.read().decode("utf-8-sig", "replace")
-    code = _PS_MARSHAL.sub("[WinMockBridge]::ForPointer", code)
-    files = {n: os.path.join(out, n) for n in ("script.ps1", "prelude.ps1", "bridge.cs", "req", "resp")}
-    for n, text in (("script.ps1", code), ("prelude.ps1", WINMOCK_PS_PRELUDE), ("bridge.cs", WINMOCK_BRIDGE_CS)):
-        with open(files[n], "w", encoding="utf-8") as f:
+    files = {"req": os.path.join(out, "req"), "resp": os.path.join(out, "resp")}
+    for n, text in texts.items():
+        files[n.split(".")[0]] = os.path.join(out, n)
+        with open(files[n.split(".")[0]], "w", encoding="utf-8") as f:
             f.write(text)
     for n in ("req", "resp"):
         os.mkfifo(files[n])
-    env = dict(os.environ, DOTNET_EnableWriteXorExecute="0", POWERSHELL_TELEMETRY_OPTOUT="1",
-               DOTNET_CLI_TELEMETRY_OPTOUT="1", POWERSHELL_UPDATECHECK="Off")
-    proc = subprocess.Popen([_pwsh(), "-NoProfile", "-NonInteractive", "-File", files["prelude.ps1"], "-Script",
-                             files["script.ps1"], "-Req", files["req"], "-Resp", files["resp"], "-Bridge",
-                             files["bridge.cs"]], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT)
+    argv = [a.format(**files) if a.startswith("{") else a for a in argv]
+    proc = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     pipes: dict = {}
 
-    def opener() -> None:                          # blocks until pwsh opens its ends
+    def opener() -> None:                          # blocks until the interpreter opens its ends
         pipes["r"] = open(files["req"], encoding="utf-8")  # noqa: SIM115 (kept open for the run)
         pipes["w"] = open(files["resp"], "w", encoding="utf-8")  # noqa: SIM115
     t = threading.Thread(target=opener, daemon=True)
@@ -853,7 +860,11 @@ def run_ps(win: Win, path: str) -> None:
                 msg = json.loads(line)
             except ValueError:
                 break
-            ret = _ps_answer(win, msg, base64)
+            if msg.get("dll") == "node":
+                win.event(f"node.{msg.get('name')}", msg.get("args") or [], "", "loading")
+                ret = 0
+            else:
+                ret = _ps_answer(win, msg, base64)
             ret = int(ret) if isinstance(ret, int) else 0
             ret = ret - (1 << 64) if ret >= 1 << 63 else ret
             pipes["w"].write(json.dumps({"ret": ret}) + "\n")
@@ -865,9 +876,9 @@ def run_ps(win: Win, path: str) -> None:
         so = proc.communicate()[0]
     text = (so or b"").decode("utf-8", "replace").strip()
     if text:
-        win.event("powershell.output", [text[-2000:]], "", "other")
+        win.event(f"{label}.output", [text[-2000:]], "", "other")
     if proc.returncode:
-        raise RuntimeError(f"pwsh exited with code {proc.returncode}")
+        raise RuntimeError(f"{label} exited with code {proc.returncode}")
 
 
 def _ps_answer(win: Win, msg: dict, base64) -> int:
@@ -885,13 +896,94 @@ def _ps_answer(win: Win, msg: dict, base64) -> int:
     return win.call(str(msg.get("dll") or ""), str(msg.get("name") or ""), args)
 
 
+# ---------------------------------------------------------------- Node adapter (koffi / ffi-napi → the model)
+# A script for Node reaches Windows through an FFI package (koffi, ffi-napi / node-ffi). The prelude makes
+# require() of those packages return stand-ins whose functions ask this model over a pipe, synchronously
+# (fs.writeSync / readSync on FIFOs). Addresses are the model's: buffers passed to a call are its bytes.
+WINMOCK_NODE_PRELUDE = r"""
+'use strict';
+const fs = require('fs'), Module = require('module'), path = require('path');
+const [, , script, reqPath, respPath] = process.argv;
+const W = fs.openSync(reqPath, 'w'), R = fs.openSync(respPath, 'r');
+let rbuf = '';
+function ask(dll, name, args) {
+  const conv = a => (a === null || a === undefined) ? 0
+    : (typeof a === 'bigint') ? Number(a)
+    : Buffer.isBuffer(a) ? { b64: a.toString('base64') }
+    : (a instanceof ArrayBuffer || ArrayBuffer.isView(a)) ? { b64: Buffer.from(a.buffer || a).toString('base64') }
+    : (typeof a === 'boolean') ? (a ? 1 : 0)
+    : (typeof a === 'object') ? JSON.stringify(a) : a;
+  fs.writeSync(W, JSON.stringify({ dll, name, args: args.map(conv) }) + '\n');
+  const chunk = Buffer.alloc(4096);
+  while (rbuf.indexOf('\n') < 0) {
+    const n = fs.readSync(R, chunk, 0, chunk.length, null);
+    if (n <= 0) return 0;
+    rbuf += chunk.toString('utf8', 0, n);
+  }
+  const i = rbuf.indexOf('\n'), line = rbuf.slice(0, i);
+  rbuf = rbuf.slice(i + 1);
+  return JSON.parse(line).ret;
+}
+function lib(dll) {
+  dll = String(dll || '');
+  const fn = name => (...a) => ask(dll, name, a);
+  return {
+    // koffi: lib.func('void* __stdcall VirtualAlloc(void*, size_t, uint32, uint32)') or lib.func(name, ret, [args])
+    func(decl) { const m = /([A-Za-z_]\w*)\s*\(/.exec(String(decl)); return fn(m && arguments.length === 1 ? m[1] : String(decl)); },
+    stdcall(decl) { return this.func(...arguments); }, cdecl(decl) { return this.func(...arguments); },
+    unload() {},
+  };
+}
+const koffi = new Proxy({
+  load: lib, pointer: () => 'void*', struct: () => ({}), array: () => ({}), alias: () => ({}), opaque: () => ({}),
+  proto: () => ({}), register: (f) => f, unregister() {}, sizeof: () => 8, as: (v) => v, out: (t) => t, inout: (t) => t,
+  decode: () => 0, encode() {}, address: () => 0, alloc: (t, n) => Buffer.alloc(Math.max(1, Number(n) || 8)),
+  free() {}, call: (p, t, ...a) => ask('ptr', '0x' + Number(p).toString(16), a),
+}, { get: (o, k) => (k in o ? o[k] : () => ({})) });
+const ffi = {
+  Library(dll, defs) { const L = {}; for (const k of Object.keys(defs || {})) L[k] = (...a) => ask(String(dll), k, a); return L; },
+  Function: () => (p) => (...a) => ask('ptr', '0x' + Number(p).toString(16), a),
+  Callback: (r, a, f) => f, DynamicLibrary: function (dll) { return { get: (n) => n }; }, types: {},
+};
+const ref = new Proxy({ alloc: (t, v) => Buffer.alloc(8), types: {}, refType: (t) => t, NULL: Buffer.alloc(8),
+  address: () => 0, deref: (b) => b, readPointer: () => Buffer.alloc(8) }, { get: (o, k) => (k in o ? o[k] : () => ({})) });
+const stand = { 'koffi': koffi, 'ffi-napi': ffi, 'ffi': ffi, 'node-ffi': ffi, '@lwahonen/ffi-napi': ffi,
+                'ref-napi': ref, 'ref': ref, 'ref-struct-napi': () => function () { return {}; },
+                'ref-array-napi': () => function () { return []; } };
+const load = Module._load;
+Module._load = function (req, parent, isMain) {
+  if (Object.prototype.hasOwnProperty.call(stand, req)) {
+    ask('node', 'require', [req]);
+    return stand[req];
+  }
+  return load.apply(this, arguments);
+};
+process.argv = [process.argv[0], script];
+require(path.resolve(script));
+"""
+
+
+def _node() -> str:
+    import shutil
+    for c in (os.environ.get("WINMOCK_NODE"), "/usr/bin/node", shutil.which("node"), shutil.which("nodejs")):
+        if c and os.path.isfile(c):
+            return c
+    raise RuntimeError("Node is not installed in this image: run prepare_dtx.sh again and create a new image")
+
+
+def run_node(win: Win, path: str) -> None:
+    """Run a Node script with node, its koffi / ffi-napi calls answered by the model."""
+    _run_bridged(win, [_node(), "--no-deprecation", "{prelude}", path, "{req}", "{resp}"],
+                 {"prelude.js": WINMOCK_NODE_PRELUDE}, "node", dict(os.environ, NODE_OPTIONS=""))
+
+
 
 def main() -> int:
     lang, script, out = sys.argv[1], sys.argv[2], sys.argv[3]
     win = Win(out)
     t0 = time.time()
     try:
-        {"lua": run_lua, "ps": run_ps}.get(lang, run_python)(win, script)
+        {"lua": run_lua, "ps": run_ps, "node": run_node}.get(lang, run_python)(win, script)
         status = "finished"
     except SystemExit:
         status = "exited"

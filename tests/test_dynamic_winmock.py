@@ -143,3 +143,27 @@ def test_powershell_rewrite_of_externs() -> None:
     assert "class WinMockBridge" in winmock.WINMOCK_BRIDGE_CS and "Rewrite" in winmock.WINMOCK_BRIDGE_CS
     code = "$d = [System.Runtime.InteropServices.Marshal]::GetDelegateForFunctionPointer($p, [Func[int]])"
     assert winmock._PS_MARSHAL.sub("[WinMockBridge]::ForPointer", code).startswith("$d = [WinMockBridge]::ForPointer(")
+
+
+def test_node_ffi_adapter(tmp_path) -> None:
+    """koffi and ffi-napi calls of a Node script reach the same model."""
+    import shutil
+    if not shutil.which("node"):
+        pytest.skip("node not available")
+    from docutracex.dynamic import winmock
+    src = tmp_path / "loader.js"
+    src.write_bytes(_sample("javascript/sample_node_ffi_loader.js"))
+    out = tmp_path / "out"
+    out.mkdir()
+    win = winmock.Win(str(out))
+    winmock.run_node(win, str(src))
+    apis = [e["api"] for e in win.events]
+    for a in ("node.require", "kernel32.VirtualAlloc", "kernel32.RtlMoveMemory", "kernel32.CreateThread",
+              "shell32.ShellExecuteA", "advapi32.RegSetKeyValueA"):
+        assert a in apis, (a, apis)
+    assert next(e for e in win.events if e["api"] == "shell32.ShellExecuteA")["command_line"] == \
+        "open cmd.exe /c start factura.exe"
+    dump = win.files[0]
+    data = (out / "files" / dump["arc"].split("/", 1)[1]).read_bytes()
+    assert data[:2] == b"MZ" and b"Factura 2026-0187 inert stub" in data
+    assert any(e["api"] == "node.output" and "Factura 2026-0187 done" in e["args"][0] for e in win.events)

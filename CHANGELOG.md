@@ -1,3 +1,10 @@
+## 1.333.0 — 2026-12-09 (#430)
+
+**Node scripts that call Windows through FFI now run under winmock**
+
+- In the Dynamic tab (extended mode), a `.js` for Node that loads `koffi` or `ffi-napi` runs with its Windows calls answered by winmock: memory it would run becomes a dump, commands and registry writes become events.
+- Other JavaScript still runs in box-js.
+
 ## 1.332.0 — 2026-12-09 (#429)
 
 **PowerShell loaders that call Windows directly now run under winmock**
