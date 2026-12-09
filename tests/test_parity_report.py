@@ -111,3 +111,14 @@ def test_end_to_end_on_inert_samples(tmp_path: Path, monkeypatch) -> None:
     rep2 = pr.run(None, cases_dir, tmp_path / "out2", [], ["pyxlsb2"])
     assert [t["id"] for t in rep2["tools"]] == ["pyxlsb2"]
     assert rep2["tools"][0]["samples_compared"] == 1 and rep2["tools"][0]["verdict"] == "ready to retire"
+
+
+def test_normalisations_that_are_not_detection_gaps() -> None:
+    # pdf-parser's --search is a substring match: /EmbeddedFiles is not an /EmbeddedFile object
+    out = ("obj 1 0\n Type: /Catalog\n<< /Names << /EmbeddedFiles << /Names [(f.exe) 11 0 R] >> >> >>\n\n"
+           "obj 10 0\n Type: /EmbeddedFile\n<< /Type /EmbeddedFile /Length 40 >>\n")
+    assert pr.pdf_parser_objects(out, "/EmbeddedFile") == ["10"]
+    # the watermark note the own view adds is not data
+    view = {"hosts": ["CDN-Update.example.net"],
+            "summary": {"Watermark": "0 — trial / no licence — shared by every trial or cracked build"}}
+    assert pr._cobalt_items(view) == {"host cdn-update.example.net", "Watermark: 0"}
