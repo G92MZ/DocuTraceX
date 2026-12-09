@@ -4,6 +4,15 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.328.0 — 2026-12-09 (#425)
+
+**Inno Setup installers read by DocuTraceX itself (first step to replace innounp)**
+
+- Inno Setup 5.5 to 7.2 installers now show their setup header — application name, version, publisher, install folder, mutexes — and the paths, programs and URLs their entries name, under *Packer / unpack*.
+- The compiled `[Code]` script is recovered and analysed even when innoextract and innounp are missing or cannot read the installer.
+- Setups whose data is fully encrypted are reported as needing the password.
+- While innoextract / innounp are installed, the pane compares the application name, version and `[Code]` with theirs.
+
 ## 1.327.0 — 2026-12-09 (#424)
 
 **Excel 4.0 (XLM) macros run by DocuTraceX itself (first step to replace XLMMacroDeobfuscator)**

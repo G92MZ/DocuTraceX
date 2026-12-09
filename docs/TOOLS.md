@@ -19,7 +19,7 @@ The **Diagnostics** tab shows which ones are available; a **Retry** button on a 
 | .NET | dnfile and dncil (MIT) — CLR metadata, CIL and the readable IL listing; ILSpy CLI `ilspycmd` (MIT) on a portable .NET 8 runtime (MIT) — C# of the prioritised methods, on demand; de4dot-cex (GPL-3.0) — renaming + control-flow clean-up of obfuscated assemblies before ILSpy, only as `-p un --strtyp none --preserve-tokens` (never decrypts strings, so it never invokes or emulates the sample's methods) |
 | Go | GoReSym (Mandiant, MIT) — contrast for the own Go parser; Unicorn (GPL-2) — emulates only Garble's string-decoding closures, in a separate process |
 | Code analysis | Rizin (LGPL-3.0) with rz-ghidra (LGPL-3.0, embedding the Ghidra decompiler, Apache-2.0), taken from the Cutter release bundle (GPL-3.0) — functions, pseudocode and disassembly of Go and native binaries. On Windows the Microsoft Visual C++ runtime DLLs that ship inside that same bundle (`vc_redist.x64.exe`) are unpacked next to `rizin.exe` (app-local, as Microsoft's redistribution terms allow), so nothing is installed system-wide |
-| Binaries | pefile, LIEF, debloat, FLOSS, capa, UPX, AutoIt-Ripper, innoextract, innounp, 7-Zip, nuitka-extractor, evbunpack, Detect It Easy |
+| Binaries | pefile, LIEF, debloat, FLOSS, capa, UPX, AutoIt-Ripper, own Inno Setup reader (`inno_read`), innoextract, innounp, 7-Zip, nuitka-extractor, evbunpack, Detect It Easy |
 | Python / Java | own bytecode reader (`pyc_disasm`, CPython 3.8–3.14), pycdc, CFR |
 | Scripts | STPyV8 (JavaScript sandbox), webcrack (on a portable Node), box-ps (on portable PowerShell Core) |
 | Containers | py7zr, pyzipper, pycdlib |
