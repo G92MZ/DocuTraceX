@@ -1,3 +1,11 @@
+## 1.338.0 — 2026-12-09 (#435)
+
+**Parity report: does the own code find everything the third-party tool finds?**
+
+- New `scripts/parity_report.py`: runs the analysis over the inert samples, a folder of your own samples (`--corpus`) or cases you already analysed (`--cases`), and lists for each tool what both found, what only the original found and what only DocuTraceX found.
+- One verdict per tool: *ready to retire* only when the original found nothing extra on any sample; JSON and Markdown report in the output folder.
+- Covers ViperMonkey, XLMMacroDeobfuscator, pyxlsb2, webcrack, box-js, peepdf, pdfid, pdf-parser, pycdc, innoextract, innounp, de4dot, 1768, dissect.cobaltstrike, GoReSym, rat-king-parser, oledump, zipdump, emldump and rtfdump; how to use it before retiring a tool is in the docs (*Parity report*).
+
 ## 1.337.0 — 2026-12-09 (#434)
 
 **Excel 4.0 macro comparison test fixed**

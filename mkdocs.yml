@@ -105,6 +105,7 @@ nav:
       - Reports, AI and MCP: engines/reports.md
   - Reference:
       - Tools and licences: TOOLS.md
+      - Parity report: parity-report.md
       - Detection rules: detection-rules.md
       - Microsoft 365 headers: microsoft-headers.md
       - C2 external parsers: c2-external-parsers.md

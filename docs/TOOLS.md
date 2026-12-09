@@ -6,6 +6,10 @@ installed into the portable toolchain under `tools/` by
 into your own Python, and each one's raw output is kept next to its findings.
 The **Diagnostics** tab shows which ones are available; a **Retry** button on a warning/failed check reinstalls just that component (`python scripts/setup_portable_python.py --component NAME` does the same from a terminal).
 
+Several of these tools are being replaced by DocuTraceX's own code; both run side by side, and a
+tool is only removed once the [parity report](parity-report.md) on a real corpus says it finds
+nothing the own code misses.
+
 ## Credits
 
 | Area | Projects |
