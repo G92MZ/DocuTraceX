@@ -186,7 +186,7 @@ def recover_pyc(path: Path, blob: bytes, info: dict[str, Any] | None = None) -> 
     findings' line numbers always match the displayed code).
 
     Returns (code, source_kind, py_version). The own bytecode reader
-    (``pyc_disasm``) works for every CPython 3.8–3.14 whatever the analysing
+    (``pyc_disasm``) works for CPython 2.7 and 3.6–3.14 whatever the analysing
     interpreter, so the calls, strings, imports, defs and classes are always
     there as pseudo-source. pycdc, when provisioned, still runs: its complete
     output is preferred (nested blocks); when it stops early ("Decompyle

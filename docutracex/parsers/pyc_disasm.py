@@ -1,4 +1,4 @@
-"""Python bytecode, any CPython 3.8–3.14, read in pure Python (own code; replaces pycdc).
+"""Python bytecode, CPython 2.7 and 3.6–3.14, read in pure Python (own code; replaces pycdc).
 
 The analysing interpreter's ``marshal`` / ``dis`` only understand their own
 version and can crash natively on foreign bytecode, so this module does it all
@@ -25,12 +25,12 @@ from __future__ import annotations
 import json
 import struct
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 _TABLES: dict[str, dict[str, Any]] = json.loads(
     (Path(__file__).with_name("pyc_opcodes.json")).read_text(encoding="utf-8"))
 # first magic of each release line (the json holds the final one)
-_FIRST_MAGIC = {"3.8": 3400, "3.9": 3420, "3.10": 3430, "3.11": 3450, "3.12": 3500, "3.13": 3550,
+_FIRST_MAGIC = {"3.6": 3360, "3.7": 3390, "3.8": 3400, "3.9": 3420, "3.10": 3430, "3.11": 3450, "3.12": 3500, "3.13": 3550,
                 "3.14": 3600}
 _MAX_DEPTH = 200
 _MAX_ITEMS = 1_000_000
@@ -41,7 +41,12 @@ def _vt(ver: str) -> tuple[int, ...]:
     return tuple(int(x) for x in ver.split("."))
 
 
+_PY27 = range(62171, 62212)        # 2.7a0 … 2.7 final
+
+
 def version_for_magic(magic: int) -> str | None:
+    if magic in _PY27:
+        return "2.7" if "2.7" in _TABLES else None
     for ver, first in sorted(_FIRST_MAGIC.items(), key=lambda kv: kv[1], reverse=True):
         if magic >= first:
             return ver if magic <= _TABLES[ver]["magic"] + 40 else None
@@ -49,9 +54,16 @@ def version_for_magic(magic: int) -> str | None:
 
 
 def pyc_version(blob: bytes) -> str | None:
-    if len(blob) < 16 or blob[2:4] != b"\r\n":
+    if len(blob) < 8 or blob[2:4] != b"\r\n":
         return None
-    return version_for_magic(struct.unpack_from("<H", blob, 0)[0])
+    ver = version_for_magic(struct.unpack_from("<H", blob, 0)[0])
+    return ver if ver and len(blob) >= header_size(ver) else None
+
+
+def header_size(ver: str) -> int:
+    """magic + mtime (2.x, 3.0–3.2) + source size (3.3–3.6) + flags (3.7+)."""
+    v = _vt(ver)
+    return 16 if v >= (3, 7) else 12 if v >= (3, 3) else 8
 
 
 # --- marshal ------------------------------------------------------------------
@@ -89,6 +101,8 @@ class MarshalError(ValueError):
 class _Reader:
     def __init__(self, data: bytes, ver: str) -> None:
         self.d, self.i, self.ver = data, 0, tuple(int(x) for x in ver.split("."))
+        self.py2 = self.ver < (3, 0)
+        self.interned: list[str] = []
         self.refs: list[Any] = []
         self.items = 0
 
@@ -157,7 +171,17 @@ class _Reader:
             re_ = float(self.take(self.byte()) or 0)
             return keep(complex(re_, float(self.take(self.byte()) or 0)))
         if t == "s":
-            return keep(self.take(self.u32()))
+            b = self.take(self.u32())
+            return keep(_Py2Str(b) if self.py2 else b)
+        if t == "t" and self.py2:                        # interned byte string (2.x)
+            sv = _Py2Str(self.take(self.u32()))
+            self.interned.append(sv)
+            return sv
+        if t == "R" and self.py2:                        # reference to an interned string (2.x)
+            k = self.u32()
+            if k >= len(self.interned):
+                raise MarshalError("bad string ref")
+            return self.interned[k]
         if t in "tu":
             return keep(self.take(self.u32()).decode("utf-8", "surrogatepass"))
         if t in "aA":
@@ -202,8 +226,10 @@ class _Reader:
 
     def _code(self, co: Code, depth: int) -> None:
         co.argcount = self.i32()
-        co.posonly = self.i32()
-        co.kwonly = self.i32()
+        if self.ver >= (3, 8):
+            co.posonly = self.i32()
+        if self.ver >= (3, 0):
+            co.kwonly = self.i32()
         if self.ver < (3, 11):
             self.i32()                                   # nlocals
         self.i32()                                       # stacksize
@@ -229,8 +255,21 @@ class _Reader:
             co.firstlineno = self.i32()
             self.obj(depth + 1)                          # linetable
             self.obj(depth + 1)                          # exceptiontable
+        if isinstance(co.code, _Py2Str):
+            co.code = co.code.raw
         if not isinstance(co.code, bytes):
             raise MarshalError("code without bytes")
+
+
+class _Py2Str(str):
+    """A 2.x byte string, shown as text (latin-1) but keeping its bytes."""
+
+    raw: bytes = b""
+
+    def __new__(cls, b: bytes) -> Self:
+        o = super().__new__(cls, b.decode("latin-1"))
+        o.raw = b
+        return o
 
 
 def _hashable(x: Any) -> Any:
@@ -248,8 +287,8 @@ def loads(data: bytes, ver: str) -> Any:
 def load_pyc(blob: bytes) -> tuple[Code, str]:
     ver = pyc_version(blob)
     if ver is None:
-        raise MarshalError("not a .pyc of CPython 3.8–3.14")
-    co = loads(blob[16:], ver)
+        raise MarshalError("not a .pyc of CPython 2.7 or 3.6–3.14")
+    co = loads(blob[header_size(ver):], ver)
     if not isinstance(co, Code):
         raise MarshalError("no code object")
     return co, ver
@@ -270,6 +309,25 @@ def instructions(co: Code, ver: str) -> list[Instr]:
     cache = tab.get("cache", {})
     have = tab["have_argument"]
     code, out, ext, i = co.code, [], 0, 0
+    if _vt(ver) < (3, 6):                        # 1 byte, or 3 with a 16-bit argument
+        while i < len(code):
+            op = code[i]
+            name = names.get(op, f"<{op}>")
+            start = i
+            if op >= have:
+                if i + 2 >= len(code):
+                    break
+                arg = code[i + 1] | code[i + 2] << 8
+                i += 3
+            else:
+                arg = 0
+                i += 1
+            if name == "EXTENDED_ARG":
+                ext = arg << 16
+                continue
+            out.append(Instr(start, op, name, ext | arg))
+            ext = 0
+        return out
     while i + 1 < len(code):
         op, arg = code[i], code[i + 1]
         name = names.get(op, f"<{op}>")
@@ -292,7 +350,8 @@ def jump_target(ins: Instr, ver: str) -> int | None:
         return ins.arg * unit
     if ins.op in tab["hasjrel"]:
         cache = tab.get("cache", {}).get(ins.opname, 0)
-        nxt = ins.offset + 2 + 2 * cache
+        size = (3 if ins.op >= tab["have_argument"] else 1) if _vt(ver) < (3, 6) else 2
+        nxt = ins.offset + size + 2 * cache
         back = "BACKWARD" in ins.opname or ins.opname in ("JUMP_BACKWARD_NO_INTERRUPT",)
         return nxt - ins.arg * unit if back else nxt + ins.arg * unit
     return None
@@ -312,19 +371,19 @@ class V:
         return self.text
 
 
-_BIN = {"ADD": "+", "SUBTRACT": "-", "MULTIPLY": "*", "TRUE_DIVIDE": "/", "FLOOR_DIVIDE": "//",
+_BIN = {"DIVIDE": "/", "ADD": "+", "SUBTRACT": "-", "MULTIPLY": "*", "TRUE_DIVIDE": "/", "FLOOR_DIVIDE": "//",
         "MODULO": "%", "POWER": "**", "LSHIFT": "<<", "RSHIFT": ">>", "AND": "&", "OR": "|", "XOR": "^",
         "MATRIX_MULTIPLY": "@"}
 _LOADS = {"LOAD_NAME", "LOAD_GLOBAL", "LOAD_FAST", "LOAD_DEREF", "LOAD_CLASSDEREF", "LOAD_FAST_CHECK",
           "LOAD_FAST_AND_CLEAR", "LOAD_FAST_BORROW", "LOAD_FROM_DICT_OR_GLOBALS", "LOAD_FROM_DICT_OR_DEREF",
           "LOAD_CLOSURE"}
 _STORES = {"STORE_NAME", "STORE_GLOBAL", "STORE_FAST", "STORE_DEREF"}
-_QUIET = {"NOP", "CACHE", "RESUME", "PRECALL", "TO_BOOL", "NOT_TAKEN", "COPY_FREE_VARS", "MAKE_CELL",
+_QUIET = {"BREAK_LOOP", "CONTINUE_LOOP", "NOP", "CACHE", "RESUME", "PRECALL", "TO_BOOL", "NOT_TAKEN", "COPY_FREE_VARS", "MAKE_CELL",
           "RETURN_GENERATOR", "SETUP_ANNOTATIONS", "GEN_START", "EXTENDED_ARG", "INTERPRETER_EXIT",
           "POP_BLOCK", "SETUP_LOOP", "JUMP_FORWARD", "JUMP_BACKWARD", "JUMP_ABSOLUTE", "JUMP",
           "JUMP_NO_INTERRUPT", "JUMP_BACKWARD_NO_INTERRUPT", "END_FOR", "POP_ITER", "END_SEND",
           "ASYNC_GEN_WRAP"}
-_RESET = {"SETUP_FINALLY", "SETUP_EXCEPT", "PUSH_EXC_INFO", "POP_EXCEPT", "RERAISE", "CHECK_EXC_MATCH",
+_RESET = {"WITH_CLEANUP", "SETUP_FINALLY", "SETUP_EXCEPT", "PUSH_EXC_INFO", "POP_EXCEPT", "RERAISE", "CHECK_EXC_MATCH",
           "WITH_EXCEPT_START", "END_FINALLY", "BEGIN_FINALLY", "CALL_FINALLY", "POP_FINALLY",
           "WITH_CLEANUP_START", "WITH_CLEANUP_FINISH", "JUMP_IF_NOT_EXC_MATCH", "CLEANUP_THROW",
           "SEND", "YIELD_FROM", "GET_YIELD_FROM_ITER", "SETUP_ASYNC_WITH", "BEFORE_ASYNC_WITH",
@@ -360,6 +419,8 @@ class _Sim:
         v = tuple(int(x) for x in ver.split("."))
         stack: list[V] = []
         kwnames: tuple = ()
+        print_items: list[str] = []
+        print_to = [""]
         pending: tuple[str, V] | None = None             # for / with waiting for their target
         locs = co.localsplus if v >= (3, 11) else co.varnames
         cells = co.localsplus if v >= (3, 11) else co.cellvars + co.freevars
@@ -470,6 +531,9 @@ class _Sim:
             if f.text in ("None", "?", "NULL") or f.text.startswith("<with"):
                 stack.append(V("?"))
                 return
+            if f.kind == "func" and not args and v < (3, 0):    # 2.x class body: called, then BUILD_CLASS
+                stack.append(V("<class body>", kind="classbody", extra=f.extra.get("code")))
+                return
             if f.text == "__build_class__" and len(pos) >= 2:
                 body = pos[0].extra.get("code") if pos[0].kind == "func" else None
                 cname = pos[1].py if isinstance(pos[1].py, str) else pos[1].text
@@ -493,6 +557,8 @@ class _Sim:
                 elif op in ("LOAD_FAST_LOAD_FAST", "LOAD_FAST_BORROW_LOAD_FAST_BORROW"):
                     stack.append(V(local(arg >> 4)))
                     stack.append(V(local(arg & 15)))
+                elif op == "LOAD_ATTR" and stack and stack[-1].kind == "import" and not stack[-1].py:
+                    pass                                        # ≤ 3.6 "import a.b as c": walks to a.b
                 elif op in ("LOAD_ATTR", "LOAD_METHOD"):
                     obj = pop()
                     if op == "LOAD_ATTR" and v >= (3, 12):
@@ -575,6 +641,22 @@ class _Sim:
                 elif op == "KW_NAMES":
                     c = co.consts[arg] if 0 <= arg < len(co.consts) else ()
                     kwnames = tuple(c) if isinstance(c, tuple) else ()
+                elif v < (3, 6) and op.startswith("CALL_FUNCTION"):
+                    # ≤ 3.5: arg = positional count | keyword-pair count << 8; *args / **kw on top
+                    dstar = pop() if op.endswith("KW") else None
+                    star = pop() if "VAR" in op else None
+                    pairs = popn(2 * ((arg >> 8) & 0xFF))
+                    pos = popn(arg & 0xFF)
+                    kws = [(str(pairs[k].py) if isinstance(pairs[k].py, str) else pairs[k].text, pairs[k + 1])
+                           for k in range(0, len(pairs), 2)]
+                    if star is None and dstar is None:
+                        stack.extend(pos + [x for _, x in kws])
+                        call(popn(len(pos) + len(kws)), tuple(k for k, _ in kws))
+                    else:
+                        f = pop()
+                        parts = [a.text for a in pos] + [f"{k}={x.text}" for k, x in kws]
+                        parts += ([f"*{star.text}"] if star else []) + ([f"**{dstar.text}"] if dstar else [])
+                        stack.append(V(f"{f.text}({', '.join(parts)})", kind="call"))
                 elif op in ("CALL", "CALL_FUNCTION", "CALL_METHOD"):
                     call(popn(arg), kwnames)
                     kwnames = ()
@@ -593,6 +675,67 @@ class _Sim:
                     elif stack and stack[-1].kind == "null":
                         pop()
                     stack.append(V(f"{f.text}(*{a.text}{', **' + kw.text if kw else ''})", kind="call"))
+                elif v < (3, 6) and op in ("MAKE_FUNCTION", "MAKE_CLOSURE"):
+                    # ≤ 3.5: [defaults, kw pairs, annotations, closure,] code[, qualname 3.3+]
+                    code = pop()
+                    if code.kind != "code":
+                        code = pop()
+                    if op == "MAKE_CLOSURE":
+                        pop()
+                    nann = (arg >> 16) & 0x7FFF if v >= (3, 0) else 0
+                    popn(nann)
+                    popn(2 * ((arg >> 8) & 0xFF) if v >= (3, 0) else 0)
+                    defs = popn(arg & 0xFF if v >= (3, 0) else arg)
+                    dv = V("()", tuple(d.py for d in defs), "const") if defs and all(
+                        d.kind == "const" for d in defs) else None
+                    stack.append(V(f"<function {getattr(code.py, 'name', '?')}>", kind="func",
+                                   extra={"code": code.py, "defaults": dv}))
+                elif op == "BUILD_CLASS":                       # 2.x
+                    body, bases, cname = pop(), pop(), pop()
+                    nm = cname.py if isinstance(cname.py, str) else cname.text
+                    b = bases.text[1:-1].rstrip(",") if bases.text.startswith("(") else bases.text
+                    stack.append(V(f"<class {nm}>", kind="class",
+                                   extra=(nm, body.extra if body.kind == "classbody" else None, b)))
+                elif op == "PRINT_ITEM":                        # 2.x print statement
+                    print_items.append(pop().text)
+                elif op == "PRINT_ITEM_TO":
+                    to = pop()
+                    print_items.append(pop().text)
+                    print_to[0] = to.text
+                    stack.append(to)
+                elif op in ("PRINT_NEWLINE", "PRINT_NEWLINE_TO"):
+                    if op == "PRINT_NEWLINE_TO":
+                        print_to[0] = pop().text
+                    self.emit("print " + (f">>{print_to[0]}, " if print_to[0] else "") + ", ".join(print_items), ind)
+                    print_items.clear()
+                    print_to[0] = ""
+                elif op == "EXEC_STMT":                         # 2.x exec code in g, l
+                    loc, glb, code_ = pop(), pop(), pop()
+                    where = [x.text for x in (glb, loc) if not (x.kind == "const" and x.py is None)]
+                    self.emit(f"exec {code_.text}" + (" in " + ", ".join(dict.fromkeys(where)) if where else ""), ind)
+                elif op.startswith(("SLICE+", "STORE_SLICE+", "DELETE_SLICE+")):
+                    k = int(op[-1])
+                    hi = pop().text if k & 2 else ""
+                    lo = pop().text if k & 1 else ""
+                    obj = pop()
+                    if op.startswith("SLICE"):
+                        stack.append(V(f"{obj.text}[{lo}:{hi}]"))
+                    elif op.startswith("STORE"):
+                        self.emit(f"{obj.text}[{lo}:{hi}] = {pop().text}", ind)
+                    else:
+                        self.emit(f"del {obj.text}[{lo}:{hi}]", ind)
+                elif op == "STORE_MAP":                         # ≤ 3.4: {k: v} built one pair at a time
+                    key, val = pop(), pop()
+                    if stack:
+                        m = stack[-1]
+                        body = m.text[1:-1]
+                        m.text = "{" + (body + ", " if body else "") + f"{key.text}: {val.text}" + "}"
+                elif op == "UNARY_CONVERT":
+                    stack.append(V(f"repr({pop().text})"))
+                elif op == "DUP_TOPX":
+                    stack.extend(stack[-arg:] if 0 < arg <= len(stack) else [])
+                elif op == "STORE_ANNOTATION":
+                    pop()
                 elif op == "MAKE_FUNCTION":
                     code = pop()
                     if v < (3, 11) and code.kind != "code":     # qualname on top (≤ 3.10)
@@ -675,6 +818,8 @@ class _Sim:
                 elif op == "LIST_TO_TUPLE":
                     x = pop()
                     stack.append(V(f"({x.text[1:-1]},)" if x.text.startswith("[") else f"tuple({x.text})"))
+                elif op == "BUILD_MAP" and v < (3, 5):          # empty dict; STORE_MAP fills it
+                    stack.append(V("{}"))
                 elif op == "BUILD_MAP":
                     items = popn(2 * arg)
                     stack.append(V("{" + ", ".join(f"{items[k].text}: {items[k + 1].text}"
@@ -728,7 +873,7 @@ class _Sim:
                         self.emit(x.text, ind)
                 elif op in ("RETURN_VALUE", "RETURN_CONST"):
                     x = const(arg) if op == "RETURN_CONST" else pop()
-                    if not (x.py is None and x.kind == "const"):
+                    if not (x.py is None and x.kind == "const") and x.text != "locals()":
                         self.emit(f"return {x.text}", ind)
                     stack.clear()
                 elif op in ("YIELD_VALUE",):
@@ -783,7 +928,9 @@ class _Sim:
                 elif op.startswith("MATCH_") or op in ("GET_LEN",):
                     stack.clear()
                 elif op in ("ROT_THREE", "ROT_FOUR", "ROT_N"):
-                    pass
+                    k = {"ROT_THREE": 3, "ROT_FOUR": 4}.get(op, arg)
+                    if 1 < k <= len(stack):
+                        stack[-k:] = [stack[-1]] + stack[-k:-1]
                 elif op in _RESET:
                     stack.clear()
                     pending = None

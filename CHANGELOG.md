@@ -1,3 +1,10 @@
+## 1.329.0 — 2026-12-09 (#426)
+
+**Old Python .pyc files (2.7, 3.6, 3.7) read by DocuTraceX itself**
+
+- Compiled Python 2.7, 3.6 and 3.7 files — common in older PyInstaller malware — now come back as readable pseudo-source without pycdc, like 3.8–3.14 already did.
+- Python 2 `print` and `exec` statements are shown as such.
+
 # Changelog
 
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
