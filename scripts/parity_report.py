@@ -88,6 +88,7 @@ PAIRS: list[Pair] = [
     Pair("pdf-parser", "pdf-parser", "PDF object parser (parsers/pdf_objects.py)"),
     Pair("pycdc", "pycdc", ".pyc reader (parsers/pyc_disasm.py)"),
     Pair("cfr", "CFR", "class reader (parsers/class_disasm.py)"),
+    Pair("evbunpack", "evbunpack", "Enigma Virtual Box reader (parsers/evb_read.py)"),
     Pair("decode-vbe", "decode-vbe (Didier Stevens)", "Script Encoder decoder (parsers/script_encoder.py)"),
     Pair("innoextract", "innoextract", "Inno Setup reader (parsers/inno_read.py)"),
     Pair("innounp", "innounp", "Inno Setup reader (parsers/inno_read.py)"),
@@ -103,7 +104,6 @@ PAIRS: list[Pair] = [
     # Not replaced yet: listed so the report shows what is still pending.
 
     Pair("pcodedmp", "pcodedmp / pcode2code", "", "own VBA p-code disassembler pending"),
-    Pair("evbunpack", "evbunpack", "", "own Enigma Virtual Box extractor pending"),
     Pair("nuitka-extractor", "nuitka-extractor", "", "own Nuitka onefile extractor pending"),
     Pair("officemalscanner", "OfficeMalScanner / RTFScan", "", "own shellcode / embedded PE scan pending"),
     Pair("lnkparse3", "pylnk3 / LnkParse3", "", "own .lnk reader pending"),
@@ -194,6 +194,7 @@ def walk(obj: Any, path: tuple[str, ...] = ()) -> Iterable[tuple[tuple[str, ...]
 CATEGORY = {"peepdf": "CVEs", "vipermonkey": "URLs", "webcrack_compare": "URLs / ProgIDs in the unpacked code",
             "boxjs_compare": "commands / URLs / written files", "pycdc_compare": "calls",
             "cfr_compare": "calls / strings", "decode_vbe_compare": "decoded lines",
+            "evb_compare": "virtual files (path + SHA-256)",
             "urls": "URLs", "exec": "commands run"}
 
 

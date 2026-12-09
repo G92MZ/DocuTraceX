@@ -45,7 +45,7 @@ def test_stored_comparisons_any_module_and_unknown_tools(tmp_path: Path) -> None
     assert verdicts["xlmdeobfuscator"].startswith("keep")          # something only the original saw
     assert verdicts["pycdc"] == "ready to retire"
     assert verdicts["vipermonkey"] == "no data"
-    assert verdicts["evbunpack"] == "no own code yet"
+    assert verdicts["nuitka-extractor"] == "no own code yet"
     md = pr.to_markdown(rep)
     assert "| XLMMacroDeobfuscator |" in md and "`cmd /c whoami`" in md
 
