@@ -201,7 +201,7 @@ def analyze_case(root: Path, original: Path, nested_tree: list[dict[str, Any]]) 
     from . import detect, goresym
 
     res: dict[str, Any] = {"module": "golang", "phase": "identification", "objects": [], "findings": [],
-                           "warnings": [], "status": "ok"}
+                           "warnings": [], "notes": [], "status": "ok"}
     gr_exe = goresym.executable()
     if gr_exe is None:
         res["warnings"].append("GoReSym not provisioned: identification uses the own parser only "
@@ -252,7 +252,13 @@ def analyze_case(root: Path, original: Path, nested_tree: list[dict[str, Any]]) 
                     r["state"] = "Confirmed"
                     r["confirmed_by"] = "GoReSym"
             elif gr.get("error"):
-                res["warnings"].append(f"GoReSym failed on {t['label']}: {gr['error']}")
+                pcl = r.get("pclntab") or {}
+                if pcl:                                # DocuTraceX read it: GoReSym is the stricter second opinion
+                    gr["note"] = (f"GoReSym did not accept the pclntab ({gr['error']}); DocuTraceX read it "
+                                  f"(Go {pcl.get('version_range') or '?'}, {pcl.get('nfunc', '?')} functions)")
+                    res["notes"].append(f"{t['label']}: {gr['note']}")
+                else:
+                    res["warnings"].append(f"GoReSym failed on {t['label']}: {gr['error']}")
         cache[sha] = r
         item["result"] = r
         res["objects"].append(item)
