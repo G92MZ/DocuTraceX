@@ -4,6 +4,12 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.320.0 — 2026-12-09 (#417)
+
+**Go: a GoReSym refusal is a note when DocuTraceX read the binary**
+
+- When GoReSym rejects a pclntab that DocuTraceX's own parser read, the Go tab shows an information note (with the Go version and function count it found) instead of a "GoReSym failed" warning.
+
 ## 1.319.0 — 2026-12-09 (#416)
 
 **Dynamic: scripts stuck in their interpreter are resolved statically**

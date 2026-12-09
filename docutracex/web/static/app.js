@@ -7262,6 +7262,7 @@ function goSummary(o) {
   const gr = r.goresym || {};
   const ct = (r.contrast || {}).rows || [];
   const grHtml = !gr.available ? `<p class="hint-line">GoReSym: ${e(gr.detail || "not run")}</p>`
+    : gr.note ? `<p class="hint-line">ℹ ${e(gr.note)}</p>`
     : gr.error ? `<p class="bad-text">GoReSym failed: ${e(gr.error)}</p>`
     : `<table class="cases"><thead><tr><th>Field</th><th>DocuTraceX</th><th>GoReSym</th><th></th></tr></thead><tbody>${
         ct.map((c) => `<tr><td>${e(c.field)}</td><td class="mono">${e(c.docutracex ?? "")}</td><td class="mono">${e(c.goresym ?? "")}</td>
@@ -7321,7 +7322,8 @@ function goObjectTabs(o, i) {
 
 function paneGo(g) {
   const objs = (g.objects || []).filter((o) => (o.result || {}).state !== "Not detected");
-  const warn = (g.warnings || []).map((w) => `<div class="hint-line">⚠ ${escapeHtml(w)}</div>`).join("");
+  const warn = (g.warnings || []).map((w) => `<div class="hint-line">⚠ ${escapeHtml(w)}</div>`).join("")
+    + (g.notes || []).map((w) => `<div class="hint-line">ℹ ${escapeHtml(w)}</div>`).join("");
   const intro = `<p class="hint-line">Go Malware Intelligence — static: identification (BuildInfo, pclntab, moduledata,
     build IDs, runtime; contrasted with GoReSym), recovered function names, priority and pseudocode (Rizin + rz-ghidra).
     ${g.objects_scanned || 0} native object(s) checked, <b>${(g.counts || {}).go || 0}</b> Go binary(ies).</p>`;

@@ -144,6 +144,23 @@ def test_goresym_contrast(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     assert (tmp_path / "raw" / "golang").is_dir()
 
 
+def test_goresym_refusal_is_a_note_when_the_own_parser_read_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The inert samples carry a minimal pclntab DocuTraceX reads and GoReSym (stricter) refuses: a note, not a ⚠."""
+    from docutracex.golang import goresym
+    monkeypatch.setattr(goresym, "executable", lambda: tmp_path / "GoReSym")
+    monkeypatch.setattr(goresym, "analyze", lambda *a, **k: {"available": True,
+                                                              "error": "Failed to parse file: no valid pclntab found"})
+    orig = tmp_path / "agent.exe"
+    orig.write_bytes(GO["go/sample_go_agent.exe"])
+    res = golang.analyze_case(tmp_path, orig, [])
+    assert not any("GoReSym failed" in w for w in res["warnings"])
+    assert "DocuTraceX read it (Go" in res["notes"][0]
+    assert "no valid pclntab found" in res["objects"][0]["result"]["goresym"]["note"]
+    monkeypatch.setattr(golang.detect, "identify", lambda data: {"state": "Likely", "score": 60, "evidence": []})
+    res = golang.analyze_case(tmp_path / "b", orig, [])                      # nothing read: still a warning
+    assert any("GoReSym failed" in w for w in res["warnings"]) and not res["notes"]
+
+
 def test_case_pipeline_runs_go_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import io
 
