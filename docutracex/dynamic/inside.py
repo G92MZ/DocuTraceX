@@ -1445,7 +1445,25 @@ def run_script():
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": work, "LANG": "C.UTF-8", "TMPDIR": work,
            "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "POWERSHELL_TELEMETRY_OPTOUT": "1", "DOTNET_NOLOGO": "1",
            "POWERSHELL_UPDATECHECK": "Off", "NO_UPDATE_NOTIFIER": "1"}
-    if CFG["kind"] == "js":
+    if CFG["kind"] in ("lua", "py"):
+        tool = "winmock"
+        if CFG["kind"] == "lua":
+            try:
+                import lupa  # noqa: F401
+            except ImportError:
+                raise RuntimeError("lupa (LuaJIT for winmock) is not installed in this image: run prepare_dtx.sh "
+                                   "again and create a new image") from None
+        wm = os.path.join(work, "winmock.py")
+        with open(wm, "w", encoding="utf-8") as f:
+            f.write(globals().get("WINMOCK_SRC") or "")
+        # the script's companions (its data files) next to it, as the host would find them
+        for cname, cdata in COMPANIONS:
+            cp = os.path.join(work, _re.sub(r"[^A-Za-z0-9._ -]+", "_", cname).strip(" .")[:100] or "file")
+            if not os.path.exists(cp):
+                with open(cp, "wb") as f:
+                    f.write(cdata)
+        cmd = [sys.executable, "-I", wm, CFG["kind"], src, out]
+    elif CFG["kind"] == "js":
         tool = "box-js"
         if not os.path.isfile(BOXJS):
             raise RuntimeError("box-js is not installed in this image: run prepare_dtx.sh again and create a new image")
@@ -1496,7 +1514,18 @@ def run_script():
         if data and total + len(data) <= SCRIPT_MAX and not any(a == arc for a, _d, _o in files):
             files.append((arc, data, origin))
             total += len(data)
-    if tool == "box-js":
+    if tool == "winmock":
+        ev = {}
+        if os.path.isfile(os.path.join(out, "events.json")):
+            with open(os.path.join(out, "events.json"), encoding="utf-8", errors="replace") as f:
+                ev = json.load(f)
+        for it in ev.get("files") or []:
+            p = os.path.join(out, "files", it["arc"].split("/", 1)[1])
+            if os.path.isfile(p):
+                with open(p, "rb") as f:
+                    keep(it["arc"], f.read(), it.get("origin") or "kept by winmock")
+        res["report"] = _clip(ev.get("events") or [])
+    elif tool == "box-js":
         rdir = next((os.path.join(out, d) for d in os.listdir(out) if d.endswith(".results")), "")
         iocs = []
         if rdir and os.path.isfile(os.path.join(rdir, "IOC.json")):
@@ -1574,7 +1603,8 @@ def rescue_after():  # seconds after Stop: no report from the emulator by then â
 def rescue():
     """Stop was asked and the emulator did not come back (stuck in native code or in a long API handler): report
     what it saw so far from this thread, then end the process. Best effort: the emulator is still busy."""
-    out = {"tool": {"elf": "qiling", "js": "box-js", "ps": "box-ps"}.get(CFG["kind"], "speakeasy"), "partial": True,
+    out = {"tool": {"elf": "qiling", "js": "box-js", "ps": "box-ps", "lua": "winmock", "py": "winmock"}.get(
+               CFG["kind"], "speakeasy"), "partial": True,
            "rescued": f"the emulator did not stop within {rescue_after():g} s of Stop: this is what it had seen until then"}
     se = LIVE.get("se")
     if se is not None:
@@ -1597,7 +1627,7 @@ def rescue():
 threading.Thread(target=_stop_waiter, daemon=True).start()
 threading.Thread(target=ticker, daemon=True).start()
 try:
-    out = (run_script() if CFG["kind"] in ("js", "ps") else run_qiling() if CFG["kind"] == "elf"
+    out = (run_script() if CFG["kind"] in ("js", "ps", "lua", "py") else run_qiling() if CFG["kind"] == "elf"
            else run_speakeasy())
     out["elapsed"] = round(time.time() - T0, 1)
     out["stopped"] = STOP.is_set() and not STATE.get("stuck")       # a loop stop is the run's own end

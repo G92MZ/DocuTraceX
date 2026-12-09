@@ -113,4 +113,6 @@ def run(t: dict, result: dict, files: list[tuple[str, bytes]] | None, state: str
     t["highlights"].append({"cat": "emulator", "i": None,
                             "text": f"the run {why} inside the {label} interpreter: its script {name} was resolved "
                                     f"statically instead (no execution) — {stages} decoded stage(s) as dumps, "
-                                    f"{len(downloads)} download(s), {len(rules)} finding(s)"})
+                                    f"{len(downloads)} download(s), {len(rules)} finding(s)"
+                                    + ("; to see what it does, run the script itself in Dynamic (extended mode: "
+                                       "winmock)" if label in ("Lua", "Python") else "")})

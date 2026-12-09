@@ -4,6 +4,14 @@ What changed in each version of DocuTraceX, newest first. After an update, the a
 the entries between the version you had and the new one.
 
 
+## 1.322.0 — 2026-12-09 (#419)
+
+**Dynamic: Lua and Python scripts run with a simulated Windows (winmock)**
+
+- A `.lua` or `.py` file runs with its own interpreter, at full speed, while its calls into Windows (LuaJIT `ffi`, Python `ctypes`) are answered by a model: memory, threads, processes, registry, files and downloads are recorded in order.
+- Code the script would run, and bytes it writes into other processes (hollowing, injection), become dumps instead of running.
+- Needs `prepare_dtx.sh` from this version and a new image (the checks show *winmock installed*).
+
 ## 1.321.0 — 2026-12-09 (#418)
 
 **Dynamic: the emulator runs about eight times faster**

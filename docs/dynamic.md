@@ -301,6 +301,18 @@ count instructions a basic block at a time: about 7 M a second on the same code 
 the same counts and the dumps of code generated at run time kept. A sample that computes for a while (a decoder,
 an interpreter running a script) gets about eight times further in the same time.
 
+**Lua and Python scripts (extended mode: winmock).** A `.lua` or `.py` run as the main file goes to winmock: the
+script runs with its own interpreter (LuaJIT 2.1 through lupa, or Python), at native speed, and every call it
+makes into Windows through its native bridge (LuaJIT `ffi`, Python `ctypes`) is answered by one model of the
+Windows API: memory (`VirtualAlloc`, copies, `VirtualProtect`), threads and callbacks (`CreateThread`,
+`EnumSystemLocalesA`, a function-pointer cast — the code is **never run**: its bytes become a dump), processes
+(`CreateProcess`, `VirtualAllocEx`, `WriteProcessMemory` — what is written into the other process becomes a dump,
+`NtUnmapViewOfSection`, `ResumeThread`), the registry, files (written to the model, kept as dumps) and downloads
+(recorded; there is no network). `os.execute` / `io.popen` / `subprocess` / `os.system` / sockets are recorded, not
+done. A decoder that needs hours instruction by instruction in the emulator finishes in seconds. One model for
+every language: a language adds an adapter for its bridge. Needs `prepare_dtx.sh` from this version (it installs
+lupa in `/opt/dtx/winmock`) and a new image; the checks show *winmock installed*.
+
 **A run that gets nowhere inside a script interpreter.** Malware often brings a legitimate interpreter (LuaJIT,
 Python, AutoIt3, AutoHotkey, Node, PHP, Perl, Ruby, Tcl) and a script. When a run times out, or stops on a loop,
 and the files run together hold such an interpreter (by file name, loaded module or `LoadLibrary`), its script —
