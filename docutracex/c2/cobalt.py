@@ -258,6 +258,7 @@ _HTTP_FLAGS = {
 }
 _HEXLINE = re.compile(r"^([0-9A-Fa-f]{8}): ")
 _HOSTLIKE = re.compile(r"^(?:[A-Za-z0-9-]{1,63}\.)+[A-Za-z]{2,24}$|^\d{1,3}(?:\.\d{1,3}){3}$")
+_HOSTLIKE_B = re.compile(rb"(?<![\x21-\x7e])(?:(?:[A-Za-z0-9-]{1,63}\.)+[A-Za-z]{2,24}|\d{1,3}(?:\.\d{1,3}){3})\x00")
 
 
 def _bytes_lit(s: str) -> str:
@@ -332,6 +333,9 @@ def _shellcode_config(sc: bytes) -> dict[str, Any]:
             apis.append((mo.start(), _API_HASHES[h]))
     if apis:
         cfg["apis"] = list(dict.fromkeys(a for _, a in apis))
+    elif _custom_hash_stager(sc):
+        cfg["architecture"] = "x64"
+        cfg["api hashing"] = "not ROR13 (a modified block_api)"
     names = {a for _, a in apis}
     if any(a.startswith("wininet!") for a in names):
         transport = "HTTP"
@@ -340,7 +344,8 @@ def _shellcode_config(sc: bytes) -> dict[str, Any]:
     elif any(a.startswith("ws2_32!") for a in names):
         transport = "TCP"
     else:
-        transport = ""
+        m = _NET_DLL.search(sc[:64]) if not names else None
+        transport = ("HTTP" if m.group(0)[3:4].lower() == b"i" else "HTTP (WinHTTP)") if m else ""
     # Port: the imm pushed just before InternetConnectA's hash.
     for at, name in apis:
         if name == "wininet!InternetConnectA":
@@ -386,9 +391,41 @@ def _checksum8(uri: str) -> int | None:
     return sum(path.encode("latin-1", "replace")) % 256 if path else None
 
 
+# A stager whose block_api uses its own API hashing (not ROR13) and sits after the code: it still
+# starts by aligning the stack and loads the wininet / winhttp name as an immediate.
+_X64_ALIGN = b"\xfc\x48\x83\xe4\xf0"
+_NET_DLL = re.compile(rb"win(?:inet|http)\x00", re.IGNORECASE)
+
+
+def _custom_hash_stager(data: bytes) -> bool:
+    return data[:5] == _X64_ALIGN and bool(_NET_DLL.search(data[:64])) and bool(_HOSTLIKE_B.search(data[:0x2000]))
+
+
 def _block_api_head(data: bytes) -> bool:
     head = data[:64]
-    return any(sig in head for sigs in _PROLOGUES.values() for sig in sigs)
+    return any(sig in head for sigs in _PROLOGUES.values() for sig in sigs) or _custom_hash_stager(data)
+
+
+def plain_stagers(data: bytes) -> list[tuple[int, bytes]]:
+    """[(file offset, shellcode)] — a stager kept as is (not XOR-ed) in a PE's code / data:
+    a loader that just jumps to it."""
+    try:
+        import pefile
+        pe = pefile.PE(data=data, fast_load=True)
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    for sec in pe.sections:
+        base = sec.PointerToRawData
+        d = data[base:base + min(sec.SizeOfRawData, MAX_XOR4_SCAN)]
+        for head in {sig[:5] for sigs in _PROLOGUES.values() for sig in sigs} | {_X64_ALIGN}:
+            off = d.find(head)
+            while off >= 0:
+                if _block_api_head(d[off:off + 0x2000]):
+                    out.append((base + off, d[off:off + 0x2000].rstrip(b"\0")))
+                    return out
+                off = d.find(head, off + 1)
+    return out
 
 
 def _stager_from_shellcode(data: bytes) -> dict[str, Any] | None:
@@ -478,7 +515,7 @@ def _stager_from_messages(msgs: list[str], sc: bytes | None = None) -> dict[str,
     for key in ("referer", "accept", "accept-language", "host", "cookie"):
         if hdr.get(key):
             fields[key] = f(hdr[key])
-    for key in ("transport", "architecture", "http flags", "stage alloc size"):
+    for key in ("transport", "architecture", "api hashing", "http flags", "stage alloc size"):
         if scfg.get(key):
             fields[key] = f(scfg[key])
     if scfg.get("apis"):
@@ -507,6 +544,8 @@ def _decode_tlv(buf: bytes) -> dict[str, Any]:
         if ftype not in (1, 2, 3) or flen > 0x2000:
             break
         val = buf[i + 6:i + 6 + flen]
+        if len(val) < flen or (ftype == 1 and flen < 2) or (ftype == 2 and flen < 4):
+            break                                    # cut short / wrong size: not a beacon config
         i += 6 + flen
         if ftype == 1:
             v: Any = struct.unpack(">H", val[:2])[0]
@@ -790,6 +829,18 @@ def _extract_carving(path: Path, data: bytes, _depth: int) -> dict[str, Any] | N
                 if res and res.get("indicators"):
                     got.setdefault("indicators", res["indicators"])
                 return got
+    if (res is None or res.get("kind") == "indicators") and _depth == 0 and _is_pe(data):
+        for off, sc in plain_stagers(data):
+            got = _stager_from_shellcode(sc)
+            if got:
+                got["method"] = f"{got['method']} · stager at offset 0x{off:x} of the PE"
+                v = view_1768(got, "shellcode reader")
+                if v.get("status") == "found":
+                    got2 = combine(v, {"tool": "dissect.cobaltstrike", "status": "nothing"}, indicators(data))
+                    if got2:
+                        got2["summary"] = {"Loader": f"stager kept as is at offset 0x{off:x} of the PE",
+                                           **(got2.get("summary") or {})}
+                        return got2
     if (res is None or res.get("kind") == "indicators") and _depth == 0:
         import tempfile
         for off, blob in carve_reflective(data):

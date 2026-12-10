@@ -128,3 +128,56 @@ def test_ratking_hosts_from_renamed_settings() -> None:
         "config": {"obfuscated_key_1": "1.4.1", "obfuscated_key_2": "cdn-update.example.net:4782;203.0.113.47:4782;",
                    "obfuscated_key_3": "3000", "obfuscated_key_10": "https://cdn-update.example.net"}}})
     assert v["status"] == "found" and v["hosts"] == ["cdn-update.example.net:4782", "203.0.113.47:4782"]
+
+
+def test_venomrat_salt_read_from_the_il() -> None:
+    """A fork with its own PBKDF2 salt (``Salt = Encoding.UTF8.GetBytes("…")``) and underscored
+    settings names (``H_osts``, ``M_TX``) decrypts and names its settings."""
+    data = ms.venomrat_exe()
+    assert dotnet_rats.salt_literals(data) == [b"VenomRATBy0187Fct"]
+    r = dotnet_rats.extract(data)
+    assert r["family"] == "VenomRAT" and "salt 'VenomRATBy0187Fct' from the IL" in r["method"]
+    assert r["summary"]["C2"] == ["cdn-update.example.net:4449", "203.0.113.47:4449"]
+    assert r["summary"]["Mutex"] == "Fct0187VenomMtx"
+    assert dotnet_rats.salt_literals(ms.asyncrat_exe()) == []
+
+
+def test_ratking_compared_with_the_family_decoder(tmp_path: Path, monkeypatch) -> None:  # noqa: ANN001
+    """When rat-king-parser reads an XWorm, it is compared with the own XWorm decoder (not reported
+    as found by rat-king-parser only)."""
+    from docutracex import c2
+    from docutracex.c2 import ratking, registry
+    p = tmp_path / "xw.exe"
+    p.write_bytes(ms.xworm_exe())
+    own = c2.scan_object(p, p.read_bytes())
+    hosts = own[0]["c2"]
+    monkeypatch.setattr(registry, "_available", lambda *a: True)
+    monkeypatch.setattr(ratking, "extract", lambda path: {"tool": "rat-king-parser", "status": "found",
+                                                          "method": "rat-king-parser (stub)", "family": "xworm",
+                                                          "summary": {}, "fields": {}, "hosts": hosts})
+    r = c2.scan_object(p, p.read_bytes())
+    x = next(c for c in r if c.get("tools"))
+    assert x["family"] == "XWorm" and x["agreement"] == "agree"
+    assert x["tools"]["own"]["status"] == "found"
+
+
+def test_cobalt_tlv_cut_short_is_not_a_crash() -> None:
+    """A blob that looks like a beacon config header but whose int field is cut short (seen on a
+    large .NET loader) ends the TLV walk instead of raising struct.error."""
+    import struct
+
+    from docutracex.c2 import cobalt
+    buf = struct.pack(">HHHH", 1, 1, 2, 0) + struct.pack(">HHH", 2, 2, 2) + b"\x11\x22"
+    assert list(cobalt._decode_tlv(buf)) == [cobalt.NAMES.get(1, "0x0001")]
+
+
+def test_cobalt_stager_with_its_own_api_hashing_in_a_pe(tmp_path: Path) -> None:
+    """A stager kept as is in a loader's .text, without the ROR13 block_api up front, is read."""
+    from docutracex.c2 import cobalt
+    data = ms.cs_stager_custom_hash_exe()
+    p = tmp_path / "s.exe"
+    p.write_bytes(data)
+    r = cobalt.extract(p, data)
+    assert r["kind"] == "stager" and r["c2"] == ["203.0.113.47"]
+    assert r["summary"]["GET URI"] == ["/FcaS"] and r["summary"]["Architecture"] == "x64"
+    assert "not ROR13" in str(r["fields"]["api hashing"])

@@ -193,7 +193,13 @@ def _scan_detailed(path: Path, data: bytes) -> tuple[list[dict[str, Any]], list[
         from .registry import _available
         if not _available("python", "rat_king_parser"):
             return own
-        return ratking.combine(own, ratking.extract(path))
+        rk = ratking.extract(path)
+        if (own is None or own.get("kind") == "indicators") and rk.get("status") == "found":
+            # rat-king-parser also reads XWorm / njRAT / VenomRAT…: compare it with the own decoder
+            # of that family (otherwise skipped once a RAT is found), not with AsyncRAT's
+            more = next((c for c in dotnet_more.extract_all(data) if c.get("kind") == "RAT" and c.get("c2")), None)
+            own = more or own
+        return ratking.combine(own, rk)
     out += run("dotnet", dotnet_both)
     out += run("metasploit", lambda: metasploit.extract(data))
     if not any(r.get("kind") == "RAT" for r in out):
