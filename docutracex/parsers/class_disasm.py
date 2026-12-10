@@ -1010,8 +1010,16 @@ def _unescape(s: str) -> str:
 def source_items(code: str) -> tuple[set[str], set[str]]:
     """Calls (``.name(`` and ``new Name(``) and string literals in Java source (CFR's output)."""
     code = re.sub(r"(?m)^\s*(?://|/?\*).*$", "", code or "")
-    calls = {f"call {m}" for m in re.findall(r"\.\s*([A-Za-z_$][\w$]*)\s*\(", code)}
-    calls |= {f"new {m.rsplit('.', 1)[-1]}" for m in re.findall(r"\bnew\s+([A-Za-z_$][\w$.]*)\s*\(", code)}
+    code = re.sub(r"@[A-Za-z_$][\w$.]*\s*\(", "(", code)           # annotations are not calls
+    # an inner class's constructor declaration (CFR: "public Outer.Inner(Args a) {") is not a call either
+    code = re.sub(r"(?m)^(\s*(?:(?:public|protected|private|static|final|synchronized)\s+)*)"
+                  r"[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+\s*\((?=[^;]*\)\s*(?:throws[^{;]*)?\{)", r"\1(", code)
+    news = re.findall(r"\bnew\s+([A-Za-z_$][\w$.]*)\s*(?:<[^()]*?>)?\s*\(", code)
+    # "new Outer.Inner(" is a constructor, not a call of Inner: taken out before the calls are read
+    rest = re.sub(r"\bnew\s+[A-Za-z_$][\w$.]*\s*(?:<[^()]*?>)?\s*\(", "(", code)
+    calls = {f"call {m}" for m in re.findall(r"\.\s*([A-Za-z_$][\w$]*)\s*\(", rest)}
+    # string concatenation: CFR writes a StringBuilder now and then, the own reader never lists it
+    calls |= {f"new {m.rsplit('.', 1)[-1]}" for m in news if m.rsplit(".", 1)[-1] not in ("StringBuilder", "StringBuffer")}
     strings = {f"string {_unescape(m)}" for m in re.findall(r'"((?:[^"\\\n]|\\.)*)"', code) if m}
     return calls, strings
 
@@ -1021,8 +1029,9 @@ def own_items(res: dict[str, Any]) -> tuple[set[str], set[str]]:
     for c in res.get("calls") or []:
         owner, _, name = c["call"].rpartition(".")
         if name == "<init>":
-            if not owner.endswith(("StringBuilder", "StringBuffer")):
-                calls.add(f"new {owner.rsplit('.', 1)[-1].rsplit('$', 1)[-1]}")
+            short = owner.rsplit(".", 1)[-1].rsplit("$", 1)[-1]
+            if not owner.endswith(("StringBuilder", "StringBuffer")) and not short.isdigit():
+                calls.add(f"new {short}")                    # (an anonymous class Outer$1 has no name in source)
         else:
             calls.add(f"call {name}")
     return calls, {f"string {s}" for s in res.get("strings") or [] if s}

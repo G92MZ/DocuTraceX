@@ -316,8 +316,15 @@ def heuristics(blob: bytes, pe: Any | None) -> list[dict[str, str]]:
     if b"NullsoftInst" in blob[tail_from:] or b"Nullsoft Install System" in blob:
         add("nsis", "marker", "NullsoftInst signature")
     # Nuitka onefile (payload in an RCDATA resource; "KA" magic)
+    # (a Nuitka-*compiled* program or extension module carries the strings but no payload: nothing to unpack)
     if b"nuitka" in blob[:4_000_000].lower() or b"NUITKA_ONEFILE_PARENT" in blob:
-        add("nuitka", "marker", "Nuitka strings")
+        from . import nuitka_read
+        try:
+            has_payload = nuitka_read.find(blob) is not None
+        except Exception:  # noqa: BLE001
+            has_payload = True
+        if has_payload:
+            add("nuitka", "marker", "Nuitka strings + onefile payload")
     # Enigma Virtual Box
     if any(n.startswith(".enigma") for n in lnames) and b"EVB\x00" in blob:
         add("evb", "marker", "EVB\\0 header + .enigma sections")

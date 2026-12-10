@@ -1,3 +1,12 @@
+## 1.357.0 — 2026-12-10 (#454)
+
+**Fairer CFR comparison in the Java tab; faster on big installers**
+
+- The "compared with CFR" note no longer counts as gaps of the own class reader what is only how CFR writes source: annotations, `new Outer.Inner(...)`, string concatenation through `StringBuilder`, anonymous classes.
+- CFR also decompiles a class's inner classes; their calls now count on the own side too.
+- A Nuitka-compiled program or module (no onefile payload) is no longer reported as a Nuitka onefile that "could not be unpacked". New sample `windows-pe/sample_nuitka_compiled.exe`.
+- Big installers are analysed much faster: dissect.cobaltstrike (which timed out after 2 minutes on every PE over a few MB) is skipped above 4 MB; 1768.py and the carving of embedded beacons still read them.
+
 ## 1.356.0 — 2026-12-10 (#453)
 
 **Much faster analysis of large scripts; javascriptobfuscator.com strings decoded**
