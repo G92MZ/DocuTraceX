@@ -103,3 +103,28 @@ def test_renamed_fields_fall_back_to_the_values(monkeypatch) -> None:  # noqa: A
     r = dotnet_rats.extract(ms.asyncrat_exe())
     assert r["kind"] == "RAT" and "203.0.113.47" in r["c2"] and "fields are renamed" in r["method"]
     assert r["summary"]["Mutex"] == "AsyncMutex_6SI8OkPnk"
+
+
+def test_quasar_constants_read_like_the_strings() -> None:
+    """The real 1.4 builder stores the reconnect delay, the flags and the install folder as constants
+    (ldc.i4 → stsfld), not encrypted strings: they are read from the .cctor with their field types and
+    still give the install path, persistence and options — what rat-king-parser listed and the own
+    decoder left out."""
+    r = dotnet_rats.extract(ms.quasar_exe())
+    consts = dotnet_rats.settings_constants(ms.quasar_exe(), "Quasar.Client.Config.Settings")
+    assert ("RECONNECTDELAY", "int", "3000") in consts and ("DIRECTORY", "special folder", "ApplicationData") in consts
+    assert ("INSTALL", "bool", "True") in consts and ("UNATTENDEDMODE", "bool", "False") in consts
+    s = r["summary"]
+    assert s["Install path"].startswith("%AppData%\\SubDir\\Client.exe") and "reconnects every 3 s" in s["Options"]
+    assert r["fields"]["RECONNECTDELAY"] == "3000"
+
+
+def test_ratking_hosts_from_renamed_settings() -> None:
+    """rat-king-parser names renamed settings obfuscated_key_N (no "Hosts"): the hosts come from the
+    values that look like host:port lists, so the comparison with the own decoder is not "differ"."""
+    from docutracex.c2 import ratking
+    v = ratking.view({"status": "found", "lib": "4.2.4", "report": {
+        "yara_possible_family": "No match", "key": "k",
+        "config": {"obfuscated_key_1": "1.4.1", "obfuscated_key_2": "cdn-update.example.net:4782;203.0.113.47:4782;",
+                   "obfuscated_key_3": "3000", "obfuscated_key_10": "https://cdn-update.example.net"}}})
+    assert v["status"] == "found" and v["hosts"] == ["cdn-update.example.net:4782", "203.0.113.47:4782"]

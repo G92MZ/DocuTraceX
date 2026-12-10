@@ -72,6 +72,15 @@ def view(raw: dict[str, Any]) -> dict[str, Any]:
     cfg = rep.get("config") or {}
     hosts = _split(cfg.get("Hosts"))
     ports = _split(cfg.get("Ports"))
+    if not hosts and not cfg.get("Hosts"):
+        # renamed settings ("obfuscated_key_N"): the hosts are the values that look like host:port lists
+        # (Quasar's "host:port;host:port;") — without this the comparison saw no C2 at all
+        for val in cfg.values():
+            for part in re.split(r"[;,]", str(val or "")):
+                part = part.strip()
+                if ":" in part and _HOSTPORT.match(part) and re.search(r"[A-Za-z0-9-]\.[A-Za-z]{2,}|\d+\.\d+\.\d+\.\d+", part) \
+                        and part.rsplit(":", 1)[1].isdigit() and part not in hosts:
+                    hosts.append(part)
     c2 = [h if ":" in h or not ports else f"{h}:{p}" for h in hosts for p in (ports if ":" not in h else [""])][:50]
     c2 = [x.rstrip(":") for x in c2]
     summary = {"Family (YARA)": rep.get("yara_possible_family") or "",

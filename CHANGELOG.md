@@ -1,3 +1,10 @@
+## 1.350.0 — 2026-12-10 (#447)
+
+**QuasarRAT / AsyncRAT configs: the settings rat-king-parser read and DocuTraceX missed**
+
+- The own decoder now also reads the settings builders store as plain numbers and flags (reconnect delay, install / startup / hide flags, install folder), so Quasar cards show the install path, persistence and options again.
+- rat-king-parser's result on clients with renamed settings now gives its C2 hosts, so both engines are compared properly instead of reported as different.
+
 ## 1.349.0 — 2026-12-09 (#446)
 
 **Dynamic tab: PowerShell runs with DocuTraceX's own recorders**

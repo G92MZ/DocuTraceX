@@ -17,6 +17,7 @@ import base64
 import binascii
 import hashlib
 import hmac
+import itertools
 import re
 import struct
 from typing import Any
@@ -153,6 +154,69 @@ def settings_fields(data: bytes) -> tuple[dict[str, list[str]], str]:
         if _settings_score(out, cls) > _settings_score(best[0], best[1]):
             best = (out, cls)
     return best
+
+
+_FOLDERS = {0: "Desktop", 2: "Programs", 5: "MyDocuments", 7: "Startup", 26: "ApplicationData",
+            28: "LocalApplicationData", 35: "CommonApplicationData", 36: "Windows", 37: "System",
+            38: "ProgramFiles", 40: "UserProfile", 42: "ProgramFilesX86"}
+_LDC = {f"ldc.i4.{i}": i for i in range(9)} | {"ldc.i4.m1": -1}
+
+
+def settings_constants(data: bytes, cls: str) -> list[tuple[str, str, str]]:
+    """The settings a builder stores as constants, not encrypted strings (reconnect delay, install /
+    startup / hide flags, the special folder to install into): ``(field, kind, value)`` in the order
+    the settings class's ``.cctor`` sets them. Field types from their signatures: bool, int, enum
+    (read as Environment.SpecialFolder when it is one of its values) — what rat-king-parser lists
+    and the own decoder used to leave out."""
+    try:
+        import dnfile
+        from dncil.cil.body import CilMethodBody
+
+        from ..dotnet.cil import _owners, _reader_class
+        pe = dnfile.dnPE(data=data)
+        t = pe.net.mdtables
+        owners = _owners(t)
+        reader = _reader_class(pe)
+    except Exception:  # noqa: BLE001
+        return []
+    flds = list(t.Field or [])
+
+    def ftype(rid: int) -> str:
+        sig = getattr(flds[rid - 1], "Signature", None)
+        raw = getattr(sig, "value", sig)
+        raw = bytes(raw) if isinstance(raw, (bytes, bytearray)) else b""
+        et = raw[1] if len(raw) > 1 and raw[0] == 0x06 else 0
+        return {0x02: "bool", 0x08: "int", 0x09: "uint", 0x0A: "long", 0x11: "enum"}.get(et, "")
+    out: list[tuple[str, str, str]] = []
+    for rid, m in enumerate(t.MethodDef or [], 1):
+        if str(m.Name) != ".cctor" or not m.Rva or owners.get(rid, "").split("::", 1)[0] != cls:
+            continue
+        try:
+            insns = list(CilMethodBody(reader(m.Rva)).instructions)
+        except Exception:  # noqa: BLE001
+            return []
+        for prev, ins in itertools.pairwise(insns):
+            if ins.opcode.name != "stsfld" or getattr(ins.operand, "table", None) != 0x04:
+                continue
+            op = prev.opcode.name
+            val = _LDC.get(op)
+            if val is None and op in ("ldc.i4", "ldc.i4.s"):
+                val = int(prev.operand)
+            frid = ins.operand.rid
+            if val is None or not 0 < frid <= len(flds):
+                continue
+            kind = ftype(frid)
+            if kind == "bool":
+                shown = "True" if val else "False"
+            elif kind == "enum" and val in _FOLDERS:
+                kind, shown = "special folder", _FOLDERS[val]
+            elif kind in ("int", "uint", "long", "enum"):
+                shown = str(val)
+            else:
+                continue
+            out.append((str(flds[frid - 1].Name), kind, shown))
+        break
+    return out[:60]
 
 
 def _settings_score(out: dict[str, list[str]], cls: str) -> int:
@@ -317,7 +381,8 @@ def extract(data: bytes) -> dict[str, Any] | None:
     for master in keys:
         values = {s: v for s in enc13 for v in [_dec_v13(blobs[s], master)] if v is not None}
         if len(values) >= 2:
-            return _result(data, values, "", "AES-128-CBC, MD5(key) (Quasar 1.3)", master)
+            names, cls_name = settings_fields(data)
+            return _result(data, values, "", "AES-128-CBC, MD5(key) (Quasar 1.3)", master, names, cls_name)
     return quasar_fork(data) or traces(data)
 
 
@@ -432,6 +497,9 @@ def _result(data: bytes, values: dict[str, str], salt_name: str, method: str, ma
             names: dict[str, list[str]] | None = None, cls_name: str = "") -> dict[str, Any] | None:
     plain = [v for v in values.values() if v]
     named = {f: v for lit, v in values.items() for f in (names or {}).get(lit, [])}
+    consts = settings_constants(data, cls_name) if cls_name else []
+    if named:                                   # the constants (delay, flags, folder) read like the strings
+        named.update({f: v for f, _k, v in consts if f not in named})
     summary, hosts = _named(named) if named else ({}, [])
     if named and not hosts:
         # names that say nothing (an obfuscator renamed the fields: "\u0002", "a"…): read the values
@@ -450,6 +518,10 @@ def _result(data: bytes, values: dict[str, str], salt_name: str, method: str, ma
         fields = {f"value {i + 1}": (v if len(v) <= 300 else v[:300] + "…") for i, v in enumerate(plain)}
         how = (f"{method} — {len(plain)} values decrypted (named by what they look like"
                + ("; the settings fields are renamed" if names else "") + ")")
+    if not named:                               # renamed fields: the constants by position and type
+        for i, (fld, kind, val) in enumerate(consts, 1):
+            label = fld if fld.isidentifier() and fld.isascii() and len(fld) > 2 else f"constant {i}"
+            fields.setdefault(f"{label} ({kind})", val)
     fields["master key"] = master.decode("latin-1")
     fam = _family(data, salt_name)
     return {"family": fam, "kind": "RAT", "method": how,
