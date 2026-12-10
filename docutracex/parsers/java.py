@@ -374,6 +374,18 @@ def analyze(original: Path, extracted_dir: Path | None = None) -> dict[str, Any]
     return res
 
 
+_NESTED_BUDGETS: dict[str, list[int]] = {}
+
+
+def _case_budget(path: Path) -> list[int]:
+    """One CFR budget per case for the classes the nested scan opens one by one (a jar's
+    classes arrive here separately: without it each suspicious class started its own JVM)."""
+    key = next((str(p.parent) for p in path.parents if p.name == "extracted"), str(path.parent))
+    if len(_NESTED_BUDGETS) > 256:
+        _NESTED_BUDGETS.clear()
+    return _NESTED_BUDGETS.setdefault(key, [_MAX_DECOMPILE])
+
+
 def analyze_one(path: Path, name: str) -> dict[str, Any]:
     """A single .class or .jsp child (for the nested path)."""
     item: dict[str, Any] = {"kind": "java", "file": name, "findings": []}
@@ -381,7 +393,7 @@ def analyze_one(path: Path, name: str) -> dict[str, Any]:
     try:
         if e == ".class":
             blob = path.read_bytes()[:_MAX_FILE_BYTES]
-            fnd, sc = scan_class(path, blob, f"file:{name}")
+            fnd, sc = scan_class(path, blob, f"file:{name}", _case_budget(path))
         else:
             fnd, sc = scan_jsp(path.read_text("utf-8", "replace")[:_MAX_FILE_BYTES], f"file:{name}")
     except OSError as exc:

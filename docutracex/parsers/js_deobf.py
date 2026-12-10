@@ -28,6 +28,7 @@ can re-analyse the clean code and surface *how* it was obfuscated.
 from __future__ import annotations
 
 import base64
+import json
 import re
 from typing import Any, Callable
 
@@ -423,8 +424,79 @@ def detect_schemes(code: str) -> list[str]:
 
 from .js_obfio import transforms as _obfio_transforms
 
+# javascriptobfuscator.com "shuffle" strings: ``var _$_ab12=(_$af123)("<shuffled>",<seed>);`` and a
+# function that swaps the characters with a seeded LCG, then splits on a marker. Its constants change per
+# build; they are read from the function and the shuffle is replayed in Python (nothing is run).
+_SHUFFLE_CALL = re.compile(r"var\s+(_\$_[\w$]+)\s*=\s*\(?\s*([\w$]+)\s*\)?\s*\(\s*([\"'])((?:\\.|(?!\3).)*)\3\s*,\s*(\d+)\s*\)\s*;",
+                           re.S)
+_SHUFFLE_STEP = re.compile(r"\(\s*[\w$]+\s*\+\s*(\d+)\s*\)\s*\+\s*\(\s*[\w$]+\s*%\s*(\d+)\s*\)")
+
+
+def _shuffle_decode(lit: str, seed: int, body: str) -> list[str] | None:
+    steps = _SHUFFLE_STEP.findall(body)
+    mod = re.search(r"=\s*\(\s*[\w$]+\s*\+\s*[\w$]+\s*\)\s*%\s*(\d+)", body)
+    ret = re.search(r"return\s+[\w$]+\.join\(\s*([\w$]+|''|\"\")\s*\)((?:\s*\.split\(\s*[\w$]+\s*\)\s*\.join\(\s*[\w$]+\s*\))*)"
+                    r"\s*\.split\(\s*([\w$]+)\s*\)", body)
+    if len(steps) != 2 or not mod or not ret:
+        return None
+    (a1, b1), (a2, b2) = ((int(x), int(y)) for x, y in steps)
+    m = int(mod.group(1))
+    names = dict(re.findall(r"var\s+([\w$]+)\s*=\s*'([^']*)'\s*;", body))
+    names.update({k: chr(int(c)) for k, c in re.findall(r"var\s+([\w$]+)\s*=\s*String\.fromCharCode\(\s*(\d+)\s*\)", body)})
+    try:
+        text = bytes(lit, "utf-8").decode("unicode_escape") if "\\" in lit else lit
+    except UnicodeDecodeError:
+        text = lit
+    x, d, i = list(text), len(text), seed
+    if not d or d > 200_000:
+        return None
+    for n in range(d):
+        r = i * (n + a1) + (i % b1)
+        o = i * (n + a2) + (i % b2)
+        e, w = r % d, o % d
+        x[e], x[w] = x[w], x[e]
+        i = (r + o) % m
+    out = "".join(x)
+    for sp, jo in re.findall(r"\.split\(\s*([\w$]+)\s*\)\s*\.join\(\s*([\w$]+)\s*\)", ret.group(2)):
+        if sp not in names or jo not in names:
+            return None
+        out = out.replace(names[sp], names[jo])
+    last = names.get(ret.group(3))
+    return out.split(last) if last else None
+
+
+def _t_shuffle_strings(code: str) -> tuple[str, int]:
+    """Inline ``_$_xxxx[N]`` from a javascriptobfuscator.com shuffled string array."""
+    if "_$_" not in code:
+        return code, 0
+    n = 0
+    for m in list(_SHUFFLE_CALL.finditer(code))[:8]:
+        arr, fn, _q, lit, seed = m.groups()
+        f = re.search(r"function\s+" + re.escape(fn) + r"\s*\([^)]*\)\s*\{", code)
+        if not f:
+            continue
+        depth, j = 0, f.end() - 1
+        while j < len(code):
+            depth += {"{": 1, "}": -1}.get(code[j], 0)
+            if depth == 0:
+                break
+            j += 1
+        vals = _shuffle_decode(lit, int(seed), code[f.end():j])
+        if not vals:
+            continue
+        refs = re.compile(re.escape(arr) + r"\[\s*(\d+)\s*\]")
+
+        def lit_of(mm: re.Match, v: list[str] = vals) -> str:
+            k = int(mm.group(1))
+            return json.dumps(v[k]) if k < len(v) else mm.group(0)
+        code, c = refs.subn(lit_of, code)
+        n += c
+    return code, n
+
+
 _TRANSFORMS: list[tuple[str, Callable[[str], tuple[str, int]]]] = [
     *_obfio_transforms(),
+    ("jsobfuscator-shuffle", _t_shuffle_strings),
     ("string-array-inline", _t_inline_string_array),
     ("exec-var-inline", _t_inline_exec_var),
     ("concat-strings", _t_concat_strings),

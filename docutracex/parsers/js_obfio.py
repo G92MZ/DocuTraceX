@@ -805,8 +805,10 @@ def _drop_object(code: str, name: str, at: int) -> str:
     return code
 
 
+# the name starts at a word boundary and takes the whole word (possessive): a long run of word
+# characters (a base64 / hex payload) otherwise costs a backtrack per position — minutes on a big file
 _CFF = re.compile(
-    r"(" + _ID + r")\s*=\s*(['\"])(\d+(?:\|\d+)+)\2\s*\.\s*split\s*\(\s*(['\"])\|\4\s*\)\s*,\s*("
+    r"(?<![\w$])([A-Za-z_$][\w$]*+)\s*=\s*(['\"])(\d+(?:\|\d+)+)\2\s*\.\s*split\s*\(\s*(['\"])\|\4\s*\)\s*,\s*("
     + _ID + r")\s*=\s*([^;,]+);\s*while\s*\(\s*(?:true|!!\s*\[\s*\]|1)\s*\)\s*\{\s*switch\s*\(\s*\1\s*\[\s*\5\s*\+\+\s*\]\s*\)\s*\{"
 )
 _CASE = re.compile(r"case\s*(['\"])(\d+)\1\s*:")
