@@ -18,3 +18,10 @@ def test_cfr_source_items_without_writing_artefacts() -> None:
 def test_anonymous_classes_have_no_name_on_the_own_side() -> None:
     calls, _ = class_disasm.own_items({"calls": [{"call": "a.b.Outer$1.<init>"}, {"call": "java.util.HashMap.<init>"}]})
     assert calls == {"new HashMap"}
+
+
+def test_inner_constructor_declarations_are_not_calls() -> None:
+    src = ("class Outer {\n  public Outer.Wrapper(Loop l, Object o) {\n    super();\n  }\n"
+           "  Outer.Manager(Fm f) throws IOException {\n    super(f);\n  }\n  void g() { this.loop.run(); }\n}")
+    calls, _ = class_disasm.source_items(src)
+    assert "call Wrapper" not in calls and "call Manager" not in calls and "call run" in calls

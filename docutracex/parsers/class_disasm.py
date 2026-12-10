@@ -1011,6 +1011,9 @@ def source_items(code: str) -> tuple[set[str], set[str]]:
     """Calls (``.name(`` and ``new Name(``) and string literals in Java source (CFR's output)."""
     code = re.sub(r"(?m)^\s*(?://|/?\*).*$", "", code or "")
     code = re.sub(r"@[A-Za-z_$][\w$.]*\s*\(", "(", code)           # annotations are not calls
+    # an inner class's constructor declaration (CFR: "public Outer.Inner(Args a) {") is not a call either
+    code = re.sub(r"(?m)^(\s*(?:(?:public|protected|private|static|final|synchronized)\s+)*)"
+                  r"[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+\s*\((?=[^;]*\)\s*(?:throws[^{;]*)?\{)", r"\1(", code)
     news = re.findall(r"\bnew\s+([A-Za-z_$][\w$.]*)\s*(?:<[^()]*?>)?\s*\(", code)
     # "new Outer.Inner(" is a constructor, not a call of Inner: taken out before the calls are read
     rest = re.sub(r"\bnew\s+[A-Za-z_$][\w$.]*\s*(?:<[^()]*?>)?\s*\(", "(", code)
