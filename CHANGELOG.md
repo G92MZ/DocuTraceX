@@ -1,3 +1,10 @@
+## 1.357.0 — 2026-12-10 (#454)
+
+**Fairer CFR comparison in the Java tab**
+
+- The "compared with CFR" note no longer counts as gaps of the own class reader what is only how CFR writes source: annotations, `new Outer.Inner(...)`, string concatenation through `StringBuilder`, anonymous classes.
+- CFR also decompiles a class's inner classes; their calls now count on the own side too.
+
 ## 1.356.0 — 2026-12-10 (#453)
 
 **Much faster analysis of large scripts; javascriptobfuscator.com strings decoded**

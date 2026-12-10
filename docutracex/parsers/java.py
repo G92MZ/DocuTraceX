@@ -193,7 +193,18 @@ def scan_class(path: Path, blob: bytes, loc: str, budget: list[int] | None = Non
         if deco:
             # CFR's source stays the main view; the own pseudo-code is kept next to it
             script["own_code"] = own_code[:_KEEP_CODE]
-            c = script["cfr_compare"] = class_disasm.compare(deco, own)
+            # CFR also decompiles the class's inner classes (Outer$Inner.class next to it): their
+            # calls count on the own side too, or they would read as gaps of the own reader
+            inner = dict(own)
+            for sib in sorted(path.parent.glob(f"{path.stem}$*.class"))[:50]:
+                try:
+                    r = class_disasm.analyze(sib.read_bytes()[:_MAX_FILE_BYTES], loc)
+                except Exception:  # noqa: BLE001
+                    continue
+                if r.get("ok"):
+                    inner = {**inner, "calls": list(inner.get("calls") or []) + list(r.get("calls") or []),
+                             "strings": list(inner.get("strings") or []) + list(r.get("strings") or [])}
+            c = script["cfr_compare"] = class_disasm.compare(deco, inner)
             script["note"] = (f"compared with CFR: {len(c['both'])} call(s) / string(s) in both, "
                               f"{len(c['only_cfr'])} only in CFR, {len(c['only_docutracex'])} only here")
     return findings, script
