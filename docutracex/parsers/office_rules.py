@@ -226,7 +226,7 @@ def _rules_embedded_ole(data: bytes, location: str, res: dict[str, Any]) -> None
                 location, "CLSID {0002CE02-0000-0000-C000-000000000046} / 'Equation Native' stream"))
         for entry in ole.listdir():
             leaf = entry[-1]
-            if leaf == "\x01Ole10Native":
+            if leaf.lower() == "\x01ole10native":         # stream names are case-insensitive ("\x01oLE10nATive")
                 pkg = parse_ole10native(ole.openstream(entry).read())
                 if pkg:
                     ext = Path(pkg["filename"]).suffix.lower()
@@ -263,9 +263,14 @@ def parse_ole10native(data: bytes) -> dict[str, Any] | None:
         temp = data[pos:pos + tlen].rstrip(b"\x00").decode("latin-1", "replace")
         pos += tlen
         size = struct.unpack_from("<I", data, pos)[0]
-        return {"filename": filename, "source_path": source, "temp_path": temp, "size": size}
     except (ValueError, struct.error):
         return None
+    # a real Package header: printable names and a payload that fits; an Equation Editor exploit
+    # hidden in a stream named like one (CLSID 0002CE02, "\x01oLE10nATive") is not a package
+    printable = all(32 <= ord(c) < 0x7F or c in "\t" or ord(c) >= 0xA0 for c in filename + source)
+    if not filename or not printable or size > len(data) - pos - 4 or len(filename) > 260:
+        return None
+    return {"filename": filename, "source_path": source, "temp_path": temp, "size": size}
 
 
 def ole2link_target(data: bytes) -> str | None:
@@ -421,7 +426,8 @@ def analyze_ooxml(path: Path) -> dict[str, Any]:
         except Exception:  # noqa: BLE001
             pass
         for name in zf.namelist():
-            if re.search(r"/embeddings/.*\.bin$", name, re.I):
+            # any part under embeddings/: droppers rename oleObject1.bin (".zRt"…) and Office still loads it
+            if re.search(r"/embeddings/[^/]+$", name, re.I) and not name.lower().endswith((".xml", ".rels")):
                 _rules_embedded_ole(zf.read(name), name, res)
     return _finalize(res)
 

@@ -132,7 +132,9 @@ def _targets(original_path: Path, family: str) -> list[tuple[str, bytes]]:
     if zipfile.is_zipfile(original_path):
         with zipfile.ZipFile(original_path) as zf:
             for info in zf.infolist()[:500]:
-                if info.filename.lower().endswith(".bin") and info.file_size <= embedscan.MAX_SCAN:
+                low = info.filename.lower()
+                if (low.endswith(".bin") or "/embeddings/" in low) and not low.endswith((".xml", ".rels")) \
+                        and info.file_size <= embedscan.MAX_SCAN:
                     out.append((info.filename, zf.read(info)))
     return out
 

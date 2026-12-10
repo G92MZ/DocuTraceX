@@ -1,3 +1,11 @@
+## 1.352.0 — 2026-12-10 (#449)
+
+**Equation Editor exploits found in obfuscated RTFs and in renamed Excel embeddings**
+
+- RTF objects are now also decoded by DocuTraceX the way Word reads them, so Equation Editor objects hidden behind junk, skipped groups and a scrambled OLE header (which rtfobj cannot read) are found.
+- Embedded objects in Office files are checked whatever their file name (droppers rename `oleObject1.bin`), and garbage is no longer reported as an OLE Package.
+- New sample `word/sample_rtf_obfuscated_equation.rtf`.
+
 ## 1.351.0 — 2026-12-10 (#448)
 
 **Office macros: payloads hidden in document variables and Byte() arrays now come out**
