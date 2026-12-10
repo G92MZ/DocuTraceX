@@ -52,3 +52,12 @@ def test_nested_java_classes_share_one_cfr_budget(tmp_path, monkeypatch) -> None
         p.write_bytes(b"\xca\xfe\xba\xbe" + b"\x00" * 16)
         java.analyze_one(p, p.name)
     assert len(calls) == java._MAX_DECOMPILE
+
+
+def test_dissect_skips_big_files(tmp_path) -> None:  # noqa: ANN001
+    """dissect.cobaltstrike is not run on files over 4 MB (installers): 1768.py and the carving read them."""
+    from docutracex.c2 import cobalt_dissect
+    p = tmp_path / "setup.exe"
+    p.write_bytes(b"MZ" + b"\x00" * (cobalt_dissect.MAX_SIZE + 10))
+    v = cobalt_dissect.extract(p)
+    assert v["status"] == "skipped" and "1768.py" in v["note"]

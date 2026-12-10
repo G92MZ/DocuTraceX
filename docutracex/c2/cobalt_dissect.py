@@ -265,7 +265,21 @@ def view(raw: dict[str, Any]) -> dict[str, Any]:
     return v
 
 
+# On an installer of several MB dissect.cobaltstrike runs into its time limit (2 min per object, for each PE
+# an installer unpacks: hours on one case) without finding anything. A beacon is far smaller, and one
+# embedded in a big loader is carved out and read on its own (where dissect runs); 1768.py reads the
+# whole file in any case.
+MAX_SIZE = 4 * 1024 * 1024
+
+
 def extract(path: Path, all_xor: bool = True) -> dict[str, Any]:
     if not enabled():
         return view({"status": "disabled"})
+    try:
+        size = path.stat().st_size
+    except OSError:
+        size = 0
+    if size > MAX_SIZE:
+        return view({"status": "skipped", "error": f"larger than {MAX_SIZE // (1024 * 1024)} MB: read by 1768.py "
+                                                    "and by the carving of embedded beacons"})
     return view(_run(path, all_xor))
