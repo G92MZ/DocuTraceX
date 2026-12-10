@@ -1,3 +1,10 @@
+## 1.356.0 — 2026-12-10 (#453)
+
+**Much faster analysis of large scripts and Java archives**
+
+- A large obfuscated JavaScript with a long encoded payload could keep the deobfuscator busy for more than half an hour; the same 2 MB dropper is now analysed in under a minute.
+- Java classes and archives no longer get the slow Cobalt Strike deep retries (a 1768.py run per class) that never find anything in them.
+
 ## 1.355.0 — 2026-12-10 (#452)
 
 **Plain scripts named .vbe / .jse analysed; Houdini / WSH RAT C2 read**
