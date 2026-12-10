@@ -119,3 +119,21 @@ def test_one_card_per_object_and_no_banner_when_its_config_was_read() -> None:
     c2._dynamic(res, [], [(obj, "AgentTesla-like stealer", Path("/nonexistent")),
                           (obj, "VIPKeyLogger (family YARA)", Path("/nonexistent"))], {})
     assert "dynamic" not in res
+
+
+def test_dotnet_loader_with_a_disguised_resource(tmp_path: Path) -> None:
+    """A .NET loader whose payload is a managed resource named like media, not decrypted here."""
+    data = _ms().dotnet_disguised_resource_exe()
+    (b,) = dynamic.encrypted_blobs(data)
+    assert b["where"].endswith("resources/factura.wma") and b["entropy"] >= 7.9
+    ld = dynamic.assess_loader("player.exe", data)
+    assert ld["why"].startswith(".NET loader")
+    res = {"configs": [], "findings": []}
+    prov = {"extracted/dotnet_resources/x/img.bmp": {"source": "code-resources",       # an image: opens nothing
+                                                     "chain": ["player.exe", "img.bmp"]}}
+    c2._dynamic(res, [ld], [], prov)
+    assert res["dynamic"][0]["role"] == "loader"
+    res = {"configs": [], "findings": []}                       # the resource was decrypted: not a dead end
+    c2._dynamic(res, [ld], [], {}, pe_stored={"extracted/dotnet_resources/x/g.resources_factura.wma.decrypted.exe"})
+    assert "dynamic" not in res
+    assert dynamic.encrypted_blobs(_ms().dotnet_resource_loader_exe()) == []
