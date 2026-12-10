@@ -4,8 +4,8 @@
 
 - Methods where a block is reached from several places (loops, merges), where an if / else shares the jump back to the dispatcher, or with branches before the dispatcher are now rebuilt too.
 - Branches before the dispatcher now land on the right instruction, and a cut-short Cobalt Strike-like blob no longer stops the C2 scan with an error.
-- AsyncRAT forks with their own salt (VenomRAT…) are now decrypted by the own decoder, and XWorm / njRAT read by rat-king-parser are compared with the own decoder of that family.
-- New samples `dotnet/sample_dotnet_confuser_branchy.dll` and `c2/asyncrat/sample_asyncrat_venom.exe`.
+- AsyncRAT forks with their own salt (VenomRAT…) are now decrypted by the own decoder, XWorm / njRAT read by rat-king-parser are compared with the own decoder of that family, and Cobalt Strike stagers kept in a loader's code with their own API hashing are read.
+- New samples `dotnet/sample_dotnet_confuser_branchy.dll`, `c2/asyncrat/sample_asyncrat_venom.exe` and `c2/cobaltstrike/sample_cs_stager_custom_hash.exe`.
 
 ## 1.352.0 — 2026-12-10 (#449)
 

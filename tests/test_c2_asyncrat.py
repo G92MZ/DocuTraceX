@@ -169,3 +169,15 @@ def test_cobalt_tlv_cut_short_is_not_a_crash() -> None:
     from docutracex.c2 import cobalt
     buf = struct.pack(">HHHH", 1, 1, 2, 0) + struct.pack(">HHH", 2, 2, 2) + b"\x11\x22"
     assert list(cobalt._decode_tlv(buf)) == [cobalt.NAMES.get(1, "0x0001")]
+
+
+def test_cobalt_stager_with_its_own_api_hashing_in_a_pe(tmp_path: Path) -> None:
+    """A stager kept as is in a loader's .text, without the ROR13 block_api up front, is read."""
+    from docutracex.c2 import cobalt
+    data = ms.cs_stager_custom_hash_exe()
+    p = tmp_path / "s.exe"
+    p.write_bytes(data)
+    r = cobalt.extract(p, data)
+    assert r["kind"] == "stager" and r["c2"] == ["203.0.113.47"]
+    assert r["summary"]["GET URI"] == ["/FcaS"] and r["summary"]["Architecture"] == "x64"
+    assert "not ROR13" in str(r["fields"]["api hashing"])
