@@ -1,3 +1,12 @@
+## 1.353.0 — 2026-12-10 (#450)
+
+**ConfuserEx control flow unflattened in many more methods; VenomRAT decrypted**
+
+- Methods where a block is reached from several places (loops, merges), where an if / else shares the jump back to the dispatcher, or with branches before the dispatcher are now rebuilt too.
+- Branches in the code before the dispatcher now land on the right instruction in the rebuilt method.
+- AsyncRAT forks with their own salt (VenomRAT…) are now decrypted by the own decoder, and XWorm / njRAT read by rat-king-parser are compared with the own decoder of that family.
+- New samples `dotnet/sample_dotnet_confuser_branchy.dll` and `c2/asyncrat/sample_asyncrat_venom.exe`.
+
 ## 1.352.0 — 2026-12-10 (#449)
 
 **Equation Editor exploits found in obfuscated RTFs and in renamed Excel embeddings**

@@ -162,39 +162,85 @@ def _dispatcher(insns: list[Any], data: bytes, native: dict[int, bytes] | None =
     return None
 
 
-def _tail(block: list[Any], j: int, data: bytes, state: int) -> tuple[int, Any] | None:
-    """The state expression right before ``block[j]`` (a ``br`` back to the dispatcher): (first index, fn(S))."""
-    best = None
-    for start in range(j - 1, max(-1, j - 8), -1):
-        ops = block[start:j]
-        depth, ok = 0, True
-        for ins in ops:
-            if _ldc(ins) is not None or _local(ins, data, "ld") == state:
-                depth += 1
-            elif ins.opcode.name in _ARITH and depth >= 2:
-                depth -= 1
-            else:
-                ok = False
-                break
-        if ok and depth == 1:
-            best = start
-    if best is None:
+def _state_ops(ops: list[Any], data: bytes, state: int) -> Any:
+    """``fn(S)`` when ``ops`` leave exactly one value computed from constants and the state local
+    (``dup`` / ``pop`` filler allowed), else None."""
+    depth = 0
+    for ins in ops:
+        name = ins.opcode.name
+        if _ldc(ins) is not None or _local(ins, data, "ld") == state:
+            depth += 1
+        elif name in _ARITH and depth >= 2:
+            depth -= 1
+        elif name == "dup" and depth >= 1:
+            depth += 1
+        elif name == "pop" and depth >= 1:
+            depth -= 1
+        else:
+            return None
+    if depth != 1:
         return None
-    ops = block[best:j]
 
     def run(s: int) -> int:
         st: list[int] = []
         for ins in ops:
             c = _ldc(ins)
+            name = ins.opcode.name
             if c is not None:
                 st.append(c)
             elif _local(ins, data, "ld") == state:
                 st.append(s)
+            elif name == "dup":
+                st.append(st[-1])
+            elif name == "pop":
+                st.pop()
             else:
                 b, a = st.pop(), st.pop()
-                st.append(_ARITH[ins.opcode.name](a, b) & MASK)
+                st.append(_ARITH[name](a, b) & MASK)
         return st[0]
-    return best, run
+    return run
+
+
+def _tail(block: list[Any], j: int, data: bytes, state: int, suffix: list[Any] | None = None) -> tuple[int, Any] | None:
+    """The state expression right before ``block[j]`` (a ``br`` back to the dispatcher, or a ``br``
+    into the shared end ``suffix`` of such a tail): (first index, fn(S))."""
+    best = None
+    for start in range(j - 1, max(-1, j - 10), -1):
+        fn = _state_ops(block[start:j] + (suffix or []), data, state)
+        if fn is not None:
+            best = (start, fn)
+    if best is None and suffix and _state_ops(suffix, data, state) is not None:
+        best = (j, _state_ops(suffix, data, state))
+    return best
+
+
+def _tail_sites(blk: list[Any], data: bytes, state: int, head: int) -> list[tuple[int, tuple[int, Any]]] | None:
+    """Every exit of a block to the dispatcher: (index of its br, (first tail index, fn(S))).
+    Besides ``…; br head`` this takes the if / else arms of ConfuserEx's
+    ``brfalse A; ldc X; dup; br.s B; A: ldc Y; dup; B: pop; …; br head``, where an arm jumps
+    into the end of the other arm's tail."""
+    at = {ins.offset: i for i, ins in enumerate(blk)}
+    sites = []
+    for j, ins in enumerate(blk):
+        if ins.opcode.name not in ("br", "br.s") or ins.operand != head:
+            continue
+        t = _tail(blk, j, data, state)
+        if t is None:
+            return None
+        sites.append((j, t))
+        q = j                                                # the run of tail-like ops before the br
+        while q > 0 and (_ldc(blk[q - 1]) is not None or _local(blk[q - 1], data, "ld") == state
+                         or blk[q - 1].opcode.name in _ARITH or blk[q - 1].opcode.name in ("dup", "pop")):
+            q -= 1
+        for k, br in enumerate(blk):
+            p = at.get(br.operand) if br.opcode.name in ("br", "br.s") and isinstance(br.operand, int) else None
+            if p is None or not (q <= p <= j) or k >= q:
+                continue
+            arm = _tail(blk, k, data, state, blk[p:j])
+            if arm is None:
+                return None
+            sites.append((k, arm))
+    return sites
 
 
 def unflatten_method(body: Any, data: bytes, native: dict[int, bytes] | None = None) -> tuple[bytes, dict[str, Any]] | None:
@@ -231,52 +277,66 @@ def unflatten_method(body: Any, data: bytes, native: dict[int, bytes] | None = N
         return (t if t in blocks else None, v) if True else None
 
     # follow the states
-    seen: dict[int, int] = {}
+    seen: dict[int, set[int]] = {}                          # block → the states it is entered with
     order: list[int] = []
     tails: dict[tuple[int, int], tuple[int, int]] = {}       # (block, index of br) → (first tail index, next block)
-    work = [x0]
+    first = block_for(x0)
+    if first is None or first[0] is None:
+        return None
+    work: list[tuple[int, int]] = [first]                    # (block, the state it is entered with)
     steps = 0
     while work:
         steps += 1
         if steps > 10_000:
             return None
-        got = block_for(work.pop())
-        if got is None or got[0] is None:
-            return None
-        b, s = got
+        b, s = work.pop()
         if b in seen:
-            if seen[b] != s:
-                return None                                  # one block, two states: not this pattern
-            continue
-        seen[b] = s
-        order.append(b)
+            # a block reached from several places (a merge, a loop) is entered with several states;
+            # fine as long as each of its exits still leads to the same block whatever the state
+            if s in seen[b]:
+                continue
+            if len(seen[b]) >= 64:
+                return None
+            seen[b].add(s)
+        else:
+            seen[b] = {s}
+            order.append(b)
         blk = blocks[b]
-        for j, ins in enumerate(blk):
-            if ins.opcode.name in ("br", "br.s") and ins.operand == d["head"]:
-                t = _tail(blk, j, data, d["state"])
-                if t is None:
-                    return None
-                nx = t[1](s)
-                nb = block_for(nx)
-                if nb is None or nb[0] is None:
-                    return None
-                tails[(b, j)] = (t[0], nb[0])
-                work.append(nx)
-        last = blk[-1]
-        if last.opcode.name not in _ENDS:                    # falls through into the next original block
+        sites = _tail_sites(blk, data, d["state"], d["head"])
+        if sites is None:
+            return None
+        for j, t in sites:
+            nb = block_for(t[1](s))
+            if nb is None or nb[0] is None:
+                return None
+            if tails.get((b, j), (t[0], nb[0])) != (t[0], nb[0]):
+                return None                                  # the exit depends on the state: not this pattern
+            tails[(b, j)] = (t[0], nb[0])
+            work.append(nb)
+        if blk[-1].opcode.name not in _ENDS:                 # falls through into the next original block
             nxt = next((x for x in starts if x > b), None)
             if nxt is None:
                 return None
-            if nxt not in seen:
-                seen[nxt] = seen[b]
-                order.append(nxt)
+            work.append((nxt, s))
     # rebuild
-    items: list[tuple] = [("raw", data[i.offset:i.offset + i.size], i.offset) for i in prefix]
+    # the code before the dispatcher keeps its branches, relocated: one that skips to the
+    # dispatcher's entry now goes straight to the first block
+    entry = insns[d["head_k"] - 1].offset
+    items: list[tuple] = []
+    for i in prefix:
+        it = _item(i, data)
+        if it[0] in ("br", "leave") and it[2] == entry:
+            it = (it[0], it[1], ("block", first[0]), it[3])
+        elif it[0] == "switch":
+            it = ("switch", [("block", first[0]) if x == entry else x for x in it[1]], it[2])
+        items.append(it)
     for b in order:
         blk = blocks[b]
         cut = {j: v for (bb, j), v in tails.items() if bb == b}
         skip = set()
         for j, (first, _nb) in cut.items():
+            if skip & set(range(first, j + 1)):
+                return None                                  # two tails share instructions
             skip.update(range(first, j))
         for j, ins in enumerate(blk):
             if j in skip:

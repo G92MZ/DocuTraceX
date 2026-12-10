@@ -87,3 +87,20 @@ def test_x86_predicate_emulated() -> None:
     for x in (0, 5, 0xFFFFFFFF):
         assert unflatten.emulate_x86(code, x) == ((x * 0x2C1B ^ 0x51) + 7) & 0xFFFFFFFF
     assert unflatten.emulate_x86(b"\xeb\xfe", 1) is None                 # never returns: not a predicate
+
+
+def test_merges_shared_tails_and_prefix_branch(tmp_path: Path) -> None:
+    """A block entered with two states, if / else arms meeting on one ``pop; br head`` and a branch
+    before the dispatcher (as real ConfuserEx builds emit them) are rebuilt, with valid targets."""
+    src = tmp_path / "branchy.dll"
+    with zipfile.ZipFile(ROOT / "samples" / "samples.zip") as z:
+        src.write_bytes(z.read("dotnet/sample_dotnet_confuser_branchy.dll", pwd=b"infected"))
+    dst = tmp_path / "flat.dll"
+    r = unflatten.unflatten(src, dst)
+    assert r["methods"] == 1 and r["details"][0]["method"] == "<Module>::.cctor"
+    pe = dnfile.dnPE(str(dst))
+    text = "\n".join(cil.il_listing(pe, 1, cil._owners(pe.net.mdtables)))
+    assert "switch" not in text and "rem.un" not in text
+    a = dotnet.parse(src.read_bytes()).get("_confuser_assemblies") or []
+    b = dotnet.parse(dst.read_bytes()).get("_confuser_assemblies") or []
+    assert a and a == b

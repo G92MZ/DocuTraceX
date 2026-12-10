@@ -30,7 +30,8 @@ SALTS = (
 )
 ITERATIONS = 50000
 MAX_KEYS = 60
-MARKERS = (("DcRAT", (b"DcRat", b"D\x00c\x00R\x00a\x00t")),
+MARKERS = (("VenomRAT", (b"VenomRAT", b"V\x00e\x00n\x00o\x00m\x00R\x00A\x00T", b"V\x00e\x00n\x00o\x00m\x00 \x00R\x00A\x00T")),
+           ("DcRAT", (b"DcRat", b"D\x00c\x00R\x00a\x00t")),
            ("AsyncRAT", (b"AsyncClient", b"AsyncRAT", b"A\x00s\x00y\x00n\x00c\x00R\x00A\x00T", b"Pastebin")),
            ("QuasarRAT", (b"Quasar", b"Q\x00u\x00a\x00s\x00a\x00r", b"xClient")))
 _HOST = re.compile(r"^(?:[A-Za-z0-9-]{1,63}\.)+[A-Za-z]{2,24}$|^\d{1,3}(?:\.\d{1,3}){3}$")
@@ -154,6 +155,45 @@ def settings_fields(data: bytes) -> tuple[dict[str, list[str]], str]:
         if _settings_score(out, cls) > _settings_score(best[0], best[1]):
             best = (out, cls)
     return best
+
+
+def salt_literals(data: bytes) -> list[bytes]:
+    """Salts a fork sets in its crypto class (``Salt = Encoding.X.GetBytes("…")``: ``ldstr``, a
+    ``GetBytes`` call, ``stsfld`` in a ``.cctor``) — forks (VenomRAT…) replace AsyncRAT's salt with
+    their own string, so it is read from the IL rather than listed per family."""
+    try:
+        import dnfile
+        from dncil.cil.body import CilMethodBody
+
+        from ..dotnet.cil import _reader_class
+        pe = dnfile.dnPE(data=data)
+        t = pe.net.mdtables
+        us = pe.net.user_strings
+        reader = _reader_class(pe)
+        refs = [str(r.Name) for r in t.MemberRef or []]
+    except Exception:  # noqa: BLE001
+        return []
+    out: list[bytes] = []
+    for m in t.MethodDef or []:
+        if str(m.Name) != ".cctor" or not m.Rva:
+            continue
+        try:
+            insns = list(CilMethodBody(reader(m.Rva)).instructions)
+        except Exception:  # noqa: BLE001
+            continue
+        for a, b, c in zip(insns, insns[1:], insns[2:]):
+            if (a.opcode.name != "ldstr" or b.opcode.name not in ("call", "callvirt") or c.opcode.name != "stsfld"
+                    or getattr(b.operand, "table", None) != 0x0A or not 0 < b.operand.rid <= len(refs)
+                    or refs[b.operand.rid - 1] != "GetBytes"):
+                continue
+            try:
+                v = us.get(a.operand.rid)
+                lit = str(v.value) if v is not None and v.value is not None else ""
+            except Exception:  # noqa: BLE001
+                continue
+            if 4 <= len(lit) <= 128:
+                out.append(lit.encode("utf-8"))
+    return list(dict.fromkeys(out))[:8]
 
 
 _FOLDERS = {0: "Desktop", 2: "Programs", 5: "MyDocuments", 7: "Startup", 26: "ApplicationData",
@@ -364,7 +404,10 @@ def extract(data: bytes) -> dict[str, Any] | None:
     keys = list(dict.fromkeys(keys))[:MAX_KEYS]
     if enc14:
         probe = blobs[enc14[0]]
-        for salt_name, salt in SALTS:
+        known = {salt for _, salt in SALTS}
+        salts = list(SALTS) + [(f"salt {lit.decode('utf-8', 'replace')!r} from the IL", lit)
+                               for lit in salt_literals(data) if lit not in known]
+        for salt_name, salt in salts:
             for master in keys:
                 key, auth = _derive(master, salt)
                 if _dec_v14(probe, key, auth) is None:
@@ -375,7 +418,8 @@ def extract(data: bytes) -> dict[str, Any] | None:
                                                                                lit.encode() == master)), None)
                 if key_lit:
                     values[key_lit] = master.decode("latin-1")
-                return _result(data, values, salt_name, "AES-256-CBC + HMAC-SHA256, PBKDF2 key", master,
+                how = "AES-256-CBC + HMAC-SHA256, PBKDF2 key" + (f" ({salt_name})" if salt_name.startswith("salt ") else "")
+                return _result(data, values, salt_name, how, master,
                                names, cls_name)
     enc13 = [s for s, b in blobs.items() if len(b) % 16 == 0]
     for master in keys:
@@ -488,6 +532,7 @@ def _named(named: dict[str, str]) -> tuple[dict[str, Any], list[str]]:
     layer. Two layouts: AsyncRAT / DcRAT / Venom (Hosts, Ports, MTX, Group,
     Install / InstallFolder / InstallFile…) and Quasar (HOSTS = host:port;…,
     MUTEX, TAG, DIRECTORY / SUBDIRECTORY / INSTALLNAME, STARTUP…)."""
+    named = {k.replace("_", "") or k: v for k, v in named.items()}    # VenomRAT: H_osts, P_orts, M_TX…
     low = {k.lower() for k in named}
     spec = QUASAR if {"installname", "subdirectory", "startupkey", "enablelogger"} & low else ASYNCRAT
     return familyspec.interpret(spec, named, _certificate)
