@@ -82,6 +82,9 @@ def version(exe: Path | None = None) -> str:
         return ""
 
 
+MAX_OUTPUT = 128 * 1024 * 1024          # rizin's printed output kept per run
+
+
 def run(binary: Path, commands: list[tuple[str, str]], timeout: float, mem_mb: int,
         prelude: list[str] | None = None) -> dict[str, Any]:
     """Run ``commands`` ([(label, rizin command)]) on ``binary``. Returns
@@ -102,8 +105,12 @@ def run(binary: Path, commands: list[tuple[str, str]], timeout: float, mem_mb: i
         # DWARF types confuse rz-ghidra on Go (it gives up silently): read code without them
         from .. import limits
         lim = limits.Limits(mem_mb=mem_mb)       # its own wall-clock timeout below (rizin may use several threads)
+        # output to files, not pipes: a big object can make rizin print gigabytes, which communicate()
+        # would hold in this process's memory (the analysis was killed by the OOM killer)
+        out_f = tempfile.TemporaryFile()
+        err_f = tempfile.TemporaryFile()
         lp = limits.spawn([str(exe), "-q", "-e", "bin.dbginfo=false", "-i", script, str(binary)], lim,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, env=env(exe))
+                          stdout=out_f, stderr=err_f, stdin=subprocess.DEVNULL, env=env(exe))
         proc = lp.proc
     except Exception as exc:  # noqa: BLE001
         with contextlib.suppress(OSError):
@@ -121,6 +128,13 @@ def run(binary: Path, commands: list[tuple[str, str]], timeout: float, mem_mb: i
                 killed.append(f"time limit ({int(timeout)} s)")
                 proc.kill()
                 return
+            try:
+                if os.fstat(out_f.fileno()).st_size > MAX_OUTPUT:
+                    killed.append(f"output limit ({MAX_OUTPUT // (1024 * 1024)} MB)")
+                    proc.kill()
+                    return
+            except OSError:
+                pass
             if ps is not None:
                 try:
                     if ps.memory_info().rss > mem_mb * 1024 * 1024:
@@ -133,9 +147,15 @@ def run(binary: Path, commands: list[tuple[str, str]], timeout: float, mem_mb: i
     w = threading.Thread(target=watch, daemon=True)
     w.start()
     try:
-        out_b, err_b = proc.communicate()
+        proc.wait()
+        out_f.seek(0)
+        out_b = out_f.read(MAX_OUTPUT)
+        err_f.seek(0)
+        err_b = err_f.read(4 * 1024 * 1024)
     finally:
         lp.close()
+        out_f.close()
+        err_f.close()
     w.join(timeout=2)
     if not killed:
         hit = limits.cause(lp, False, err_b)

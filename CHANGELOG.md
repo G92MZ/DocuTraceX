@@ -1,3 +1,11 @@
+## 1.358.0 — 2026-12-10 (#455)
+
+**No out-of-memory on big installers; signed PyInstaller unpacked**
+
+- Rizin's output is now written to a temporary file and capped at 128 MB per run, instead of being held in memory: on an installer whose objects made Rizin print gigabytes, the whole analysis was killed by the system.
+- The object then shows "output limit (128 MB)" as the reason its code analysis stopped.
+- Signed PyInstaller executables are unpacked again: the archive is found from its cookie instead of the end of the file (the signature comes after it). New sample `windows-pe/sample_pyinstaller_signed.exe`.
+
 ## 1.357.0 — 2026-12-10 (#454)
 
 **Fairer CFR comparison in the Java tab; faster on big installers**

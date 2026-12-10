@@ -72,3 +72,35 @@ def test_nuitka_compiled_is_not_a_packed_onefile() -> None:
     from docutracex.parsers import unpack
     assert not [h for h in unpack.heuristics(ms.nuitka_compiled_exe(), None) if h["family"] == "nuitka"]
     assert [h for h in unpack.heuristics(ms.nuitka_onefile_exe(), None) if h["family"] == "nuitka"]
+
+
+def test_rizin_output_is_capped(tmp_path, monkeypatch) -> None:  # noqa: ANN001
+    """rizin's output goes to a file and is cut at MAX_OUTPUT (not held whole in memory)."""
+    import sys
+
+    from docutracex import limits
+    from docutracex.codeanalysis import rz
+    fake = tmp_path / "fake_rizin.py"
+    fake.write_text(f"import sys\nsys.stdout.write({rz.MARK!r} + ' a\\n' + 'x' * 8_000_000)\n", encoding="utf-8")
+    monkeypatch.setattr(rz, "executable", lambda: sys.executable)
+    monkeypatch.setattr(rz, "header", lambda exe: [])
+    monkeypatch.setattr(rz, "env", lambda exe: None)
+    monkeypatch.setattr(rz, "MAX_OUTPUT", 2 * 1024 * 1024)
+    orig = limits.spawn
+    monkeypatch.setattr(limits, "spawn", lambda cmd, lim, **kw: orig([sys.executable, str(fake)], lim, **kw))
+    r = rz.run(tmp_path / "bin", [("a", "pd 1")], timeout=60, mem_mb=4096)
+    assert len(r["outputs"].get("a", "")) <= 2 * 1024 * 1024
+    assert r["killed"] is None or "output limit" in r["killed"]
+
+
+def test_signed_pyinstaller_is_unpacked(tmp_path) -> None:  # noqa: ANN001
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import make_samples as ms
+
+    from docutracex.parsers import pyinstaller
+    p = tmp_path / "s.exe"
+    p.write_bytes(ms.pyinstaller_signed_exe())
+    r = pyinstaller.extract(p, tmp_path / "out")
+    assert [e["name"] for e in r["entries"]] == ["visor"] and r["counts"]["extracted"] == 1
