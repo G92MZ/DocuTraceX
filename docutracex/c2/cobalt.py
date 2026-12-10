@@ -507,6 +507,8 @@ def _decode_tlv(buf: bytes) -> dict[str, Any]:
         if ftype not in (1, 2, 3) or flen > 0x2000:
             break
         val = buf[i + 6:i + 6 + flen]
+        if len(val) < flen or (ftype == 1 and flen < 2) or (ftype == 2 and flen < 4):
+            break                                    # cut short / wrong size: not a beacon config
         i += 6 + flen
         if ftype == 1:
             v: Any = struct.unpack(">H", val[:2])[0]

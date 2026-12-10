@@ -159,3 +159,13 @@ def test_ratking_compared_with_the_family_decoder(tmp_path: Path, monkeypatch) -
     x = next(c for c in r if c.get("tools"))
     assert x["family"] == "XWorm" and x["agreement"] == "agree"
     assert x["tools"]["own"]["status"] == "found"
+
+
+def test_cobalt_tlv_cut_short_is_not_a_crash() -> None:
+    """A blob that looks like a beacon config header but whose int field is cut short (seen on a
+    large .NET loader) ends the TLV walk instead of raising struct.error."""
+    import struct
+
+    from docutracex.c2 import cobalt
+    buf = struct.pack(">HHHH", 1, 1, 2, 0) + struct.pack(">HHH", 2, 2, 2) + b"\x11\x22"
+    assert list(cobalt._decode_tlv(buf)) == [cobalt.NAMES.get(1, "0x0001")]
