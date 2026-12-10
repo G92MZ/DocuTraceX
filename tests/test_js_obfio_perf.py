@@ -22,3 +22,17 @@ def test_control_flow_still_unflattened() -> None:
             "case'0':b();continue;case'1':a();continue;case'2':c();continue;}break;}")
     out, n = js_obfio.t_control_flow(code)
     assert n == 1 and out.index("a()") < out.index("b()") < out.index("c()")
+
+
+def test_jsobfuscator_shuffle_strings_inlined() -> None:
+    """javascriptobfuscator.com's shuffled string array is replayed and inlined (sample)."""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import make_samples as ms
+
+    from docutracex.parsers import js_deobf
+    r = js_deobf.deobfuscate(ms.jsobf_shuffle_js().decode())
+    assert "jsobfuscator-shuffle" in r["methods"]
+    assert 'require("child_process")' in r["code"] and "https://ledger-cache.example/v1/accounts/" in r["code"]
+    assert '"cdn-update.example.net/factura-2026-0187.js"' in r["code"] and "_$_f0c1[" not in r["code"].split("(async", 1)[1]

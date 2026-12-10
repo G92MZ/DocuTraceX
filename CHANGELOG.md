@@ -1,9 +1,11 @@
 ## 1.356.0 — 2026-12-10 (#453)
 
-**Much faster analysis of large scripts and Java archives**
+**Much faster analysis of large scripts; javascriptobfuscator.com strings decoded**
 
 - A large obfuscated JavaScript with a long encoded payload could keep the deobfuscator busy for more than half an hour; the same 2 MB dropper is now analysed in under a minute.
 - Java classes and archives no longer get the slow Cobalt Strike deep retries (a 1768.py run per class) that never find anything in them.
+- Strings hidden by javascriptobfuscator.com's shuffle (`var _$_ab12=(_$af…)("…",seed)`) are now decoded and inlined, so URLs, hosts and commands of such loaders show up.
+- New sample `javascript/sample_jsobf_shuffle.js`.
 
 ## 1.355.0 — 2026-12-10 (#452)
 
