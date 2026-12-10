@@ -1,3 +1,12 @@
+## 1.355.0 — 2026-12-10 (#452)
+
+**Plain scripts named .vbe / .jse analysed; Houdini / WSH RAT C2 read**
+
+- A `.vbe` or `.jse` that is not actually Script Encoder output (plain VBScript / JScript, common in malspam) used to get no script analysis at all; it is now read and analysed as plain script, with a note saying so.
+- Houdini / WSH RAT scripts now get a C2 card: the URLs they POST to (`/is-ready`, `/is-sending`…), resolved by the script analysis, are read as the RAT's C2.
+- The PDF structure now lists the objects carrying /OpenAction, /AA, /Names and /AcroForm, as peepdf does.
+- New samples `vbscript/sample_plain_named.vbe`, `javascript/sample_plain_named.jse` and `c2/houdini/sample_houdini_script_rat.js`.
+
 ## 1.354.0 — 2026-12-10 (#451)
 
 **.NET loaders with an undecrypted payload resource are flagged for dynamic analysis**

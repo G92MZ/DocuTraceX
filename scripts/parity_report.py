@@ -270,6 +270,8 @@ def pdf_comparisons(case: Case) -> list[Cmp]:
                     for n in (j.get("object"), j.get("in_object_stream")):
                         if n is not None:
                             own_objs.add(f"{w} obj {n}")
+            for k, nums in ((st.get("counts") or {}).get("triggers") or {}).items():
+                own_objs |= {f"{k} obj {n}" for n in nums}
             present = {k for k, v in kw.items() if (v or {}).get("count")}
             if st.get("embedded"):
                 present.add("/EmbeddedFiles")

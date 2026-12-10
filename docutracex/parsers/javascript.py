@@ -94,6 +94,12 @@ def decode_encoded(path: Path) -> dict[str, Any]:
     ours = "\n".join(b["code"] for b in blocks)
     theirs = _decode_vbe_tool(path, text)
     cmp = script_encoder.compare(theirs, ours) if theirs.strip() else None
+    if not blocks and not theirs.strip():
+        # named .vbe / .jse but not encoded (no #@~^ block): the script as it is, not nothing
+        raw = path.read_bytes()[:_MAX_FILE_BYTES]
+        enc = "utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8"
+        return {"code": raw.decode(enc, "replace").lstrip("\ufeff"), "blocks": 0, "compare": None,
+                "checksum_ok": None, "plain": True}
     return {"code": ours or theirs, "blocks": len(blocks), "compare": cmp,
             "checksum_ok": all(b["checksum_ok"] for b in blocks) if blocks else None}
 
@@ -164,7 +170,9 @@ def _from_file(path: Path, rel: str, force_script: bool = False,
     if ext == ".jse" or "#@~^" in text[:4096]:
         dec = decode_encoded(path)
         if dec["code"].strip():
-            it = {"kind": "jscript-encoded", "code": dec["code"], "note": "decoded from Script Encoder (.jse)"}
+            it = ({"kind": "jscript/js", "code": dec["code"],
+                   "note": "named .jse but not Script Encoder output: read as plain JScript"} if dec.get("plain") else
+                  {"kind": "jscript-encoded", "code": dec["code"], "note": "decoded from Script Encoder (.jse)"})
             if dec["compare"] is not None:
                 it["decode_vbe_compare"] = dec["compare"]
             items.append(it)

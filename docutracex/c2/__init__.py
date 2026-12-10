@@ -37,7 +37,7 @@ MAX_FILES = 500
 MAX_SIZE = 64 * 1024 * 1024
 FAMILIES = ("Cobalt Strike", "Metasploit / Meterpreter", "Remcos", "AsyncRAT", "DcRAT", "QuasarRAT",
             "njRAT", "XWorm", "AgentTesla", "NanoCore", "RedLine / META", "Snake Keylogger",
-            "Raccoon Stealer v2", "StealC", "Vidar", "Lumma Stealer", "Warzone / AveMaria", "DarkGate", "DarkCloud",
+            "Raccoon Stealer v2", "StealC", "Vidar", "Lumma Stealer", "Warzone / AveMaria", "DarkGate", "DarkCloud", "Houdini / WSH RAT",
             "Brute Ratel C4", "Havoc (Demon)", "Pure family", "Sliver", "Merlin", "Mythic (Go agent)",
             "Go implant", "Discord-webhook grabbers", "RMM / remote access")
 
@@ -443,6 +443,21 @@ def analyze(original: Path, extracted_dir: Path, only: set[str] | None = None) -
             cfg["finding_id"] = finding_id(f["tool"], f["rule"], f["location"], f["detail"])
             result["configs"].append(cfg)
             result["findings"].append(f)
+    # script RATs (Houdini / WSH RAT): their C2 is the URL the script posts to, resolved by the script analyses
+    try:
+        from . import script_rats
+        for cfg in script_rats.extract(case_root):
+            label = cfg.pop("_object", "") or original.name
+            if any(c["family"] == cfg["family"] and c.get("c2") == cfg["c2"] for c in result["configs"]):
+                continue
+            cfg.update(extractor="script_rats", extractor_version="", raw_ref="", object=label)
+            cfg["normalized"] = normalize(cfg, "script_rats", "", run_id, "")
+            f = _finding(cfg)
+            cfg["finding_id"] = finding_id(f["tool"], f["rule"], f["location"], f["detail"])
+            result["configs"].append(cfg)
+            result["findings"].append(f)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("c2: script RAT check skipped: %s", exc)
     # a family whose configuration was recovered does not also need its bare traces
     with_cfg = {c["family"] for c in result["configs"] if c.get("kind") != "indicators" and c.get("c2")}
     drop = {c.get("finding_id") for c in result["configs"] if c.get("kind") == "indicators" and c["family"] in with_cfg}
