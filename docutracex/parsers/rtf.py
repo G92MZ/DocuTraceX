@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import struct
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -65,6 +66,45 @@ _OBJ_WORDS = ("objemb", "objlink", "objautlink", "objsub", "objpub", "objicemb",
 _TOKEN = re.compile(rb"\\([a-zA-Z]{1,32})(-?\d{1,10})? ?|\\'([0-9a-fA-F]{2})|\\(.)|([{}])|([^\\{}]+)",
                     re.DOTALL)
 _HEX_JUNK = re.compile(rb"[^0-9a-fA-F\s]")
+_NOT_HEX = re.compile(rb"[^0-9a-fA-F]")
+_MAX_OBJ_HEX = 128 * 1024 * 1024
+
+
+def _ole1(data: bytes) -> dict[str, Any]:
+    """An \\objdata's OLE1 object, decoded by the own parser (hex junk, control words, \\bin and
+    stray groups already dropped as Word drops them): its class and, for an embedded object, the
+    native data (an OLE compound file for Equation.3 / Package…). rtfobj gives up on some of
+    these; Word does not."""
+    out: dict[str, Any] = {"data_size": len(data)}
+    # the header: version (Word ignores it: obfuscators randomise it), format 1 / 2, class name length
+    i = -1
+    for j in [0, *[m.start() for m in re.finditer(rb"\x01\x05\x00\x00", data[:4096])], *range(1, min(len(data) - 12, 512))]:
+        if j + 12 > len(data):
+            continue
+        fmt, n = struct.unpack_from("<II", data, j + 4)
+        if fmt in (1, 2) and 2 <= n <= 128 and data[j + 12 + n - 1:j + 12 + n] == b"\x00" \
+                and all(32 < c < 127 for c in data[j + 12:j + 12 + n - 1]):
+            i = j
+            break
+    if i < 0:
+        return out
+    try:
+        fmt, n = struct.unpack_from("<II", data, i + 4)
+        name = data[i + 12:i + 12 + n].rstrip(b"\x00").decode("latin-1")
+        pos = i + 12 + n
+        if fmt == 2:                                   # embedded: topic, item, then the native data
+            for _ in range(2):
+                (m,) = struct.unpack_from("<I", data, pos)
+                pos += 4 + m
+            (size,) = struct.unpack_from("<I", data, pos)
+            native = data[pos + 4:pos + 4 + size]
+            out["_native"] = native
+    except (struct.error, UnicodeDecodeError):
+        return out
+    if name and all(32 < ord(c) < 127 for c in name):
+        out["ole1_class"] = name[:200]
+        out["ole1_format"] = {1: "linked", 2: "embedded"}.get(fmt, str(fmt))
+    return out
 
 _EXEC_EXT = {".exe", ".scr", ".com", ".pif", ".bat", ".cmd", ".js", ".jse", ".vbs", ".vbe", ".wsf",
              ".wsh", ".hta", ".jar", ".ps1", ".lnk", ".dll", ".cpl", ".msi", ".reg", ".url", ".chm",
@@ -216,6 +256,8 @@ def parse_structure(data: bytes) -> dict[str, Any]:
             is_dest = just_opened and (star or w in _HIDDEN_DEST or w in ("fldrslt", "field", "object",
                                                                           "result", "shp", "header",
                                                                           "footer"))
+            if w == "object" and not is_dest and frame[0] not in ("object", "objdata"):
+                is_dest = True                        # Word takes \object after junk text too (obfuscated RTF)
             if just_opened and star:
                 is_dest = True
             if is_dest:
@@ -281,6 +323,10 @@ def parse_structure(data: bytes) -> dict[str, Any]:
         if text is not None:
             if frame[0] == "objdata":
                 st["objdata_junk"] += len(_HEX_JUNK.findall(text))
+                if frame[3] is not None:                  # the hex digits Word keeps, junk dropped
+                    hx = objects[frame[3]].setdefault("_hex", [])
+                    if sum(map(len, hx)) < _MAX_OBJ_HEX:
+                        hx.append(_NOT_HEX.sub(b"", text))
                 continue
             raw = text.replace(b"\r", b"").replace(b"\n", b"")
             if skip_chars and raw:
@@ -292,6 +338,10 @@ def parse_structure(data: bytes) -> dict[str, Any]:
                 text_len += len(s)
             if raw.strip():
                 just_opened = False
+    for o in objects:
+        hx = b"".join(o.pop("_hex", []))
+        if len(hx) >= 16:
+            o.update(_ole1(bytes.fromhex(hx[:len(hx) // 2 * 2].decode())))
     if depth > 0:
         st["unbalanced"] = True
     if st["end_offset"] is not None:
@@ -576,6 +626,27 @@ def analyze(path: Path, declared_ext: str = ".rtf", extracted_dir: Path | None =
     except Exception as exc:  # noqa: BLE001
         res["objects"] = []
         res["tools"]["rtfobj_error"] = str(exc)
+    # objects rtfobj could not read (obfuscated \\objdata) but the own decoder did: added so the same
+    # rules (Equation Editor, Package, OLE2Link) and the embedded-file scan see them
+    for g in res["object_groups"]:
+        native = g.pop("_native", None)
+        if not g.get("class") and g.get("ole1_class"):
+            g["class"] = g["ole1_class"]
+        if native is None or not g.get("ole1_class"):
+            continue
+        if any(o.get("is_ole") and _group_for(o, res["object_groups"]) is g for o in res["objects"]):
+            continue
+        rec = {"index": len(res["objects"]) + 1, "offset": g["offset"], "is_ole": True,
+               "class_name": g["ole1_class"], "format_id": 2, "raw_size": g.get("data_size", 0),
+               "ole_size": len(native), "clsid": None, "clsid_desc": None, "is_package": False,
+               "decoder": "DocuTraceX objdata decoder", "sha256": hashlib.sha256(native).hexdigest(), "_blob": native}
+        if extracted_dir:
+            out = extracted_dir / "rtfobj"
+            out.mkdir(parents=True, exist_ok=True)
+            dest = out / f"obj{rec['index']:02d}_{re.sub(r'[^A-Za-z0-9._-]', '_', g['ole1_class'])[:60]}.bin"
+            dest.write_bytes(native)
+            rec["stored_path"] = dest.relative_to(extracted_dir.parent).as_posix()
+        res["objects"].append(rec)
     res["tools"]["rtfobj"] = _rtfobj_cli(path)
     res["tools"]["rtfdump"] = _rtfdump(path)
     # Own shellcode / embedded-file scan (embedscan) on every object's data; RTFScan compared.
