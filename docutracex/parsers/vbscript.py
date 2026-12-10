@@ -421,6 +421,8 @@ def collect(original: Path, extracted_dir: Path, modules: dict[str, Any],
     def add_encoded(p: Path, rel: str, note: str) -> None:
         dec = javascript.decode_encoded(p)
         cmp = {"decode_vbe_compare": dec["compare"]} if dec["compare"] is not None else None
+        if dec.get("plain"):
+            note = "named .vbe but not Script Encoder output: read as plain VBScript"
         add(f"file:{rel}", f"file:{rel}", dec["code"], note, cmp)
 
     paths: list[Path] = []

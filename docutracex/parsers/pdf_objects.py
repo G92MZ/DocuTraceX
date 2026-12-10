@@ -691,6 +691,16 @@ def _counts(pdf: PdfFile) -> dict[str, Any]:
             c = by.get(k, [0, 0])
             keys[k] = {"count": c[0], "obfuscated": c[1]}
     counts["keywords"] = keys
+    # peepdf-style triggers: the objects whose dictionary carries them (with the object stream they sit in)
+    trig: dict[str, list[int]] = {}
+    for o in pdf.objects:
+        for dd in _dicts(o.value):
+            for k in ("OpenAction", "AA", "Names", "AcroForm"):
+                if k in dd:
+                    for n in (o.num, o.container):
+                        if n is not None and n not in trig.setdefault("/" + k, []):
+                            trig["/" + k].append(n)
+    counts["triggers"] = {k: sorted(v)[:50] for k, v in trig.items()}
     counts["obfuscated_names"] = sorted({nm.raw for nm in pdf.names if nm.obfuscated})[:50]
     last = pdf.eofs[-1] if pdf.eofs else len(d)
     counts["after_last_eof"] = len(d[last:].strip(_WS)) if pdf.eofs else 0

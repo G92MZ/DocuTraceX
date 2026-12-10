@@ -135,3 +135,18 @@ def test_peepdf_js_guess_needs_a_js_name(tmp_path: Path) -> None:
         case = _case(tmp_path / str(n), {"pdftools": pdf(n)}, name="licence.pdf")
         js = [c for c in pr.pdf_comparisons(case) if c.pair == "peepdf" and c.category.startswith("triggers")]
         assert ("JavaScript code" in (js[0].only_original + js[0].both)) is expect
+
+
+def test_own_pdf_triggers_like_peepdf() -> None:
+    """The own parser lists the objects carrying /OpenAction, /AA, /Names, /AcroForm, as peepdf does."""
+    import zipfile
+
+    import zipcrypto
+
+    from docutracex.parsers import pdf_objects
+    z = Path(__file__).resolve().parents[1] / "samples" / "samples.zip"
+    assert "pdf/sample.pdf" in zipfile.ZipFile(z).namelist()
+    trig = pdf_objects.analyze(zipcrypto.read(z, "pdf/sample.pdf"))["counts"]["triggers"]
+    assert trig == {"/OpenAction": [1], "/Names": [1], "/AcroForm": [1]}
+    trig = pdf_objects.analyze(zipcrypto.read(z, "pdf/sample_pdf_objstm_hidden.pdf"))["counts"]["triggers"]
+    assert trig["/AA"] == [3] and trig["/OpenAction"] == [1]
