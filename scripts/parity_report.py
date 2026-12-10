@@ -284,7 +284,10 @@ def pdf_comparisons(case: Case) -> list[Cmp]:
                                 theirs.add(item)
                                 if item in own_objs or (k not in dumps and k in present):
                                     mine.add(item)
-                    if v.get("js_objects"):                  # objects holding JavaScript code
+                    # objects holding JavaScript code — peepdf's guess from the stream text (it flags
+                    # fonts and content streams too): counted only when the file has a /JS or
+                    # /JavaScript name at all, as pdfid counts them
+                    if v.get("js_objects") and present & {"/JS", "/JavaScript"}:
                         theirs.add("JavaScript code")
                         if st.get("javascript"):
                             mine.add("JavaScript code")

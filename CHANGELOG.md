@@ -1,3 +1,11 @@
+## 1.354.0 — 2026-12-10 (#451)
+
+**.NET loaders with an undecrypted payload resource are flagged for dynamic analysis**
+
+- A .NET loader whose payload is a managed resource disguised as media (`.wma`, `.mov`, `.png`…) or making up most of the file, and that could not be decrypted, now gets the "needs a dynamic analysis" note in the C2 tab instead of saying nothing.
+- Extracted images and other resources no longer hide that note; a resource decrypted by the .NET analysis still does.
+- New sample `dotnet/sample_dotnet_disguised_resource.exe`. The parity report no longer counts peepdf's guess of JavaScript in a PDF without any /JS or /JavaScript name.
+
 ## 1.353.0 — 2026-12-10 (#450)
 
 **ConfuserEx control flow unflattened in many more methods; VenomRAT decrypted**

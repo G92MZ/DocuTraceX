@@ -123,3 +123,15 @@ def test_normalisations_that_are_not_detection_gaps() -> None:
     view = {"hosts": ["CDN-Update.example.net"],
             "summary": {"Watermark": "0 — trial / no licence — shared by every trial or cracked build"}}
     assert pr._cobalt_items(view) == {"host cdn-update.example.net", "Watermark: 0"}
+
+
+def test_peepdf_js_guess_needs_a_js_name(tmp_path: Path) -> None:
+    """peepdf's "JavaScript code" guess (stream text that looks like code) only counts when the PDF has a
+    /JS or /JavaScript name: a font or a licence text is not a detection gap."""
+    def pdf(js_count: int) -> dict:
+        return {"module": "pdftools", "structure": {"counts": {"keywords": {"/JS": {"count": js_count}}}},
+                "peepdf": {"versions": [{"js_objects": [12], "triggers": {}, "actions": {}, "elements": []}]}}
+    for n, expect in ((0, False), (1, True)):
+        case = _case(tmp_path / str(n), {"pdftools": pdf(n)}, name="licence.pdf")
+        js = [c for c in pr.pdf_comparisons(case) if c.pair == "peepdf" and c.category.startswith("triggers")]
+        assert ("JavaScript code" in (js[0].only_original + js[0].both)) is expect

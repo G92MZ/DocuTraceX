@@ -91,8 +91,8 @@ def encrypted_blobs(data: bytes) -> list[dict[str, Any]]:
         return []
     out: list[dict[str, Any]] = []
     try:
-        if pe.OPTIONAL_HEADER.DATA_DIRECTORY[14].VirtualAddress:      # .NET: the CIL analysis covers it
-            return []
+        if pe.OPTIONAL_HEADER.DATA_DIRECTORY[14].VirtualAddress:      # .NET: its managed resources
+            return _managed_blobs(data)
         if pe.OPTIONAL_HEADER.DATA_DIRECTORY[4].Size:                 # Authenticode-signed: too often legitimate
             return []
         for s in pe.sections:
@@ -125,6 +125,41 @@ def encrypted_blobs(data: bytes) -> list[dict[str, Any]]:
     return out[:6]
 
 
+_DISGUISE = re.compile(r"\.(?:wma|wmv|mov|mp3|mp4|avi|wav|flac|ogg|png|jpe?g|gif|bmp|ico|tiff?|pdf|txt|xml|"
+                       r"json|ttf|otf|woff2?|docx?|xlsx?)$")
+
+
+def _managed_blobs(data: bytes) -> list[dict[str, Any]]:
+    """Encrypted-looking managed resources (embedded, or entries of a .resources set) of ≥ 64 KB. The
+    .NET analysis decrypts the ones it can: what it opens is listed below the loader, so the C2 tab
+    drops this entry then; otherwise it says the payload is still encrypted."""
+    try:
+        import dnfile
+        pe = dnfile.dnPE(data=data)
+        res = list(pe.net.resources or []) if pe.net else []
+    except Exception:  # noqa: BLE001
+        return []
+    out: list[dict[str, Any]] = []
+    for r in res:
+        d = getattr(r, "data", None)
+        items = ([(f"{r.name} › {e.name}", e.data) for e in getattr(d, "entries", None) or []]
+                 if hasattr(d, "entries") else [(str(r.name), d)])
+        for name, raw in items:
+            if not isinstance(raw, (bytes, bytearray)) or len(raw) < MIN_BLOB or bytes(raw[:8]).startswith(_MEDIA):
+                continue
+            low = name.lower()
+            if "costura" in low or low.endswith((".compressed", ".zip", ".gz", ".deflate", ".7z", ".cab")):
+                continue                                     # embedded libraries, compressed on purpose
+            # a payload disguised as media (its name says .wma / .png…, its bytes are not), or most of the file
+            disguised = bool(_DISGUISE.search(low))
+            if not disguised and len(raw) * 2 < len(data):
+                continue
+            e = _entropy(_sample(bytes(raw)))
+            if e >= LOADER_ENTROPY:
+                out.append({"where": f"managed resource {name}", "size": len(raw), "entropy": round(e, 2)})
+    return out[:6]
+
+
 def _is_go(data: bytes) -> bool:
     return b"Go build ID" in data[:1 << 16] or b"runtime.gopanic" in data or b"\xff Go buildinf:" in data
 
@@ -135,7 +170,7 @@ def assess_loader(label: str, data: bytes) -> dict[str, Any] | None:
     if not blobs:
         return None
     go = _is_go(data)
-    kind = "Go loader" if go else "native loader"
+    kind = "Go loader" if go else (".NET loader" if blobs[0]["where"].startswith("managed resource") else "native loader")
     biggest = max(blobs, key=lambda b: b["size"])
     why = (f"{kind}: its payload is still encrypted inside it ({biggest['where']}, {biggest['size'] // 1024} KB, "
            f"entropy {biggest['entropy']}) and is only decrypted when it runs — static analysis stops here.")

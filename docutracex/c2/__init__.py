@@ -540,14 +540,23 @@ def _dynamic(result: dict[str, Any], loaders: list[dict[str, Any]], identified: 
     payload_objs = {e["object"] for e in out}
     # a loader whose payload was opened here (an object derived from it: unpacked, decrypted…) is not a dead end
     # only what was opened from an object counts (a stage, an unpacked or decrypted payload), not its icons
+    # (a resource merely extracted — an image, an undecrypted blob — opened nothing: an executable one did)
     chains = [list(v.get("chain") or []) for k, v in prov.items()
-              if v.get("source") in _DERIVED_SOURCES or k in (pe_stored or set())] + [
+              if (v.get("source") in _DERIVED_SOURCES and v.get("source") != "code-resources")
+              or k in (pe_stored or set())] + [
         str(c.get("provenance") or "").split(" › ") for c in result["configs"] if c.get("provenance")]
 
     def has_below(name: str) -> bool:
         return any(step.split(" (")[0] == name for ch in chains for step in ch[:-1])
+    opened = [Path(k).name for k in (pe_stored or set())]
+
+    def decrypted_here(ld: dict[str, Any]) -> bool:
+        """Its encrypted managed resources were decrypted by the .NET analysis (``<entry>.decrypted.exe``)."""
+        names = [b["where"].rsplit("/", 1)[-1].rsplit(" ", 1)[-1] for b in ld.get("blobs") or []
+                 if b["where"].startswith("managed resource ")]
+        return bool(names) and all(any(f"{n}.decrypted" in o for o in opened) for n in names)
     for ld in loaders:
-        if ld["object"] in payload_objs or has_below(Path(ld["object"]).name):
+        if ld["object"] in payload_objs or has_below(Path(ld["object"]).name) or decrypted_here(ld):
             continue
         out.append(ld)
     # the last executable of the chain, obtained here, with no configuration and nothing below it: probably the
