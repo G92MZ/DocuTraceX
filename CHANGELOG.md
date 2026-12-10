@@ -1,3 +1,11 @@
+## 1.351.0 — 2026-12-10 (#448)
+
+**Office macros: payloads hidden in document variables and Byte() arrays now come out**
+
+- Word 97–2003 `.doc` document variables are read, so macros that rebuild their payload from them (chunk after chunk) are resolved.
+- The macro evaluator handles `Byte()` arrays, the byte order mark ADODB.Stream writes, and code handed to MSScriptControl (JScript / VBScript), which now appears as the next stage.
+- New sample `word/sample_docvar_chunks.docm`.
+
 ## 1.350.0 — 2026-12-10 (#447)
 
 **QuasarRAT / AsyncRAT configs: the settings rat-king-parser read and DocuTraceX missed**

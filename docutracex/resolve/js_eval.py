@@ -2472,6 +2472,8 @@ class Interp:  # noqa: PLR0904
             return Host("VBRegExp")
         if p.startswith("winmgmts") or p.startswith("wbemscripting"):
             return Host("WMI")
+        if p.startswith("msscriptcontrol.scriptcontrol"):
+            return Host("ScriptControl", lang="VBScript")
         return Host("COM", progid=to_str(progid))
 
     # -- host objects: properties ----------------------------------------------------------------------
@@ -2498,6 +2500,21 @@ class Interp:  # noqa: PLR0904
 
         def mth(fn: Callable[..., Any]) -> Native:
             return Native(f"{kind}.{k}", lambda this, args, n: fn(args, n))
+        if kind == "ScriptControl":                    # MSScriptControl: code a macro hands to JScript / VBScript
+            if kl == "language":
+                return h.st.get("lang", "VBScript")
+            if kl in ("addcode", "executestatement", "eval", "run"):
+                def sc_run(a: list, n: Any) -> Any:
+                    code = a[0] if a else ""
+                    lang = str(h.st.get("lang", "VBScript"))
+                    sink = f"ScriptControl.{k} ({lang})"
+                    if isinstance(code, Unk):
+                        self.sinks.exec_(Value.unknown(code.why), sink, self.line(n))
+                    elif kl != "run":                  # Run(name): calls a procedure AddCode already gave
+                        self.sinks.exec_(Value("str", to_str(code), rec(code)), sink, self.line(n))
+                    return UNDEF
+                return mth(sc_run)
+            return mth(lambda a, n: UNDEF)
         if kind == "WScript":
             if kl in ("createobject",):
                 return mth(lambda a, n: self.com(a[0] if a else "", n))
@@ -2937,6 +2954,10 @@ class Interp:  # noqa: PLR0904
                 else:
                     h.st["text"] = v
             return
+        if h.kind == "ScriptControl":
+            if kl == "language":
+                h.st["lang"] = to_str(v)
+            return
         if h.kind == "Stream":
             if kl == "type":
                 h.st["type"] = int(to_num(v))
@@ -3250,8 +3271,12 @@ class Interp:  # noqa: PLR0904
                 except LookupError:
                     b = to_str(v).encode("utf-8", "replace")
                 cur = h.st.get("data")
-                if isinstance(cur, (bytes, bytearray)):
+                if isinstance(cur, (bytes, bytearray)) and cur:
                     b = bytes(cur) + b
+                elif enc in ("utf-8", "utf-16-le"):
+                    # a text stream in UTF-8 / Unicode starts with its byte order mark, as ADODB writes it:
+                    # droppers skip it with .Position = 3 (or 2) after switching to binary
+                    b = (b"\xef\xbb\xbf" if enc == "utf-8" else b"\xff\xfe") + b
                 h.st["data"] = tag(JSBytes(b), rec(v))
                 return UNDEF
             return mth(wt)
@@ -3270,6 +3295,11 @@ class Interp:  # noqa: PLR0904
                 if isinstance(d, Unk) or d is None:
                     return d if d is not None else ""
                 b = bytes(d)[h.st.get("pos", 0):]
+                if kl == "readtext" or h.st.get("type", 2) == 2:
+                    for bom in (b"\xef\xbb\xbf", b"\xff\xfe"):      # text read from the start: no BOM
+                        if b.startswith(bom) and not h.st.get("pos", 0):
+                            b = b[len(bom):]
+                            break
                 if kl == "readtext":
                     cs = h.st.get("charset", "unicode").lower()
                     enc = {"unicode": "utf-16-le", "us-ascii": "latin-1", "ascii": "latin-1", "iso-8859-1": "latin-1",

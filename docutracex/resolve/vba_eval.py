@@ -25,7 +25,7 @@ ENTRY = re.compile(r"(?i)^(?:auto_?open|autoexec|autonew|auto_?close|autoexit|do
 _DECLARE = re.compile(r"(?im)^[ \t]*(?:(?:public|private|global)[ \t]+)?declare[ \t]+(?:ptrsafe[ \t]+)?"
                       r"(?:function|sub)[ \t]+(\w+)[ \t]+lib[ \t]+\"([^\"]+)\"(?:[ \t]+alias[ \t]+\"([^\"]+)\")?"
                       r"(?:[^\n]*?[ \t]_[ \t]*\r?\n)*[^\n]*$")
-_AS_TYPE = re.compile(r"(?i)(?<=[\w)\s])\s+As\s+(?!#)(?:New\s+)?[\w.]+(?:\s*\*\s*\d+)?")
+_AS_TYPE = re.compile(r"(?i)(?<=[\w)\s])\s+As\s+(?!#)(?:New\s+)?[\w.]+(?:\s*\*\s*\d+)?(?:\s*\(\s*\))?")
 _SUFFIX = re.compile(r"\b([A-Za-z_]\w*)\$(?=\s*\()")
 _TYPE_SUFFIX_VAR = re.compile(r"\b([A-Za-z_]\w*)[%&!@](?=\s*(?:[,)=\n]|As\b))")
 
