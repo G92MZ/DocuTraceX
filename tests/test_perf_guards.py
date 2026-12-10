@@ -1,4 +1,4 @@
-"""Performance guards for the obfuscator.io unpacker."""
+"""Performance guards (JS unpacker regex, CFR budget) and the javascriptobfuscator.com string decoder."""
 
 from __future__ import annotations
 
@@ -36,3 +36,19 @@ def test_jsobfuscator_shuffle_strings_inlined() -> None:
     assert "jsobfuscator-shuffle" in r["methods"]
     assert 'require("child_process")' in r["code"] and "https://ledger-cache.example/v1/accounts/" in r["code"]
     assert '"cdn-update.example.net/factura-2026-0187.js"' in r["code"] and "_$_f0c1[" not in r["code"].split("(async", 1)[1]
+
+
+def test_nested_java_classes_share_one_cfr_budget(tmp_path, monkeypatch) -> None:  # noqa: ANN001
+    """Classes the nested scan opens one by one share the case's CFR budget."""
+    from docutracex.parsers import java
+    calls = []
+    monkeypatch.setattr(java, "_decompile", lambda p: calls.append(p) or "class X {}")
+    monkeypatch.setattr(java.script_rules, "scan", lambda text, rules: [
+        {"rule": "java_exec", "severity": "high", "label": "Runtime.exec", "line": "exec"}])
+    d = tmp_path / "case" / "extracted" / "nested"
+    d.mkdir(parents=True)
+    for i in range(java._MAX_DECOMPILE + 15):
+        p = d / f"C{i}.class"
+        p.write_bytes(b"\xca\xfe\xba\xbe" + b"\x00" * 16)
+        java.analyze_one(p, p.name)
+    assert len(calls) == java._MAX_DECOMPILE
