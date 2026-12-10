@@ -176,7 +176,7 @@ def build(va: int, spec: dict[str, Any]) -> tuple[bytes, int, int, int, int, int
     field_first = {}
     for i, (k, f) in enumerate(own_fields, 1):
         field_first.setdefault(k, i)
-        rids[f"field:{types[k]['name']}::{f}"] = i
+        rids[f"field:{types[k]['name']}::{f.split(':', 1)[0]}"] = i       # "NAME:bool" / "NAME:int" typed
     field_rids = {name: len(own_fields) + i for name, i in field_rids.items()}
     rids.update({"field:" + n: r for n, r in field_rids.items()})
     for t in types:
@@ -253,7 +253,11 @@ def build(va: int, spec: dict[str, Any]) -> tuple[bytes, int, int, int, int, int
     for n, ti in size_index.items():
         rows[0x0F].append(struct.pack("<HIH", 1, n, ti))
     for k, f in own_fields:
-        rows[0x04].append(struct.pack("<HHH", 0x0016, st.str(f), bl.blob(b"\x06\x0e")))   # public static string
+        name, _, ftype = f.partition(":")
+        # public static string by default; "bool", "int", or "enum<n>" (valuetype TypeRef #n) for constants
+        sig = {"bool": b"\x06\x02", "int": b"\x06\x08"}.get(ftype) or (
+            b"\x06\x11" + bytes([int(ftype[4:]) << 2 | 1]) if ftype.startswith("enum") else b"\x06\x0e")
+        rows[0x04].append(struct.pack("<HHH", 0x0016, st.str(name), bl.blob(sig)))
     for k, (name, data) in enumerate(arrays, 1):
         sig = bl.blob(bytes([0x06, 0x11, (size_index[len(data)] << 2) & 0x7F if size_index[len(data)] < 32 else 0]))
         rows[0x04].append(struct.pack("<HHH", 0x0133, st.str(name), sig))   # static assembly initonly HasFieldRVA
