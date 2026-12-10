@@ -61,3 +61,14 @@ def test_dissect_skips_big_files(tmp_path) -> None:  # noqa: ANN001
     p.write_bytes(b"MZ" + b"\x00" * (cobalt_dissect.MAX_SIZE + 10))
     v = cobalt_dissect.extract(p)
     assert v["status"] == "skipped" and "1768.py" in v["note"]
+
+
+def test_nuitka_compiled_is_not_a_packed_onefile() -> None:
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import make_samples as ms
+
+    from docutracex.parsers import unpack
+    assert not [h for h in unpack.heuristics(ms.nuitka_compiled_exe(), None) if h["family"] == "nuitka"]
+    assert [h for h in unpack.heuristics(ms.nuitka_onefile_exe(), None) if h["family"] == "nuitka"]
