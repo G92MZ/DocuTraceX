@@ -560,6 +560,8 @@ class Parser:
                     self.expect_op(")")
                 if self.eat_id("as"):
                     self.next()
+                    if self.eat_op("("):                  # VBA: "data As Byte()" (an array)
+                        self.expect_op(")")
                 default = None
                 if self.eat_op("="):
                     default = self.expr()
@@ -569,6 +571,8 @@ class Parser:
                     break
         if self.eat_id("as"):
             self.next()
+            if self.eat_op("("):                          # VBA: "Function F(...) As Byte()"
+                self.expect_op(")")
         start = self.i
         body = self.block({"end"})
         self.eat_id("end")
@@ -1377,6 +1381,15 @@ class Interp:  # noqa: PLR0904
                 v = s.vars[low]
                 if isinstance(v, list) and args:
                     return self.index(v, self.eval_args(args, sc))
+                if isinstance(v, (bytes, bytearray)) and args:
+                    # a Byte() array (NodeTypedValue, ADODB.Stream.Read, StrConv): data(i) is its i-th byte
+                    i = self.eval_args(args, sc)[0]
+                    if isinstance(i, Unk):
+                        return i
+                    n = int(J.to_num(i))
+                    if not 0 <= n < len(v):
+                        raise VBError(f"Subscript out of range: '{name}({n})'")
+                    return v[n]
                 if isinstance(v, J.Host) and args:
                     return self.com_default(v, self.eval_args(args, sc), line)
                 if isinstance(v, dict) and args and callable(v.get("__call__")):
@@ -1865,7 +1878,7 @@ class Interp:  # noqa: PLR0904
         @reg("ubound")
         def _ub(a: list, line: Any, sc: Any) -> Any:
             v = a_(a, 0, VArr())
-            if not isinstance(v, (list, bytearray)):
+            if not isinstance(v, (list, bytes, bytearray)):
                 raise VBError("Type mismatch (UBound)")
             dim = vb_int(a_(a, 1, 1))
             for _ in range(dim - 1):

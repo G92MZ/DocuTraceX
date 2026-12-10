@@ -116,6 +116,52 @@ def _ole(path: Path, ctx: dict[str, Any]) -> None:
             if v:
                 props[k] = v.decode("latin-1", "replace") if isinstance(v, bytes) else str(v)
         ctx["properties"] = props
+        if ole.exists("WordDocument"):
+            try:
+                dv = doc_variables(ole)
+            except Exception:  # noqa: BLE001  (a damaged table: no variables, never an error)
+                dv = {}
+            if dv:
+                ctx["variables"] = dv
+
+
+def doc_variables(ole: Any) -> dict[str, str]:
+    """ActiveDocument.Variables of a Word 97–2003 .doc: the StwUser structure the FIB points to
+    (fcStwUser / lcbStwUser, entry 60 of FibRgFcLcb97) in the table stream — an extended STTB of
+    names (UTF-16, cbExtra bytes after each) followed by one Xst value per name. Droppers keep
+    whole payloads there, in chunks the macro joins ("chunk0", "chunk1"…)."""
+    import struct
+    w = ole.openstream("WordDocument").read()
+    if len(w) < 0x40:
+        return {}
+    table = "1Table" if struct.unpack_from("<H", w, 0xA)[0] & 0x200 else "0Table"
+    if not ole.exists(table):
+        return {}
+    pos = 32
+    pos += 2 + struct.unpack_from("<H", w, pos)[0] * 2           # csw + fibRgW
+    pos += 2 + struct.unpack_from("<H", w, pos)[0] * 4           # cslw + fibRgLw
+    if struct.unpack_from("<H", w, pos)[0] <= 61:                  # cbRgFcLcb: no fcStwUser
+        return {}
+    fc, lcb = struct.unpack_from("<II", w, pos + 2 + 60 * 8)
+    if not lcb or lcb > 64 * 1024 * 1024:
+        return {}
+    b = ole.openstream(table).read()[fc:fc + lcb]
+    if len(b) < 6 or b[:2] != b"\xff\xff":
+        return {}
+    count, extra = struct.unpack_from("<HH", b, 2)
+    p, names = 6, []
+    for _ in range(count):
+        n = struct.unpack_from("<H", b, p)[0]
+        names.append(b[p + 2:p + 2 + 2 * n].decode("utf-16-le", "replace"))
+        p += 2 + 2 * n + extra
+    out: dict[str, str] = {}
+    for name in names:
+        if p + 2 > len(b):
+            break
+        n = struct.unpack_from("<H", b, p)[0]
+        out[name] = b[p + 2:p + 2 + 2 * n].decode("utf-16-le", "replace")
+        p += 2 + 2 * n
+    return out
 
 
 def _forms(path: Path, ctx: dict[str, Any]) -> None:
