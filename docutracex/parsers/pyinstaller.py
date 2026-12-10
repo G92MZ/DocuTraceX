@@ -115,7 +115,12 @@ def extract(path: Path, out_dir: Path) -> dict[str, Any]:
     res.update(python_version=ver, pylib=pylib)
     hdr = _pyc_header(ver)
 
-    overlay = len(blob) - pkg_len
+    # The archive ends with its cookie (88 bytes with the Python library name, 24 before PyInstaller 2.1),
+    # not at the end of the file: a signed executable has its Authenticode blob after it
+    end = idx + (88 if pylib else 24)
+    overlay = end - pkg_len
+    if overlay < 0:
+        overlay = len(blob) - pkg_len
     toc_start = overlay + toc_off
     toc = blob[toc_start:toc_start + toc_len]
 
