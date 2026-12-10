@@ -129,7 +129,7 @@ def doc_variables(ole: Any) -> dict[str, str]:
     """ActiveDocument.Variables of a Word 97–2003 .doc: the StwUser structure the FIB points to
     (fcStwUser / lcbStwUser, entry 60 of FibRgFcLcb97) in the table stream — an extended STTB of
     names (UTF-16, cbExtra bytes after each) followed by one Xst value per name. Droppers keep
-    whole payloads there, in chunks the macro joins ("chunk0", "chunk1"…)."""
+    whole payloads there, in chunks the macro joins ("parte0", "parte1"…)."""
     import struct
     w = ole.openstream("WordDocument").read()
     if len(w) < 0x40:

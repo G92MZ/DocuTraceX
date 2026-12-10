@@ -37,15 +37,15 @@ def _doc_with_variables(dv: dict[str, str]) -> bytes:
 
 def test_word97_document_variables(tmp_path: Path) -> None:
     p = tmp_path / "f.doc"
-    p.write_bytes(_doc_with_variables({"chunkslen": "2", "chunk0": "QUJD", "chunk1": "REVG"}))
+    p.write_bytes(_doc_with_variables({"partes": "2", "parte0": "RmFj", "parte1": "dHVy"}))
     ctx = vba_context.context(p)
-    assert ctx["variables"] == {"chunkslen": "2", "chunk0": "QUJD", "chunk1": "REVG"}
+    assert ctx["variables"] == {"partes": "2", "parte0": "RmFj", "parte1": "dHVy"}
 
 
 def test_byte_arrays_bom_and_scriptcontrol() -> None:
-    code = ('Function X(data() As Byte, key As String) As Byte()\n'
-            '    Dim r() As Byte\n    kb = K(key)\n    ReDim r(UBound(data))\n'
-            '    For i = 0 To UBound(data)\n        r(i) = data(i) Xor kb(i Mod (UBound(kb) + 1))\n    Next\n'
+    code = ('Function X(dat() As Byte, clv As String) As Byte()\n'
+            '    Dim r() As Byte\n    kb = K(clv)\n    ReDim r(UBound(dat))\n'
+            '    For i = 0 To UBound(dat)\n        r(i) = dat(i) Xor kb(i Mod (UBound(kb) + 1))\n    Next\n'
             '    X = r\nEnd Function\n'
             'Function K(s As String) As Byte()\n    With CreateObject("ADODB.Stream")\n'
             '        .Type = 2\n        .Charset = "utf-8"\n        .Open\n        .WriteText s\n        .Position = 0\n'
