@@ -61,3 +61,24 @@ def test_pure_family_and_protobuf_reader() -> None:
 def test_nothing_on_noise() -> None:
     noise = base64.b64encode(gzip.compress(b"\x00" * 200)) + b"|" + bytes(range(256)) * 20
     assert modern.extract_all(b"MZ" + noise) == []
+
+
+def test_lumma_request_fields_alone_are_not_lumma() -> None:
+    """An ordinary DLL with "valid=" / "pid=" / "hwid=" text is not Lumma: a trace of the family itself is needed."""
+    from docutracex.c2 import modern
+    dll = b"MZ" + b"\x00" * 200 + b"is_valid=1&pid=4242&hwid=abcd&uid=7" + b"\x00" * 200
+    assert modern.lumma(dll) is None
+    lum = dll + b"\x00act=recive_message\x00"
+    assert modern.lumma(lum)["family"] == "Lumma Stealer"
+
+
+def test_request_fields_sample_is_not_lumma() -> None:
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import zipcrypto
+
+    from docutracex.c2 import modern
+    z = Path(__file__).resolve().parents[1] / "samples" / "samples.zip"
+    assert modern.lumma(zipcrypto.read(z, "windows-pe/sample_request_fields.dll")) is None
+    assert modern.lumma(zipcrypto.read(z, "c2/lumma/sample_lumma.exe"))["kind"] == "stealer"

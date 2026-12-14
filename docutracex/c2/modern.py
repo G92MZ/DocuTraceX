@@ -56,6 +56,16 @@ _LUMMA_TRACES = ((b"lid=", "lid= (build ID request field)"), (b"act=recive_messa
                  (b"Lumma", "Lumma string"), (b"hwid=", "hwid= request field"), (b"pid=", "pid= request field"))
 
 
+_LUMMA_WEAK = {"lid= (build ID request field)", "hwid= request field", "pid= request field"}
+
+
+def _lumma_has(data: bytes, needle: bytes) -> bool:
+    """A request field (``lid=``…) counts only as a field of its own (not ``valid=`` / ``rapid=``…)."""
+    if not needle.endswith(b"="):
+        return needle in data
+    return re.search(rb"(?<![A-Za-z0-9_])" + re.escape(needle), data) is not None
+
+
 def lumma(data: bytes) -> dict[str, Any] | None:
     if data[:2] != b"MZ":
         return None
@@ -73,10 +83,13 @@ def lumma(data: bytes) -> dict[str, Any] | None:
             continue
         if _DOMAIN.match(d) and _is_host(d):
             domains.append(d.lower())
-    traces = list(dict.fromkeys(what for needle, what in _LUMMA_TRACES if needle in data))
+    traces = list(dict.fromkeys(what for needle, what in _LUMMA_TRACES if _lumma_has(data, needle)))
+    strong = [t for t in traces if t not in _LUMMA_WEAK]
     drops = list(dict.fromkeys(m.group(0) for m in _DEAD_DROP.finditer(data.decode("latin-1"))))
     if not domains:
-        if len(traces) >= 2:
+        # request fields alone (lid= / pid= / hwid=) are in many ordinary programs: one trace of the family
+        # itself (its request, user agent or name) is needed too
+        if len(traces) >= 2 and strong:
             return {"family": "Lumma Stealer", "kind": "indicators", "method": "traces of the family",
                     "confidence": "low", "summary": {"Traces": traces, **({"Dead drop": drops} if drops else {}),
                                                     "Note": "the C2 domains are not readable statically in this build "

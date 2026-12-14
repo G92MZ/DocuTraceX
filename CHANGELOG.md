@@ -1,3 +1,10 @@
+## 1.358.4 — 2026-12-14 (#459)
+
+**No more "Lumma Stealer" on ordinary DLLs**
+
+- Generic request fields such as `pid=` or `valid=` are no longer enough to call a file Lumma Stealer: a trace of the family itself (its request, user agent or name) is now required, and the fields must stand on their own (`valid=` no longer counts as `lid=`).
+- New sample `windows-pe/sample_request_fields.dll`.
+
 ## 1.358.3 — 2026-12-14 (#458)
 
 **.NET samples in Dynamic: "not supported" instead of a failed run**
