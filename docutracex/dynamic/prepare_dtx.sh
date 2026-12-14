@@ -25,6 +25,7 @@ QILING=1.4.6
 ROOTFS_COMMIT=df3fa4dfc0b9d4164f8678699d8923df847eb3d2
 # Extended mode (scripts): box-js for JScript, PowerShell + box-ps for PowerShell.
 BOXJS=1.9.29
+NHP=6.1.13
 STPYV8=13.1.201.22
 PWSH=7.4.6
 PWSH_SHA256_X64=6f6015203c47806c5cc444c19d8ed019695e610fbd948154264bf9ca8e157561
@@ -50,7 +51,12 @@ echo "[4/6] extended mode: box-js $BOXJS, PowerShell $PWSH, box-ps and winmock (
 # the own WSH / ActiveX model for JScript (js_sandbox, shipped with each run) runs on STPyV8
 /opt/dtx/winmock/bin/pip install -q "stpyv8==$STPYV8"
 mkdir -p /opt/dtx/box-js
-npm install -q --prefix /opt/dtx/box-js --no-audit --no-fund --no-update-notifier "box-js@$BOXJS" >/dev/null
+# box-js asks for any node-html-parser ("*"): the newest wants Node >= 20.19 (Ubuntu 24.04 has 18, a wall of
+# EBADENGINE warnings). 6.1.13 is the last that supports Node 18 and keeps box-js's parse() API.
+cat > /opt/dtx/box-js/package.json <<PKG
+{"private": true, "dependencies": {"box-js": "$BOXJS"}, "overrides": {"node-html-parser": "$NHP"}}
+PKG
+npm install -q --prefix /opt/dtx/box-js --no-audit --no-fund --no-update-notifier >/dev/null
 case "$(uname -m)" in
   x86_64) PWSH_ARCH=x64; PWSH_SHA256=$PWSH_SHA256_X64 ;;
   aarch64) PWSH_ARCH=arm64; PWSH_SHA256=$PWSH_SHA256_ARM64 ;;

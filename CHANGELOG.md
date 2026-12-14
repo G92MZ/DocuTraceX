@@ -3,6 +3,7 @@
 **How to remove the sandbox distro and build it again**
 
 - The Dynamic tab's preparation steps (and docs/dynamic.md) now say how to start from scratch: delete its images, `wsl --unregister dtx-sandbox`, `wsl --shutdown`, and install it again.
+- `prepare_dtx.sh` pins box-js's HTML parser to a version that supports Ubuntu's Node 18: no more EBADENGINE warnings while it installs.
 
 ## 1.358.0 — 2026-12-10 (#455)
 
