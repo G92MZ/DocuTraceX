@@ -12,6 +12,20 @@ but never changes it; you prepare it once:
 4. `wsl --terminate dtx-sandbox`.
 5. Run the checks (`GET /api/dynamic/distros/dtx-sandbox/checks`); all must pass.
 
+To start from scratch (a broken distro, or a clean one): delete its images first (Dynamic tab, **Delete** next to
+each image; runs already done keep their results), then, in PowerShell:
+
+```
+wsl --list --verbose
+wsl --terminate dtx-sandbox
+wsl --unregister dtx-sandbox
+wsl --shutdown
+```
+
+`--unregister` deletes the distro and its virtual disk for good; `--shutdown` closes every WSL distro you have
+open. Then start again from step 1 (`wsl --install Ubuntu-24.04 --name dtx-sandbox`), run the checks and create a
+new image.
+
 What the script leaves:
 
 | | |

@@ -37,6 +37,15 @@ STEPS = [
                 f"wsl --terminate {DISTRO}\n"
                 f"type prepare_dtx.sh | wsl -d {DISTRO} -u root --exec sh -c \"tr -d '\\r' | sh\"\n"
                 f"wsl --terminate {DISTRO}"},
+    {"title": "To start from scratch (remove the distro and build it again)",
+     "text": "When the distro is broken or you want a clean one. First delete its images here (Delete next to each "
+             "image; runs already done keep their results), then remove the distro: unregister deletes it and its "
+             "virtual disk for good. The --shutdown closes every WSL distro you have open. Then start again from step 1.",
+     "command": f"wsl --list --verbose\n"
+                f"wsl --terminate {DISTRO}\n"
+                f"wsl --unregister {DISTRO}\n"
+                f"wsl --shutdown\n"
+                f"wsl --install Ubuntu-24.04 --name {DISTRO}"},
 ]
 
 

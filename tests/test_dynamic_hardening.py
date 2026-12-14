@@ -287,3 +287,10 @@ def test_interop_registered_by_the_vm_is_a_warning() -> None:
     assert not c["ok"] and not c.get("warn")
     leaky = hardening.judge_sandbox(SANDBOX_OK.replace("@@interop\n0\n0", "@@interop\n2\n1"))
     assert not leaky["ok"] and "interop sockets visible" in leaky["detail"] and "environment" in leaky["detail"]
+
+
+def test_setup_says_how_to_remove_the_distro() -> None:
+    from docutracex.dynamic import setup
+    last = setup.STEPS[-1]
+    assert "from scratch" in last["title"] and f"wsl --unregister {setup.DISTRO}" in last["command"]
+    assert "wsl --shutdown" in last["command"] and "every WSL distro" in last["text"]
