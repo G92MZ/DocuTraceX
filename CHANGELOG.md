@@ -1,3 +1,9 @@
+## 1.358.3 — 2026-12-14 (#458)
+
+**.NET samples in Dynamic: "not supported" instead of a failed run**
+
+- speakeasy cannot run .NET assemblies. Instead of importing a sandbox copy and failing with `NotSupportedError`, the run now ends at once as **not_supported**, saying the .NET tab and the C2 tab cover it statically.
+
 ## 1.358.2 — 2026-12-14 (#457)
 
 **Nuitka-compiled modules no longer reported as "could not unpack"**

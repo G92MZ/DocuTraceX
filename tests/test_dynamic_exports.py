@@ -45,3 +45,14 @@ def test_exports_in_trace_and_dotnet_flag(tmp_path) -> None:
     import binkit as bk
     assert not runs.is_dotnet(bk.pe(dll=True, exports=["X"])) and not runs.is_dotnet(b"MZ" + b"\0" * 100)
     assert runs.is_dotnet(bk.pe(dotnet={"assembly": "Factura", "strings": [], "user_strings": []}))
+
+
+def test_dotnet_is_not_run(tmp_path) -> None:  # noqa: ANN001
+    """speakeasy refuses .NET (NotSupportedError): the run stops before importing a copy, with a clear state."""
+    sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
+    import binkit as bk
+    called = []
+    sample = bk.pe(dotnet={"assembly": "Factura", "strings": [], "user_strings": []})
+    out = runs._execute(sample, "factura.exe", image={"path": str(tmp_path / "x.vhdx"), "tools": {}}, exe="wsl.exe",
+                        run=lambda a: called.append(a) or (0, b""), long_run=lambda a: called.append(a) or (0, b""))
+    assert out["state"] == "not_supported" and ".NET tab" in out["error"] and not called

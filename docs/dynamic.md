@@ -236,8 +236,9 @@ then the rest in table order, up to 20. Forwarded and data exports are skipped. 
 lists what ran and how many did not (also a highlight), so a side-loading DLL with 100+ copied exports is not
 silently cut. An unknown export fails the run with the list of exports.
 
-A .NET assembly gets a warning: speakeasy emulates the native stub only, not the CLR, so the trace is short;
-the static analysis (.NET tab, C2) is what covers it.
+A .NET assembly is not run: speakeasy has no CLR and refuses it (`NotSupportedError`). The run ends at once
+with state `not_supported` (no disposable copy is imported) and points to the static analysis (.NET tab, C2),
+or to your own sandbox to watch it run.
 
 ## Simulated network responses
 
