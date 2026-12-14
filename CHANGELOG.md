@@ -1,3 +1,9 @@
+## 1.358.1 — 2026-12-14 (#456)
+
+**How to remove the sandbox distro and build it again**
+
+- The Dynamic tab's preparation steps (and docs/dynamic.md) now say how to start from scratch: delete its images, `wsl --unregister dtx-sandbox`, `wsl --shutdown`, and install it again.
+
 ## 1.358.0 — 2026-12-10 (#455)
 
 **No out-of-memory on big installers; signed PyInstaller unpacked**
