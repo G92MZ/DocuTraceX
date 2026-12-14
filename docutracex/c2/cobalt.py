@@ -679,6 +679,9 @@ _INDICATORS = (
 )
 
 
+_GENERIC = {"default named pipe (status_%x)", "reflective loader export", "beacon timestamp format"}
+
+
 def indicators(data: bytes) -> list[str]:
     """Cobalt Strike traces in an object that has no readable configuration:
     named pipe formats, beacon DLL names, the PowerShell template. Never a
@@ -687,7 +690,10 @@ def indicators(data: bytes) -> list[str]:
     if data[:2] == b"MZ" and data[2:6] == b"ARUH":
         hits.append(("reflective loader stub at offset 0 (MZARUH: Cobalt Strike or Meterpreter)", False))
     strong = any(st for _w, st in hits)
-    if strong or len(hits) >= 2:
+    # weak traces alone: at least one that is not common in ordinary software (a timestamp format, a
+    # ReflectiveLoader export, a status_%x pipe-like format are everywhere)
+    specific = [w for w, st in hits if not st and w not in _GENERIC]
+    if strong or (len(hits) >= 2 and specific):
         return [w for w, _s in hits]
     return []
 

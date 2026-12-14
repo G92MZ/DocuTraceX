@@ -160,7 +160,8 @@ def brute_ratel(data: bytes) -> dict[str, Any] | None:
                     "c2": list(dict.fromkeys(hosts)),
                     "fields": {f"field {i + 1}": p for i, p in enumerate(parts) if p}}
     traces = [what for needle, what in _BRC4_TRACES if needle in data]
-    if len(traces) >= 2:
+    # "badger" is also an ordinary word (and Go's Badger key-value store): a trace of Brute Ratel itself is needed
+    if len(traces) >= 2 and any(t in traces for t in ("BRc4 string", "the builder's default configuration key")):
         return {"family": "Brute Ratel C4 (badger)", "kind": "indicators", "method": "traces of the family",
                 "confidence": "low", "summary": {"Traces": traces}, "c2": [], "fields": {}}
     return None

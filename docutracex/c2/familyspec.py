@@ -60,6 +60,9 @@ class Spec:
     default_prefixes: tuple[tuple[str, str, str], ...] = ()
     traces: tuple[tuple[bytes, str], ...] = ()
     min_traces: int = 3
+    # labels of traces specific to the family: when set, at least one must be among the hits (generic field
+    # names and libraries alone are in ordinary programs too)
+    strong_traces: frozenset[str] = frozenset()
 
 
 def roles(spec: Spec, named: dict[str, str]) -> dict[str, str]:
@@ -181,7 +184,7 @@ def interpret(spec: Spec, named: dict[str, str], certificate: Any = None) -> tup
 def traces(spec: Spec, data: bytes, family: str | None = None) -> dict[str, Any] | None:
     """Indicators only: at least ``min_traces`` distinct traces of the family, no configuration."""
     hits = list(dict.fromkeys(what for needle, what in spec.traces if needle in data))
-    if len(hits) < spec.min_traces:
+    if len(hits) < spec.min_traces or (spec.strong_traces and not spec.strong_traces & set(hits)):
         return None
     fam = family or spec.family
     return {"family": fam, "kind": "indicators", "method": "static indicators", "confidence": "low",
