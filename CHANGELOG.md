@@ -1,3 +1,11 @@
+## 1.358.5 — 2026-12-14 (#460)
+
+**Fewer false C2 families on ordinary programs**
+
+- Families recognised only by traces (Cobalt Strike, Brute Ratel, AsyncRAT, Raccoon, Snake Keylogger, RedLine, Warzone) now need at least one trace of the family itself; generic strings such as a timestamp format, `ReflectiveLoader`, Firefox's NSS DLL names, `SmtpClient` or `InstallFolder` are no longer enough.
+- New script `scripts/benign_c2_check.py`: runs every C2 extractor on legitimate Windows binaries from PyPI / npm and lists any family reported (none today).
+- New sample `windows-pe/sample_c2_generic_strings.dll`.
+
 ## 1.358.4 — 2026-12-14 (#459)
 
 **No more "Lumma Stealer" on ordinary DLLs**

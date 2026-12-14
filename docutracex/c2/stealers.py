@@ -98,7 +98,9 @@ REDLINE = familyspec.Spec(
             (b"ScanResult", "type ScanResult"), (b"net.tcp://", "WCF net.tcp channel"),
             (b"n\x00e\x00t\x00.\x00t\x00c\x00p\x00:\x00/\x00/", "WCF net.tcp channel"),
             (b"Login Data", "browser credential theft"), (b"wallet", "crypto-wallet theft")),
-    min_traces=3)
+    min_traces=3,
+    # ScanResult, StringDecrypt and WCF net.tcp are ordinary .NET names: the name or its ScanningArgs type is needed
+    strong_traces=frozenset({"RedLine strings", "type ScanningArgs"}))
 
 
 def _redline_named(data: bytes, decrypted: dict[str, str]) -> tuple[dict[str, str], str]:
@@ -189,7 +191,9 @@ SNAKE = familyspec.Spec(
             (b"DESCryptoServiceProvider", "DES string decryption"), (b"MD5CryptoServiceProvider", "MD5 key derivation"),
             (b"SmtpClient", "SMTP exfiltration"), (b"encryptedPassword", "browser credential theft"),
             (b"Login Data", "browser credential theft")),
-    min_traces=4)
+    min_traces=4,
+    # DES / MD5 / SmtpClient are in ordinary .NET mail tools: the banner or its keylogger type is needed
+    strong_traces=frozenset({"Snake Keylogger banner", "type KeyLoggerEventArgs"}))
 _PORTS = ("25", "465", "587", "2525", "21", "990")
 _CHAT = re.compile(r"^-?\d{7,14}$")
 
@@ -303,7 +307,9 @@ RACCOON = familyspec.Spec(
             (b"mozglue.dll", "mozglue.dll"), (b"softokn3.dll", "softokn3.dll"), (b"freebl3.dll", "freebl3.dll"),
             (b"wallet.dat", "wallet.dat (crypto wallets)"), (b"\\Local State", "browser Local State key"),
             (b"machineId=", "machineId= request field"), (b"configId=", "configId= request field")),
-    min_traces=4)
+    min_traces=4,
+    # the Mozilla NSS DLL names are in Firefox / Thunderbird themselves: the request fields or wallets are needed
+    strong_traces=frozenset({"machineId= request field", "configId= request field", "wallet.dat (crypto wallets)"}))
 _HEX32 = re.compile(r"^[0-9a-f]{32}$")
 
 
@@ -573,7 +579,9 @@ WARZONE = familyspec.Spec(
             (b"E\x00l\x00e\x00v\x00a\x00t\x00i\x00o\x00n\x00:\x00A\x00d\x00m\x00i\x00n", "UAC bypass moniker"),
             (b"_rptls", "registry key _rptls"), (b"_\x00r\x00p\x00t\x00l\x00s", "registry key _rptls"),
             (b"rdpwrap", "hidden RDP (rdpwrap)"), (b"r\x00d\x00p\x00w\x00r\x00a\x00p", "hidden RDP (rdpwrap)")),
-    min_traces=3)
+    min_traces=3,
+    # "warzone" is also a game, the UAC moniker and rdpwrap are public tricks: a string of the RAT itself is needed
+    strong_traces=frozenset({"Ave_Maria string", "registry key _rptls"}))
 _WZ_VERSION = re.compile(rb"w(?:\x00)?a(?:\x00)?r(?:\x00)?z(?:\x00)?o(?:\x00)?n(?:\x00)?e(?:\x00)?((?:\d(?:\x00)?){2,4})")
 
 

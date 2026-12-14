@@ -585,6 +585,9 @@ for _spec in (ASYNCRAT, QUASAR):                  # the defaults are shared by t
                       "startup_name": DEFAULTS["Startup key"], "install_name": DEFAULTS["Install name"]}
     _spec.default_prefixes = (("mutex", "QSR_MUTEX_", "Quasar builder mutex pattern (QSR_MUTEX_ + random)"),)
 ASYNCRAT.traces = _TRACES
+# InstallFolder, Pastebin and MessagePackLib are in ordinary .NET programs: one of these is needed too
+ASYNCRAT.strong_traces = frozenset({"settings class Client.Settings", "class Anti_Analysis", "assembly AsyncClient",
+                                    "DcRat", "field Serversignature"})
 
 
 def traces(data: bytes) -> dict[str, Any] | None:

@@ -46,3 +46,4 @@ Thumbs.db
 # documentation site build output (mkdocs build)
 /site/
 /data/
+.benign_cache/
