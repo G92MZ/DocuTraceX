@@ -207,7 +207,8 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
             companions: list[tuple[str, bytes]] | None = None, arguments: str = "",
             responses: list[tuple[str, str, bytes]] | None = None, builtin_responses: bool = True) -> dict:
     """Run ``sample`` once. Returns {state, kind, distro, image, result, error, stderr, log}; state is
-    done / stopped / timeout / failed. Never leaves the disposable distro behind."""
+    done / stopped / timeout / failed / not_supported (a .NET assembly: nothing is imported or run).
+    Never leaves the disposable distro behind."""
     exe = exe or wsl.executable()
     # --import / --unregister / --shutdown handle a multi-GB disk: no 30 s limit for them, but Stop works
     long_run = long_run or (run if run is not None else (lambda a: _run_cancellable(a, cancel)))
@@ -218,6 +219,15 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
     out = {"state": "failed", "kind": kind, "distro": "", "image": None, "result": None, "error": "",
            "stderr": "", "log": [], "warnings": []}
     log = out["log"]
+    if kind == "pe" and is_dotnet(sample):
+        # speakeasy refuses .NET assemblies outright (NotSupportedError: no CLR to run the IL): no copy is
+        # imported for a run that cannot start
+        out["state"] = "not_supported"
+        out["error"] = (".NET assembly: speakeasy has no .NET runtime and refuses it (NotSupportedError), so nothing "
+                        "ran. The static analysis covers it: the .NET tab (decompiled code, decrypted strings and "
+                        "resources, ConfuserEx clean-up) and the C2 tab. To watch it run, use your own sandbox.")
+        log.append("not run: .NET assembly (speakeasy refuses .NET)")
+        return out
     if not exe:
         out["error"] = "WSL is not installed on this machine."
         return out
@@ -299,9 +309,6 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
         if kind not in ("pe", "shellcode"):
             out["warnings"].append("Simulated network responses are only used with Windows PE samples and shellcode "
                                    "(speakeasy): box-js / box-ps only pretend their downloads.")
-    if kind == "pe" and is_dotnet(sample):
-        out["warnings"].append(".NET assembly: speakeasy does not emulate the .NET runtime (only the native stub "
-                               "runs), so the trace will be short. The static analysis (.NET tab, C2) covers it.")
     try:
         prep.step("listing WSL distros")
     except _Stopped:
