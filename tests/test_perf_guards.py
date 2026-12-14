@@ -104,3 +104,22 @@ def test_signed_pyinstaller_is_unpacked(tmp_path) -> None:  # noqa: ANN001
     p.write_bytes(ms.pyinstaller_signed_exe())
     r = pyinstaller.extract(p, tmp_path / "out")
     assert [e["name"] for e in r["entries"]] == ["visor"] and r["counts"]["extracted"] == 1
+
+
+def test_nuitka_named_by_die_without_payload_is_compiled(tmp_path, monkeypatch) -> None:  # noqa: ANN001
+    """Detect It Easy says "Nuitka (3.10)" on a Nuitka-compiled module (.pyd / .dll) that has no onefile
+    payload: an info finding, not "could not unpack statically"."""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import make_samples as ms
+
+    from docutracex.parsers import unpack
+    p = tmp_path / "stack.dll"
+    p.write_bytes(ms.nuitka_compiled_exe())
+    monkeypatch.setattr(unpack, "run_die", lambda path: {"status": "ok", "detects": [
+        {"type": "Packer", "name": "Nuitka", "version": "3.10", "string": "Packer: Nuitka(3.10)"}]})
+    rec = unpack.process(p, p.read_bytes(), None, tmp_path / "out")
+    assert rec["status"] == "compiled", rec.get("detail")
+    assert [f["rule"] for f in rec["findings"]] == ["pe_compiled_python"]
+    assert rec["findings"][0]["severity"] == "info"

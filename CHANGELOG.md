@@ -1,3 +1,9 @@
+## 1.358.2 — 2026-12-14 (#457)
+
+**Nuitka-compiled modules no longer reported as "could not unpack"**
+
+- A Nuitka-compiled program or extension module (a `.dll` / `.pyd` Detect It Easy names "Nuitka 3.x") has no onefile payload: it now gets an info finding ("Nuitka-compiled code: nothing to unpack") instead of a medium "could not unpack statically", and FLOSS / capa run on it.
+
 ## 1.358.1 — 2026-12-14 (#456)
 
 **How to remove the sandbox distro and build it again**
