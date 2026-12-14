@@ -728,9 +728,20 @@ def _unpack_nuitka(path: Path, out: Path) -> dict[str, Any]:
 
     from . import nuitka_read
     t0 = _time.perf_counter()
+    blob = path.read_bytes()
+    try:
+        compiled = nuitka_read.find(blob) is None
+    except Exception:  # noqa: BLE001
+        compiled = False
+    if compiled:
+        # Nuitka named by Detect It Easy or the strings, but no onefile payload: a Nuitka-compiled program or
+        # extension module (.pyd / .dll), its Python turned into C — there is nothing to unpack
+        return {"status": "compiled", "tool": "DocuTraceX Nuitka reader",
+                "detail": "Nuitka-compiled code (Python turned into C, no onefile payload): nothing to unpack; "
+                          "the code analysis reads it as a native binary"}
     out.mkdir(parents=True, exist_ok=True)
     try:
-        own = nuitka_read.extract(path.read_bytes(), out)
+        own = nuitka_read.extract(blob, out)
     except Exception as exc:  # noqa: BLE001  (never let the reader break the unpack)
         log.warning("own Nuitka reader failed on %s: %s", path.name, exc)
         own = {"files": [], "errors": [f"own Nuitka reader failed: {exc}"[:300]], "written": []}
@@ -905,7 +916,7 @@ def process(path: Path, blob: bytes, pe: Any | None, out_dir: Path | None,
       detected      [{family, label, by, evidence}]   (unpackable families)
       die           DIE status + raw detections (when run)
       no_static     labels of protectors with no static unpacker
-      status        none | unpacked | failed | not_provisioned | no_static | detected | obfuscated (.NET)
+      status        none | unpacked | compiled (Nuitka without payload) | failed | not_provisioned | no_static | detected | obfuscated (.NET)
       tool, detail, duration_s, files [{name, size}], scripts [{file, text}]
       _files        [(abs_path, display_name)]  — popped by the caller
       findings      [...] (pe-style dicts, tool "unpack")
@@ -1000,7 +1011,8 @@ def process(path: Path, blob: bytes, pe: Any | None, out_dir: Path | None,
     rec["attempts"] = [{k: v for k, v in a.items()} for a in attempts]
     if rec["status"] != "unpacked" and attempts:
         st = {a.get("status") for a in attempts}
-        rec["status"] = "not_provisioned" if st == {"not_provisioned"} else "failed"
+        rec["status"] = ("not_provisioned" if st == {"not_provisioned"} else
+                         "compiled" if st == {"compiled"} else "failed")
         rec["detail"] = f"{labels}: " + " | ".join(a.get("detail", "") for a in attempts)
     _add_findings(rec)
     return rec
@@ -1035,6 +1047,8 @@ def _add_findings(rec: dict[str, Any]) -> None:
                     f"AutoHotkey script recovered from the compiled EXE ({s['lines']} lines)"
                     + (f"; uses {', '.join(hits[:10])}" if hits else "") + " — analysed in Nested",
                     s["text"][:1500], "T1059")
+    elif rec["status"] == "compiled":
+        add("pe_compiled_python", "info", f"{labels}: {rec.get('detail', '')}")
     elif rec["status"] in ("failed", "not_provisioned"):
         add("pe_unpack_failed", "low" if installer_only else "medium",
             f"{labels}: could not unpack statically — {rec.get('detail', '')}", "",
