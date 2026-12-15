@@ -1,3 +1,10 @@
+## 1.362.0 — 2026-12-15 (#466)
+
+**Timeline of a Dynamic run, as Sysmon events**
+
+- Every Dynamic trace has a **Timeline**: what the sample did, in order, as the Windows events it stands for (Sysmon 1, 3, 7, 8/10, 11, 12/13, 22, 23; PowerShell 4104; scheduled task 4698; service 7045), with persistence and injection marked and a filter by EventID.
+- **Download the timeline** as JSON lines with Sysmon's field names, to load it in Timesketch, a SIEM or next to a case's EVTX. Times are emulated: the order is what counts.
+
 ## 1.361.0 — 2026-12-15 (#465)
 
 **Dynamic runs Office macros**

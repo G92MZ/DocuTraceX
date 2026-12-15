@@ -1256,6 +1256,7 @@ td.recipe { font-size: 12px; line-height: 1.9; }
 .dyn-resp-row { margin: 0 0 6px; }
 .dyn-card > h3 { margin: 0 0 8px; font-size: 1rem; }
 .dyn-card > .hint-line:first-of-type { margin-top: 0; }
+.dyn-tl-mark td { background: color-mix(in srgb, var(--bad, #e5484d) 10%, transparent); }
 .dyn-limits { width: 100%; border-collapse: collapse; font-size: .9rem; }
 .dyn-limits th, .dyn-limits td { text-align: left; vertical-align: top; padding: 6px 8px; border-top: 1px solid var(--panel-border); }
 .dyn-limits th { width: 30%; font-weight: 600; white-space: normal; }
