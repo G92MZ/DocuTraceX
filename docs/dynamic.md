@@ -236,6 +236,9 @@ then the rest in table order, up to 20. Forwarded and data exports are skipped. 
 lists what ran and how many did not (also a highlight), so a side-loading DLL with 100+ copied exports is not
 silently cut. An unknown export fails the run with the list of exports.
 
+A file with no runner (a VBScript, batch file, shortcut, document, archive…) is not emulated as shellcode either:
+the run ends as `not_supported` at once. Raw shellcode is recognised as such, or by naming it `.bin`.
+
 A .NET assembly is not run: speakeasy has no CLR and refuses it (`NotSupportedError`). The run ends at once
 with state `not_supported` (no disposable copy is imported) and points to the static analysis (.NET tab, C2),
 or to your own sandbox to watch it run.

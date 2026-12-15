@@ -92,7 +92,7 @@ def _run(env, data: bytes, name: str):
 def test_kind_by_extension() -> None:
     assert runs.kind_of(b"var a=1", "factura.JS") == "js" and runs.kind_of(b"#@~^", "x.jse") == "js"
     assert runs.kind_of(b"iex 1", "x.ps1") == "ps" and runs.kind_of(b"MZ", "x.js") == "pe"
-    assert runs.kind_of(b"var a=1") == "shellcode"
+    assert runs.kind_of(b"var a=1") == "unsupported"          # text with no runner: not machine code
 
 
 def test_jscript_in_box_js(env) -> None:

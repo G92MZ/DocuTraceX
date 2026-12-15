@@ -1,3 +1,9 @@
+## 1.358.6 — 2026-12-15 (#461)
+
+**Dynamic no longer emulates documents and unknown scripts as shellcode**
+
+- A file Dynamic has no runner for (VBScript, batch file, shortcut, Office document, archive, plain text…) used to be emulated as raw machine code, giving a meaningless trace; it now ends at once as **not_supported**. Raw shellcode is still run (name it `.bin` if it is not recognised).
+
 ## 1.358.5 — 2026-12-14 (#460)
 
 **Fewer false C2 families on ordinary programs**
