@@ -77,7 +77,7 @@ def vba_project(data: bytes, name: str) -> dict | None:
         return {"code": code, "ctx": ctx, "modules": [n for n, _c in mods]}
 
 
-EVAL_PARSERS = ("lnk_read.py", "script_encoder.py", "au3eval.py")    # stdlib-only readers the evaluators use
+EVAL_PARSERS = ("lnk_read.py", "script_encoder.py", "au3eval.py", "xlm_read.py", "xlm_eval.py", "xlm_functions.json")    # stdlib-only readers the evaluators use
 
 
 CONTAINER_EXTS = {".zip", ".7z", ".rar", ".iso", ".img", ".cab", ".tar", ".one", ".vhd", ".vhdx"}
@@ -213,6 +213,16 @@ def entry_of(files: list[tuple[str, bytes]]) -> tuple[int, str] | None:
     return (best[1], best[2]) if best else None
 
 
+def has_xlm(data: bytes) -> bool:
+    """An Excel workbook with Excel 4.0 (XLM) macro sheets (read here, like the static analysis)."""
+    from ..parsers import xlm_read
+    try:
+        book = xlm_read.read(data)
+    except Exception:  # noqa: BLE001 - a workbook the reader cannot open has no XLM for us
+        return False
+    return bool(book is not None and book.macro_sheets)
+
+
 def evaluators_zip() -> bytes:
     """The own evaluators for the sandbox: the resolve package (stdlib only) + the .lnk reader and the .vbe
     decoder, importable from the zip with nothing installed in the image."""
@@ -227,6 +237,15 @@ def evaluators_zip() -> bytes:
             z.writestr(f"docutracex/resolve/{p.name}", p.read_bytes())
         for n in EVAL_PARSERS:
             z.writestr(f"docutracex/parsers/{n}", (PARSERS / n).read_bytes())
+        try:                                          # olefile (BSD, pure Python): the XLM reader opens .xls with it
+            import olefile
+            for p in Path(olefile.__file__).parent.glob("*.py"):
+                z.writestr(f"olefile/{p.name}", p.read_bytes())
+            lic = Path(olefile.__file__).parent / "LICENSE.txt"
+            if lic.is_file():
+                z.writestr("olefile/LICENSE.txt", lic.read_bytes())
+        except ImportError:
+            pass
     return buf.getvalue()
 # Each run: its own empty network namespace (no interface, not even the DNS tunnel), resource limits, then
 # the non-root worker with no capabilities and no_new_privs. Generous limits: they stop a runaway, not the emulation.
@@ -271,6 +290,7 @@ EVAL_KINDS = ("vbs", "bat", "lnk", "hta", "wsf", "vba", "au3", "sh", "tcl", "app
               "reg", "url", "wsh", "inf", "msc", "chm")
 # Office files: their VBA project (read on this side with olevba, as the static analysis does) runs on the own VBA
 # evaluator inside the sandbox, with the document's text, properties, cells and form controls
+_EXCEL_EXTS = {".xls", ".xlsm", ".xlsx", ".xlsb", ".xla", ".xlam", ".xlt", ".xltm"}
 OFFICE_EXTS = {".doc", ".docm", ".docx", ".dot", ".dotm", ".xls", ".xlsm", ".xlsx", ".xlsb", ".xla", ".xlam", ".xlt",
                ".xltm", ".ppt", ".pptm", ".pptx", ".pps", ".ppsm", ".pot", ".potm"}
 LNK_MAGIC = b"L\x00\x00\x00\x01\x14\x02\x00"
@@ -508,15 +528,22 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
         sample = json.dumps({"pages": pages}).encode()
     if kind == "vba":
         proj = vba_project(sample, name)
+        xlm = Path(name or "").suffix.lower() in _EXCEL_EXTS and has_xlm(sample)
+        if xlm:                                   # Excel 4.0 macro sheets: the workbook itself goes to the evaluator
+            import base64
+            proj = dict(proj or {"code": "", "ctx": {}, "modules": []})
+            proj["xlm_b64"] = base64.b64encode(sample).decode()
+            proj["modules"] = list(proj["modules"]) + ["Excel 4.0 (XLM) macro sheets"]
         if not proj:
             out["state"] = "not_supported"
-            out["error"] = (f"{Path(name or 'the file').name}: no VBA macros to run. Dynamic runs an Office file's macros "
+            out["error"] = (f"{Path(name or 'the file').name}: no VBA or Excel 4.0 (XLM) macros to run. Dynamic runs an Office file's macros "
                             "only; what Office itself does (DDE, OLE objects, remote templates, exploits) needs a real "
                             "Office (see Not covered). The static analysis covers the document.")
             log.append("not run: no VBA macros")
             return out
         out["vba_modules"] = proj["modules"]
-        sample = json.dumps({"code": proj["code"], "ctx": proj["ctx"]}, default=str).encode()
+        sample = json.dumps({"code": proj["code"], "ctx": proj["ctx"], "xlm_b64": proj.get("xlm_b64") or ""},
+                            default=str).encode()
     if kind == "pe" and is_dotnet(sample):
         # speakeasy refuses .NET assemblies outright (NotSupportedError: no CLR to run the IL): no copy is
         # imported for a run that cannot start

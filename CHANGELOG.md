@@ -1,3 +1,9 @@
+## 1.367.0 — 2026-12-16 (#471)
+
+**Dynamic runs Excel 4.0 (XLM) macros**
+
+- An Excel workbook with Excel 4.0 macro sheets (XLS, XLSM, XLSB…) now runs them in Dynamic on DocuTraceX's own XLM evaluator: the downloads it calls, the commands it runs and the files it writes appear in the trace and the Timeline.
+
 ## 1.366.0 — 2026-12-16 (#470)
 
 **Dynamic timeline ready for WinHound and Sigma**
