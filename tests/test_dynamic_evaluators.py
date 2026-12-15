@@ -39,8 +39,9 @@ def test_evaluators_zip_is_self_contained(tmp_path) -> None:
     import subprocess
     z = tmp_path / "ev.zip"
     z.write_bytes(runs.evaluators_zip())
-    code = ("import sys; sys.path.insert(0, sys.argv[1]); from resolve import vbs_eval, bat_eval, commands; "
-            "import lnk_read, script_encoder")
+    code = ("import sys; sys.path.insert(0, sys.argv[1]); from docutracex.resolve import vbs_eval, bat_eval, commands, "
+            "au3_eval, sh_eval, tcl_eval, as_eval, dyn_eval, js_eval, vba_eval; "
+            "from docutracex.parsers import lnk_read, script_encoder; import docutracex; assert docutracex.__file__.endswith('.zip/docutracex/__init__.py') or 'ev.zip' in docutracex.__file__")
     r = subprocess.run([sys.executable, "-I", "-c", code, str(z)], cwd=tmp_path, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
 
@@ -128,3 +129,33 @@ def test_office_without_macros_is_not_run() -> None:
                         run=lambda a: (_ for _ in ()).throw(AssertionError("no WSL call")),
                         long_run=lambda a: (_ for _ in ()).throw(AssertionError("no WSL call")))
     assert out["state"] == "not_supported" and "no VBA macros" in out["error"]
+
+
+@pytest.mark.parametrize(("name", "kind", "want"), [
+    ("other-scripts/sample_autoit_crypt.au3", "au3", "https://billing-portal.example/inv/au3-stage.bin"),
+    ("other-scripts/sample_shell_dropper.sh", "sh", "https://billing-portal.example/inv/bot.x86"),
+    ("other-scripts/sample_tcl_loader.tcl", "tcl", "https://billing-portal.example/inv/tcl-stage.sh"),
+    ("other-scripts/sample_applescript_dropper.applescript", "applescript", "https://factura-sync.example.net/pago.php"),
+    ("other-scripts/sample_perl_dropper.pl", "pl", "https://billing-portal.example/inv/pl-stage"),
+    ("other-scripts/sample_ruby_loader.rb", "rb", "https://billing-portal.example/inv/rb-stage.sh"),
+    ("other-scripts/sample_ahk_dropper.ahk", "ahk", "https://billing-portal.example/inv/ahk-stage.exe"),
+    ("wsh/sample_dynamic_grimresource.msc", "msc", "http://cdn-update.example.net/factura-2026-0187.dat"),
+    ("wsh/sample_dynamic_cmstp.inf", "inf", "https://cdn-update.example.net/factura-2026-0187.sct"),
+])
+def test_more_script_languages(env, name, kind, want) -> None:  # noqa: F811
+    data = _sample(name)
+    assert runs.kind_of(data, name) == kind
+    r, t = _run(env, data, Path(name).name)
+    assert r["result"]["tool"] == "evaluator", r["result"].get("log")
+    assert any(n["url"] == want for n in t["network"]), [n["url"] for n in t["network"]]
+
+
+def test_registry_file_url_and_wsh(env) -> None:  # noqa: F811
+    _r, t = _run(env, _sample("registry/sample_persistence.reg"), "sample_persistence.reg")
+    run = next(g for g in t["registry"] if g["path"].endswith("CurrentVersion\\Run\\FacturaSync"))
+    assert run["op"] == "reg_write_value" and run["data"].startswith("powershell")
+    assert any(e["EventID"] == 13 and "persistence" in e.get("Tags", []) for e in t["timeline"])
+    _r, t = _run(env, _sample("shortcuts/sample_shortcut.url"), "sample_shortcut.url")
+    assert t["processes"][0]["command_line"].startswith("file://") and t["network"]
+    _r, t = _run(env, _sample("wsh/sample_dynamic_factura.wsh"), "sample_dynamic_factura.wsh")
+    assert t["processes"][0]["command_line"] == "wscript.exe C:\\Users\\Public\\factura_2026-0187.vbs"

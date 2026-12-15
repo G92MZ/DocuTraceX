@@ -1,3 +1,11 @@
+## 1.363.0 — 2026-12-16 (#467)
+
+**Dynamic runs many more file types**
+
+- AutoIt, shell, PHP, Perl, Ruby, Tcl, AutoHotkey and AppleScript scripts now run in Dynamic on DocuTraceX's own evaluators.
+- Windows "launcher" files show what Windows would do with them: `.reg` (registry writes), `.url` (the URL or remote file opened), `.wsh` (the script it runs), setup `.inf` (cmstp commands, scriptlets, registry) and `.msc` (the script hidden in a console file, GrimResource).
+- Everything lands in the trace and the Timeline; new inert samples for `.inf`, `.msc` and `.wsh`.
+
 ## 1.362.0 — 2026-12-15 (#466)
 
 **Timeline of a Dynamic run, as Sysmon events**

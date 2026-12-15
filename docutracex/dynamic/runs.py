@@ -41,7 +41,9 @@ PYTHON = {"pe": "/opt/dtx/speakeasy/bin/python", "shellcode": "/opt/dtx/speakeas
           "elf": "/opt/dtx/qiling/bin/python", "js": "/usr/bin/python3", "ps": "/usr/bin/python3",
           "lua": "/opt/dtx/winmock/bin/python", "py": "/opt/dtx/winmock/bin/python",
           "vbs": "/usr/bin/python3", "bat": "/usr/bin/python3", "lnk": "/usr/bin/python3", "hta": "/usr/bin/python3",
-          "wsf": "/usr/bin/python3", "vba": "/usr/bin/python3"}
+          "wsf": "/usr/bin/python3", "vba": "/usr/bin/python3",
+          **{k: "/usr/bin/python3" for k in ("au3", "sh", "tcl", "applescript", "php", "pl", "rb", "ahk", "reg", "url", "wsh",
+                                              "inf", "msc")}}
 WINMOCK = Path(__file__).with_name("winmock.py")
 JS_SANDBOX = Path(__file__).resolve().parents[1] / "js_sandbox.py"
 EVALRUN = Path(__file__).with_name("evalrun.py")
@@ -75,6 +77,9 @@ def vba_project(data: bytes, name: str) -> dict | None:
         return {"code": code, "ctx": ctx, "modules": [n for n, _c in mods]}
 
 
+EVAL_PARSERS = ("lnk_read.py", "script_encoder.py", "au3eval.py")    # stdlib-only readers the evaluators use
+
+
 def evaluators_zip() -> bytes:
     """The own evaluators for the sandbox: the resolve package (stdlib only) + the .lnk reader and the .vbe
     decoder, importable from the zip with nothing installed in the image."""
@@ -82,10 +87,13 @@ def evaluators_zip() -> bytes:
     import zipfile
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        # as a bare docutracex package (empty __init__s): the evaluators' relative imports (resolve → parsers) work
+        z.writestr("docutracex/__init__.py", "")
+        z.writestr("docutracex/parsers/__init__.py", "")
         for p in sorted(RESOLVE.glob("*.py")):
-            z.writestr(f"resolve/{p.name}", p.read_bytes())
-        for n in ("lnk_read.py", "script_encoder.py"):
-            z.writestr(n, (PARSERS / n).read_bytes())
+            z.writestr(f"docutracex/resolve/{p.name}", p.read_bytes())
+        for n in EVAL_PARSERS:
+            z.writestr(f"docutracex/parsers/{n}", (PARSERS / n).read_bytes())
     return buf.getvalue()
 # Each run: its own empty network namespace (no interface, not even the DNS tunnel), resource limits, then
 # the non-root worker with no capabilities and no_new_privs. Generous limits: they stop a runaway, not the emulation.
@@ -122,9 +130,12 @@ def is_dotnet(data: bytes) -> bool:
 
 SCRIPT_KINDS = {".js": "js", ".jse": "js", ".ps1": "ps", ".psm1": "ps", ".lua": "lua", ".py": "py", ".pyw": "py",
                 ".vbs": "vbs", ".vbe": "vbs", ".bat": "bat", ".cmd": "bat", ".lnk": "lnk", ".hta": "hta",
-                ".wsf": "wsf"}
+                ".wsf": "wsf", ".au3": "au3", ".sh": "sh", ".bash": "sh", ".tcl": "tcl", ".applescript": "applescript",
+                ".php": "php", ".phtml": "php", ".pl": "pl", ".pm": "pl", ".rb": "rb", ".ahk": "ahk", ".reg": "reg",
+                ".url": "url", ".wsh": "wsh", ".inf": "inf", ".msc": "msc"}
 # run by DocuTraceX's own evaluators (evalrun.py + the resolve package) on the image's Python: no extra tool
-EVAL_KINDS = ("vbs", "bat", "lnk", "hta", "wsf", "vba")
+EVAL_KINDS = ("vbs", "bat", "lnk", "hta", "wsf", "vba", "au3", "sh", "tcl", "applescript", "php", "pl", "rb", "ahk",
+              "reg", "url", "wsh", "inf", "msc")
 # Office files: their VBA project (read on this side with olevba, as the static analysis does) runs on the own VBA
 # evaluator inside the sandbox, with the document's text, properties, cells and form controls
 OFFICE_EXTS = {".doc", ".docm", ".docx", ".dot", ".dotm", ".xls", ".xlsm", ".xlsx", ".xlsb", ".xla", ".xlam", ".xlt",
@@ -133,11 +144,11 @@ LNK_MAGIC = b"L\x00\x00\x00\x01\x14\x02\x00"
 
 
 SHELLCODE_EXTS = {".bin", ".sc", ".shellcode", ".raw", ".payload"}
-NOT_CODE_EXTS = {".wsh", ".jar", ".class", ".doc", ".docx",
+NOT_CODE_EXTS = {".jar", ".class", ".doc", ".docx",
                  ".docm", ".xls", ".xlsx", ".xlsm", ".xlsb", ".ppt", ".pptx", ".pptm", ".rtf", ".pdf", ".zip", ".rar",
                  ".7z", ".iso", ".img", ".vhd", ".vhdx", ".msi", ".msg", ".eml", ".one", ".html", ".htm", ".svg",
-                 ".xml", ".txt", ".csv", ".json", ".url", ".chm", ".cab", ".gz", ".tar", ".apk", ".dmg", ".pkg",
-                 ".au3", ".a3x", ".pyc", ".php", ".sh", ".rb", ".pl", ".reg", ".inf"}
+                 ".xml", ".txt", ".csv", ".json", ".chm", ".cab", ".gz", ".tar", ".apk", ".dmg", ".pkg",
+                 ".a3x", ".pyc"}
 _NOT_CODE_MAGIC = (b"PK\x03\x04", b"\xd0\xcf\x11\xe0", b"%PDF", b"{\\rtf", b"Rar!", b"7z\xbc\xaf", b"L\x00\x00\x00",
                    b"\xca\xfe\xba\xbe", b"MSCF", b"\x1f\x8b", b"ITSF", b"\xef\xbb\xbf", b"\xff\xfe")
 
@@ -308,7 +319,7 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
     if kind == "unsupported":
         out["state"] = "not_supported"
         out["error"] = (f"{Path(name or 'the file').name}: not a Windows / Linux program, shellcode or a script Dynamic runs "
-                        "(JS, PowerShell, Lua, Python, VBScript, batch, shortcut, HTA, WSF, Office macros). Emulating it as machine code would only give a meaningless trace; "
+                        "(JS, PowerShell, Lua, Python, VBScript, batch, shortcut, HTA, WSF, Office macros, AutoIt, shell, PHP, Perl, Ruby, Tcl, AutoHotkey, AppleScript, .reg / .url / .wsh / .inf / .msc). Emulating it as machine code would only give a meaningless trace; "
                         "the static analysis covers it. Raw shellcode: name it .bin.")
         log.append("not run: no runner for this type")
         return out
@@ -357,7 +368,10 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
             out["warnings"].append("Memory dump and export are only for Windows PE samples (speakeasy).")
     if kind in EVAL_KINDS:
         what = {"vbs": "VBScript", "bat": "batch file", "lnk": "shortcut", "hta": "HTA", "wsf": "Windows Script File",
-                "vba": "document's VBA project"}[kind]
+                "vba": "document's VBA project", "au3": "AutoIt script", "sh": "shell script", "tcl": "Tcl script",
+                "applescript": "AppleScript", "php": "PHP script", "pl": "Perl script", "rb": "Ruby script",
+                "ahk": "AutoHotkey script", "reg": "registry file (.reg)", "url": "Internet shortcut",
+                "wsh": "WSH settings file", "inf": "setup INF", "msc": "console file (.msc)"}[kind]
         out["warnings"].append(f"The {what} is run by DocuTraceX's own evaluator inside the isolated copy, with no "
                                "network: its commands, downloads, registry writes and files are recorded, never done"
                                + (" (the shortcut's target and arguments, as Explorer would start them)."

@@ -1542,7 +1542,8 @@ def run_script():
     node_ffi = CFG["kind"] == "js" and _re.search(rb"""require\s*\(\s*['"`](?:koffi|ffi-napi|ffi|node-ffi|"""
                                                    rb"""@lwahonen/ffi-napi)['"`]""", SAMPLE)
     lang = "ps" if pinvoke else "node" if node_ffi else CFG["kind"]
-    if CFG["kind"] in ("vbs", "bat", "lnk", "hta", "wsf", "vba"):
+    if CFG["kind"] in ("vbs", "bat", "lnk", "hta", "wsf", "vba", "au3", "sh", "tcl", "applescript", "php",
+                                                 "pl", "rb", "ahk", "reg", "url", "wsh", "inf", "msc"):
         # VBScript / batch / shortcut: DocuTraceX's own evaluators (shipped with the runner as a zip), in winmock's
         # output format; the image's Python, nothing installed
         tool = "evaluator"
@@ -1782,6 +1783,8 @@ def rescue():
     """Stop was asked and the emulator did not come back (stuck in native code or in a long API handler): report
     what it saw so far from this thread, then end the process. Best effort: the emulator is still busy."""
     out = {"tool": {"elf": "qiling", "js": "WSH model / box-js", "ps": "box-ps", "lua": "winmock", "py": "winmock",
+                   **{k: "evaluator" for k in ("au3", "sh", "tcl", "applescript", "php", "pl", "rb", "ahk", "reg", "url", "wsh",
+                                               "inf", "msc")},
                    "vbs": "evaluator", "bat": "evaluator", "lnk": "evaluator",
                    "hta": "evaluator", "wsf": "evaluator", "vba": "evaluator"}.get(
                CFG["kind"], "speakeasy"), "partial": True,
@@ -1807,7 +1810,8 @@ def rescue():
 threading.Thread(target=_stop_waiter, daemon=True).start()
 threading.Thread(target=ticker, daemon=True).start()
 try:
-    out = (run_script() if CFG["kind"] in ("js", "ps", "lua", "py", "vbs", "bat", "lnk", "hta", "wsf", "vba") else run_qiling() if CFG["kind"] == "elf"
+    out = (run_script() if CFG["kind"] in ("js", "ps", "lua", "py", "vbs", "bat", "lnk", "hta", "wsf", "vba", "au3", "sh", "tcl", "applescript", "php",
+                                                 "pl", "rb", "ahk", "reg", "url", "wsh", "inf", "msc") else run_qiling() if CFG["kind"] == "elf"
            else run_speakeasy())
     out["elapsed"] = round(time.time() - T0, 1)
     out["stopped"] = STOP.is_set() and not STATE.get("stuck")       # a loop stop is the run's own end
