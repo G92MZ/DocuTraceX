@@ -1,3 +1,10 @@
+## 1.366.0 — 2026-12-16 (#470)
+
+**Dynamic timeline ready for WinHound and Sigma**
+
+- The downloaded timeline now names the sample in every event and carries the text of the PowerShell the run produced (script block 4104), so Sigma rules can match it.
+- WinHound 1.7.0+ loads it next to a case's real EVTX.
+
 ## 1.365.0 — 2026-12-16 (#469)
 
 **Dynamic opens VHD disks and runs CHM help files**

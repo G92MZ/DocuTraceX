@@ -108,12 +108,22 @@ def build(t: dict, image: str = "") -> list[dict]:
     return out
 
 
-def jsonl(events: list[dict], run_id: str = "", start: str = "", tool: str = "") -> str:
-    """One JSON object per line, Sysmon field names; ``UtcTime`` is the run's start for every event (the order is
-    ``Sequence``): emulated time, not a time of day."""
+MAX_SCRIPT_BLOCK = 64 << 10
+
+
+def jsonl(events: list[dict], run_id: str = "", start: str = "", tool: str = "", image: str = "",
+          scripts: dict[str, str] | None = None) -> str:
+    """One JSON object per line, Sysmon field names; ``UtcTime`` is the run's time for every event (the order is
+    ``Sequence``): emulated time, not a time of day. ``image``: the sample (Sysmon's ``Image`` of what it does, the
+    ``ParentImage`` of what it starts); ``scripts``: dump name → its text, as the 4104 ``ScriptBlockText`` (what
+    Sigma's ps_script rules read). WinHound loads this file next to a case's EVTX."""
     lines = []
     for e in events:
         rec = {"UtcTime": start or None, "TimeIsSimulated": True, "Channel": "DocuTraceX/Dynamic",
                "RunId": run_id, "Tool": tool, **e}
+        if image and not rec.get("Image"):
+            rec["Image"] = image
+        if rec.get("EventID") == 4104 and scripts and rec.get("ScriptBlockFile") in scripts:
+            rec["ScriptBlockText"] = scripts[rec["ScriptBlockFile"]][:MAX_SCRIPT_BLOCK]
         lines.append(json.dumps(rec, ensure_ascii=False))
     return "\n".join(lines) + ("\n" if lines else "")
