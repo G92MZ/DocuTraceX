@@ -1,3 +1,10 @@
+## 1.361.0 — 2026-12-15 (#465)
+
+**Dynamic runs Office macros**
+
+- Running a Word, Excel or PowerPoint file in Dynamic now runs its VBA macros on DocuTraceX's own evaluator, inside the isolated copy: AutoOpen / Document_Open / Workbook_Open… with the document's text, properties, variables, cells and form controls.
+- Downloads, commands, registry writes and files the macros write show up in the trace and go to Nested; a file without macros ends as not supported.
+
 ## 1.360.0 — 2026-12-15 (#464)
 
 **Dynamic runs HTA and WSF, and says what it cannot show**

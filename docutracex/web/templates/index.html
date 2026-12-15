@@ -384,11 +384,12 @@
                 <tr><th>Linux ELF</th><td>Qiling</td></tr>
                 <tr><th>JS / JSE, PowerShell, Lua, Python</th><td>extended mode: the WSH model, PowerShell recorders, winmock</td></tr>
                 <tr><th>VBS / VBE, BAT / CMD, LNK, HTA, WSF</th><td>DocuTraceX's own evaluators</td></tr>
+                <tr><th>Office macros (VBA)</th><td>the own VBA evaluator: entry points with the document's text, properties, cells and controls</td></tr>
               </tbody></table></div>
             <div class="dyn-card"><h3>Not covered: needs a real Windows or a real network</h3>
               <p class="hint-line">A clean trace here does not mean the sample is harmless in these cases. Use a Windows VM (FLARE-VM or your own sandbox) for them; the static tabs still cover what they can.</p>
               <table class="dyn-limits"><tbody>
-                <tr><th>Office run by Office</th><td>No Word / Excel: DDE, OLE objects, remote templates and Equation Editor / RTF exploits do not happen. Macros: static evaluation in the Office tab.</td></tr>
+                <tr><th>Office run by Office</th><td>No Word / Excel: DDE, OLE objects, remote templates, XLM 4.0 macros and Equation Editor / RTF exploits do not happen (only the VBA macros run).</td></tr>
                 <tr><th>Browser engine</th><td>No mshta / Internet Explorer: an HTA's page events and DOM, mshta / IE exploits, CHM and HTML exploits are not reproduced (only the HTA's script blocks run).</td></tr>
                 <tr><th>Installers</th><td>No msiexec: an MSI is not installed (its files and custom actions are in the static analysis).</td></tr>
                 <tr><th>Kernel</th><td>Drivers (.sys), rootkits, BYOVD and kernel exploits have no Windows kernel to act on.</td></tr>
@@ -406,7 +407,7 @@
               <table class="dyn-limits"><tbody>
                 <tr><th>.NET assemblies</th><td>Not run (speakeasy refuses them): .NET and C2 tabs.</td></tr>
                 <tr><th>PyInstaller / py2exe</th><td>Only the loader is emulated, not the Python inside.</td></tr>
-                <tr><th>VBA macros, Java (.jar)</th><td>Not run in the sandbox yet: Office and Java tabs.</td></tr>
+                <tr><th>Java (.jar)</th><td>Not run in the sandbox yet: Java tab.</td></tr>
               </tbody></table></div>
           </div>
         </div>

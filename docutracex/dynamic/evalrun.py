@@ -1,4 +1,4 @@
-"""VBScript, batch files, shortcuts, HTA and WSF in Dynamic: run by DocuTraceX's own evaluators inside the sandbox.
+"""VBScript, batch files, shortcuts, HTA, WSF and Office macros in Dynamic: run by DocuTraceX's own evaluators inside the sandbox.
 
 Windows Script Host and cmd.exe do not exist in the Linux copy, and an emulator would only see their interpreters
 instruction by instruction. The static analysis already has evaluators for these languages (``resolve.vbs_eval``,
@@ -96,7 +96,10 @@ def hook(sinks_mod: object, rec: Recorder, lang: str) -> None:
             rec.ev(f"{lang}.{w[:60]}", [text], "loading" if "com object" in w.lower() else "other", line=line)
 
     def download(self, url, method, use, line=None, dest="", then=()):  # noqa: ANN001, ANN202
+        n = len(self.downloads)
         dl0(self, url, method, use, line, dest, then)
+        if len(self.downloads) == n:
+            return                                  # the same download again (an entry point run twice)
         u = _full(url)
         rec.ev(f"{lang}.{method}", [u, use] + ([dest] if dest else []), "network", "http_request",
                "the network is not there: nothing was fetched", url=u, line=line)
@@ -228,7 +231,7 @@ def main(argv: list[str]) -> int:
     os.makedirs(out, exist_ok=True)
     rec = Recorder(out)
     from resolve import sinks
-    hook(sinks, rec, {"vbs": "vbscript", "bat": "batch", "lnk": "shortcut", "hta": "hta", "wsf": "wsf"}[kind])
+    hook(sinks, rec, {"vbs": "vbscript", "bat": "batch", "lnk": "shortcut", "hta": "hta", "wsf": "wsf", "vba": "vba"}[kind])
     with open(src, "rb") as f:
         data = f.read()
     try:
@@ -238,6 +241,14 @@ def main(argv: list[str]) -> int:
         elif kind == "bat":
             from resolve import bat_eval
             s = bat_eval.resolve(_bat_source(data))
+        elif kind == "vba":                         # {"code": the modules joined, "ctx": what the document holds}
+            from resolve import vba_eval
+            proj = json.loads(data.decode("utf-8"))
+            ctx = proj.get("ctx") or {}
+            if isinstance(ctx.get("cells"), list):
+                ctx["cells"] = {(str(c[0]), str(c[1])): c[2] for c in ctx["cells"] if isinstance(c, list) and len(c) == 3}
+            rec.ext = ".vbs"
+            s = vba_eval.resolve(proj.get("code") or "", ctx, "VBA project")
         elif kind in ("hta", "wsf"):
             s = None
             for e in run_markup(data, rec, kind)[:20]:

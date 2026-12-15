@@ -119,8 +119,11 @@ WSH / ActiveX objects) against a model of Windows; commands, downloads, registry
 recorded, never done. A `.vbe` is decoded first. A shortcut runs the command it holds: its target and arguments
 go through the same launchers (`cmd /c a & b`, `powershell -enc`, `mshta`…); padding, oversized fields and data
 appended after it are listed, the appended data is a dump. An HTA or WSF runs its `<script>` blocks in order, each on the evaluator of its language (VBScript or JScript, encoded blocks decoded first); the browser engine itself (an HTA's DOM events, mshta / IE exploits) is not there. The trace is in winmock's format (tool `evaluator`);
-code the script builds and runs, files it writes and bytes it loads are dumps and go to Nested. VBA (macros in
-Office documents) is not run here yet: the Office tab evaluates it statically.
+code the script builds and runs, files it writes and bytes it loads are dumps and go to Nested. An Office file
+(`.doc(m)`, `.xls(m/b)`, `.ppt(m)`…) runs its **VBA macros**: the project is read on the host with olevba (as the
+static analysis does) and run in the sandbox on the own VBA evaluator, entry points (`AutoOpen`, `Document_Open`,
+`Workbook_Open`, control events…) with the document's text, properties, document variables, cells and form controls.
+A file with no macros ends as `not_supported`; what Office itself does (DDE, OLE, remote templates, XLM) is not run.
 
 ## The Dynamic tab
 

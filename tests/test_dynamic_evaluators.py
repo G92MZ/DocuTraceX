@@ -96,5 +96,35 @@ def test_hta_and_wsf(env) -> None:  # noqa: F811
 def test_the_dynamic_tab_lists_what_it_does_not_cover() -> None:
     html = (Path(__file__).resolve().parents[1] / "docutracex" / "web" / "templates" / "index.html").read_text(encoding="utf-8")
     assert 'data-dyn-tab="limits"' in html and 'data-dyn-pane="limits"' in html
-    for case in ("Office run by Office", "Kernel", "Live C2", "VM-based protectors", ".NET assemblies"):
+    for case in ("Office run by Office", "Office macros (VBA)", "Kernel", "Live C2", "VM-based protectors", ".NET assemblies"):
         assert case in html
+
+
+def _sample(name: str) -> bytes:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import zipcrypto
+    return zipcrypto.read(Path(__file__).resolve().parents[1] / "samples" / "samples.zip", name)
+
+
+def test_office_macros(env) -> None:  # noqa: F811
+    doc = _sample("word/sample_docvar_chunks.docm")
+    assert runs.kind_of(doc, "factura.docm") == "vba"
+    r, t = _run(env, doc, "sample_docvar_chunks.docm")
+    assert r["kind"] == "vba" and r["result"]["tool"] == "evaluator" and r["vba_modules"]
+    assert any("VBA project" in w for w in r["warnings"])
+    # the payload rebuilt from the document variables, written where the macro saves it
+    assert any(str(f["path"]).lower().endswith("factura_2026-0187.exe") for f in t["files"])
+    assert any(d["name"].endswith("factura_2026-0187.exe") for d in t["dumps"])
+
+
+def test_office_without_macros_is_not_run() -> None:
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr("word/document.xml", "<w:document>Factura 2026-0187</w:document>")
+    out = runs._execute(buf.getvalue(), "factura.docx", image=None, exe="wsl.exe",
+                        run=lambda a: (_ for _ in ()).throw(AssertionError("no WSL call")),
+                        long_run=lambda a: (_ for _ in ()).throw(AssertionError("no WSL call")))
+    assert out["state"] == "not_supported" and "no VBA macros" in out["error"]
