@@ -1,3 +1,10 @@
+## 1.360.0 — 2026-12-15 (#464)
+
+**Dynamic runs HTA and WSF, and says what it cannot show**
+
+- `.hta` and `.wsf` files run in Dynamic: each script block (VBScript or JScript) goes through DocuTraceX's own evaluators, with its commands, downloads, registry writes and files in the trace.
+- New **Not covered** sub-tab in Dynamic: what the sandbox runs, what needs a real Windows or network (Office, browser engine, installers, kernel, child processes, user interaction, live C2), what often fails and what is planned.
+
 ## 1.359.0 — 2026-12-15 (#463)
 
 **Dynamic runs VBScript, batch files and shortcuts**

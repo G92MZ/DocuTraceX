@@ -74,3 +74,27 @@ def test_shortcut(env) -> None:  # noqa: F811
     assert "lnk.target" in apis and "lnk.padding" in apis and "lnk.appended" in apis
     assert any("start factura.pdf" in str(p["command_line"]) for p in t["processes"])
     assert any(d["name"].endswith("lnk_appended.bin") for d in t["dumps"])
+
+
+def test_hta_and_wsf(env) -> None:  # noqa: F811
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import zipcrypto
+    z = Path(__file__).resolve().parents[1] / "samples" / "samples.zip"
+    wsf = zipcrypto.read(z, "wsh/sample_dynamic_factura.wsf")
+    assert runs.kind_of(wsf, "factura.wsf") == "wsf" and runs.kind_of(b"<html>", "x.HTA") == "hta"
+    r, t = _run(env, wsf, "sample_dynamic_factura.wsf")
+    assert r["kind"] == "wsf" and r["result"]["tool"] == "evaluator"
+    assert [c["args"][0][:7] for c in t["calls"] if c["api"] == "wsf.script"] == ["block 1", "block 2"]
+    assert any("Run\\FacturaSync" in str(g["path"]) for g in t["registry"])
+    assert any(n["url"] == "http://cdn-update.example.net/factura-2026-0187.txt" for n in t["network"])
+    assert any("start %TEMP%\\factura.exe" in str(p["command_line"]) for p in t["processes"])
+    hta = b'<html><script language="VBScript">CreateObject("WScript.Shell").Run "calc.exe"</script></html>'
+    r, t = _run(env, hta, "factura.hta")
+    assert any("browser engine" in w for w in r["warnings"]) and t["processes"]
+
+
+def test_the_dynamic_tab_lists_what_it_does_not_cover() -> None:
+    html = (Path(__file__).resolve().parents[1] / "docutracex" / "web" / "templates" / "index.html").read_text(encoding="utf-8")
+    assert 'data-dyn-tab="limits"' in html and 'data-dyn-pane="limits"' in html
+    for case in ("Office run by Office", "Kernel", "Live C2", "VM-based protectors", ".NET assemblies"):
+        assert case in html
