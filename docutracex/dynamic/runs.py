@@ -41,12 +41,38 @@ PYTHON = {"pe": "/opt/dtx/speakeasy/bin/python", "shellcode": "/opt/dtx/speakeas
           "elf": "/opt/dtx/qiling/bin/python", "js": "/usr/bin/python3", "ps": "/usr/bin/python3",
           "lua": "/opt/dtx/winmock/bin/python", "py": "/opt/dtx/winmock/bin/python",
           "vbs": "/usr/bin/python3", "bat": "/usr/bin/python3", "lnk": "/usr/bin/python3", "hta": "/usr/bin/python3",
-          "wsf": "/usr/bin/python3"}
+          "wsf": "/usr/bin/python3", "vba": "/usr/bin/python3"}
 WINMOCK = Path(__file__).with_name("winmock.py")
 JS_SANDBOX = Path(__file__).resolve().parents[1] / "js_sandbox.py"
 EVALRUN = Path(__file__).with_name("evalrun.py")
 RESOLVE = Path(__file__).resolve().parents[1] / "resolve"
 PARSERS = Path(__file__).resolve().parents[1] / "parsers"
+
+
+def vba_project(data: bytes, name: str) -> dict | None:
+    """The document's VBA modules joined + the context the macros read (text, properties, cells, controls), or
+    None when it has no macros. Parsed here, like the static analysis does; only the macros run in the sandbox."""
+    import tempfile
+    from oletools.olevba import VBA_Parser
+    from ..parsers import vba_context
+    with tempfile.TemporaryDirectory(prefix="dtx-vba-") as d:
+        p = Path(d) / (Path(name).name or "document.docm")
+        p.write_bytes(data)
+        try:
+            vp = VBA_Parser(str(p))
+            try:
+                mods = [(n, c) for _f, _s, n, c in vp.extract_macros() if (c or "").strip()] if vp.detect_vba_macros() else []
+            finally:
+                vp.close()
+        except Exception:  # noqa: BLE001 - a file olevba cannot read has no macros for us
+            return None
+        code = "\n".join(c if isinstance(c, str) else c.decode("latin-1") for _n, c in mods)
+        if not code.strip():
+            return None
+        ctx = vba_context.context(p)
+        if isinstance(ctx.get("cells"), dict):        # {(sheet, address): value} → JSON as [sheet, address, value]
+            ctx["cells"] = [[s, a, v] for (s, a), v in ctx["cells"].items()]
+        return {"code": code, "ctx": ctx, "modules": [n for n, _c in mods]}
 
 
 def evaluators_zip() -> bytes:
@@ -98,7 +124,11 @@ SCRIPT_KINDS = {".js": "js", ".jse": "js", ".ps1": "ps", ".psm1": "ps", ".lua": 
                 ".vbs": "vbs", ".vbe": "vbs", ".bat": "bat", ".cmd": "bat", ".lnk": "lnk", ".hta": "hta",
                 ".wsf": "wsf"}
 # run by DocuTraceX's own evaluators (evalrun.py + the resolve package) on the image's Python: no extra tool
-EVAL_KINDS = ("vbs", "bat", "lnk", "hta", "wsf")
+EVAL_KINDS = ("vbs", "bat", "lnk", "hta", "wsf", "vba")
+# Office files: their VBA project (read on this side with olevba, as the static analysis does) runs on the own VBA
+# evaluator inside the sandbox, with the document's text, properties, cells and form controls
+OFFICE_EXTS = {".doc", ".docm", ".docx", ".dot", ".dotm", ".xls", ".xlsm", ".xlsx", ".xlsb", ".xla", ".xlam", ".xlt",
+               ".xltm", ".ppt", ".pptm", ".pptx", ".pps", ".ppsm", ".pot", ".potm"}
 LNK_MAGIC = b"L\x00\x00\x00\x01\x14\x02\x00"
 
 
@@ -129,6 +159,8 @@ def kind_of(data: bytes, name: str = "") -> str:
         return SCRIPT_KINDS[ext]
     if data[:8] == LNK_MAGIC:
         return "lnk"                               # a shortcut, whatever its name
+    if ext in OFFICE_EXTS and data[:4] in (b"PK\x03\x04", b"\xd0\xcf\x11\xe0"):
+        return "vba"                               # its macros, if it has any (vba_project)
     if data[:2] == b"MZ":
         return "pe"
     if data[:4] == b"\x7fELF":
@@ -276,10 +308,21 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
     if kind == "unsupported":
         out["state"] = "not_supported"
         out["error"] = (f"{Path(name or 'the file').name}: not a Windows / Linux program, shellcode or a script Dynamic runs "
-                        "(JS, PowerShell, Lua, Python, VBScript, batch, shortcut, HTA, WSF). Emulating it as machine code would only give a meaningless trace; "
+                        "(JS, PowerShell, Lua, Python, VBScript, batch, shortcut, HTA, WSF, Office macros). Emulating it as machine code would only give a meaningless trace; "
                         "the static analysis covers it. Raw shellcode: name it .bin.")
         log.append("not run: no runner for this type")
         return out
+    if kind == "vba":
+        proj = vba_project(sample, name)
+        if not proj:
+            out["state"] = "not_supported"
+            out["error"] = (f"{Path(name or 'the file').name}: no VBA macros to run. Dynamic runs an Office file's macros "
+                            "only; what Office itself does (DDE, OLE objects, remote templates, exploits) needs a real "
+                            "Office (see Not covered). The static analysis covers the document.")
+            log.append("not run: no VBA macros")
+            return out
+        out["vba_modules"] = proj["modules"]
+        sample = json.dumps({"code": proj["code"], "ctx": proj["ctx"]}, default=str).encode()
     if kind == "pe" and is_dotnet(sample):
         # speakeasy refuses .NET assemblies outright (NotSupportedError: no CLR to run the IL): no copy is
         # imported for a run that cannot start
@@ -313,12 +356,16 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
         if memdump or (export or "").strip():
             out["warnings"].append("Memory dump and export are only for Windows PE samples (speakeasy).")
     if kind in EVAL_KINDS:
-        what = {"vbs": "VBScript", "bat": "batch file", "lnk": "shortcut", "hta": "HTA", "wsf": "Windows Script File"}[kind]
+        what = {"vbs": "VBScript", "bat": "batch file", "lnk": "shortcut", "hta": "HTA", "wsf": "Windows Script File",
+                "vba": "document's VBA project"}[kind]
         out["warnings"].append(f"The {what} is run by DocuTraceX's own evaluator inside the isolated copy, with no "
                                "network: its commands, downloads, registry writes and files are recorded, never done"
                                + (" (the shortcut's target and arguments, as Explorer would start them)."
                                   if kind == "lnk" else " (its <script> blocks; the browser engine itself — the page's DOM, "
-                                  "an mshta / IE exploit — is not there)." if kind == "hta" else "."))
+                                  "an mshta / IE exploit — is not there)." if kind == "hta" else
+                                  " (its entry points — AutoOpen, Document_Open, Workbook_Open… — with the document's "
+                                  "text, properties, cells and controls; Office itself is not there)." if kind == "vba"
+                                  else "."))
         if memdump or (export or "").strip():
             out["warnings"].append("Memory dump and export are only for Windows PE samples (speakeasy).")
     out["image"] = {k: image.get(k) for k in ("file", "sha256", "distro", "created", "format")}
