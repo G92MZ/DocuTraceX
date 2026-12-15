@@ -259,7 +259,7 @@ def _winmock(events: list, t: dict) -> None:
         op = e.get("op")
         if op == "process_create":
             t["processes"].append({"op": op, "i": n, "command_line": e.get("command_line")})
-        elif op in ("file_write", "file_create"):
+        elif op in ("file_write", "file_create", "file_delete"):
             t["files"].append({"op": op, "i": n, "path": e.get("path")})
         elif op in ("http_request", "connect"):
             t["network"].append({"op": op, "i": n, "url": e.get("url"), "server": "", "query": ""})

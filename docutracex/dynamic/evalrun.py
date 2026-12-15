@@ -441,9 +441,58 @@ def run_chm(data: bytes, rec: Recorder) -> list:
     return errors
 
 
+_XLM_PROCESS = re.compile(r"(?i)shellexecute|winexec|createprocess")
+_XLM_DOWNLOAD = re.compile(r"(?i)urldownload|internetopenurl|winhttp")
+
+
+def run_xlm(data: bytes, rec: Recorder) -> None:
+    """Excel 4.0 macro sheets on the own XLM evaluator (Auto_Open…, FORMULA / EVALUATE rewrites, CALL / REGISTER,
+    EXEC, FOPEN / FWRITE): what it would run, call, download and write."""
+    from docutracex.parsers import xlm_eval
+    res = xlm_eval.analyze(data) or {}
+    for e in res.get("entry_points") or []:
+        rec.ev("xlm.entry", [str(e)], "loading")
+    seen_urls: set[str] = set()
+    for c in res.get("calls") or []:
+        fn, args = str(c.get("function") or ""), [str(a) for a in c.get("args") or []]
+        api = f"xlm.{c.get('dll') or '?'}.{fn}"
+        if _XLM_DOWNLOAD.search(fn):
+            url = next((a for a in args if re.match(r"(?i)https?://", a)), "")
+            dest = next((a for a in args[args.index(url) + 1:] if a not in ("0", "")), "") if url else ""
+            seen_urls.add(url)
+            rec.ev(api, args, "network", "http_request", "the network is not there: nothing was fetched", url=url,
+                   **({"path": dest} if dest else {}))
+        elif _XLM_PROCESS.search(fn):
+            cmd = " ".join(a for a in args if a not in ("0", "", "open"))
+            rec.ev(api, args, "process", "process_create", "would run (recorded, not run)", command_line=cmd)
+        else:
+            rec.ev(api, args, "loading", "", f"Windows API called from the sheet ({c.get('via') or 'CALL'})")
+    for cmd in res.get("exec") or []:
+        _launch(str(cmd), "EXEC", "xlm")
+    for f in res.get("files") or []:
+        data_ = str(f.get("data") or "").encode("utf-8", "replace")
+        arc = rec.keep("written", f.get("path") or "file.txt", data_, f"file the macro writes: {f.get('path')}")
+        rec.ev("xlm.FWRITE", [f.get("path"), f"{f.get('size')} bytes"], "file", "file_write", arc, path=f.get("path"))
+    for p in res.get("deleted") or []:
+        rec.ev("xlm.FILE.DELETE", [str(p)], "file", "file_delete", path=str(p))
+    for u in res.get("urls") or []:
+        if u not in seen_urls:
+            rec.ev("xlm.url", [u], "network", "http_request", "a URL the macro builds", url=u)
+    for a in res.get("alerts") or []:
+        rec.ev("xlm.ALERT", [str(a)], "other")
+    for p in (res.get("probes") or [])[:40]:
+        rec.ev("xlm.probe", [str(p)], "anti-analysis", note="an environment check (answered like a normal desktop)")
+    if res.get("stopped"):
+        rec.ev("xlm.stopped", [str(res["stopped"])], "other")
+
+
 def main(argv: list[str]) -> int:
     zpath, kind, src, out = argv[1:5]
-    sys.path.insert(0, zpath)
+    import zipfile
+    lib = os.path.join(os.path.dirname(os.path.abspath(zpath)), "evaluators")
+    with zipfile.ZipFile(zpath) as z:              # unpacked (not zipimport): the readers load data files by path
+        z.extractall(lib)
+    sys.path.insert(0, lib)
     os.makedirs(out, exist_ok=True)
     rec = Recorder(out)
     from docutracex.resolve import sinks
@@ -464,7 +513,10 @@ def main(argv: list[str]) -> int:
             if isinstance(ctx.get("cells"), list):
                 ctx["cells"] = {(str(c[0]), str(c[1])): c[2] for c in ctx["cells"] if isinstance(c, list) and len(c) == 3}
             rec.ext = ".vbs"
-            s = vba_eval.resolve(proj.get("code") or "", ctx, "VBA project")
+            s = vba_eval.resolve(proj.get("code") or "", ctx, "VBA project") if (proj.get("code") or "").strip() else None
+            if proj.get("xlm_b64"):
+                import base64
+                run_xlm(base64.b64decode(proj["xlm_b64"]), rec)
         elif kind in ("hta", "wsf"):
             s = None
             for e in run_markup(data, rec, kind)[:20]:

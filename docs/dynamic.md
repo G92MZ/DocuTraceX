@@ -123,7 +123,11 @@ code the script builds and runs, files it writes and bytes it loads are dumps an
 (`.doc(m)`, `.xls(m/b)`, `.ppt(m)`…) runs its **VBA macros**: the project is read on the host with olevba (as the
 static analysis does) and run in the sandbox on the own VBA evaluator, entry points (`AutoOpen`, `Document_Open`,
 `Workbook_Open`, control events…) with the document's text, properties, document variables, cells and form controls.
-A file with no macros ends as `not_supported`; what Office itself does (DDE, OLE, remote templates, XLM) is not run.
+An Excel workbook with **Excel 4.0 (XLM) macro sheets** (XLS, XLSM, XLSB…) also runs them on the own XLM
+evaluator in the sandbox: `Auto_Open` and the other entry points, `FORMULA` / `EVALUATE` rewrites, `CALL` /
+`REGISTER` (a `URLDownloadToFileA` is a download, `ShellExecute` a launch), `EXEC` through the launcher model and
+`FOPEN` / `FWRITE` files. A file with neither VBA nor XLM ends as `not_supported`; what Office itself does (DDE, OLE,
+remote templates) is not run.
 
 The same evaluators run **AutoIt** (`.au3`), **shell** (`.sh`), **PHP**, **Perl**, **Ruby**, **Tcl**, **AutoHotkey**
 and **AppleScript**. Windows "launcher" files are read for what Windows would do with them: a **`.reg`** gives its

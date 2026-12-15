@@ -128,7 +128,7 @@ def test_office_without_macros_is_not_run() -> None:
     out = runs._execute(buf.getvalue(), "factura.docx", image=None, exe="wsl.exe",
                         run=lambda a: (_ for _ in ()).throw(AssertionError("no WSL call")),
                         long_run=lambda a: (_ for _ in ()).throw(AssertionError("no WSL call")))
-    assert out["state"] == "not_supported" and "no VBA macros" in out["error"]
+    assert out["state"] == "not_supported" and "no VBA or Excel 4.0 (XLM) macros" in out["error"]
 
 
 @pytest.mark.parametrize(("name", "kind", "want"), [
@@ -224,3 +224,15 @@ def test_vhd_and_chm_without_sevenzip(monkeypatch) -> None:
     assert out["state"] == "not_supported" and "7-Zip" in out["error"]
     out = runs._execute(_sample("html/sample_dynamic_factura.chm"), "factura.chm", **no_wsl)
     assert out["state"] == "not_supported" and "7-Zip" in out["error"]
+
+
+@pytest.mark.parametrize("name", ["excel/sample_xlm_staged.xls", "excel/sample_xlm_staged.xlsm"])
+def test_excel4_macros(env, name) -> None:  # noqa: F811
+    data = _sample(name)
+    assert runs.kind_of(data, Path(name).name) == "vba" and runs.has_xlm(data)
+    r, t = _run(env, data, Path(name).name)
+    assert r["result"]["tool"] == "evaluator" and "Excel 4.0 (XLM) macro sheets" in r["vba_modules"]
+    assert any(n["url"] == "http://cdn-update.example.net/files/factura_2026-0187.bin" for n in t["network"])
+    assert any("fac.dll,DllRegisterServer" in str(p["command_line"]) for p in t["processes"])
+    ids = [e["EventID"] for e in t["timeline"]]
+    assert ids.index(3) < ids.index(1)               # downloaded, then run
