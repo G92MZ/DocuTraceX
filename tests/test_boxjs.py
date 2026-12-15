@@ -117,3 +117,17 @@ def test_real_boxjs_on_the_sample() -> None:
     texts = [s.get("text") or "" for s in got["stages"]]
     assert any("https://billing-portal.example/inv/sync.ps1" in t for t in texts), got
     assert any(e["kind"] == "command" for e in got["events"])
+
+
+def test_boxjs_loads_its_boilerplate(monkeypatch, tmp_path):  # noqa: ANN001
+    """box-js 1.9.x appends code that needs its WSH / DOM boilerplate (dynamicOnclickHandlers) but only
+    prepends it with --prepended-code=default: without the flag every script failed at once."""
+    seen: list[list[str]] = []
+    monkeypatch.setattr(boxjs, "_node", lambda: tmp_path / "node")
+    monkeypatch.setattr(boxjs, "_runner", lambda: tmp_path / "run.js")
+    monkeypatch.setattr(boxjs, "available", lambda: True)
+    monkeypatch.setattr(boxjs.toolrun, "run", lambda argv, *a, **k: seen.append(argv) or {"returncode": 0})
+    boxjs.run('WScript.Echo("Factura 2026-0187")')
+    assert seen and "--prepended-code=default" in seen[0]
+    inside = (Path(boxjs.__file__).parents[1] / "dynamic" / "inside.py").read_text(encoding="utf-8")
+    assert '"--prepended-code=default"' in inside
