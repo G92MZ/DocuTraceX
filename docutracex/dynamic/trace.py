@@ -627,6 +627,8 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
                         highlights=len(t["highlights"]), dumps=len(t["dumps"]), iocs=len(t["iocs"]),
                         errors=len(t["errors"]), elapsed=result.get("elapsed"), stopped=result.get("stopped"),
                         memdump_regions=len((t["memdump"] or {}).get("regions") or []))
+    from . import timeline                        # what it did, in order, as Sysmon / Windows events
+    t["timeline"] = timeline.build(t)
     t.pop("_pending")
     t.pop("_memstrings")
     t.pop("_static")

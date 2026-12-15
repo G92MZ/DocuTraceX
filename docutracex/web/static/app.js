@@ -9255,6 +9255,9 @@ async function dynTrace(id, rid) {
     <div class="dyn-cats">${cats.map(([c, n]) => `<button class="btn btn-ghost btn-sm" type="button" data-dyn-cat="${escapeHtml(c)}">${escapeHtml(c)} ${n}</button>`).join("")}
       <button class="btn btn-ghost btn-sm" type="button" data-dyn-cat="">all</button></div>
     ${sec("Highlights", (t.highlights || []).length, tbl(["#", "Category", "What"], (t.highlights || []).map((h) => [h.i, h.cat, h.text])), true)}
+    <details class="dyn-sec" open><summary><b>Timeline</b> (${(t.timeline || []).length}) <span class="hint-line">as Sysmon / Windows events, in the order the run did it — emulated time, not a time of day</span></summary>
+      <div class="dyn-cats" id="dyn-tl-ids"></div><div id="dyn-tl"></div>
+      <a class="btn btn-ghost btn-sm" href="/api/dynamic/runs/${encodeURIComponent(id)}/${encodeURIComponent(rid)}/timeline.jsonl" download>Download the timeline (JSONL, Sysmon fields)</a></details>
     ${t.partial ? `<p class="hint-line">⚠ Partial: ${escapeHtml(t.partial)}.</p>` : ""}
     ${t.arguments ? `<p class="hint-line">Arguments: <span class="mono">${escapeHtml(t.arguments)}</span></p>` : ""}
     ${(t.renamed || []).length ? `<p class="hint-line">Renamed for the program to find them: ${t.renamed.map(escapeHtml).join("; ")}</p>` : ""}
@@ -9291,6 +9294,26 @@ async function dynTrace(id, rid) {
     document.getElementById("dyn-calls").innerHTML = `<p class="hint-line">${rows.length} calls${rows.length > 2000 ? " (first 2,000 shown; the JSON has all)" : ""}</p>` +
       tbl(["#", "Category", "API", "Arguments", "Return", "PC", "×"], rows.slice(0, 2000).map((c) => [c.i, c.cat, c.api, c.args.join(", "), c.ret, c.pc, c.calls > 1 ? c.calls : ""]));
   };
+  // timeline: one row per event, filter by EventID; persistence / injection marked
+  const tl = t.timeline || [];
+  const tlMain = (e) => e.CommandLine || e.TargetFilename || e.TargetObject || e.DestinationHostname || e.Url || e.QueryName
+    || e.ImageLoaded || e.ScriptBlockFile || e.Function || e.TargetProcessId || "";
+  const tlMore = (e) => [e.Details && `= ${e.Details}`, e.Url && e.DestinationHostname && e.Url, e.DestinationPort && `port ${e.DestinationPort}`,
+    e.Arguments, e.Source].filter(Boolean).join(" · ");
+  let tlId = "";
+  const tlDraw = () => {
+    const rows = tl.filter((e) => !tlId || String(e.EventID) === tlId);
+    document.getElementById("dyn-tl").innerHTML = rows.length ? `<table class="cases dyn-tl"><thead><tr><th>#</th><th>EventID</th><th>Event</th><th>What</th><th>Details</th><th></th></tr></thead><tbody>${
+      rows.slice(0, 3000).map((e) => `<tr${(e.Tags || []).length ? ' class="dyn-tl-mark"' : ""}><td>${e.Sequence}</td><td>${e.EventID}</td><td>${escapeHtml(e.Event || "")}</td>
+        <td class="mono">${escapeHtml(String(tlMain(e)))}</td><td>${escapeHtml(tlMore(e))}</td><td>${(e.Tags || []).map((g) => `<span class="badge badge-bad">${escapeHtml(g)}</span>`).join(" ")}</td></tr>`).join("")}</tbody></table>${
+      rows.length > 3000 ? '<p class="hint-line">First 3,000 shown; the JSONL has all.</p>' : ""}` : '<p class="hint-line">(nothing the run did maps to a Windows event)</p>';
+  };
+  const ids = {};
+  tl.forEach((e) => { ids[e.EventID] = (ids[e.EventID] || 0) + 1; });
+  document.getElementById("dyn-tl-ids").innerHTML = Object.entries(ids).map(([k, n]) => `<button class="btn btn-ghost btn-sm" type="button" data-dyn-tl="${k}">${k} · ${escapeHtml((tl.find((e) => String(e.EventID) === k) || {}).Event || "")} ${n}</button>`).join("")
+    + (tl.length ? '<button class="btn btn-ghost btn-sm" type="button" data-dyn-tl="">all</button>' : "");
+  box.querySelectorAll("[data-dyn-tl]").forEach((b) => b.addEventListener("click", () => { tlId = b.dataset.dynTl; tlDraw(); }));
+  tlDraw();
   box.querySelectorAll("[data-dyn-cat]").forEach((b) => b.addEventListener("click", () => { cat = b.dataset.dynCat; calls(); }));
   document.getElementById("dyn-call-filter").addEventListener("input", calls);
   calls();

@@ -292,7 +292,32 @@ async def run_trace(analysis_id: str, run_id: str) -> dict:
     tr = dict(queue.traces(CasePaths(analysis_id))).get(run_id)
     if tr is None:
         raise HTTPException(status_code=404, detail="No such dynamic run in this case.")
+    if "timeline" not in tr:                      # a run traced before the timeline existed
+        from ..dynamic import timeline
+        tr["timeline"] = timeline.build(tr)
     return tr
+
+
+@router.get("/runs/{analysis_id}/{run_id}/timeline.jsonl", response_class=PlainTextResponse)
+async def run_timeline(analysis_id: str, run_id: str) -> PlainTextResponse:
+    """The run's timeline as JSON lines with Sysmon's field names (EventID, CommandLine, TargetFilename,
+    TargetObject…), for Timesketch / a SIEM / next to a case's EVTX. Times are emulated: the order is Sequence."""
+    import json as _json
+    from ..dynamic import timeline
+    from ..storage import CasePaths
+    paths = CasePaths(analysis_id)
+    tr = dict(queue.traces(paths)).get(run_id)
+    if tr is None:
+        raise HTTPException(status_code=404, detail="No such dynamic run in this case.")
+    start = ""
+    try:
+        start = _json.loads((paths.root / "dynamic" / run_id / "run.json").read_text(encoding="utf-8")).get(
+            "finished_utc") or ""
+    except (OSError, ValueError):
+        pass
+    body = timeline.jsonl(tr.get("timeline") or timeline.build(tr), run_id, start, str(tr.get("tool") or ""))
+    return PlainTextResponse(body, media_type="application/x-ndjson",
+                             headers={"Content-Disposition": f'attachment; filename="timeline_{run_id}.jsonl"'})
 
 
 @router.get("/setup/wslconfig", response_class=PlainTextResponse)
