@@ -485,9 +485,9 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
         _wsh(result.get("report") or [], t)
     elif result.get("tool") == "box-ps":
         _boxps(result.get("report") or {}, t)
-    elif result.get("tool") == "winmock":
+    elif result.get("tool") in ("winmock", "evaluator"):
         _winmock(result.get("report") or [], t)
-    if result.get("tool") in ("box-js", "box-ps", "winmock") and result.get("log"):
+    if result.get("tool") in ("box-js", "box-ps", "winmock", "evaluator") and result.get("log"):
         t["log"] += [ln for ln in str(result["log"]).splitlines() if ln.strip()][-200:]
     if result.get("tool_error"):
         t["errors"].append({"type": "tool", "message": str(result["tool_error"]) + ": nothing it did was recorded"})
