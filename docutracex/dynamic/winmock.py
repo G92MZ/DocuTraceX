@@ -666,7 +666,8 @@ def run_python(win: Win, path: str) -> None:
         return real_open(file, mode, *a, **k)
     builtins.open = _open
     import runpy
-    runpy.run_path(path, run_name="__main__")
+    sys.path.insert(0, os.path.dirname(os.path.abspath(path)))    # its own modules next to it (as `python x.py`)
+    runpy.run_path(path, run_name="__main__")             # a .pyc of this Python's version runs as bytecode
 
 # ---------------------------------------------------------------- PowerShell adapter (P/Invoke → the model)
 # PowerShell reaches Windows through Add-Type C# with [DllImport] externs, and through

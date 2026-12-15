@@ -86,6 +86,7 @@ echo "pwsh $(timeout 20 /opt/dtx/pwsh/pwsh --version 2>/dev/null | awk '{{print 
 echo "box-ps $(git -C /opt/dtx/box-ps rev-parse HEAD 2>/dev/null || echo -)"
 echo "lupa $(/opt/dtx/winmock/bin/python -c "import importlib.metadata as m; print(m.version('lupa'))" 2>/dev/null || echo -)"
 echo "stpyv8 $(/opt/dtx/winmock/bin/python -c "import importlib.metadata as m; print(m.version('stpyv8'))" 2>/dev/null || echo -)"
+echo "pyver $(/opt/dtx/winmock/bin/python -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>/dev/null || echo -)"
 echo @@probe; timeout 12 python3 -c "{PROBE}" 2>/dev/null
 echo @@lo; ip -o -4 addr show dev lo 2>/dev/null
 echo @@tcp; cat /proc/net/tcp /proc/net/tcp6 2>/dev/null
@@ -192,6 +193,8 @@ def judge(text: str) -> list[dict]:
         if v != "-" and v != want:
             add(f"pin:{label.lower()}", f"{label} is the tested version", False, f"{v[:12]} installed, tested {want[:12]}",
                 "Run prepare_dtx.sh again (it installs the tested version).", warn=True)
+    if xt.get("pyver", "-") != "-":               # bytecode (.pyc, PyInstaller) of this version runs as it is
+        add("tool:python", "Python of the scripts (winmock)", True, xt["pyver"], "")
     mpoints = [ln.split()[1] for ln in s.get("mounts", []) if len(ln.split()) > 2]
     gui = [m for m in mpoints if m == "/mnt/wslg" or m.startswith(("/mnt/wslg/", "/tmp/.X11-unix"))]
     add("wslg", "WSLg not mounted in the distro", not gui, f"mounted: {', '.join(gui[:4])}" if gui else "not mounted",

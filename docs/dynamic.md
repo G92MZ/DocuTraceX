@@ -111,6 +111,13 @@ The checks show *box-js / PowerShell / box-ps installed* as warnings: without th
 but scripts are refused (*run prepare_dtx.sh again and create a new image*). An image created before extended
 mode has none of them.
 
+**Python bytecode** — a `.pyc`, or the entry script of a **PyInstaller** executable (extracted on the host with
+its own top-level modules from the PYZ; the standard library is the sandbox's) — runs with winmock like a `.py`: as
+bytecode when the image's Python is the version it was compiled for (the image records it: *Python of the scripts*
+in the checks; create a new image to get it), else as its source when pycdc (`tools/pycdc`) gives it complete.
+Otherwise the run ends as `not_supported` and says which version it needs. A PyInstaller executable with no entry
+script found is emulated as a PE, as before.
+
 **VBScript, batch files, shortcuts, HTA and WSF** (`.vbs`, `.vbe`, `.bat`, `.cmd`, `.lnk`, `.hta`, `.wsf` — a shortcut is recognised by its
 header whatever its name) run on DocuTraceX's own evaluators (`resolve.vbs_eval`, `resolve.bat_eval`, the
 launcher model of `resolve.commands`), shipped with the runner and run by the image's Python: nothing to install,

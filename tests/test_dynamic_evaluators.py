@@ -97,7 +97,7 @@ def test_hta_and_wsf(env) -> None:  # noqa: F811
 def test_the_dynamic_tab_lists_what_it_does_not_cover() -> None:
     html = (Path(__file__).resolve().parents[1] / "docutracex" / "web" / "templates" / "index.html").read_text(encoding="utf-8")
     assert 'data-dyn-tab="limits"' in html and 'data-dyn-pane="limits"' in html
-    for case in ("Office run by Office", "Office macros (VBA)", "Kernel", "Live C2", "VM-based protectors", ".NET assemblies"):
+    for case in ("Office run by Office", "Office macros (VBA", "Kernel", "Live C2", "VM-based protectors", ".NET assemblies"):
         assert case in html
 
 
@@ -236,3 +236,37 @@ def test_excel4_macros(env, name) -> None:  # noqa: F811
     assert any("fac.dll,DllRegisterServer" in str(p["command_line"]) for p in t["processes"])
     ids = [e["EventID"] for e in t["timeline"]]
     assert ids.index(3) < ids.index(1)               # downloaded, then run
+
+
+def _with_tools(env, **tools) -> None:  # noqa: F811
+    import json
+    m = env / "images" / "dtx-sandbox-1.json"
+    info = json.loads(m.read_text())
+    info["tools"].update(tools)
+    m.write_text(json.dumps(info))
+
+
+def test_pyinstaller_entry_runs_as_bytecode(env) -> None:  # noqa: F811
+    exe = _sample("windows-pe/sample_pyinstaller.exe")
+    ver = runs.pyinstaller_parts(exe, "visor.exe")["version"]
+    here = "%d.%d" % sys.version_info[:2]
+    if ver != here:
+        pytest.skip(f"the sample is Python {ver} bytecode, this Python is {here}")
+    _with_tools(env, winmock="1", Python=here)
+    r, t = _run(env, exe, "visor.exe")
+    assert r["kind"] == "py" and r["python"]["entry"] == "visor.pyc" and r["python"]["pyinstaller"]
+    assert "bytecode runs as it is" in r["warnings"][0]
+    assert r["result"]["tool"] == "winmock"
+
+
+def test_python_bytecode_of_another_version(env, monkeypatch) -> None:  # noqa: F811
+    exe = _sample("windows-pe/sample_pyinstaller.exe")
+    _with_tools(env, winmock="1", Python="3.9")
+    monkeypatch.setattr(runs, "pyc_source", lambda data, name: "")
+    out = runs.execute(exe, "visor.exe", exe="wsl.exe",
+                       run=lambda a: (_ for _ in ()).throw(AssertionError("no WSL")),
+                       long_run=lambda a: (_ for _ in ()).throw(AssertionError("no WSL")))
+    assert out["state"] == "not_supported" and "bytecode only runs on its own version" in out["error"]
+    monkeypatch.setattr(runs, "pyc_source", lambda data, name: "print('factura 2026-0187')\n")
+    r, _t = _run(env, exe, "visor.exe")
+    assert r["kind"] == "py" and "decompiled source runs" in r["warnings"][0]
