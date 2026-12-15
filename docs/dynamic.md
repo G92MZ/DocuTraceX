@@ -133,6 +133,13 @@ registry writes and deletions (a Run key is persistence in the Timeline), a **`.
 `AddReg` entries, and a **`.msc`** the `javascript:` / `vbscript:` it hides in its strings (GrimResource) or its
 `<script>` blocks, run on the evaluators. Compiled AutoIt (`.a3x`) is not run.
 
+A **container** — ISO / IMG, ZIP / 7z / RAR / CAB / TAR (the usual archive passwords tried, one archive inside opened
+too) or a OneNote page's embedded files — is opened on the host as the static analysis does, and the file a victim
+would open in it runs with its own runner: a shortcut first, then a script, a program, the other launchers, a macro
+document, a DLL; at the top of the image before a sub-folder. The rest of the container is placed next to it (a
+shortcut's `rundll32 factlib.dll` finds its DLL). The run says which file ran and lists the others; a container with
+nothing a victim would run ends as `not_supported`. VHD / VHDX and CHM are not opened here yet.
+
 ## The Dynamic tab
 
 Every trace has a **Timeline**: what the run did, in order, as the events Windows would have logged — Sysmon

@@ -80,6 +80,102 @@ def vba_project(data: bytes, name: str) -> dict | None:
 EVAL_PARSERS = ("lnk_read.py", "script_encoder.py", "au3eval.py")    # stdlib-only readers the evaluators use
 
 
+CONTAINER_EXTS = {".zip", ".7z", ".rar", ".iso", ".img", ".cab", ".tar", ".one"}
+_CONTAINER_MAGIC = (b"PK\x03\x04", b"7z\xbc\xaf", b"Rar!", b"MSCF")
+MAX_CONTAINER_FILES = 64
+# what a victim double-clicks first in a mounted ISO / opened ZIP / OneNote page: shortcuts and scripts, then
+# programs, then the other launchers; decoys (PDF, Office, images) last
+_ENTRY_RANK = [(".lnk",), (".hta", ".wsf", ".js", ".jse", ".vbs", ".vbe", ".bat", ".cmd", ".ps1"),
+               (".exe", ".scr", ".com", ".pif"), (".msc", ".url", ".inf", ".wsh", ".reg", ".au3", ".ahk", ".py"),
+               (".docm", ".xlsm", ".doc", ".xls", ".pptm"), (".dll", ".cpl", ".ocx")]
+
+
+def is_container(data: bytes, name: str) -> bool:
+    ext = Path(name or "").suffix.lower()
+    if ext in OFFICE_EXTS or ext in NOT_CODE_EXTS:      # a .jar / .apk is a ZIP too, but not one to open here
+        return False
+    if ext in CONTAINER_EXTS or data[:4] in _CONTAINER_MAGIC or data[:8] == b"\xe4\x52\x5c\x7b\x8c\xd8\xa7\x4d":
+        return True
+    return data[0x8001:0x8006] == b"CD001" or data[0x9001:0x9006] == b"CD001"       # ISO 9660
+
+
+def open_container(data: bytes, name: str, depth: int = 0) -> list[tuple[str, bytes]]:
+    """The files an ISO / IMG / ZIP / 7z / RAR / CAB / TAR / OneNote holds (the usual passwords tried, an archive
+    inside opened once more), as Explorer would show them. Extracted here, with the static analysis' bounds;
+    nothing is run."""
+    import tempfile
+    from .. import unlock
+    from ..parsers import onenote
+    if onenote.is_onenote(data):
+        return onenote.carve(data)[:MAX_CONTAINER_FILES]
+    out: list[tuple[str, bytes]] = []
+    with tempfile.TemporaryDirectory(prefix="dtx-box-") as d:
+        src = Path(d) / (Path(name).name or "container.bin")
+        src.write_bytes(data)
+        try:
+            rec = unlock.extract_archive(src, Path(d) / "x", unlock.candidates(kind="archive"), name=src.name)
+        except Exception:  # noqa: BLE001 - a container that cannot be opened has nothing to run
+            return []
+        entries = rec.get("entries") or []
+        if not entries and data[:4] == b"PK\x03\x04":
+            entries = _zip_entries(src, Path(d) / "z")   # a small ZIP whose first file is a PDF can be taken for one
+        for e in entries:
+            if not e.get("file") or len(out) >= MAX_CONTAINER_FILES:
+                continue
+            p, inner = Path(e["file"]), str(e.get("name") or Path(e["file"]).name)
+            blob = p.read_bytes()
+            if depth < 1 and is_container(blob, inner) and kind_of(blob, inner) == "container":
+                out += [(f"{Path(inner).name}/{n}", b) for n, b in open_container(blob, inner, depth + 1)]
+                continue
+            out.append((inner.replace("\\", "/"), blob))
+    return out[:MAX_CONTAINER_FILES]
+
+
+def _zip_entries(src: Path, dest: Path) -> list[dict]:
+    """A plain ZIP read directly (the usual archive passwords tried), bounded like the rest."""
+    import zipfile
+    from .. import unlock
+    out: list[dict] = []
+    try:
+        with zipfile.ZipFile(src) as z:
+            pwds = [None] + [c.get("password", "").encode() for c in unlock.candidates(kind="archive") if c.get("password")]
+            for i, info in enumerate(z.infolist()[:MAX_CONTAINER_FILES]):
+                if info.is_dir() or info.file_size > MAX_SET:
+                    continue
+                for pw in pwds:
+                    try:
+                        blob = z.read(info, pwd=pw)
+                        break
+                    except (RuntimeError, zipfile.BadZipFile, NotImplementedError):
+                        blob = None
+                if blob is None:
+                    continue
+                dest.mkdir(parents=True, exist_ok=True)
+                p = dest / f"f{i}"
+                p.write_bytes(blob)
+                out.append({"file": str(p), "name": info.filename})
+    except (zipfile.BadZipFile, OSError):
+        return []
+    return out
+
+
+def entry_of(files: list[tuple[str, bytes]]) -> tuple[int, str] | None:
+    """The file a victim would open: by type (shortcut, script, program…), at the top of the image before a
+    sub-folder (where the payload usually hides)."""
+    best = None
+    for i, (n, b) in enumerate(files):
+        ext = Path(n).suffix.lower()
+        if b[:8] == LNK_MAGIC:
+            ext = ".lnk"
+        rank = next((r for r, exts in enumerate(_ENTRY_RANK) if ext in exts), None)
+        if rank is None:
+            continue
+        key = (rank, n.count("/"), n.lower())
+        if best is None or key < best[0]:
+            best = (key, i, f"a {ext} file" + (" at the top of the container" if not n.count("/") else ""))
+    return (best[1], best[2]) if best else None
+
+
 def evaluators_zip() -> bytes:
     """The own evaluators for the sandbox: the resolve package (stdlib only) + the .lnk reader and the .vbe
     decoder, importable from the zip with nothing installed in the image."""
@@ -145,9 +241,9 @@ LNK_MAGIC = b"L\x00\x00\x00\x01\x14\x02\x00"
 
 SHELLCODE_EXTS = {".bin", ".sc", ".shellcode", ".raw", ".payload"}
 NOT_CODE_EXTS = {".jar", ".class", ".doc", ".docx",
-                 ".docm", ".xls", ".xlsx", ".xlsm", ".xlsb", ".ppt", ".pptx", ".pptm", ".rtf", ".pdf", ".zip", ".rar",
-                 ".7z", ".iso", ".img", ".vhd", ".vhdx", ".msi", ".msg", ".eml", ".one", ".html", ".htm", ".svg",
-                 ".xml", ".txt", ".csv", ".json", ".chm", ".cab", ".gz", ".tar", ".apk", ".dmg", ".pkg",
+                 ".docm", ".xls", ".xlsx", ".xlsm", ".xlsb", ".ppt", ".pptx", ".pptm", ".rtf", ".pdf",
+                 ".vhd", ".vhdx", ".msi", ".msg", ".eml", ".html", ".htm", ".svg",
+                 ".xml", ".txt", ".csv", ".json", ".chm", ".gz", ".apk", ".dmg", ".pkg",
                  ".a3x", ".pyc"}
 _NOT_CODE_MAGIC = (b"PK\x03\x04", b"\xd0\xcf\x11\xe0", b"%PDF", b"{\\rtf", b"Rar!", b"7z\xbc\xaf", b"L\x00\x00\x00",
                    b"\xca\xfe\xba\xbe", b"MSCF", b"\x1f\x8b", b"ITSF", b"\xef\xbb\xbf", b"\xff\xfe")
@@ -172,6 +268,8 @@ def kind_of(data: bytes, name: str = "") -> str:
         return "lnk"                               # a shortcut, whatever its name
     if ext in OFFICE_EXTS and data[:4] in (b"PK\x03\x04", b"\xd0\xcf\x11\xe0"):
         return "vba"                               # its macros, if it has any (vba_project)
+    if data[:2] != b"MZ" and data[:4] != b"\x7fELF" and is_container(data, name):
+        return "container"                         # opened, and what a victim would open in it is run
     if data[:2] == b"MZ":
         return "pe"
     if data[:4] == b"\x7fELF":
@@ -296,6 +394,30 @@ def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, *
         return _execute(sample, name, image=image, **kw)
 
 
+def _run_container(sample: bytes, name: str, **kw) -> dict:
+    """An ISO / IMG / ZIP / 7z / RAR / CAB / TAR / OneNote: opened here, the file a victim would open in it is run
+    (with its runner) and the rest of the container is placed next to it, as on the mounted drive."""
+    files = open_container(sample, name)
+    pick = entry_of(files) if files else None
+    if not pick:
+        what = (f"holds {len(files)} file(s), none a victim would run (shortcut, script, program, macro document)"
+                if files else "could not be opened (or it is empty, or its password is not one of the usual ones)")
+        return {"state": "not_supported", "kind": "container", "distro": "", "image": None, "result": None,
+                "error": f"{Path(name or 'the file').name}: {what}. The static analysis covers the container.",
+                "stderr": "", "log": [f"not run: container {what}"], "warnings": [], "container_files": [n for n, _b in files]}
+    i, why = pick
+    entry, data = files[i]
+    rest = [(Path(n).name, b) for j, (n, b) in enumerate(files) if j != i]
+    kw["companions"] = list(kw.get("companions") or []) + rest
+    r = _execute(data, Path(entry).name, **kw)
+    r["container"] = {"name": Path(name or "").name, "ran": entry, "why": why, "files": [n for n, _b in files]}
+    r.setdefault("warnings", []).insert(0, f"{Path(name or '').name} opened as Explorer would show it: ran {entry} ({why}); "
+                                           f"the other {len(rest)} file(s) placed next to it. To run another one, extract "
+                                           "it in the case and run it on its own.")
+    r.setdefault("log", []).insert(0, f"container {Path(name or '').name}: {len(files)} file(s), ran {entry}")
+    return r
+
+
 def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, timeout: int = DEFAULT_TIMEOUT,
             arch: str | None = None, cancel: threading.Event | None = None,
             on_progress: Callable[[dict], None] | None = None,
@@ -313,6 +435,11 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
     popen = popen or _popen
     timeout = max(60, min(int(timeout), MAX_TIMEOUT))
     kind = kind_of(sample, name)
+    if kind == "container":
+        return _run_container(sample, name, image=image, timeout=timeout, arch=arch, cancel=cancel,
+                              on_progress=on_progress, run=run, popen=popen, exe=exe, long_run=long_run,
+                              memdump=memdump, export=export, companions=companions, arguments=arguments,
+                              responses=responses, builtin_responses=builtin_responses)
     out = {"state": "failed", "kind": kind, "distro": "", "image": None, "result": None, "error": "",
            "stderr": "", "log": [], "warnings": []}
     log = out["log"]
