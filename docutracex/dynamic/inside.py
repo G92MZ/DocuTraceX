@@ -1542,7 +1542,18 @@ def run_script():
     node_ffi = CFG["kind"] == "js" and _re.search(rb"""require\s*\(\s*['"`](?:koffi|ffi-napi|ffi|node-ffi|"""
                                                    rb"""@lwahonen/ffi-napi)['"`]""", SAMPLE)
     lang = "ps" if pinvoke else "node" if node_ffi else CFG["kind"]
-    if CFG["kind"] in ("lua", "py") or pinvoke or node_ffi:
+    if CFG["kind"] in ("vbs", "bat", "lnk"):
+        # VBScript / batch / shortcut: DocuTraceX's own evaluators (shipped with the runner as a zip), in winmock's
+        # output format; the image's Python, nothing installed
+        tool = "evaluator"
+        ev_py = os.path.join(work, "evalrun.py")
+        with open(ev_py, "w", encoding="utf-8") as f:
+            f.write(globals().get("EVALRUN_SRC") or "")
+        ev_zip = os.path.join(work, "evaluators.zip")
+        with open(ev_zip, "wb") as f:
+            f.write(globals().get("EVAL_ZIP") or b"")
+        cmd = [sys.executable, "-I", ev_py, ev_zip, CFG["kind"], src, out]
+    elif CFG["kind"] in ("lua", "py") or pinvoke or node_ffi:
         tool = "winmock"
         if pinvoke:
             if not os.path.isfile(PWSH):
@@ -1659,7 +1670,7 @@ def run_script():
         if data and total + len(data) <= SCRIPT_MAX and not any(a == arc for a, _d, _o in files):
             files.append((arc, data, origin))
             total += len(data)
-    if tool == "winmock":
+    if tool in ("winmock", "evaluator"):
         ev = {}
         if os.path.isfile(os.path.join(out, "events.json")):
             with open(os.path.join(out, "events.json"), encoding="utf-8", errors="replace") as f:
@@ -1770,7 +1781,8 @@ def rescue_after():  # seconds after Stop: no report from the emulator by then â
 def rescue():
     """Stop was asked and the emulator did not come back (stuck in native code or in a long API handler): report
     what it saw so far from this thread, then end the process. Best effort: the emulator is still busy."""
-    out = {"tool": {"elf": "qiling", "js": "WSH model / box-js", "ps": "box-ps", "lua": "winmock", "py": "winmock"}.get(
+    out = {"tool": {"elf": "qiling", "js": "WSH model / box-js", "ps": "box-ps", "lua": "winmock", "py": "winmock",
+                   "vbs": "evaluator", "bat": "evaluator", "lnk": "evaluator"}.get(
                CFG["kind"], "speakeasy"), "partial": True,
            "rescued": f"the emulator did not stop within {rescue_after():g} s of Stop: this is what it had seen until then"}
     se = LIVE.get("se")
@@ -1794,7 +1806,7 @@ def rescue():
 threading.Thread(target=_stop_waiter, daemon=True).start()
 threading.Thread(target=ticker, daemon=True).start()
 try:
-    out = (run_script() if CFG["kind"] in ("js", "ps", "lua", "py") else run_qiling() if CFG["kind"] == "elf"
+    out = (run_script() if CFG["kind"] in ("js", "ps", "lua", "py", "vbs", "bat", "lnk") else run_qiling() if CFG["kind"] == "elf"
            else run_speakeasy())
     out["elapsed"] = round(time.time() - T0, 1)
     out["stopped"] = STOP.is_set() and not STATE.get("stuck")       # a loop stop is the run's own end

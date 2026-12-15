@@ -39,9 +39,27 @@ RESULT_IDLE = 30                # … as long as bytes keep coming at least this
 MAX_API_CALLS = 5_000_000
 PYTHON = {"pe": "/opt/dtx/speakeasy/bin/python", "shellcode": "/opt/dtx/speakeasy/bin/python",
           "elf": "/opt/dtx/qiling/bin/python", "js": "/usr/bin/python3", "ps": "/usr/bin/python3",
-          "lua": "/opt/dtx/winmock/bin/python", "py": "/opt/dtx/winmock/bin/python"}
+          "lua": "/opt/dtx/winmock/bin/python", "py": "/opt/dtx/winmock/bin/python",
+          "vbs": "/usr/bin/python3", "bat": "/usr/bin/python3", "lnk": "/usr/bin/python3"}
 WINMOCK = Path(__file__).with_name("winmock.py")
 JS_SANDBOX = Path(__file__).resolve().parents[1] / "js_sandbox.py"
+EVALRUN = Path(__file__).with_name("evalrun.py")
+RESOLVE = Path(__file__).resolve().parents[1] / "resolve"
+PARSERS = Path(__file__).resolve().parents[1] / "parsers"
+
+
+def evaluators_zip() -> bytes:
+    """The own evaluators for the sandbox: the resolve package (stdlib only) + the .lnk reader and the .vbe
+    decoder, importable from the zip with nothing installed in the image."""
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for p in sorted(RESOLVE.glob("*.py")):
+            z.writestr(f"resolve/{p.name}", p.read_bytes())
+        for n in ("lnk_read.py", "script_encoder.py"):
+            z.writestr(n, (PARSERS / n).read_bytes())
+    return buf.getvalue()
 # Each run: its own empty network namespace (no interface, not even the DNS tunnel), resource limits, then
 # the non-root worker with no capabilities and no_new_privs. Generous limits: they stop a runaway, not the emulation.
 RUNNING = {"running", "en ejecución", "en cours d'exécution", "wird ausgeführt", "in esecuzione", "em execução"}
@@ -75,11 +93,15 @@ def is_dotnet(data: bytes) -> bool:
         return False
 
 
-SCRIPT_KINDS = {".js": "js", ".jse": "js", ".ps1": "ps", ".psm1": "ps", ".lua": "lua", ".py": "py", ".pyw": "py"}
+SCRIPT_KINDS = {".js": "js", ".jse": "js", ".ps1": "ps", ".psm1": "ps", ".lua": "lua", ".py": "py", ".pyw": "py",
+                ".vbs": "vbs", ".vbe": "vbs", ".bat": "bat", ".cmd": "bat", ".lnk": "lnk"}
+# run by DocuTraceX's own evaluators (evalrun.py + the resolve package) on the image's Python: no extra tool
+EVAL_KINDS = ("vbs", "bat", "lnk")
+LNK_MAGIC = b"L\x00\x00\x00\x01\x14\x02\x00"
 
 
 SHELLCODE_EXTS = {".bin", ".sc", ".shellcode", ".raw", ".payload"}
-NOT_CODE_EXTS = {".vbs", ".vbe", ".wsf", ".wsh", ".hta", ".bat", ".cmd", ".lnk", ".jar", ".class", ".doc", ".docx",
+NOT_CODE_EXTS = {".wsf", ".wsh", ".hta", ".jar", ".class", ".doc", ".docx",
                  ".docm", ".xls", ".xlsx", ".xlsm", ".xlsb", ".ppt", ".pptx", ".pptm", ".rtf", ".pdf", ".zip", ".rar",
                  ".7z", ".iso", ".img", ".vhd", ".vhdx", ".msi", ".msg", ".eml", ".one", ".html", ".htm", ".svg",
                  ".xml", ".txt", ".csv", ".json", ".url", ".chm", ".cab", ".gz", ".tar", ".apk", ".dmg", ".pkg",
@@ -103,6 +125,8 @@ def kind_of(data: bytes, name: str = "") -> str:
     ext = Path(name or "").suffix.lower()
     if ext in SCRIPT_KINDS and data[:2] != b"MZ" and data[:4] != b"\x7fELF":
         return SCRIPT_KINDS[ext]
+    if data[:8] == LNK_MAGIC:
+        return "lnk"                               # a shortcut, whatever its name
     if data[:2] == b"MZ":
         return "pe"
     if data[:4] == b"\x7fELF":
@@ -128,6 +152,9 @@ def payload(sample: bytes, cfg: dict, companions: list[tuple[str, bytes]] | None
     if cfg.get("kind") in ("lua", "py", "ps", "js"):   # winmock goes with the runner (it has no file in the image):
         # Lua / Python always, PowerShell with P/Invoke and Node with an FFI package too
         code = b"WINMOCK_SRC = " + repr(WINMOCK.read_text(encoding="utf-8")).encode() + b"\n" + code
+    if cfg.get("kind") in EVAL_KINDS:             # VBScript / batch / shortcut: the own evaluators
+        code = (b"EVALRUN_SRC = " + repr(EVALRUN.read_text(encoding="utf-8")).encode() + b"\n"
+                + b"EVAL_ZIP = " + repr(evaluators_zip()).encode() + b"\n" + code)
     if cfg.get("kind") == "js":                   # so does the own WSH / ActiveX model (STPyV8)
         code = b"JS_SANDBOX_SRC = " + repr(JS_SANDBOX.read_text(encoding="utf-8")).encode() + b"\n" + code
     companions = companions or []
@@ -247,7 +274,7 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
     if kind == "unsupported":
         out["state"] = "not_supported"
         out["error"] = (f"{Path(name or 'the file').name}: not a Windows / Linux program, shellcode or a script Dynamic runs "
-                        "(JS, PowerShell, Lua, Python). Emulating it as machine code would only give a meaningless trace; "
+                        "(JS, PowerShell, Lua, Python, VBScript, batch, shortcut). Emulating it as machine code would only give a meaningless trace; "
                         "the static analysis covers it. Raw shellcode: name it .bin.")
         log.append("not run: no runner for this type")
         return out
@@ -281,6 +308,14 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
                                                          "answered by a model, code it would run kept, never run")
         out["warnings"].append(f"Extended mode: the script really runs ({how}), "
                                f"inside the isolated copy, with no network; downloads are only pretended.")
+        if memdump or (export or "").strip():
+            out["warnings"].append("Memory dump and export are only for Windows PE samples (speakeasy).")
+    if kind in EVAL_KINDS:
+        what = {"vbs": "VBScript", "bat": "batch file", "lnk": "shortcut"}[kind]
+        out["warnings"].append(f"The {what} is run by DocuTraceX's own evaluator inside the isolated copy, with no "
+                               "network: its commands, downloads, registry writes and files are recorded, never done"
+                               + (" (the shortcut's target and arguments, as Explorer would start them)."
+                                  if kind == "lnk" else "."))
         if memdump or (export or "").strip():
             out["warnings"].append("Memory dump and export are only for Windows PE samples (speakeasy).")
     out["image"] = {k: image.get(k) for k in ("file", "sha256", "distro", "created", "format")}

@@ -1,3 +1,11 @@
+## 1.359.0 — 2026-12-15 (#463)
+
+**Dynamic runs VBScript, batch files and shortcuts**
+
+- `.vbs` / `.vbe`, `.bat` / `.cmd` and `.lnk` files now run in Dynamic on DocuTraceX's own evaluators, inside the isolated copy with no network; any existing image works.
+- The trace shows the commands they would start, downloads, registry writes (a Run key is flagged as persistence) and files written; code they build and files they drop go to Nested.
+- A shortcut runs the command it holds, as Explorer would start it; padding, oversized fields and data appended after it are listed.
+
 ## 1.358.7 — 2026-12-15 (#462)
 
 **box-js runs scripts again**

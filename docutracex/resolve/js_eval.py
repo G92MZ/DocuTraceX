@@ -3161,6 +3161,11 @@ class Interp:  # noqa: PLR0904
             def rw(a: list, n: Any) -> Any:
                 if kl == "regwrite" and len(a) >= 2 and isinstance(a[1], str) and len(a[1]) > 60:
                     self.sinks.value_(Value("str", a[1], rec(a[1])), f"WScript.Shell.RegWrite {to_str(a[0])}", self.line(n))
+                if kl in ("regwrite", "regdelete") and a and not isinstance(a[0], Unk):
+                    # in the trace (Resolution, Dynamic): a Run key written is persistence
+                    data = "" if kl == "regdelete" or len(a) < 2 or isinstance(a[1], Unk) else f" = {to_str(a[1])[:300]}"
+                    self.sinks.step(self.line(n), f"WScript.Shell.{'RegWrite' if kl == 'regwrite' else 'RegDelete'}",
+                                    Value("str", to_str(a[0]) + data))
                 return UNDEF
             return mth(rw)
         if kl == "specialfolders":
