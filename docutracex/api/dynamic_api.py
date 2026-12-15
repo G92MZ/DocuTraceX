@@ -309,13 +309,20 @@ async def run_timeline(analysis_id: str, run_id: str) -> PlainTextResponse:
     tr = dict(queue.traces(paths)).get(run_id)
     if tr is None:
         raise HTTPException(status_code=404, detail="No such dynamic run in this case.")
-    start = ""
+    run_dir = paths.root / "dynamic" / run_id
+    meta: dict = {}
     try:
-        start = _json.loads((paths.root / "dynamic" / run_id / "run.json").read_text(encoding="utf-8")).get(
-            "finished_utc") or ""
+        meta = _json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         pass
-    body = timeline.jsonl(tr.get("timeline") or timeline.build(tr), run_id, start, str(tr.get("tool") or ""))
+    events = tr.get("timeline") or timeline.build(tr)
+    scripts = {}
+    for e in events:                              # the PowerShell the run produced, as the script block's text
+        f = str(e.get("ScriptBlockFile") or "")
+        if e.get("EventID") == 4104 and f and "/" not in f and "\\" not in f and (run_dir / "dumps" / f).is_file():
+            scripts[f] = (run_dir / "dumps" / f).read_bytes()[:timeline.MAX_SCRIPT_BLOCK].decode("utf-8", "replace")
+    body = timeline.jsonl(events, run_id, str(meta.get("finished_utc") or ""), str(tr.get("tool") or ""),
+                          image=Path(str(meta.get("file") or "")).name, scripts=scripts)
     return PlainTextResponse(body, media_type="application/x-ndjson",
                              headers={"Content-Disposition": f'attachment; filename="timeline_{run_id}.jsonl"'})
 

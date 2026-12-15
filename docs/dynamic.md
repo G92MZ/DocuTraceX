@@ -155,7 +155,9 @@ names; a Run key, a scheduled task or a service is tagged *persistence*, a remot
 is no event log in the sandbox (and Sysmon for Linux would only see the emulator's Python process): it is built from
 the trace. Times are emulated, so entries carry their order (`Sequence`), not a time of day. **Download the
 timeline** gives JSON lines (`timeline_<run>.jsonl`, `TimeIsSimulated: true`) for Timesketch, a SIEM or next to a
-case's EVTX. Runs traced before it get theirs when opened.
+case's EVTX: **WinHound** (1.7.0+) loads it like an EVTX — each line on its real channel (Sysmon, PowerShell,
+Security, System), the sample as `Image` / `ParentImage`, the PowerShell a run produced as the 4104 `ScriptBlockText`
+— so its Sigma rules run on the dynamic run too. Runs traced before it get theirs when opened.
 
 The **Not covered** sub-tab lists what Dynamic runs and what it cannot show (Office run by Office, the browser engine, installers, the kernel, child processes, user interaction, a live C2), what often fails (VM-based protectors, anti-analysis, macOS / Android) and what is planned, so a clean trace is not read as "harmless" in those cases.
 
