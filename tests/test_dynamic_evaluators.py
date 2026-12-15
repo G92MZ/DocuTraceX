@@ -270,3 +270,22 @@ def test_python_bytecode_of_another_version(env, monkeypatch) -> None:  # noqa: 
     monkeypatch.setattr(runs, "pyc_source", lambda data, name: "print('factura 2026-0187')\n")
     r, _t = _run(env, exe, "visor.exe")
     assert r["kind"] == "py" and "decompiled source runs" in r["warnings"][0]
+
+
+def test_dotnet_on_mono(env) -> None:  # noqa: F811
+    import shutil
+    if not (shutil.which("mono") and shutil.which("mcs") and Path("/usr/lib/mono-cecil/Mono.Cecil.dll").is_file()):
+        pytest.skip("Mono / mcs / Mono.Cecil are not installed here")
+    _with_tools(env, Mono="6.8.0.105")
+    exe = _sample("dotnet/sample_dotnet_dynamic_loader.exe")
+    r, t = _run(env, exe, "factura_loader.exe")
+    assert r["kind"] == "dotnet" and r["result"]["tool"] == "dotnet", r["result"].get("log")
+    apis = [c["api"] for c in t["calls"]]
+    assert "System.Reflection.Assembly.Load" in apis                       # stage 2 loaded from memory…
+    assert any(d["name"].endswith("assembly_1.bin") for d in t["dumps"])    # …kept for Nested
+    assert any(n["url"] == "http://cdn-update.example.net/factura-2026-0187.bin" for n in t["network"])
+    assert any(str(f["path"]).endswith("factura_2026-0187.txt") for f in t["files"])
+    assert any("docutracex\\factura\\sample" in str(g["path"]).lower() for g in t["registry"])
+    assert any(p["command_line"] == "cmd.exe /c echo Factura 2026-0187" for p in t["processes"])
+    ids = [e["EventID"] for e in t["timeline"]]
+    assert ids.index(3) < ids.index(11) < ids.index(13) < ids.index(1)

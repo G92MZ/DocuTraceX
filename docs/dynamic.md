@@ -297,9 +297,16 @@ silently cut. An unknown export fails the run with the list of exports.
 A file with no runner (a document, archive, installer…) is not emulated as shellcode either:
 the run ends as `not_supported` at once. Raw shellcode is recognised as such, or by naming it `.bin`.
 
-A .NET assembly is not run: speakeasy has no CLR and refuses it (`NotSupportedError`). The run ends at once
-with state `not_supported` (no disposable copy is imported) and points to the static analysis (.NET tab, C2),
-or to your own sandbox to watch it run.
+A **.NET assembly** runs on **Mono** (installed by `prepare_dtx.sh`; speakeasy has no CLR and refuses .NET). Before
+any of it runs, a small host (`dynamic/dtxnet.cs`, compiled with `mcs` at each run) rewrites its IL with Mono.Cecil:
+every call to `Assembly.Load(byte[])` / `AppDomain.Load` / `LoadFile`, `Process.Start`, `WebClient` (download / upload),
+`WebRequest.Create`, `File.WriteAllBytes` / `WriteAllText` / `Copy` / `Delete`, `RegistryKey.SetValue`,
+`Thread.Sleep` and `Environment.Exit` goes to a recorder instead — recorded, never done; downloads return nothing
+(there is no network), sleeps are skipped. An assembly it loads from memory is kept (a dump, then Nested), rewritten
+the same way and run, so every stage of a crypter chain is seen. Calls into Windows (P/Invoke) fail on Mono and are
+listed. A library with no entry point is loaded but not run. An image without Mono ends the run as `not_supported`
+(run `prepare_dtx.sh` again and create a new image). Reflection-only calls (`MethodInfo.Invoke` of those APIs) are
+not redirected yet.
 
 ## Simulated network responses
 

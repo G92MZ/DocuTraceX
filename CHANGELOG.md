@@ -1,3 +1,10 @@
+## 1.369.0 — 2026-12-16 (#473)
+
+**Dynamic runs .NET assemblies**
+
+- .NET programs now run in Dynamic on Mono: downloads, commands, files, registry writes and sleeps are recorded instead of done, and every assembly loaded from memory (a crypter's next stage) is kept for Nested and run the same way.
+- Run prepare_dtx.sh again (it installs Mono) and create a new image to use it.
+
 ## 1.368.0 — 2026-12-16 (#472)
 
 **Dynamic runs the Python inside PyInstaller executables**

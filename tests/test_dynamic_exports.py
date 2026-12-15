@@ -47,12 +47,12 @@ def test_exports_in_trace_and_dotnet_flag(tmp_path) -> None:
     assert runs.is_dotnet(bk.pe(dotnet={"assembly": "Factura", "strings": [], "user_strings": []}))
 
 
-def test_dotnet_is_not_run(tmp_path) -> None:  # noqa: ANN001
-    """speakeasy refuses .NET (NotSupportedError): the run stops before importing a copy, with a clear state."""
+def test_dotnet_needs_mono_in_the_image(tmp_path) -> None:  # noqa: ANN001
+    """An image without Mono cannot run .NET (speakeasy refuses it): the run stops before importing a copy."""
     sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
     import binkit as bk
     called = []
     sample = bk.pe(dotnet={"assembly": "Factura", "strings": [], "user_strings": []})
     out = runs._execute(sample, "factura.exe", image={"path": str(tmp_path / "x.vhdx"), "tools": {}}, exe="wsl.exe",
                         run=lambda a: called.append(a) or (0, b""), long_run=lambda a: called.append(a) or (0, b""))
-    assert out["state"] == "not_supported" and ".NET tab" in out["error"] and not called
+    assert out["state"] == "not_supported" and "no Mono" in out["error"] and ".NET tab" in out["error"] and not called

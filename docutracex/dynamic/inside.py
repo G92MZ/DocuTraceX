@@ -1542,7 +1542,33 @@ def run_script():
     node_ffi = CFG["kind"] == "js" and _re.search(rb"""require\s*\(\s*['"`](?:koffi|ffi-napi|ffi|node-ffi|"""
                                                    rb"""@lwahonen/ffi-napi)['"`]""", SAMPLE)
     lang = "ps" if pinvoke else "node" if node_ffi else CFG["kind"]
-    if CFG["kind"] in ("vbs", "bat", "lnk", "hta", "wsf", "vba", "au3", "sh", "tcl", "applescript", "php",
+    if CFG["kind"] == "dotnet":
+        # a .NET assembly on Mono: dtxnet.cs (shipped with the runner) compiled with mcs, its calls rewritten to the
+        # recorders (Mono.Cecil) before they run; winmock's output format
+        tool = "dotnet"
+        if not (os.path.isfile("/usr/bin/mono") and os.path.isfile("/usr/bin/mcs")
+                and os.path.isfile("/usr/lib/mono-cecil/Mono.Cecil.dll")):
+            raise RuntimeError("Mono / mcs / Mono.Cecil are not installed in this image: run prepare_dtx.sh again and "
+                               "create a new image")
+        import shutil as _sh
+        cs = os.path.join(work, "dtxnet.cs")
+        with open(cs, "w", encoding="utf-8") as f:
+            f.write(globals().get("DTXNET_SRC") or "")
+        _sh.copy("/usr/lib/mono-cecil/Mono.Cecil.dll", os.path.join(work, "Mono.Cecil.dll"))
+        host = os.path.join(work, "dtxnet.exe")
+        STATE["last"] = "compiling the .NET host"
+        c = subprocess.run(["/usr/bin/mcs", "-nologo", "-r:Mono.Cecil.dll", "-r:System.dll", "-r:System.Core.dll",
+                            "-out:" + host, cs], cwd=work, env=env, capture_output=True, timeout=120, check=False)
+        if c.returncode != 0 or not os.path.isfile(host):
+            raise RuntimeError("the .NET host did not compile: " + (c.stdout + c.stderr).decode("utf-8", "replace")[-400:])
+        for cname, cdata in COMPANIONS:           # the assembly's own DLLs next to it
+            cp = os.path.join(work, _re.sub(r"[^A-Za-z0-9._ -]+", "_", cname).strip(" .")[:100] or "file")
+            if not os.path.exists(cp):
+                with open(cp, "wb") as f:
+                    f.write(cdata)
+        import shlex as _shlex
+        cmd = ["/usr/bin/mono", host, out, src] + _shlex.split(CFG.get("arguments") or "")
+    elif CFG["kind"] in ("vbs", "bat", "lnk", "hta", "wsf", "vba", "au3", "sh", "tcl", "applescript", "php",
                                                  "pl", "rb", "ahk", "reg", "url", "wsh", "inf", "msc", "chm"):
         # VBScript / batch / shortcut: DocuTraceX's own evaluators (shipped with the runner as a zip), in winmock's
         # output format; the image's Python, nothing installed
@@ -1671,7 +1697,7 @@ def run_script():
         if data and total + len(data) <= SCRIPT_MAX and not any(a == arc for a, _d, _o in files):
             files.append((arc, data, origin))
             total += len(data)
-    if tool in ("winmock", "evaluator"):
+    if tool in ("winmock", "evaluator", "dotnet"):
         ev = {}
         if os.path.isfile(os.path.join(out, "events.json")):
             with open(os.path.join(out, "events.json"), encoding="utf-8", errors="replace") as f:
@@ -1784,7 +1810,7 @@ def rescue():
     what it saw so far from this thread, then end the process. Best effort: the emulator is still busy."""
     out = {"tool": {"elf": "qiling", "js": "WSH model / box-js", "ps": "box-ps", "lua": "winmock", "py": "winmock",
                    **{k: "evaluator" for k in ("au3", "sh", "tcl", "applescript", "php", "pl", "rb", "ahk", "reg", "url", "wsh",
-                                               "inf", "msc", "chm")},
+                                               "inf", "msc", "chm")}, "dotnet": "dotnet",
                    "vbs": "evaluator", "bat": "evaluator", "lnk": "evaluator",
                    "hta": "evaluator", "wsf": "evaluator", "vba": "evaluator"}.get(
                CFG["kind"], "speakeasy"), "partial": True,
@@ -1811,7 +1837,7 @@ threading.Thread(target=_stop_waiter, daemon=True).start()
 threading.Thread(target=ticker, daemon=True).start()
 try:
     out = (run_script() if CFG["kind"] in ("js", "ps", "lua", "py", "vbs", "bat", "lnk", "hta", "wsf", "vba", "au3", "sh", "tcl", "applescript", "php",
-                                                 "pl", "rb", "ahk", "reg", "url", "wsh", "inf", "msc", "chm") else run_qiling() if CFG["kind"] == "elf"
+                                                 "pl", "rb", "ahk", "reg", "url", "wsh", "inf", "msc", "chm", "dotnet") else run_qiling() if CFG["kind"] == "elf"
            else run_speakeasy())
     out["elapsed"] = round(time.time() - T0, 1)
     out["stopped"] = STOP.is_set() and not STATE.get("stuck")       # a loop stop is the run's own end

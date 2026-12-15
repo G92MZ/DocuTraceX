@@ -11,6 +11,10 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq python3 python3-venv python3-dev build-essential git iproute2 curl ca-certificates \
   nodejs npm libicu-dev >/dev/null
+# .NET assemblies: Mono runs them, Mono.Cecil rewrites their calls to DocuTraceX's recorders (dtxnet.cs, compiled
+# with mcs at each run). From Ubuntu's own repository.
+apt-get install -y -qq mono-runtime mono-mcs libmono-cecil-cil libmono-system-core4.0-cil libmono-system4.0-cil \
+  >/dev/null
 
 echo "[2/6] worker user dtx (non-root, no login shell, no privileged group, not in sudoers)"
 id -u dtx >/dev/null 2>&1 || useradd -m -s /usr/sbin/nologin dtx
