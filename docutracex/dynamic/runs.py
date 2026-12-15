@@ -213,6 +213,113 @@ def entry_of(files: list[tuple[str, bytes]]) -> tuple[int, str] | None:
     return (best[1], best[2]) if best else None
 
 
+_REROUTE = threading.local()
+MAX_PY_MODULES = 300
+MAX_PY_BYTES = 32 << 20
+
+
+def pyc_version(data: bytes) -> str:
+    from ..parsers.python import _pyc_version
+    try:
+        return _pyc_version(data) or ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def pyc_source(data: bytes, name: str) -> str:
+    """Complete source of a .pyc from pycdc (tools/pycdc), or "" (not provisioned, or it stopped early)."""
+    import tempfile
+    from ..parsers import python as pyparse
+    with tempfile.TemporaryDirectory(prefix="dtx-pyc-") as d:
+        p = Path(d) / (Path(name).stem + ".pyc")
+        p.write_bytes(data)
+        try:
+            src = pyparse._decompile(p)
+        except Exception:  # noqa: BLE001
+            return ""
+    return "" if not src or any(m in src.lower() for m in pyparse._INCOMPLETE_MARKERS) else src
+
+
+def pyinstaller_parts(data: bytes, name: str) -> dict | None:
+    """A PyInstaller executable: its entry script (.pyc), its own top-level modules from the PYZ (not the standard
+    library, the sandbox has it) and the Python version it was frozen with. Read here, nothing run."""
+    import sys as _sys
+    import tempfile
+    from ..parsers import pyinstaller
+    if not pyinstaller.is_pyinstaller(data):
+        return None
+    with tempfile.TemporaryDirectory(prefix="dtx-pyi-") as d:
+        src = Path(d) / (Path(name).name or "sample.exe")
+        src.write_bytes(data)
+        res = pyinstaller.extract(src, Path(d) / "x")
+        if not res.get("is_pyinstaller"):
+            return None
+        files = {rel: Path(p) for p, rel in res.get("_files") or []}
+        scripts = [e["name"] for e in res.get("entries") or [] if e.get("type") == "s"
+                   and not e["name"].lower().startswith(("pyi_rth", "pyiboot", "pyi-", "pyimod"))]
+        entry = scripts[-1] if scripts else ""
+        safe = entry.replace("..", "_").replace("/", "_").replace("\\", "_").strip()
+        if not entry or f"{safe}.pyc" not in files:
+            return {"version": res.get("python_version") or "", "entry": "", "data": b"", "modules": []}
+        std = set(getattr(_sys, "stdlib_module_names", ()))
+        mods, total = [], 0
+        for rel, p in files.items():
+            if not rel.startswith("PYZ/"):
+                continue
+            mod = rel[4:-4]
+            if "." in mod or mod.split(".")[0] in std or mod.startswith(("pyimod", "_pyi")):
+                continue                          # packages and the standard library: not shipped
+            b = p.read_bytes()
+            if len(mods) >= MAX_PY_MODULES or total + len(b) > MAX_PY_BYTES:
+                break
+            mods.append((f"{mod}.pyc", b))
+            total += len(b)
+        return {"version": res.get("python_version") or "", "entry": f"{safe}.pyc",
+                "data": files[f"{safe}.pyc"].read_bytes(), "modules": mods}
+
+
+def _run_python_bytecode(data: bytes, name: str, image: dict | None, **kw) -> dict | None:
+    """A .pyc or a PyInstaller executable: the bytecode runs with winmock when the image's Python is its version,
+    else its pycdc source when complete; otherwise a clear not_supported. None: not Python bytecode."""
+    pyi = pyinstaller_parts(data, name) if data[:2] == b"MZ" else None
+    if pyi is None and not (Path(name or "").suffix.lower() == ".pyc"):
+        return None
+    if pyi is not None and not pyi["entry"]:
+        return None                               # no entry script found: emulate the loader as before
+    ver, code, entry, mods = ((pyi["version"], pyi["data"], pyi["entry"], pyi["modules"]) if pyi
+                              else (pyc_version(data), data, Path(name).name, []))
+    have = str(((image or {}).get("tools") or {}).get("Python") or "")
+    how = ""
+    if have and ver and have == ver:
+        run_data, run_name = code, entry
+        how = f"its bytecode runs as it is on the image's Python {have}"
+    else:
+        src = pyc_source(code, entry)
+        if not src:
+            out = {"state": "not_supported", "kind": "py", "distro": "", "image": None, "result": None, "stderr": "",
+                   "error": (f"{Path(name or '').name}: Python {ver or '?'} bytecode"
+                             + (f" ({'PyInstaller entry ' + entry})" if pyi else "")
+                             + f". The image's Python is {have or 'unknown (create a new image)'}: bytecode only runs on its "
+                             "own version, and the decompiler (tools/pycdc) " + ("could not give complete source."
+                             if _pycdc() else "is not provisioned.") + " The static analysis has the recovered code."),
+                   "log": ["not run: Python bytecode of another version"], "warnings": []}
+            return out
+        run_data, run_name = src.encode("utf-8"), Path(entry).stem + ".py"
+        how = f"its decompiled source runs (Python {ver} bytecode, the image has {have or '?'})"
+    kw["companions"] = list(kw.get("companions") or []) + mods
+    r = _execute(run_data, run_name, image=image, **kw)
+    r.setdefault("warnings", []).insert(0, (f"PyInstaller executable: the entry script {entry} was extracted and "
+                                           if pyi else f"{entry}: ") + how + (f", with {len(mods)} of its own "
+                                           "module(s) next to it" if mods else "") + " (winmock).")
+    r["python"] = {"version": ver, "entry": entry, "how": how, "modules": len(mods), "pyinstaller": bool(pyi)}
+    return r
+
+
+def _pycdc() -> bool:
+    from ..config import settings
+    return settings.pycdc_executable() is not None
+
+
 def has_xlm(data: bytes) -> bool:
     """An Excel workbook with Excel 4.0 (XLM) macro sheets (read here, like the static analysis)."""
     from ..parsers import xlm_read
@@ -284,7 +391,7 @@ SCRIPT_KINDS = {".js": "js", ".jse": "js", ".ps1": "ps", ".psm1": "ps", ".lua": 
                 ".vbs": "vbs", ".vbe": "vbs", ".bat": "bat", ".cmd": "bat", ".lnk": "lnk", ".hta": "hta",
                 ".wsf": "wsf", ".au3": "au3", ".sh": "sh", ".bash": "sh", ".tcl": "tcl", ".applescript": "applescript",
                 ".php": "php", ".phtml": "php", ".pl": "pl", ".pm": "pl", ".rb": "rb", ".ahk": "ahk", ".reg": "reg",
-                ".url": "url", ".wsh": "wsh", ".inf": "inf", ".msc": "msc", ".chm": "chm"}
+                ".url": "url", ".wsh": "wsh", ".inf": "inf", ".msc": "msc", ".chm": "chm", ".pyc": "py"}
 # run by DocuTraceX's own evaluators (evalrun.py + the resolve package) on the image's Python: no extra tool
 EVAL_KINDS = ("vbs", "bat", "lnk", "hta", "wsf", "vba", "au3", "sh", "tcl", "applescript", "php", "pl", "rb", "ahk",
               "reg", "url", "wsh", "inf", "msc", "chm")
@@ -301,7 +408,7 @@ NOT_CODE_EXTS = {".jar", ".class", ".doc", ".docx",
                  ".docm", ".xls", ".xlsx", ".xlsm", ".xlsb", ".ppt", ".pptx", ".pptm", ".rtf", ".pdf",
                  ".msi", ".msg", ".eml", ".html", ".htm", ".svg",
                  ".xml", ".txt", ".csv", ".json", ".gz", ".apk", ".dmg", ".pkg",
-                 ".a3x", ".pyc"}
+                 ".a3x"}
 _NOT_CODE_MAGIC = (b"PK\x03\x04", b"\xd0\xcf\x11\xe0", b"%PDF", b"{\\rtf", b"Rar!", b"7z\xbc\xaf", b"L\x00\x00\x00",
                    b"\xca\xfe\xba\xbe", b"MSCF", b"\x1f\x8b", b"\xef\xbb\xbf", b"\xff\xfe")
 
@@ -500,6 +607,17 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
     popen = popen or _popen
     timeout = max(60, min(int(timeout), MAX_TIMEOUT))
     kind = kind_of(sample, name)
+    if kind in ("pe", "py") and not getattr(_REROUTE, "python", False):
+        _REROUTE.python = True                    # the rerouted run is the plain .py / .pyc one
+        try:
+            r = _run_python_bytecode(sample, name, image, timeout=timeout, arch=arch, cancel=cancel,
+                                     on_progress=on_progress, run=run, popen=popen, exe=exe, long_run=long_run,
+                                     memdump=memdump, export=export, companions=companions, arguments=arguments,
+                                     responses=responses, builtin_responses=builtin_responses)
+        finally:
+            _REROUTE.python = False
+        if r is not None:
+            return r
     if kind == "container":
         return _run_container(sample, name, image=image, timeout=timeout, arch=arch, cancel=cancel,
                               on_progress=on_progress, run=run, popen=popen, exe=exe, long_run=long_run,

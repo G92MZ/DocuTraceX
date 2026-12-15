@@ -1,3 +1,10 @@
+## 1.368.0 — 2026-12-16 (#472)
+
+**Dynamic runs the Python inside PyInstaller executables**
+
+- A PyInstaller executable (or a `.pyc`) now runs its Python in Dynamic with winmock instead of only emulating the loader: as bytecode when the image's Python is the same version, else from the decompiled source (pycdc).
+- When neither is possible the run says which Python version the bytecode needs. Create a new image so it records its Python version.
+
 ## 1.367.0 — 2026-12-16 (#471)
 
 **Dynamic runs Excel 4.0 (XLM) macros**

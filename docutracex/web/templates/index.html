@@ -388,6 +388,7 @@
                 <tr><th>.reg, .url, .wsh, .inf, .msc</th><td>what Windows would do with them: registry writes, the URL or script opened, cmstp commands / scriptlets, a console's hidden script (GrimResource)</td></tr>
                 <tr><th>ISO / IMG, VHD / VHDX, ZIP / 7z / RAR / CAB / TAR, OneNote</th><td>opened here; the file a victim would open (shortcut, script, program…) runs with its runner, the rest next to it</td></tr>
                 <tr><th>CHM (compiled HTML help)</th><td>its pages' scripts and the HTML Help control used as a launcher (ShortCut); VHD and CHM need 7-Zip in tools/7zip</td></tr>
+                <tr><th>Python bytecode: .pyc, PyInstaller</th><td>winmock: the entry script's bytecode on the image's Python when it is its version, else its complete pycdc source; another version without pycdc is not run</td></tr>
                 <tr><th>Office macros (VBA, Excel 4.0 / XLM)</th><td>the own VBA and XLM evaluators: entry points (AutoOpen, Auto_Open…) with the document's text, properties, cells and controls</td></tr>
               </tbody></table></div>
             <div class="dyn-card"><h3>Not covered: needs a real Windows or a real network</h3>
@@ -410,7 +411,7 @@
             <div class="dyn-card"><h3>Not yet (planned)</h3>
               <table class="dyn-limits"><tbody>
                 <tr><th>.NET assemblies</th><td>Not run (speakeasy refuses them): .NET and C2 tabs.</td></tr>
-                <tr><th>PyInstaller / py2exe</th><td>Only the loader is emulated, not the Python inside.</td></tr>
+                <tr><th>py2exe, cx_Freeze, Nuitka</th><td>Only the loader is emulated, not the Python inside.</td></tr>
                 <tr><th>Java (.jar)</th><td>Not run in the sandbox yet: Java tab.</td></tr>
               </tbody></table></div>
           </div>
