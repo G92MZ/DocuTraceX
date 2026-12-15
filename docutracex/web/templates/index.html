@@ -386,14 +386,15 @@
                 <tr><th>VBS / VBE, BAT / CMD, LNK, HTA, WSF</th><td>DocuTraceX's own evaluators</td></tr>
                 <tr><th>AutoIt, shell, PHP, Perl, Ruby, Tcl, AutoHotkey, AppleScript</th><td>DocuTraceX's own evaluators</td></tr>
                 <tr><th>.reg, .url, .wsh, .inf, .msc</th><td>what Windows would do with them: registry writes, the URL or script opened, cmstp commands / scriptlets, a console's hidden script (GrimResource)</td></tr>
-                <tr><th>ISO / IMG, ZIP / 7z / RAR / CAB / TAR, OneNote</th><td>opened here; the file a victim would open (shortcut, script, program…) runs with its runner, the rest next to it</td></tr>
+                <tr><th>ISO / IMG, VHD / VHDX, ZIP / 7z / RAR / CAB / TAR, OneNote</th><td>opened here; the file a victim would open (shortcut, script, program…) runs with its runner, the rest next to it</td></tr>
+                <tr><th>CHM (compiled HTML help)</th><td>its pages' scripts and the HTML Help control used as a launcher (ShortCut); VHD and CHM need 7-Zip in tools/7zip</td></tr>
                 <tr><th>Office macros (VBA)</th><td>the own VBA evaluator: entry points with the document's text, properties, cells and controls</td></tr>
               </tbody></table></div>
             <div class="dyn-card"><h3>Not covered: needs a real Windows or a real network</h3>
               <p class="hint-line">A clean trace here does not mean the sample is harmless in these cases. Use a Windows VM (FLARE-VM or your own sandbox) for them; the static tabs still cover what they can.</p>
               <table class="dyn-limits"><tbody>
                 <tr><th>Office run by Office</th><td>No Word / Excel: DDE, OLE objects, remote templates, XLM 4.0 macros and Equation Editor / RTF exploits do not happen (only the VBA macros run).</td></tr>
-                <tr><th>Browser engine</th><td>No mshta / Internet Explorer: an HTA's page events and DOM, mshta / IE exploits, CHM and HTML exploits are not reproduced (only the HTA's script blocks run).</td></tr>
+                <tr><th>Browser engine</th><td>No mshta / Internet Explorer: an HTA's or CHM's page events and DOM, mshta / IE exploits and HTML exploits are not reproduced (only their script blocks and the CHM ShortCut control run).</td></tr>
                 <tr><th>Installers</th><td>No msiexec: an MSI is not installed (its files and custom actions are in the static analysis).</td></tr>
                 <tr><th>Kernel</th><td>Drivers (.sys), rootkits, BYOVD and kernel exploits have no Windows kernel to act on.</td></tr>
                 <tr><th>Injection and child processes</th><td>Hollowing (RegAsm, MSBuild…) and remote writes are recorded and the payload is kept as a dump, but the child process never runs.</td></tr>

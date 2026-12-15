@@ -185,3 +185,42 @@ def test_a_container_with_nothing_to_run() -> None:
                         long_run=lambda a: (_ for _ in ()).throw(AssertionError("no WSL call")))
     assert out["state"] == "not_supported" and "none a victim would run" in out["error"]
     assert out["container_files"] == ["factura_2026-0187.pdf"]
+
+
+@pytest.fixture()
+def sevenzip(monkeypatch):  # noqa: ANN201
+    import shutil
+    exe = shutil.which("7z") or shutil.which("7zz")
+    if not exe:
+        pytest.skip("7-Zip is not installed here")
+    from docutracex.parsers import unpack
+    monkeypatch.setattr(unpack, "sevenzip_exe", lambda: Path(exe))
+    return exe
+
+
+def test_vhd_runs_its_shortcut(env, sevenzip) -> None:  # noqa: F811
+    vhd = _sample("disk-images/sample_dynamic_factura.vhd")
+    assert runs.kind_of(vhd, "factura.vhd") == "container" and runs.kind_of(vhd, "noext") == "container"
+    r, t = _run(env, vhd, "factura.vhd")
+    assert r["kind"] == "lnk" and r["container"]["ran"].upper() == "FACTURA.LNK"
+    assert any("factlib.dll,DllRegisterServer" in str(p["command_line"]) for p in t["processes"])
+
+
+def test_chm_shortcut_control(env, sevenzip) -> None:  # noqa: F811
+    chm = _sample("html/sample_dynamic_factura.chm")
+    assert runs.kind_of(chm, "ayuda.bin") == "chm"
+    r, t = _run(env, chm, "factura.chm")
+    assert r["kind"] == "chm" and r["result"]["tool"] == "evaluator"
+    assert any(c["api"] == "chm.HHCtrl" for c in t["calls"])
+    assert any(n["url"] == "http://cdn-update.example.net/factura-2026-0187.hta" for n in t["network"])
+
+
+def test_vhd_and_chm_without_sevenzip(monkeypatch) -> None:
+    from docutracex.parsers import unpack
+    monkeypatch.setattr(unpack, "sevenzip_exe", lambda: None)
+    no_wsl = {"image": None, "exe": "wsl.exe", "run": lambda a: (_ for _ in ()).throw(AssertionError("no WSL")),
+              "long_run": lambda a: (_ for _ in ()).throw(AssertionError("no WSL"))}
+    out = runs._execute(_sample("disk-images/sample_dynamic_factura.vhd"), "factura.vhd", **no_wsl)
+    assert out["state"] == "not_supported" and "7-Zip" in out["error"]
+    out = runs._execute(_sample("html/sample_dynamic_factura.chm"), "factura.chm", **no_wsl)
+    assert out["state"] == "not_supported" and "7-Zip" in out["error"]
