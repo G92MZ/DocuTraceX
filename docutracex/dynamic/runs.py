@@ -43,7 +43,7 @@ PYTHON = {"pe": "/opt/dtx/speakeasy/bin/python", "shellcode": "/opt/dtx/speakeas
           "vbs": "/usr/bin/python3", "bat": "/usr/bin/python3", "lnk": "/usr/bin/python3", "hta": "/usr/bin/python3",
           "wsf": "/usr/bin/python3", "vba": "/usr/bin/python3",
           **{k: "/usr/bin/python3" for k in ("au3", "sh", "tcl", "applescript", "php", "pl", "rb", "ahk", "reg", "url", "wsh",
-                                              "inf", "msc")}}
+                                              "inf", "msc", "chm")}}
 WINMOCK = Path(__file__).with_name("winmock.py")
 JS_SANDBOX = Path(__file__).resolve().parents[1] / "js_sandbox.py"
 EVALRUN = Path(__file__).with_name("evalrun.py")
@@ -80,7 +80,8 @@ def vba_project(data: bytes, name: str) -> dict | None:
 EVAL_PARSERS = ("lnk_read.py", "script_encoder.py", "au3eval.py")    # stdlib-only readers the evaluators use
 
 
-CONTAINER_EXTS = {".zip", ".7z", ".rar", ".iso", ".img", ".cab", ".tar", ".one"}
+CONTAINER_EXTS = {".zip", ".7z", ".rar", ".iso", ".img", ".cab", ".tar", ".one", ".vhd", ".vhdx"}
+_DISK_EXTS = (".vhd", ".vhdx", ".ntfs", ".fat", ".img")
 _CONTAINER_MAGIC = (b"PK\x03\x04", b"7z\xbc\xaf", b"Rar!", b"MSCF")
 MAX_CONTAINER_FILES = 64
 # what a victim double-clicks first in a mounted ISO / opened ZIP / OneNote page: shortcuts and scripts, then
@@ -96,6 +97,8 @@ def is_container(data: bytes, name: str) -> bool:
         return False
     if ext in CONTAINER_EXTS or data[:4] in _CONTAINER_MAGIC or data[:8] == b"\xe4\x52\x5c\x7b\x8c\xd8\xa7\x4d":
         return True
+    if data[:8] in (b"conectix", b"vhdxfile") or data[-512:-504] == b"conectix":       # VHD / VHDX
+        return True
     return data[0x8001:0x8006] == b"CD001" or data[0x9001:0x9006] == b"CD001"       # ISO 9660
 
 
@@ -109,14 +112,19 @@ def open_container(data: bytes, name: str, depth: int = 0) -> list[tuple[str, by
     if onenote.is_onenote(data):
         return onenote.carve(data)[:MAX_CONTAINER_FILES]
     out: list[tuple[str, bytes]] = []
+    disk = Path(name or "").suffix.lower() in _DISK_EXTS or data[:8] in (b"conectix", b"vhdxfile") \
+        or data[-512:-504] == b"conectix"
     with tempfile.TemporaryDirectory(prefix="dtx-box-") as d:
         src = Path(d) / (Path(name).name or "container.bin")
         src.write_bytes(data)
-        try:
-            rec = unlock.extract_archive(src, Path(d) / "x", unlock.candidates(kind="archive"), name=src.name)
-        except Exception:  # noqa: BLE001 - a container that cannot be opened has nothing to run
-            return []
-        entries = rec.get("entries") or []
+        if disk and not data[0x8001:0x8006] == b"CD001":
+            entries = sevenzip_entries(src, Path(d) / "x")     # a virtual disk: 7-Zip reads VHD / VHDX, FAT, NTFS
+        else:
+            try:
+                rec = unlock.extract_archive(src, Path(d) / "x", unlock.candidates(kind="archive"), name=src.name)
+            except Exception:  # noqa: BLE001 - a container that cannot be opened has nothing to run
+                return []
+            entries = rec.get("entries") or []
         if not entries and data[:4] == b"PK\x03\x04":
             entries = _zip_entries(src, Path(d) / "z")   # a small ZIP whose first file is a PDF can be taken for one
         for e in entries:
@@ -124,11 +132,40 @@ def open_container(data: bytes, name: str, depth: int = 0) -> list[tuple[str, by
                 continue
             p, inner = Path(e["file"]), str(e.get("name") or Path(e["file"]).name)
             blob = p.read_bytes()
-            if depth < 1 and is_container(blob, inner) and kind_of(blob, inner) == "container":
+            if depth < 2 and (is_container(blob, inner) and kind_of(blob, inner) == "container"
+                              or Path(inner).suffix.lower() in (".ntfs", ".fat")):   # the partition of a disk
                 out += [(f"{Path(inner).name}/{n}", b) for n, b in open_container(blob, inner, depth + 1)]
                 continue
             out.append((inner.replace("\\", "/"), blob))
     return out[:MAX_CONTAINER_FILES]
+
+
+def sevenzip_entries(src: Path, dest: Path) -> list[dict]:
+    """Files 7-Zip extracts from ``src`` (a VHD / VHDX, a partition, a CHM), bounded like the archives; [] without
+    7-Zip (tools/7zip) or when it cannot open it."""
+    from .. import unlock
+    from ..parsers.unpack import sevenzip_exe
+    if sevenzip_exe() is None:
+        return []
+    try:
+        return unlock._sevenzip_generic_extract(src, dest, None)
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def chm_pages(data: bytes, name: str) -> list[list[str]]:
+    """The HTML pages of a CHM ([name, text]), extracted here with 7-Zip; only they go to the sandbox."""
+    import tempfile
+    pages: list[list[str]] = []
+    with tempfile.TemporaryDirectory(prefix="dtx-chm-") as d:
+        src = Path(d) / "help.chm"
+        src.write_bytes(data)
+        for e in sevenzip_entries(src, Path(d) / "x"):
+            n = str(e.get("name") or "")
+            if e.get("file") and n.lower().endswith((".htm", ".html", ".hhc", ".hhk", ".js", ".vbs")):
+                raw = Path(e["file"]).read_bytes()[:4 << 20]
+                pages.append([n.lstrip("/"), raw.decode("utf-8", "replace")])
+    return pages[:200]
 
 
 def _zip_entries(src: Path, dest: Path) -> list[dict]:
@@ -228,10 +265,10 @@ SCRIPT_KINDS = {".js": "js", ".jse": "js", ".ps1": "ps", ".psm1": "ps", ".lua": 
                 ".vbs": "vbs", ".vbe": "vbs", ".bat": "bat", ".cmd": "bat", ".lnk": "lnk", ".hta": "hta",
                 ".wsf": "wsf", ".au3": "au3", ".sh": "sh", ".bash": "sh", ".tcl": "tcl", ".applescript": "applescript",
                 ".php": "php", ".phtml": "php", ".pl": "pl", ".pm": "pl", ".rb": "rb", ".ahk": "ahk", ".reg": "reg",
-                ".url": "url", ".wsh": "wsh", ".inf": "inf", ".msc": "msc"}
+                ".url": "url", ".wsh": "wsh", ".inf": "inf", ".msc": "msc", ".chm": "chm"}
 # run by DocuTraceX's own evaluators (evalrun.py + the resolve package) on the image's Python: no extra tool
 EVAL_KINDS = ("vbs", "bat", "lnk", "hta", "wsf", "vba", "au3", "sh", "tcl", "applescript", "php", "pl", "rb", "ahk",
-              "reg", "url", "wsh", "inf", "msc")
+              "reg", "url", "wsh", "inf", "msc", "chm")
 # Office files: their VBA project (read on this side with olevba, as the static analysis does) runs on the own VBA
 # evaluator inside the sandbox, with the document's text, properties, cells and form controls
 OFFICE_EXTS = {".doc", ".docm", ".docx", ".dot", ".dotm", ".xls", ".xlsm", ".xlsx", ".xlsb", ".xla", ".xlam", ".xlt",
@@ -242,11 +279,11 @@ LNK_MAGIC = b"L\x00\x00\x00\x01\x14\x02\x00"
 SHELLCODE_EXTS = {".bin", ".sc", ".shellcode", ".raw", ".payload"}
 NOT_CODE_EXTS = {".jar", ".class", ".doc", ".docx",
                  ".docm", ".xls", ".xlsx", ".xlsm", ".xlsb", ".ppt", ".pptx", ".pptm", ".rtf", ".pdf",
-                 ".vhd", ".vhdx", ".msi", ".msg", ".eml", ".html", ".htm", ".svg",
-                 ".xml", ".txt", ".csv", ".json", ".chm", ".gz", ".apk", ".dmg", ".pkg",
+                 ".msi", ".msg", ".eml", ".html", ".htm", ".svg",
+                 ".xml", ".txt", ".csv", ".json", ".gz", ".apk", ".dmg", ".pkg",
                  ".a3x", ".pyc"}
 _NOT_CODE_MAGIC = (b"PK\x03\x04", b"\xd0\xcf\x11\xe0", b"%PDF", b"{\\rtf", b"Rar!", b"7z\xbc\xaf", b"L\x00\x00\x00",
-                   b"\xca\xfe\xba\xbe", b"MSCF", b"\x1f\x8b", b"ITSF", b"\xef\xbb\xbf", b"\xff\xfe")
+                   b"\xca\xfe\xba\xbe", b"MSCF", b"\x1f\x8b", b"\xef\xbb\xbf", b"\xff\xfe")
 
 
 def _texty(data: bytes) -> bool:
@@ -266,6 +303,8 @@ def kind_of(data: bytes, name: str = "") -> str:
         return SCRIPT_KINDS[ext]
     if data[:8] == LNK_MAGIC:
         return "lnk"                               # a shortcut, whatever its name
+    if data[:4] == b"ITSF":
+        return "chm"                               # compiled HTML help, whatever its name
     if ext in OFFICE_EXTS and data[:4] in (b"PK\x03\x04", b"\xd0\xcf\x11\xe0"):
         return "vba"                               # its macros, if it has any (vba_project)
     if data[:2] != b"MZ" and data[:4] != b"\x7fELF" and is_container(data, name):
@@ -399,6 +438,12 @@ def _run_container(sample: bytes, name: str, **kw) -> dict:
     (with its runner) and the rest of the container is placed next to it, as on the mounted drive."""
     files = open_container(sample, name)
     pick = entry_of(files) if files else None
+    if not files and Path(name or "").suffix.lower() in (".vhd", ".vhdx"):
+        from ..parsers.unpack import sevenzip_exe
+        if sevenzip_exe() is None:
+            return {"state": "not_supported", "kind": "container", "distro": "", "image": None, "result": None,
+                    "error": "A virtual disk (VHD / VHDX) is opened with 7-Zip, which is not in tools/7zip: add it and "
+                             "run again.", "stderr": "", "log": ["not run: 7-Zip missing for a VHD"], "warnings": []}
     if not pick:
         what = (f"holds {len(files)} file(s), none a victim would run (shortcut, script, program, macro document)"
                 if files else "could not be opened (or it is empty, or its password is not one of the usual ones)")
@@ -450,6 +495,17 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
                         "the static analysis covers it. Raw shellcode: name it .bin.")
         log.append("not run: no runner for this type")
         return out
+    if kind == "chm":
+        pages = chm_pages(sample, name)
+        if not pages:
+            from ..parsers.unpack import sevenzip_exe
+            out["state"] = "not_supported"
+            out["error"] = ("A compiled HTML help file is opened with 7-Zip, which is not in tools/7zip: add it and run "
+                            "again." if sevenzip_exe() is None else
+                            f"{Path(name or 'the file').name}: no HTML page could be read from it.")
+            log.append("not run: no CHM page")
+            return out
+        sample = json.dumps({"pages": pages}).encode()
     if kind == "vba":
         proj = vba_project(sample, name)
         if not proj:
@@ -498,7 +554,8 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
                 "vba": "document's VBA project", "au3": "AutoIt script", "sh": "shell script", "tcl": "Tcl script",
                 "applescript": "AppleScript", "php": "PHP script", "pl": "Perl script", "rb": "Ruby script",
                 "ahk": "AutoHotkey script", "reg": "registry file (.reg)", "url": "Internet shortcut",
-                "wsh": "WSH settings file", "inf": "setup INF", "msc": "console file (.msc)"}[kind]
+                "wsh": "WSH settings file", "inf": "setup INF", "msc": "console file (.msc)",
+                "chm": "compiled HTML help (.chm)"}[kind]
         out["warnings"].append(f"The {what} is run by DocuTraceX's own evaluator inside the isolated copy, with no "
                                "network: its commands, downloads, registry writes and files are recorded, never done"
                                + (" (the shortcut's target and arguments, as Explorer would start them)."

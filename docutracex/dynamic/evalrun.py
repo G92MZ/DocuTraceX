@@ -233,7 +233,7 @@ LANGS = {"au3": ("au3_eval", None, "autoit", ".au3"), "sh": ("sh_eval", None, "s
          "php": ("dyn_eval", "PHP", "php", ".php"), "pl": ("dyn_eval", "Perl", "perl", ".pl"),
          "rb": ("dyn_eval", "Ruby", "ruby", ".rb"), "ahk": ("dyn_eval", "AutoHotkey", "autohotkey", ".ahk")}
 LABELS = {"vbs": "vbscript", "bat": "batch", "lnk": "shortcut", "hta": "hta", "wsf": "wsf", "vba": "vba", "reg": "reg",
-          "url": "url", "wsh": "wsh", "inf": "inf", "msc": "msc", **{k: v[2] for k, v in LANGS.items()}}
+          "url": "url", "wsh": "wsh", "inf": "inf", "msc": "msc", "chm": "chm", **{k: v[2] for k, v in LANGS.items()}}
 
 
 def run_lang(kind: str, data: bytes, rec: Recorder):  # noqa: ANN201
@@ -412,6 +412,35 @@ def run_msc(data: bytes, rec: Recorder) -> list:
     return errors
 
 
+_HHCTRL = re.compile(r"(?is)<object\b[^>]*clsid:adb880a6-d8ff-11cf-9377-00aa003b7a11[^>]*>(.*?)</object\s*>")
+_PARAM = re.compile(r"""(?is)<param\b[^>]*\bname\s*=\s*["']?(\w+)["']?[^>]*\bvalue\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""")
+
+
+def run_chm(data: bytes, rec: Recorder) -> list:
+    """A compiled HTML help file's pages: the HTML Help ActiveX control used as a launcher (ShortCut command with
+    Item1 = ",program,arguments", clicked by the page's script) and every <script> block, on the evaluators."""
+    import html
+    pages = json.loads(data.decode("utf-8")).get("pages") or []
+    errors = []
+    for name, text in pages:
+        rec.ev("chm.page", [name], "loading")
+        for body in _HHCTRL.findall(text):
+            params = {m.group(1).lower(): html.unescape(m.group(2) or m.group(3) or m.group(4) or "")
+                      for m in _PARAM.finditer(body)}
+            if params.get("command", "").lower().startswith("shortcut") and params.get("item1"):
+                parts = params["item1"].split(",", 2)
+                cmd = " ".join(p.strip() for p in parts[1:] if p.strip())
+                rec.ev("chm.HHCtrl", [params["item1"]], "process", "", "the HTML Help control as a launcher "
+                       "(ShortCut, run when the page clicks it)")
+                if cmd:
+                    _launch(cmd, "HHCtrl ShortCut", "chm")
+        if "<script" in text.lower():
+            errors += run_markup(text.encode("utf-8"), rec, "chm")
+    if not pages:
+        rec.ev("chm.parse", ["no HTML page"], "other")
+    return errors
+
+
 def main(argv: list[str]) -> int:
     zpath, kind, src, out = argv[1:5]
     sys.path.insert(0, zpath)
@@ -442,6 +471,10 @@ def main(argv: list[str]) -> int:
                 rec.ev("evaluator.error", [e], "other", note="the evaluator stopped here; what came before is recorded")
         elif kind in LANGS:
             s = run_lang(kind, data, rec)
+        elif kind == "chm":
+            s = None
+            for e in run_chm(data, rec)[:20]:
+                rec.ev("evaluator.error", [e], "other", note="the evaluator stopped here; what came before is recorded")
         elif kind == "msc":
             s = None
             for e in run_msc(data, rec)[:20]:

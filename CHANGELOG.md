@@ -1,3 +1,11 @@
+## 1.365.0 — 2026-12-16 (#469)
+
+**Dynamic opens VHD disks and runs CHM help files**
+
+- A VHD / VHDX is opened like an ISO and the shortcut or program inside runs, with the rest next to it.
+- A CHM runs its pages' scripts and the HTML Help "ShortCut" control attackers use to launch commands.
+- Both need 7-Zip in tools/7zip (the run says so when it is missing).
+
 ## 1.364.0 — 2026-12-16 (#468)
 
 **Dynamic opens ISO, archives and OneNote and runs what a victim would**
