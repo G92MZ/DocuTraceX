@@ -78,6 +78,25 @@ def is_dotnet(data: bytes) -> bool:
 SCRIPT_KINDS = {".js": "js", ".jse": "js", ".ps1": "ps", ".psm1": "ps", ".lua": "lua", ".py": "py", ".pyw": "py"}
 
 
+SHELLCODE_EXTS = {".bin", ".sc", ".shellcode", ".raw", ".payload"}
+NOT_CODE_EXTS = {".vbs", ".vbe", ".wsf", ".wsh", ".hta", ".bat", ".cmd", ".lnk", ".jar", ".class", ".doc", ".docx",
+                 ".docm", ".xls", ".xlsx", ".xlsm", ".xlsb", ".ppt", ".pptx", ".pptm", ".rtf", ".pdf", ".zip", ".rar",
+                 ".7z", ".iso", ".img", ".vhd", ".vhdx", ".msi", ".msg", ".eml", ".one", ".html", ".htm", ".svg",
+                 ".xml", ".txt", ".csv", ".json", ".url", ".chm", ".cab", ".gz", ".tar", ".apk", ".dmg", ".pkg",
+                 ".au3", ".a3x", ".pyc", ".php", ".sh", ".rb", ".pl", ".reg", ".inf"}
+_NOT_CODE_MAGIC = (b"PK\x03\x04", b"\xd0\xcf\x11\xe0", b"%PDF", b"{\\rtf", b"Rar!", b"7z\xbc\xaf", b"L\x00\x00\x00",
+                   b"\xca\xfe\xba\xbe", b"MSCF", b"\x1f\x8b", b"ITSF", b"\xef\xbb\xbf", b"\xff\xfe")
+
+
+def _texty(data: bytes) -> bool:
+    """Mostly printable text (a script or a document), not machine code."""
+    head = data[:4096]
+    if not head:
+        return False
+    printable = sum(32 <= b < 127 or b in (9, 10, 13) for b in head)
+    return printable / len(head) > 0.95
+
+
 def kind_of(data: bytes, name: str = "") -> str:
     """pe / elf / shellcode for the emulators; js / ps / lua / py (extended mode: box-js / box-ps / winmock) by the
     script's extension."""
@@ -88,6 +107,12 @@ def kind_of(data: bytes, name: str = "") -> str:
         return "pe"
     if data[:4] == b"\x7fELF":
         return "elf"
+    if ext in SHELLCODE_EXTS:
+        return "shellcode"
+    # a document, archive, shortcut or script Dynamic has no runner for is not machine code: emulating it as
+    # shellcode only gives a meaningless trace
+    if data[:8].startswith(_NOT_CODE_MAGIC) or ext in NOT_CODE_EXTS or _texty(data):
+        return "unsupported"
     return "shellcode"
 
 
@@ -219,6 +244,13 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
     out = {"state": "failed", "kind": kind, "distro": "", "image": None, "result": None, "error": "",
            "stderr": "", "log": [], "warnings": []}
     log = out["log"]
+    if kind == "unsupported":
+        out["state"] = "not_supported"
+        out["error"] = (f"{Path(name or 'the file').name}: not a Windows / Linux program, shellcode or a script Dynamic runs "
+                        "(JS, PowerShell, Lua, Python). Emulating it as machine code would only give a meaningless trace; "
+                        "the static analysis covers it. Raw shellcode: name it .bin.")
+        log.append("not run: no runner for this type")
+        return out
     if kind == "pe" and is_dotnet(sample):
         # speakeasy refuses .NET assemblies outright (NotSupportedError: no CLR to run the IL): no copy is
         # imported for a run that cannot start
