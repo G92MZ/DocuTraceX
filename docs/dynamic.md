@@ -111,18 +111,20 @@ The checks show *box-js / PowerShell / box-ps installed* as warnings: without th
 but scripts are refused (*run prepare_dtx.sh again and create a new image*). An image created before extended
 mode has none of them.
 
-**VBScript, batch files and shortcuts** (`.vbs`, `.vbe`, `.bat`, `.cmd`, `.lnk` — a shortcut is recognised by its
+**VBScript, batch files, shortcuts, HTA and WSF** (`.vbs`, `.vbe`, `.bat`, `.cmd`, `.lnk`, `.hta`, `.wsf` — a shortcut is recognised by its
 header whatever its name) run on DocuTraceX's own evaluators (`resolve.vbs_eval`, `resolve.bat_eval`, the
 launcher model of `resolve.commands`), shipped with the runner and run by the image's Python: nothing to install,
 any image works. The evaluator really runs the script (loops, functions, `Execute`, `set` / `for` / `call`, the
 WSH / ActiveX objects) against a model of Windows; commands, downloads, registry writes and written files are
 recorded, never done. A `.vbe` is decoded first. A shortcut runs the command it holds: its target and arguments
 go through the same launchers (`cmd /c a & b`, `powershell -enc`, `mshta`…); padding, oversized fields and data
-appended after it are listed, the appended data is a dump. The trace is in winmock's format (tool `evaluator`);
+appended after it are listed, the appended data is a dump. An HTA or WSF runs its `<script>` blocks in order, each on the evaluator of its language (VBScript or JScript, encoded blocks decoded first); the browser engine itself (an HTA's DOM events, mshta / IE exploits) is not there. The trace is in winmock's format (tool `evaluator`);
 code the script builds and runs, files it writes and bytes it loads are dumps and go to Nested. VBA (macros in
 Office documents) is not run here yet: the Office tab evaluates it statically.
 
 ## The Dynamic tab
+
+The **Not covered** sub-tab lists what Dynamic runs and what it cannot show (Office run by Office, the browser engine, installers, the kernel, child processes, user interaction, a live C2), what often fails (VM-based protectors, anti-analysis, macOS / Android) and what is planned, so a clean trace is not read as "harmless" in those cases.
 
 Off by default (**Enabled** switch; `PUT /api/dynamic/enabled`): while off nothing can be run or exported. It is
 split in three tabs, in the order you use them:
@@ -246,7 +248,7 @@ then the rest in table order, up to 20. Forwarded and data exports are skipped. 
 lists what ran and how many did not (also a highlight), so a side-loading DLL with 100+ copied exports is not
 silently cut. An unknown export fails the run with the list of exports.
 
-A file with no runner (a document, archive, HTA, Windows Script File…) is not emulated as shellcode either:
+A file with no runner (a document, archive, installer…) is not emulated as shellcode either:
 the run ends as `not_supported` at once. Raw shellcode is recognised as such, or by naming it `.bin`.
 
 A .NET assembly is not run: speakeasy has no CLR and refuses it (`NotSupportedError`). The run ends at once

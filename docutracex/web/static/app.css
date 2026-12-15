@@ -1256,6 +1256,9 @@ td.recipe { font-size: 12px; line-height: 1.9; }
 .dyn-resp-row { margin: 0 0 6px; }
 .dyn-card > h3 { margin: 0 0 8px; font-size: 1rem; }
 .dyn-card > .hint-line:first-of-type { margin-top: 0; }
+.dyn-limits { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.dyn-limits th, .dyn-limits td { text-align: left; vertical-align: top; padding: 6px 8px; border-top: 1px solid var(--panel-border); }
+.dyn-limits th { width: 30%; font-weight: 600; white-space: normal; }
 .dyn-form, .dyn-actions { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; }
 .dyn-actions { margin: 6px 0; }
 .dyn-status:not(:empty) { margin: 4px 0 10px; padding: 6px 10px; border-radius: 6px; background: rgba(78, 161, 211, .08); }

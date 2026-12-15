@@ -1,4 +1,4 @@
-"""VBScript, batch files and shortcuts in Dynamic: run by DocuTraceX's own evaluators inside the sandbox.
+"""VBScript, batch files, shortcuts, HTA and WSF in Dynamic: run by DocuTraceX's own evaluators inside the sandbox.
 
 Windows Script Host and cmd.exe do not exist in the Linux copy, and an emulator would only see their interpreters
 instruction by instruction. The static analysis already has evaluators for these languages (``resolve.vbs_eval``,
@@ -31,6 +31,7 @@ _DISCOVERY = {"wmic", "whoami", "systeminfo", "ipconfig", "net", "find", "findst
 class Recorder:
     def __init__(self, out: str) -> None:
         self.out, self.events, self.files, self.size = out, [], [], 0
+        self.ext = ""                               # the language of the script block running now (HTA / WSF)
 
     def ev(self, api: str, args: list, cat: str, op: str = "", note: str = "", **kw: object) -> None:
         if len(self.events) < MAX_EVENTS:
@@ -117,7 +118,7 @@ def hook(sinks_mod: object, rec: Recorder, lang: str) -> None:
         else:
             sink = str(st.sink).lower()
             ext = st.ext or (".ps1" if "powershell" in sink or "pwsh" in sink else ".hta" if "mshta" in sink
-                             else {"vbscript": ".vbs", "batch": ".bat"}.get(lang, ".txt"))
+                             else rec.ext or {"vbscript": ".vbs", "batch": ".bat"}.get(lang, ".txt"))
             what = "code the script builds and runs" if st.kind == "exec" else "text the script decodes"
             arc = rec.keep("snippets", f"stage{len(self.stages)}{ext}", data, f"{what} ({st.sink})")
             rec.ev(f"{lang}.{st.sink}", [str(st.data)[:300] if isinstance(st.data, str) else f"{len(data)} bytes"],
@@ -185,13 +186,49 @@ def run_lnk(data: bytes, rec: Recorder) -> None:
         commands.launch(s, cmd.strip(), ("shortcut",), None, "shortcut")
 
 
+_SCRIPT = re.compile(r"(?is)<script\b([^>]*)>(.*?)</script\s*>")
+_LANG = re.compile(r"""(?i)\blanguage\s*=\s*["']?([\w.]+)|\btype\s*=\s*["']?[\w/]*?(vbscript|javascript|jscript)""")
+_SRC = re.compile(r"""(?i)\bsrc\s*=\s*["']?([^"'\s>]+)""")
+
+
+def run_markup(data: bytes, rec: Recorder, kind: str) -> list:
+    """HTA / WSF: every <script> block in order, VBScript on the VBScript evaluator, JScript on the JScript one
+    (the same WSH / ActiveX model). Encoded blocks (VBScript.Encode / JScript.Encode) are decoded first. What
+    needs the browser engine itself (the page's DOM events, an exploit of mshta / IE) is not there."""
+    from resolve import js_eval, vbs_eval
+    text = _bat_source(data)
+    errors, n = [], 0
+    for attrs, code in _SCRIPT.findall(text):
+        m = _LANG.search(attrs)
+        lang = ((m.group(1) or m.group(2)) if m else "jscript").lower()
+        src = _SRC.search(attrs)
+        if src:
+            rec.ev(f"{kind}.script", [src.group(1)], "loading", "",
+                   "an external script file: not in the sample, not run (analyse it with the case if you have it)")
+        code = re.sub(r"^\s*(?:<!\[CDATA\[|<!--)|(?:\]\]>|-->)\s*$", "", code.strip())
+        if not code.strip():
+            continue
+        if "#@~^" in code[:4096] or lang.endswith(".encode"):
+            import script_encoder
+            code = script_encoder.decode(code) or code
+        n += 1
+        vb = lang.startswith("vb")
+        rec.ext = ".vbs" if vb else ".js"
+        rec.ev(f"{kind}.script", [f"block {n}: {'VBScript' if vb else 'JScript'}, {len(code)} characters"], "loading")
+        s = vbs_eval.resolve(code) if vb else js_eval.resolve(code)
+        errors += list(getattr(s, "errors", None) or [])
+    if not n:
+        rec.ev(f"{kind}.script", ["no <script> block with code"], "other", note="nothing for the evaluators to run")
+    return errors
+
+
 def main(argv: list[str]) -> int:
     zpath, kind, src, out = argv[1:5]
     sys.path.insert(0, zpath)
     os.makedirs(out, exist_ok=True)
     rec = Recorder(out)
     from resolve import sinks
-    hook(sinks, rec, {"vbs": "vbscript", "bat": "batch", "lnk": "shortcut"}[kind])
+    hook(sinks, rec, {"vbs": "vbscript", "bat": "batch", "lnk": "shortcut", "hta": "hta", "wsf": "wsf"}[kind])
     with open(src, "rb") as f:
         data = f.read()
     try:
@@ -201,6 +238,10 @@ def main(argv: list[str]) -> int:
         elif kind == "bat":
             from resolve import bat_eval
             s = bat_eval.resolve(_bat_source(data))
+        elif kind in ("hta", "wsf"):
+            s = None
+            for e in run_markup(data, rec, kind)[:20]:
+                rec.ev("evaluator.error", [e], "other", note="the evaluator stopped here; what came before is recorded")
         else:
             s = None
             run_lnk(data, rec)

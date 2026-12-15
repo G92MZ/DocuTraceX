@@ -40,7 +40,8 @@ MAX_API_CALLS = 5_000_000
 PYTHON = {"pe": "/opt/dtx/speakeasy/bin/python", "shellcode": "/opt/dtx/speakeasy/bin/python",
           "elf": "/opt/dtx/qiling/bin/python", "js": "/usr/bin/python3", "ps": "/usr/bin/python3",
           "lua": "/opt/dtx/winmock/bin/python", "py": "/opt/dtx/winmock/bin/python",
-          "vbs": "/usr/bin/python3", "bat": "/usr/bin/python3", "lnk": "/usr/bin/python3"}
+          "vbs": "/usr/bin/python3", "bat": "/usr/bin/python3", "lnk": "/usr/bin/python3", "hta": "/usr/bin/python3",
+          "wsf": "/usr/bin/python3"}
 WINMOCK = Path(__file__).with_name("winmock.py")
 JS_SANDBOX = Path(__file__).resolve().parents[1] / "js_sandbox.py"
 EVALRUN = Path(__file__).with_name("evalrun.py")
@@ -94,14 +95,15 @@ def is_dotnet(data: bytes) -> bool:
 
 
 SCRIPT_KINDS = {".js": "js", ".jse": "js", ".ps1": "ps", ".psm1": "ps", ".lua": "lua", ".py": "py", ".pyw": "py",
-                ".vbs": "vbs", ".vbe": "vbs", ".bat": "bat", ".cmd": "bat", ".lnk": "lnk"}
+                ".vbs": "vbs", ".vbe": "vbs", ".bat": "bat", ".cmd": "bat", ".lnk": "lnk", ".hta": "hta",
+                ".wsf": "wsf"}
 # run by DocuTraceX's own evaluators (evalrun.py + the resolve package) on the image's Python: no extra tool
-EVAL_KINDS = ("vbs", "bat", "lnk")
+EVAL_KINDS = ("vbs", "bat", "lnk", "hta", "wsf")
 LNK_MAGIC = b"L\x00\x00\x00\x01\x14\x02\x00"
 
 
 SHELLCODE_EXTS = {".bin", ".sc", ".shellcode", ".raw", ".payload"}
-NOT_CODE_EXTS = {".wsf", ".wsh", ".hta", ".jar", ".class", ".doc", ".docx",
+NOT_CODE_EXTS = {".wsh", ".jar", ".class", ".doc", ".docx",
                  ".docm", ".xls", ".xlsx", ".xlsm", ".xlsb", ".ppt", ".pptx", ".pptm", ".rtf", ".pdf", ".zip", ".rar",
                  ".7z", ".iso", ".img", ".vhd", ".vhdx", ".msi", ".msg", ".eml", ".one", ".html", ".htm", ".svg",
                  ".xml", ".txt", ".csv", ".json", ".url", ".chm", ".cab", ".gz", ".tar", ".apk", ".dmg", ".pkg",
@@ -274,7 +276,7 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
     if kind == "unsupported":
         out["state"] = "not_supported"
         out["error"] = (f"{Path(name or 'the file').name}: not a Windows / Linux program, shellcode or a script Dynamic runs "
-                        "(JS, PowerShell, Lua, Python, VBScript, batch, shortcut). Emulating it as machine code would only give a meaningless trace; "
+                        "(JS, PowerShell, Lua, Python, VBScript, batch, shortcut, HTA, WSF). Emulating it as machine code would only give a meaningless trace; "
                         "the static analysis covers it. Raw shellcode: name it .bin.")
         log.append("not run: no runner for this type")
         return out
@@ -311,11 +313,12 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
         if memdump or (export or "").strip():
             out["warnings"].append("Memory dump and export are only for Windows PE samples (speakeasy).")
     if kind in EVAL_KINDS:
-        what = {"vbs": "VBScript", "bat": "batch file", "lnk": "shortcut"}[kind]
+        what = {"vbs": "VBScript", "bat": "batch file", "lnk": "shortcut", "hta": "HTA", "wsf": "Windows Script File"}[kind]
         out["warnings"].append(f"The {what} is run by DocuTraceX's own evaluator inside the isolated copy, with no "
                                "network: its commands, downloads, registry writes and files are recorded, never done"
                                + (" (the shortcut's target and arguments, as Explorer would start them)."
-                                  if kind == "lnk" else "."))
+                                  if kind == "lnk" else " (its <script> blocks; the browser engine itself — the page's DOM, "
+                                  "an mshta / IE exploit — is not there)." if kind == "hta" else "."))
         if memdump or (export or "").strip():
             out["warnings"].append("Memory dump and export are only for Windows PE samples (speakeasy).")
     out["image"] = {k: image.get(k) for k in ("file", "sha256", "distro", "created", "format")}
