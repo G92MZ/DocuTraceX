@@ -264,7 +264,7 @@ def _winmock(events: list, t: dict) -> None:
         elif op in ("http_request", "connect"):
             t["network"].append({"op": op, "i": n, "url": e.get("url"), "server": "", "query": ""})
         elif op in ("reg_write_value", "reg_open_key"):
-            t["registry"].append({"op": op, "i": n, "path": e.get("path"), "data": ""})
+            t["registry"].append({"op": op, "i": n, "path": e.get("path"), "data": e.get("data") or ""})
         if e.get("note") and any(w in e["note"] for w in ("would run", "into another process", "hollowing",
                                                            "made executable")):
             t["highlights"].append({"cat": "memory" if "run" in e["note"] else "process", "i": n,

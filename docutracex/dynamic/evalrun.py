@@ -1,4 +1,4 @@
-"""VBScript, batch files, shortcuts, HTA, WSF and Office macros in Dynamic: run by DocuTraceX's own evaluators inside the sandbox.
+"""Scripts, shortcuts, Office macros and Windows "launcher" files in Dynamic: run by DocuTraceX's own evaluators inside the sandbox.
 
 Windows Script Host and cmd.exe do not exist in the Linux copy, and an emulator would only see their interpreters
 instruction by instruction. The static analysis already has evaluators for these languages (``resolve.vbs_eval``,
@@ -25,6 +25,7 @@ MAX_FILES = 64 << 20
 MAX_ARG = 4000
 
 _REG = re.compile(r"(?i)regwrite|regdelete|^reg$")
+_ASSIGN = re.compile(r"^(?:set|local|my|our|let|var|global)\s+[\w$@%:.\[\]]+$", re.I)   # an assignment
 _DISCOVERY = {"wmic", "whoami", "systeminfo", "ipconfig", "net", "find", "findstr", "tasklist", "sc"}
 
 
@@ -74,12 +75,13 @@ def hook(sinks_mod: object, rec: Recorder, lang: str) -> None:
     def step(self, line, what, value):  # noqa: ANN001, ANN202
         step0(self, line, what, value)
         w = str(what)
-        if w.endswith((" =", "=")) or "= loop" in w:
+        if w.endswith((" =", "=")) or "= loop" in w or _ASSIGN.match(w):
             return                                  # assignments: the Resolution tab has them
         text = _full(value)
         word = w.split()[0].lower() if w.split() else ""
-        if w.endswith("launches") or w.startswith("runs "):
-            via = w.rsplit(" launches", 1)[0] if w.endswith("launches") else "run"
+        if w.endswith(("launches", " runs")) or w.startswith("runs "):
+            via = (w.rsplit(" launches", 1)[0] if w.endswith("launches") else w.rsplit(" runs", 1)[0]
+                   if w.endswith(" runs") else "run")
             rec.ev(f"{lang}.{'run' if via in ('batch', 'command', lang) else via}", [text], "process",
                    "process_create", "would run (recorded, not run)", command_line=text, line=line)
         elif _REG.search(word) or w.lower().startswith("wscript.shell.reg"):
@@ -140,7 +142,7 @@ def hook(sinks_mod: object, rec: Recorder, lang: str) -> None:
 def _vbs_source(data: bytes) -> str:
     text = data.decode("utf-8", "replace") if not data.startswith(b"\xff\xfe") else data.decode("utf-16", "replace")
     if "#@~^" in text[:4096]:                       # encoded VBScript (.vbe): decoded by the own decoder
-        import script_encoder
+        from docutracex.parsers import script_encoder
         dec = script_encoder.decode(text)
         if dec.strip():
             return dec
@@ -157,9 +159,9 @@ def _bat_source(data: bytes) -> str:
 
 
 def run_lnk(data: bytes, rec: Recorder) -> None:
-    import lnk_read
-    from resolve import commands
-    from resolve.sinks import Sinks
+    from docutracex.parsers import lnk_read
+    from docutracex.resolve import commands
+    from docutracex.resolve.sinks import Sinks
     d = lnk_read.parse(data)
     for e in d.get("errors") or []:
         rec.ev("lnk.parse", [e], "other", note="the shortcut is damaged: Windows may refuse it")
@@ -198,7 +200,7 @@ def run_markup(data: bytes, rec: Recorder, kind: str) -> list:
     """HTA / WSF: every <script> block in order, VBScript on the VBScript evaluator, JScript on the JScript one
     (the same WSH / ActiveX model). Encoded blocks (VBScript.Encode / JScript.Encode) are decoded first. What
     needs the browser engine itself (the page's DOM events, an exploit of mshta / IE) is not there."""
-    from resolve import js_eval, vbs_eval
+    from docutracex.resolve import js_eval, vbs_eval
     text = _bat_source(data)
     errors, n = [], 0
     for attrs, code in _SCRIPT.findall(text):
@@ -212,7 +214,7 @@ def run_markup(data: bytes, rec: Recorder, kind: str) -> list:
         if not code.strip():
             continue
         if "#@~^" in code[:4096] or lang.endswith(".encode"):
-            import script_encoder
+            from docutracex.parsers import script_encoder
             code = script_encoder.decode(code) or code
         n += 1
         vb = lang.startswith("vb")
@@ -225,24 +227,209 @@ def run_markup(data: bytes, rec: Recorder, kind: str) -> list:
     return errors
 
 
+# script languages with an evaluator of their own: kind → (module, function or dyn_eval profile, label, stage ext)
+LANGS = {"au3": ("au3_eval", None, "autoit", ".au3"), "sh": ("sh_eval", None, "shell", ".sh"),
+         "tcl": ("tcl_eval", None, "tcl", ".tcl"), "applescript": ("as_eval", None, "applescript", ".applescript"),
+         "php": ("dyn_eval", "PHP", "php", ".php"), "pl": ("dyn_eval", "Perl", "perl", ".pl"),
+         "rb": ("dyn_eval", "Ruby", "ruby", ".rb"), "ahk": ("dyn_eval", "AutoHotkey", "autohotkey", ".ahk")}
+LABELS = {"vbs": "vbscript", "bat": "batch", "lnk": "shortcut", "hta": "hta", "wsf": "wsf", "vba": "vba", "reg": "reg",
+          "url": "url", "wsh": "wsh", "inf": "inf", "msc": "msc", **{k: v[2] for k, v in LANGS.items()}}
+
+
+def run_lang(kind: str, data: bytes, rec: Recorder):  # noqa: ANN201
+    import importlib
+    mod, prof, _label, ext = LANGS[kind]
+    m = importlib.import_module(f"docutracex.resolve.{mod}")
+    rec.ext = ext
+    code = _bat_source(data)
+    return m.resolve_lang(code, prof) if prof else m.resolve(code)
+
+
+_REG_KEY = re.compile(r"^\[(-?)([^\]]+)\]\s*$")
+_REG_VAL = re.compile(r'^(@|"(?:[^"\\]|\\.)*")\s*=\s*(.*)$')
+_HIVES = {"HKEY_CURRENT_USER": "HKCU", "HKEY_LOCAL_MACHINE": "HKLM", "HKEY_CLASSES_ROOT": "HKCR", "HKEY_USERS": "HKU"}
+
+
+def _reg_data(v: str) -> str:
+    v = v.strip()
+    if v.startswith('"'):
+        return v[1:-1].replace('\\"', '"').replace("\\\\", "\\") if v.endswith('"') else v[1:]
+    m = re.match(r"(?i)dword:([0-9a-f]{1,8})$", v)
+    if m:
+        return str(int(m.group(1), 16))
+    m = re.match(r"(?i)hex(?:\((\w+)\))?:(.*)$", v)
+    if m:
+        raw = bytes(int(b, 16) for b in re.findall(r"[0-9a-fA-F]{2}", m.group(2)))
+        if (m.group(1) or "").lower() in ("2", "7"):              # REG_EXPAND_SZ / REG_MULTI_SZ: UTF-16
+            return raw.decode("utf-16-le", "replace").replace("\x00", " ").strip()
+        return raw.hex()
+    return v
+
+
+def run_reg(data: bytes, rec: Recorder) -> None:
+    """A registry import file (regedit / reg import): every key and value it would write or delete."""
+    text = _bat_source(data).replace("\\\r\n", "").replace("\\\n", "")     # continued hex lines
+    key, n = "", 0
+    for line in text.splitlines():
+        line = line.strip()
+        m = _REG_KEY.match(line)
+        if m:
+            hive, _, rest = m.group(2).partition("\\")
+            key = _HIVES.get(hive.upper(), hive) + ("\\" + rest if rest else "")
+            if m.group(1):
+                rec.ev("reg.DeleteKey", [key], "registry", "", path=key)
+                key = ""
+            continue
+        m = _REG_VAL.match(line)
+        if key and m:
+            name = "(Default)" if m.group(1) == "@" else _reg_data(m.group(1))
+            val = m.group(2).strip()
+            n += 1
+            if val == "-":
+                rec.ev("reg.DeleteValue", [f"{key}\\{name}"], "registry", "", path=f"{key}\\{name}")
+            else:
+                d = _reg_data(val)
+                rec.ev("reg.SetValue", [f"{key}\\{name} = {d}"], "registry", "reg_write_value",
+                       path=f"{key}\\{name}", data=d)
+    if not n:
+        rec.ev("reg.parse", ["no value in the file"], "other", note="not a registry import file, or an empty one")
+
+
+def _ini(text: str) -> dict[str, list[tuple[str, str]]]:
+    out: dict[str, list[tuple[str, str]]] = {}
+    sec = ""
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith(";"):
+            continue
+        if line.startswith("[") and "]" in line:
+            sec = line[1:line.index("]")].strip().lower()
+            out.setdefault(sec, [])
+            continue
+        k, _, v = line.partition("=")
+        out.setdefault(sec, []).append((k.strip(), v.strip()) if _ else ("", line))
+    return out
+
+
+def _launch(cmd: str, via: str, kind: str) -> None:
+    from docutracex.resolve import commands
+    from docutracex.resolve.sinks import Sinks
+    commands.launch(Sinks(kind), cmd, (via,), None, via)
+
+
+def run_url(data: bytes, rec: Recorder) -> None:
+    """An Internet shortcut: the URL Explorer opens (a web page, a file on a share / WebDAV, a search-ms: query…)."""
+    ini = _ini(_bat_source(data))
+    vals = {k.lower(): v for k, v in ini.get("internetshortcut", [])}
+    url = vals.get("url", "")
+    if re.match(r"(?i)https?://", url):
+        rec.ev("url.open", [url], "network", "http_request", "opened in the browser: nothing was fetched", url=url)
+    elif url:
+        rec.ev("url.open", [url], "process", "process_create",
+               "opens or runs what it points to (a file on a share / WebDAV, a protocol handler)", command_line=url)
+    for k in ("iconfile", "workingdirectory"):
+        if vals.get(k, "").startswith("\\\\") or re.match(r"(?i)(?:https?|file)://", vals.get(k, "")):
+            rec.ev(f"url.{k}", [vals[k]], "network", "connect",
+                   "a remote path Explorer reads when it shows the file (credential / NTLM leak)", url=vals[k])
+    if not url:
+        rec.ev("url.parse", ["no URL= in [InternetShortcut]"], "other")
+
+
+def run_wsh(data: bytes, rec: Recorder) -> None:
+    """A WSH settings file: it only names the script Windows Script Host runs."""
+    vals = {k.lower(): v for k, v in _ini(_bat_source(data)).get("scriptfile", [])}
+    path = vals.get("path", "")
+    rec.ev("wsh.run", [path or "<no Path=>"], "process", "process_create" if path else "",
+           "runs that script with Windows Script Host (not in the sample: analyse it with the case)",
+           command_line=f"wscript.exe {path}" if path else "")
+
+
+def run_inf(data: bytes, rec: Recorder) -> None:
+    """A setup INF (cmstp / InfDefaultInstall / rundll32 setupapi): its commands, the scriptlets it registers and its
+    registry entries."""
+    ini = _ini(_bat_source(data))
+    refs: dict[str, list[str]] = {}
+    for sec in ini.values():
+        for k, v in sec:
+            kl = k.lower()
+            if kl in ("runpresetupcommands", "runpostsetupcommands", "registerocxs", "unregisterocxs", "addreg"):
+                refs.setdefault(kl, []).extend(x.strip().lower() for x in v.split(",") if x.strip())
+    n = 0
+    for kl, secs in refs.items():
+        for name in secs:
+            for k, v in ini.get(name.split(":")[0], []):
+                line = (f"{k}={v}" if k else v).strip()
+                if not line:
+                    continue
+                n += 1
+                if kl in ("runpresetupcommands", "runpostsetupcommands"):
+                    _launch(line.split(";")[0].strip().strip('"'), kl, "inf")   # recorded as it launches
+                elif kl in ("registerocxs", "unregisterocxs"):
+                    tgt = line.strip('"')
+                    rec.ev(f"inf.{kl}", [tgt], "process", "process_create",
+                           "registers / unregisters it with regsvr32 (a scriptlet URL runs its code)",
+                           command_line=f"regsvr32 /s {tgt}")
+                    u = re.search(r"(?i)https?://[^\s,\"']+", tgt)
+                    if u:
+                        rec.ev("inf.scriptlet", [u.group(0)], "network", "http_request",
+                               "the scriptlet regsvr32 / scrobj would fetch and run (Squiblydoo)", url=u.group(0))
+                else:
+                    parts = [x.strip().strip('"') for x in line.split(",")]
+                    if len(parts) >= 2:
+                        path = f"{parts[0]}\\{parts[1]}" + (f"\\{parts[2]}" if len(parts) > 2 and parts[2] else "")
+                        d = parts[4] if len(parts) > 4 else ""
+                        rec.ev("inf.AddReg", [f"{path} = {d}"], "registry", "reg_write_value", path=path, data=d)
+    if not n:
+        rec.ev("inf.parse", ["no commands, OCX or AddReg section referenced"], "other")
+
+
+_MSC_SCRIPT = re.compile(r"(?is)\b(javascript|vbscript)\s*:\s*(.+?)(?=[\"'<]|$)")
+
+
+def run_msc(data: bytes, rec: Recorder) -> list:
+    """A Management Console file (.msc): the script it hides in its strings (GrimResource: res://apds.dll redirect
+    with a javascript: target, taskpad links) and any <script> block, on the evaluators."""
+    import html
+    import urllib.parse
+    from docutracex.resolve import js_eval, vbs_eval
+    text = html.unescape(html.unescape(_bat_source(data)))
+    errors, n = [], 0
+    for lang, code in _MSC_SCRIPT.findall(text):
+        code = urllib.parse.unquote(code).strip()
+        if not code:
+            continue
+        n += 1
+        vb = lang.lower() == "vbscript"
+        rec.ext = ".vbs" if vb else ".js"
+        rec.ev("msc.script", [f"{lang}: {code[:200]}"], "loading", "",
+               "script in the console's strings, run when the snap-in loads (GrimResource / taskpad)")
+        s = vbs_eval.resolve(code) if vb else js_eval.resolve(code)
+        errors += list(getattr(s, "errors", None) or [])
+    if "<script" in text.lower():
+        errors += run_markup(text.encode("utf-8"), rec, "msc")
+    elif not n:
+        rec.ev("msc.parse", ["no script in the console"], "other", note="nothing for the evaluators to run")
+    return errors
+
+
 def main(argv: list[str]) -> int:
     zpath, kind, src, out = argv[1:5]
     sys.path.insert(0, zpath)
     os.makedirs(out, exist_ok=True)
     rec = Recorder(out)
-    from resolve import sinks
-    hook(sinks, rec, {"vbs": "vbscript", "bat": "batch", "lnk": "shortcut", "hta": "hta", "wsf": "wsf", "vba": "vba"}[kind])
+    from docutracex.resolve import sinks
+    hook(sinks, rec, LABELS[kind])
     with open(src, "rb") as f:
         data = f.read()
     try:
         if kind == "vbs":
-            from resolve import vbs_eval
+            from docutracex.resolve import vbs_eval
             s = vbs_eval.resolve(_vbs_source(data))
         elif kind == "bat":
-            from resolve import bat_eval
+            from docutracex.resolve import bat_eval
             s = bat_eval.resolve(_bat_source(data))
         elif kind == "vba":                         # {"code": the modules joined, "ctx": what the document holds}
-            from resolve import vba_eval
+            from docutracex.resolve import vba_eval
             proj = json.loads(data.decode("utf-8"))
             ctx = proj.get("ctx") or {}
             if isinstance(ctx.get("cells"), list):
@@ -253,6 +440,15 @@ def main(argv: list[str]) -> int:
             s = None
             for e in run_markup(data, rec, kind)[:20]:
                 rec.ev("evaluator.error", [e], "other", note="the evaluator stopped here; what came before is recorded")
+        elif kind in LANGS:
+            s = run_lang(kind, data, rec)
+        elif kind == "msc":
+            s = None
+            for e in run_msc(data, rec)[:20]:
+                rec.ev("evaluator.error", [e], "other", note="the evaluator stopped here; what came before is recorded")
+        elif kind in ("reg", "url", "wsh", "inf"):
+            s = None
+            {"reg": run_reg, "url": run_url, "wsh": run_wsh, "inf": run_inf}[kind](data, rec)
         else:
             s = None
             run_lnk(data, rec)

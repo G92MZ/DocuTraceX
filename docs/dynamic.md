@@ -125,6 +125,14 @@ static analysis does) and run in the sandbox on the own VBA evaluator, entry poi
 `Workbook_Open`, control events…) with the document's text, properties, document variables, cells and form controls.
 A file with no macros ends as `not_supported`; what Office itself does (DDE, OLE, remote templates, XLM) is not run.
 
+The same evaluators run **AutoIt** (`.au3`), **shell** (`.sh`), **PHP**, **Perl**, **Ruby**, **Tcl**, **AutoHotkey**
+and **AppleScript**. Windows "launcher" files are read for what Windows would do with them: a **`.reg`** gives its
+registry writes and deletions (a Run key is persistence in the Timeline), a **`.url`** the URL Explorer opens (a
+`file://` / UNC target is a launch, a remote `IconFile` a credential leak), a **`.wsh`** the script it runs, a setup
+**`.inf`** (cmstp) its `RunPre/PostSetupCommands` (through the launcher model), the scriptlets it (un)registers and its
+`AddReg` entries, and a **`.msc`** the `javascript:` / `vbscript:` it hides in its strings (GrimResource) or its
+`<script>` blocks, run on the evaluators. Compiled AutoIt (`.a3x`) is not run.
+
 ## The Dynamic tab
 
 Every trace has a **Timeline**: what the run did, in order, as the events Windows would have logged — Sysmon
