@@ -1,3 +1,9 @@
+## 1.358.7 — 2026-12-15 (#462)
+
+**box-js runs scripts again**
+
+- Extended mode in Dynamic (and box-js in the JavaScript tab) failed on every script with `dynamicOnclickHandlers is not defined`; box-js now loads its Windows Script Host emulation and records downloads, files and commands as before.
+
 ## 1.358.6 — 2026-12-15 (#461)
 
 **Dynamic no longer emulates documents and unknown scripts as shellcode**

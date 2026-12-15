@@ -230,7 +230,7 @@ def run(code: str, name: str = "sample.js") -> dict[str, Any]:
             return {"tool": TOOL, "events": [], "stages": [], "error": str(exc)}
         _file_shim(bindir)
         rec = toolrun.run(
-            [str(node), str(runner), str(src), f"--output-dir={outdir}", "--no-shell-error", "--no-kill",
+            [str(node), str(runner), str(src), f"--output-dir={outdir}", "--prepended-code=default", "--no-shell-error", "--no-kill",
              f"--timeout={_TIMEOUT_S}", "--loglevel=warning", "--no-echo"],
             "box-js (WSH emulation)", timeout=tmo(_TIMEOUT_S + 40), cwd=tdp,
             extra_env={"PATH": str(bindir) + os.pathsep + toolrun.env().get("PATH", "")},

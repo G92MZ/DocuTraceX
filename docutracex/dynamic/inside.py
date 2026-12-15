@@ -1595,7 +1595,10 @@ def run_script():
                 raise RuntimeError("neither STPyV8 (the own WSH model) nor box-js is installed in this image: run "
                                    "prepare_dtx.sh again and create a new image")
             # never --download: box-js then only pretends to fetch URLs; shell commands are logged, not run
-            cmd = [_XT.get("node") or "node", BOXJS, src, "--output-dir=" + out, "--no-kill", "--no-shell-error",
+            # --prepended-code=default: box-js 1.9.x only loads its WSH / DOM boilerplate when asked, but always
+            # appends code that uses it (dynamicOnclickHandlers): without it every script fails
+            cmd = [_XT.get("node") or "node", BOXJS, src, "--output-dir=" + out, "--prepended-code=default", "--no-kill",
+                   "--no-shell-error",
                    "--no-echo", f"--timeout={limit}"]
     else:
         tool = "box-ps"
