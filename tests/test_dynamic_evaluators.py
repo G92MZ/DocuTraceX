@@ -159,3 +159,29 @@ def test_registry_file_url_and_wsh(env) -> None:  # noqa: F811
     assert t["processes"][0]["command_line"].startswith("file://") and t["network"]
     _r, t = _run(env, _sample("wsh/sample_dynamic_factura.wsh"), "sample_dynamic_factura.wsh")
     assert t["processes"][0]["command_line"] == "wscript.exe C:\\Users\\Public\\factura_2026-0187.vbs"
+
+
+def test_containers_run_what_a_victim_opens(env) -> None:  # noqa: F811
+    iso = _sample("disk-images/sample_lnk_rundll32.iso")
+    assert runs.kind_of(iso, "factura.iso") == "container"
+    r, t = _run(env, iso, "factura.iso")
+    assert r["kind"] == "lnk" and r["container"]["ran"] == "factura.pdf.lnk"
+    assert set(r["container"]["files"]) == {"leeme.txt", "factura.pdf.lnk", "factlib.dll"}
+    assert "opened as Explorer would show it" in r["warnings"][0]
+    assert any("factlib.dll" in str(p["command_line"]) for p in t["processes"])
+    one = _sample("onenote/sample_notes.one")
+    r, t = _run(env, one, "sample_notes.one")
+    assert r["kind"] == "hta" and r["container"]["ran"].endswith(".hta") and t["processes"]
+
+
+def test_a_container_with_nothing_to_run() -> None:
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("factura_2026-0187.pdf", b"%PDF-1.7 inert")
+    out = runs._execute(buf.getvalue(), "factura.zip", image=None, exe="wsl.exe",
+                        run=lambda a: (_ for _ in ()).throw(AssertionError("no WSL call")),
+                        long_run=lambda a: (_ for _ in ()).throw(AssertionError("no WSL call")))
+    assert out["state"] == "not_supported" and "none a victim would run" in out["error"]
+    assert out["container_files"] == ["factura_2026-0187.pdf"]

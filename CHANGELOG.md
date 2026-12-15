@@ -1,3 +1,10 @@
+## 1.364.0 — 2026-12-16 (#468)
+
+**Dynamic opens ISO, archives and OneNote and runs what a victim would**
+
+- Running an ISO / IMG, ZIP / 7z / RAR / CAB / TAR or OneNote file in Dynamic now opens it and runs the file a victim would double-click (a shortcut first, then a script, a program…), with the rest of the container next to it.
+- The run says which file ran and lists the others; a container with nothing runnable ends as not supported.
+
 ## 1.363.0 — 2026-12-16 (#467)
 
 **Dynamic runs many more file types**
