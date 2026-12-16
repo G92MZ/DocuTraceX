@@ -1,3 +1,9 @@
+## 1.383.1 — 2026-12-17 (#499)
+
+**PE: which CodeVirtualizer VM (TIGER, FISH or DOLPHIN)**
+
+- A program protected with Oreans CodeVirtualizer now says which of its virtual machines protects it: TIGER, FISH or DOLPHIN. The VM is recognised by its handler code.
+
 ## 1.383.0 — 2026-12-17 (#498)
 
 **PE: VMProtect 3.x, CodeVirtualizer, Enigma Protector and code obfuscators are named**
