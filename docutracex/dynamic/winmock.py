@@ -132,7 +132,7 @@ class Win:
 
     # -- the API
     def call(self, dll: str, name: str, args: list):
-        api = f"{(dll or 'C').lower().removesuffix('.dll')}.{name}"
+        api = f"{_nodll(dll or 'C')}.{name}"
         n = name.lower()
         key = n[:-1] if n.endswith(("a", "w")) and n[:-1] in _KNOWN else n
         a = list(args) + [0] * 12
@@ -277,6 +277,12 @@ _KNOWN = {"createprocess", "loadlibrary", "loadlibraryex", "getmodulehandle", "r
           "regsetkeyvalue", "internetconnect", "httpopenrequest", "enumdatetimeformats", "enumtimeformats",
           "enumfonts", "enumfontfamilies", "enumuilanguages", "certenumsystemstore", "callwindowproc"}
 _CAT = {"showwindow": "other", "getconsolewindow": "other"}
+
+
+def _nodll(dll) -> str:
+    """kernel32.dll → kernel32 (no str.removesuffix: winmock also runs on Python 3.8 for its bytecode)."""
+    d = str(dll).lower()
+    return d[:-4] if d.endswith(".dll") else d
 
 
 def _base(p: str) -> str:
@@ -998,7 +1004,7 @@ def _ps_answer(win: Win, msg: dict, base64) -> int:
     if "real" in msg:                               # the script got real memory there: the model mirrors it
         addr = int(msg["real"])
         win.mem[addr] = bytearray(int(msg.get("size") or 0))
-        win.event(f"{str(msg.get('dll') or 'kernel32').lower().removesuffix('.dll')}.{msg.get('name')}", args,
+        win.event(f"{_nodll(msg.get('dll') or 'kernel32')}.{msg.get('name')}", args,
                   hex(addr), "memory")
         return addr
     for addr, b64 in msg.get("mem") or []:

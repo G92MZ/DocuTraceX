@@ -6,7 +6,7 @@
 set -eu
 [ "$(id -u)" = 0 ] || { echo 'Run it as root (wsl -d <distro> -u root ...), see the Dynamic tab setup steps.'; exit 1; }
 
-echo "[1/6] packages"
+echo "[1/7] packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq python3 python3-venv python3-dev build-essential git iproute2 curl ca-certificates \
@@ -19,7 +19,7 @@ apt-get install -y -qq mono-runtime mono-mcs libmono-cecil-cil libmono-system-co
 # calls with ASM. From Ubuntu's own repository.
 apt-get install -y -qq openjdk-21-jdk-headless libasm-java >/dev/null
 
-echo "[2/6] worker user dtx (non-root, no login shell, no privileged group, not in sudoers)"
+echo "[2/7] worker user dtx (non-root, no login shell, no privileged group, not in sudoers)"
 id -u dtx >/dev/null 2>&1 || useradd -m -s /usr/sbin/nologin dtx
 for g in sudo adm wheel admin docker lxd lxc disk shadow; do gpasswd -d dtx "$g" >/dev/null 2>&1 || true; done
 grep -rlsE '(^|[^#[:alnum:]_])dtx([^[:alnum:]_]|$)' /etc/sudoers.d | xargs -r rm -f
@@ -40,8 +40,18 @@ BOXPS_COMMIT=f9d9498b98976b026e7ba13ec3e8404fa0e19557
 # Extended mode (scripts with their own interpreter): winmock runs Lua (LuaJIT, through lupa) and Python scripts
 # with their calls into Windows answered by a model.
 LUPA=2.8
+# Python bytecode: one CPython per version (python-build-standalone), minor:version:release:sha256 x86_64:sha256 aarch64
+PYTHONS="
+3.8:3.8.20:20241002:a3a75094545912d4e9413673441b3f0d2e58ce9b264477f910800148801ccf11:75a187ebfab81096e3f3d91d70c1349e64defbdfb0e8a067cb5233d017655e31
+3.9:3.9.25:20251031:fe04e8b27bd69ca2144fc542428f8b9b5287b6a2e45516a4acfe2c2bc3102773:2f17406709afd0f07674dd3ce92a4b23c6adf8baac3f402555d192e0f3333bef
+3.10:3.10.20:20260718:3d71c71aad818dab1776dca94f76667d88126e06623d916a21371117d17d21e7:7590cad6d464d9cfc7f30ec15a6ab919113fa0d265406882f8605a79d3a43bfa
+3.11:3.11.15:20260718:23ccae6f1ff73e8aa8378436f869da003b8eb7d6c95f2bc706f494115ba1447d:d42df045860a70cc94b2752e98874876190198f24f3e16f83f3ec5ad2d696d31
+3.12:3.12.13:20260718:5854aa6ec71cad00334d5065633c210b2e7feb40956767a59a91791cadcf0b79:f226576b91491ffa5739aa85726521e9031f4d87f80627d64ed348ac77cb31e9
+3.13:3.13.14:20260718:571a710c62520b26dbadbd16e8850e24565c01dea94440223bc16caa21614021:8d5ac68458a4df9bc3c349d607da2674d8390ad26162482b17215563e45aca83
+3.14:3.14.6:20260718:86bf107f65fc30b56f2b263b26797fcbb1661f5315910cdbf27f733eb8738b74:c2a2caa03aa9beb77a5bbb5a009c8fe77b96a56925da2dba18095237e30faf04
+"
 
-echo "[3/6] speakeasy $SPEAKEASY and Qiling $QILING, each in its own venv"
+echo "[3/7] speakeasy $SPEAKEASY and Qiling $QILING, each in its own venv"
 mkdir -p /opt/dtx
 [ -x /opt/dtx/speakeasy/bin/python ] || python3 -m venv /opt/dtx/speakeasy
 /opt/dtx/speakeasy/bin/pip install -q --upgrade pip
@@ -50,7 +60,7 @@ mkdir -p /opt/dtx
 /opt/dtx/qiling/bin/pip install -q --upgrade pip
 /opt/dtx/qiling/bin/pip install -q "qiling==$QILING"
 
-echo "[4/6] extended mode: box-js $BOXJS, PowerShell $PWSH, box-ps and winmock (lupa $LUPA) (scripts run inside the sandbox)"
+echo "[4/7] extended mode: box-js $BOXJS, PowerShell $PWSH, box-ps and winmock (lupa $LUPA) (scripts run inside the sandbox)"
 [ -x /opt/dtx/winmock/bin/python ] || python3 -m venv /opt/dtx/winmock
 /opt/dtx/winmock/bin/pip install -q --upgrade pip
 /opt/dtx/winmock/bin/pip install -q "lupa==$LUPA"
@@ -76,7 +86,28 @@ if [ "$(git -C /opt/dtx/box-ps rev-parse HEAD 2>/dev/null)" != "$BOXPS_COMMIT" ]
   git -C /opt/dtx/box-ps checkout -q FETCH_HEAD
 fi
 
-echo "[5/6] Qiling rootfs at commit $ROOTFS_COMMIT"
+echo "[5/7] CPython 3.8-3.14 in /opt/dtx/py (Python bytecode runs on its own version)"
+# python-build-standalone builds (install_only_stripped), pinned by version and SHA-256. A .pyc / PyInstaller /
+# py2exe / cx_Freeze program's bytecode only runs on the Python that compiled it: DocuTraceX picks one by its magic.
+case "$(uname -m)" in x86_64) PYARCH=x86_64 ;; aarch64) PYARCH=aarch64 ;; *) PYARCH= ;; esac
+mkdir -p /opt/dtx/py
+for spec in $PYTHONS; do
+  minor=${spec%%:*}; rest=${spec#*:}; full=${rest%%:*}; rest=${rest#*:}; rel=${rest%%:*}; rest=${rest#*:}
+  sha_x64=${rest%%:*}; sha_arm=${rest#*:}
+  [ -n "$PYARCH" ] || { echo "  no CPython build for $(uname -m): Python bytecode only runs on winmock's Python"; break; }
+  [ "$PYARCH" = x86_64 ] && sha=$sha_x64 || sha=$sha_arm
+  if [ "$(/opt/dtx/py/$minor/bin/python3 -I -c 'import platform; print(platform.python_version())' 2>/dev/null)" = "$full" ]; then
+    continue
+  fi
+  f="cpython-$full+$rel-$PYARCH-unknown-linux-gnu-install_only_stripped.tar.gz"
+  curl -fsSL -o /tmp/dtx-py.tgz "https://github.com/astral-sh/python-build-standalone/releases/download/$rel/$(echo "$f" | sed 's/+/%2B/')"
+  echo "$sha  /tmp/dtx-py.tgz" | sha256sum -c - >/dev/null || { echo "CPython $full download: SHA-256 mismatch"; rm -f /tmp/dtx-py.tgz; exit 1; }
+  rm -rf "/opt/dtx/py/$minor" && mkdir -p "/opt/dtx/py/$minor"
+  tar xzf /tmp/dtx-py.tgz -C "/opt/dtx/py/$minor" --strip-components=1 && rm -f /tmp/dtx-py.tgz
+  echo "  CPython $full"
+done
+
+echo "[6/7] Qiling rootfs at commit $ROOTFS_COMMIT"
 if [ "$(git -C /opt/dtx/qiling-rootfs rev-parse HEAD 2>/dev/null)" != "$ROOTFS_COMMIT" ]; then
   rm -rf /opt/dtx/qiling-rootfs
   git init -q /opt/dtx/qiling-rootfs
@@ -85,7 +116,7 @@ if [ "$(git -C /opt/dtx/qiling-rootfs rev-parse HEAD 2>/dev/null)" != "$ROOTFS_C
 fi
 chown -R root:root /opt/dtx && chmod -R go-w /opt/dtx
 
-echo "[6/6] /etc/wsl.conf and /opt/dtx/boot.sh (take effect after a restart)"
+echo "[7/7] /etc/wsl.conf and /opt/dtx/boot.sh (take effect after a restart)"
 cat > /opt/dtx/boot.sh <<'BOOT'
 #!/bin/sh
 # DocuTraceX sandbox, run at every boot ([boot] command): no network, no DNS tunnel, no shared mounts.

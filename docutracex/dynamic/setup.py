@@ -13,7 +13,8 @@ STEPS = [
      "text": "In PowerShell. Do not use the distro you work in: it will lose its network and Windows drives.",
      "command": f"wsl --install Ubuntu-24.04 --name {DISTRO}"},
     {"title": "Download the preparation script",
-     "text": "It installs speakeasy and Qiling, creates the non-root user dtx and writes /etc/wsl.conf "
+     "text": "It installs speakeasy and Qiling (plus the script tools, Mono, the JDK and CPython 3.8–3.14 for Python "
+             "bytecode), creates the non-root user dtx and writes /etc/wsl.conf "
              "(no Windows drives, no Windows programs, no network after the restart). Read it before running it.",
      "download": "/api/dynamic/setup/script"},
     {"title": "Run it once as root, while the distro still has network",

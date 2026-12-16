@@ -323,7 +323,8 @@
               <div class="dyn-actions"><button id="dyn-image" class="btn btn-primary" type="button" disabled title="Pick a distro that passes every check">Crear imagen</button>
                 <span class="hint-line">kept in</span><input id="dyn-dir" class="dyn-dir" type="text"><button id="dyn-dir-save" class="btn btn-ghost btn-sm" type="button">Save folder</button></div>
               <div id="dyn-job" class="hint-line"></div>
-              <div id="dyn-images"></div></div>
+              <div id="dyn-images"></div>
+              <div id="dyn-pynote" class="hint-line" hidden></div></div>
           </div>
 
           <div class="dyn-pane" data-dyn-pane="run">
@@ -390,7 +391,7 @@
                 <tr><th>CHM (compiled HTML help)</th><td>its pages' scripts and the HTML Help control used as a launcher (ShortCut); VHD and CHM need 7-Zip in tools/7zip</td></tr>
                 <tr><th>.NET assemblies</th><td>Mono, with Assembly.Load / Process.Start / WebClient / HttpClient / files / registry / Sleep rewritten to recorders (also when called by reflection); every assembly loaded from memory kept and run the same way. P/Invoke into Windows fails and is listed</td></tr>
                 <tr><th>Java (.jar)</th><td>the JVM with DocuTraceX's agent: Runtime.exec / ProcessBuilder, URL, java.net.http, sockets, files, sleep, exit and classes defined in memory rewritten to recorders (also when called by reflection); the in-memory classes kept</td></tr>
-                <tr><th>Python bytecode: .pyc, PyInstaller, py2exe, cx_Freeze</th><td>winmock: the entry script's bytecode on the image's Python when it is its version, else its complete pycdc source; another version without pycdc is not run</td></tr>
+                <tr><th>Python bytecode: .pyc, PyInstaller, py2exe, cx_Freeze</th><td>winmock: the entry script's bytecode on the image's Python of its version (CPython 3.8–3.14, picked by the magic number), else its complete pycdc source; a version the image lacks (2.7, a newer one) without pycdc is not run</td></tr>
                 <tr><th>Office macros (VBA, Excel 4.0 / XLM)</th><td>the own VBA and XLM evaluators: entry points (AutoOpen, Auto_Open…) with the document's text, properties, cells and controls</td></tr>
               </tbody></table></div>
             <div class="dyn-card"><h3>Not covered: needs a real Windows or a real network</h3>
@@ -409,6 +410,7 @@
                 <tr><th>VM-based protectors</th><td>VMProtect, Themida, CodeVirtualizer: very slow under emulation and they detect it.</td></tr>
                 <tr><th>Anti-analysis, time bombs</th><td>Checks for a real machine, uptime or hardware, or waits of hours: the emulator is detected or the run's time ends first.</td></tr>
                 <tr><th>macOS, Android</th><td>Mach-O and APK have no runner in the image.</td></tr>
+                <tr><th>Python 2.7 or newer than 3.14</th><td>Their bytecode only runs as its pycdc source (no 2.7 build in the image; a new Python needs a DocuTraceX update and prepare_dtx.sh again: the Sandbox tab warns when one is out).</td></tr>
                 <tr><th>Nuitka</th><td>Compiled to C: there is no Python bytecode to run, so the program itself is emulated (speakeasy) like any PE; a onefile's payload is unpacked by the static analysis.</td></tr>
               </tbody></table></div>
           </div>

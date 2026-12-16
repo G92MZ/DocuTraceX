@@ -1512,6 +1512,22 @@ def _clip(o, n=4096):
     return o
 
 
+def _bytecode_python():
+    """The Python that runs the script: the runner's own (winmock's venv), or for bytecode of another version its
+    CPython in /opt/dtx/py/<version> (prepare_dtx.sh installs 3.8–3.14)."""
+    import os
+    ver = str(CFG.get("python") or "")
+    if not ver:
+        return sys.executable
+    if not _re.fullmatch(r"[23]\.[0-9]{1,2}", ver):
+        raise RuntimeError(f"bad Python version {ver[:20]!r}")
+    py = os.path.join(_XT.get("pyroot") or "/opt/dtx/py", ver, "bin", "python3")
+    if not os.access(py, os.X_OK):
+        raise RuntimeError(f"Python {ver} is not installed in this image ({py}): run prepare_dtx.sh again (it "
+                           "installs CPython 3.8–3.14) and create a new image")
+    return py
+
+
 def run_script():
     import base64
     import hashlib
@@ -1634,7 +1650,7 @@ def run_script():
             if not os.path.exists(cp):
                 with open(cp, "wb") as f:
                     f.write(cdata)
-        cmd = [sys.executable, "-I", wm, lang, src, out]
+        cmd = [_bytecode_python(), "-I", wm, lang, src, out]
     elif CFG["kind"] == "js":
         # DocuTraceX's own WSH / ActiveX model (js_sandbox on STPyV8) runs first; box-js, while it is still
         # in the image, runs next to it and the two are compared. Without STPyV8 only box-js runs.
