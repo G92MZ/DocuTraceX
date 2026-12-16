@@ -202,7 +202,7 @@ def test_only_wslconfig_warnings_reach_the_run(env, monkeypatch) -> None:
 
 def test_unknown_types_are_not_emulated_as_shellcode() -> None:
     assert runs.kind_of(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "factura.msi") == "unsupported"
-    assert runs.kind_of(b"PK\x03\x04rest", "factura.jar") == "unsupported"
+    assert runs.kind_of(b"PK\x03\x04rest", "factura.apk") == "unsupported"
     assert runs.kind_of(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "x") == "unsupported"
     assert runs.kind_of(b"@echo off\r\nstart x.exe\r\n", "run") == "unsupported"
     assert runs.kind_of(b"\xfc\x48\x83\xe4\xf0\xe8", "x") == "shellcode"

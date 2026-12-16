@@ -41,13 +41,14 @@ PYTHON = {"pe": "/opt/dtx/speakeasy/bin/python", "shellcode": "/opt/dtx/speakeas
           "elf": "/opt/dtx/qiling/bin/python", "js": "/usr/bin/python3", "ps": "/usr/bin/python3",
           "lua": "/opt/dtx/winmock/bin/python", "py": "/opt/dtx/winmock/bin/python",
           "vbs": "/usr/bin/python3", "bat": "/usr/bin/python3", "lnk": "/usr/bin/python3", "hta": "/usr/bin/python3",
-          "wsf": "/usr/bin/python3", "vba": "/usr/bin/python3", "dotnet": "/usr/bin/python3",
+          "wsf": "/usr/bin/python3", "vba": "/usr/bin/python3", "dotnet": "/usr/bin/python3", "java": "/usr/bin/python3",
           **{k: "/usr/bin/python3" for k in ("au3", "sh", "tcl", "applescript", "php", "pl", "rb", "ahk", "reg", "url", "wsh",
                                               "inf", "msc", "chm")}}
 WINMOCK = Path(__file__).with_name("winmock.py")
 JS_SANDBOX = Path(__file__).resolve().parents[1] / "js_sandbox.py"
 EVALRUN = Path(__file__).with_name("evalrun.py")
 DTXNET = Path(__file__).with_name("dtxnet.cs")
+DTXAGENT = Path(__file__).with_name("DtxAgent.java")
 RESOLVE = Path(__file__).resolve().parents[1] / "resolve"
 PARSERS = Path(__file__).resolve().parents[1] / "parsers"
 
@@ -392,7 +393,7 @@ SCRIPT_KINDS = {".js": "js", ".jse": "js", ".ps1": "ps", ".psm1": "ps", ".lua": 
                 ".vbs": "vbs", ".vbe": "vbs", ".bat": "bat", ".cmd": "bat", ".lnk": "lnk", ".hta": "hta",
                 ".wsf": "wsf", ".au3": "au3", ".sh": "sh", ".bash": "sh", ".tcl": "tcl", ".applescript": "applescript",
                 ".php": "php", ".phtml": "php", ".pl": "pl", ".pm": "pl", ".rb": "rb", ".ahk": "ahk", ".reg": "reg",
-                ".url": "url", ".wsh": "wsh", ".inf": "inf", ".msc": "msc", ".chm": "chm", ".pyc": "py"}
+                ".url": "url", ".wsh": "wsh", ".inf": "inf", ".msc": "msc", ".chm": "chm", ".pyc": "py", ".jar": "java"}
 # run by DocuTraceX's own evaluators (evalrun.py + the resolve package) on the image's Python: no extra tool
 EVAL_KINDS = ("vbs", "bat", "lnk", "hta", "wsf", "vba", "au3", "sh", "tcl", "applescript", "php", "pl", "rb", "ahk",
               "reg", "url", "wsh", "inf", "msc", "chm")
@@ -462,6 +463,8 @@ def payload(sample: bytes, cfg: dict, companions: list[tuple[str, bytes]] | None
     if cfg.get("kind") in ("lua", "py", "ps", "js"):   # winmock goes with the runner (it has no file in the image):
         # Lua / Python always, PowerShell with P/Invoke and Node with an FFI package too
         code = b"WINMOCK_SRC = " + repr(WINMOCK.read_text(encoding="utf-8")).encode() + b"\n" + code
+    if cfg.get("kind") == "java":                 # the Java agent (compiled with javac in the sandbox)
+        code = b"DTXAGENT_SRC = " + repr(DTXAGENT.read_text(encoding="utf-8")).encode() + b"\n" + code
     if cfg.get("kind") == "dotnet":               # the .NET host (compiled with mcs in the sandbox)
         code = b"DTXNET_SRC = " + repr(DTXNET.read_text(encoding="utf-8")).encode() + b"\n" + code
     if cfg.get("kind") in EVAL_KINDS:             # VBScript / batch / shortcut: the own evaluators
@@ -632,7 +635,7 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
     if kind == "unsupported":
         out["state"] = "not_supported"
         out["error"] = (f"{Path(name or 'the file').name}: not a Windows / Linux program, shellcode or a script Dynamic runs "
-                        "(JS, PowerShell, Lua, Python, VBScript, batch, shortcut, HTA, WSF, Office macros, AutoIt, shell, PHP, Perl, Ruby, Tcl, AutoHotkey, AppleScript, .reg / .url / .wsh / .inf / .msc). Emulating it as machine code would only give a meaningless trace; "
+                        "(JS, PowerShell, Lua, Python, .NET, Java, VBScript, batch, shortcut, HTA, WSF, Office macros, AutoIt, shell, PHP, Perl, Ruby, Tcl, AutoHotkey, AppleScript, .reg / .url / .wsh / .inf / .msc). Emulating it as machine code would only give a meaningless trace; "
                         "the static analysis covers it. Raw shellcode: name it .bin.")
         log.append("not run: no runner for this type")
         return out
@@ -665,6 +668,20 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
         out["vba_modules"] = proj["modules"]
         sample = json.dumps({"code": proj["code"], "ctx": proj["ctx"], "xlm_b64": proj.get("xlm_b64") or ""},
                             default=str).encode()
+    if kind == "java":
+        if image is not None and not (image.get("tools") or {}).get("Java"):
+            out["state"] = "not_supported"
+            out["error"] = ("Java (.jar): this image has no JDK (it was created before Java support, or the check "
+                            "failed). Run prepare_dtx.sh again (it installs the JDK and ASM) and create a new image. "
+                            "Meanwhile the static analysis covers it: the Java tab.")
+            log.append("not run: .jar, no Java in the image")
+            return out
+        out["warnings"].append("The .jar runs on the JVM inside the isolated copy, with no network, under DocuTraceX's "
+                               "agent: every class it loads (its own and those it builds in memory, which are kept) has "
+                               "its calls (Runtime.exec, ProcessBuilder, URL, sockets, files, Thread.sleep, System.exit, "
+                               "defineClass…) rewritten to recorders — recorded, never done.")
+        if memdump or (export or "").strip():
+            out["warnings"].append("Memory dump and export are only for Windows PE samples (speakeasy).")
     if kind == "pe" and is_dotnet(sample):
         # speakeasy refuses .NET assemblies (NotSupportedError: no CLR to run the IL): Mono runs them, with their
         # calls rewritten to the recorders (dtxnet.cs). An image without Mono: nothing is imported for a run that
@@ -756,9 +773,9 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
             out["error"] = "The arguments have an unclosed quote or end in a backslash: fix them and run again."
             return out
         out["arguments"] = arguments
-        if kind not in ("pe", "elf", "dotnet"):
-            out["warnings"].append("Arguments are only used with programs: Windows PE (speakeasy), .NET (Mono) and "
-                                   "Linux ELF (Qiling).")
+        if kind not in ("pe", "elf", "dotnet", "java"):
+            out["warnings"].append("Arguments are only used with programs: Windows PE (speakeasy), .NET (Mono), Java "
+                                   "and Linux ELF (Qiling).")
     if kind == "pe":
         companions, renamed, missing = setnames.fix(sample, companions, arguments)
         if renamed:
@@ -821,7 +838,7 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
                             if c.get("warn") and not c["ok"] and c["id"].startswith("host:")]
         cfg = {"kind": kind, "name": Path(name).name[:100] or "sample", "timeout": timeout, "arch": arch,
                "max_api_calls": MAX_API_CALLS, "memdump": bool(memdump), "export": (export or "").strip()[:100]}
-        if arguments and kind in ("pe", "elf", "dotnet"):
+        if arguments and kind in ("pe", "elf", "dotnet", "java"):
             cfg["arguments"] = arguments
         if builtin_responses and kind in ("pe", "shellcode"):
             cfg["builtin_responses"] = True      # inert answers by file type for the downloads nobody answered

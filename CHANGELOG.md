@@ -1,3 +1,10 @@
+## 1.370.0 — 2026-12-16 (#474)
+
+**Dynamic runs Java (.jar)**
+
+- A .jar now runs in Dynamic on the JVM under DocuTraceX's agent: commands, downloads, connections, files and sleeps are recorded instead of done, and classes it builds in memory (its next stage) are kept for Nested.
+- Run prepare_dtx.sh again (it installs the JDK) and create a new image to use it.
+
 ## 1.369.0 — 2026-12-16 (#473)
 
 **Dynamic runs .NET assemblies**

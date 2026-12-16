@@ -88,6 +88,8 @@ echo "lupa $(/opt/dtx/winmock/bin/python -c "import importlib.metadata as m; pri
 echo "stpyv8 $(/opt/dtx/winmock/bin/python -c "import importlib.metadata as m; print(m.version('stpyv8'))" 2>/dev/null || echo -)"
 echo "mono $(mono --version 2>/dev/null | head -1 | sed -n 's/.*version \\([0-9.]*\\).*/\\1/p' | grep . || echo -)"
 echo "cecil $([ -f /usr/lib/mono-cecil/Mono.Cecil.dll ] && [ -x /usr/bin/mcs ] && echo yes || echo -)"
+echo "java $(java -version 2>&1 | sed -n 's/.*version "\\([0-9][0-9.]*\\)".*/\\1/p' | head -1 | grep . || echo -)"
+echo "asm $([ -f /usr/share/java/asm.jar ] && [ -x /usr/bin/javac ] && [ -x /usr/bin/jar ] && echo yes || echo -)"
 echo "pyver $(/opt/dtx/winmock/bin/python -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>/dev/null || echo -)"
 echo @@probe; timeout 12 python3 -c "{PROBE}" 2>/dev/null
 echo @@lo; ip -o -4 addr show dev lo 2>/dev/null
@@ -199,6 +201,9 @@ def judge(text: str) -> list[dict]:
     add("tool:mono", "Mono (.NET assemblies)", mono != "-", mono if mono != "-" else
         "not installed: .NET assemblies cannot run", "Run prepare_dtx.sh again (it installs Mono, mcs and Mono.Cecil), "
         "then create a new image.", warn=True)
+    java = xt.get("java", "-") if xt.get("asm", "-") != "-" else "-"
+    add("tool:java", "Java (.jar)", java != "-", java if java != "-" else "not installed: .jar files cannot run",
+        "Run prepare_dtx.sh again (it installs the JDK and ASM), then create a new image.", warn=True)
     if xt.get("pyver", "-") != "-":               # bytecode (.pyc, PyInstaller) of this version runs as it is
         add("tool:python", "Python of the scripts (winmock)", True, xt["pyver"], "")
     mpoints = [ln.split()[1] for ln in s.get("mounts", []) if len(ln.split()) > 2]

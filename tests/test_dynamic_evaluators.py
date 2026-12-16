@@ -289,3 +289,31 @@ def test_dotnet_on_mono(env) -> None:  # noqa: F811
     assert any(p["command_line"] == "cmd.exe /c echo Factura 2026-0187" for p in t["processes"])
     ids = [e["EventID"] for e in t["timeline"]]
     assert ids.index(3) < ids.index(11) < ids.index(13) < ids.index(1)
+
+
+def test_java_with_the_agent(env, monkeypatch) -> None:  # noqa: F811
+    import shutil
+    if not (shutil.which("java") and shutil.which("javac") and shutil.which("jar")
+            and Path("/usr/share/java/asm.jar").is_file()):
+        pytest.skip("the JDK / ASM are not installed here")
+    for v in ("JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS"):
+        monkeypatch.delenv(v, raising=False)
+    _with_tools(env, Java="21")
+    jar = _sample("java/sample_java_dynamic_loader.jar")
+    assert runs.kind_of(jar, "factura.jar") == "java"
+    r, t = _run(env, jar, "factura.jar")
+    assert r["kind"] == "java" and r["result"]["tool"] == "java", r["result"].get("log")
+    assert any(c["api"] == "java.lang.ClassLoader.defineClass" for c in t["calls"])
+    assert any(d["name"].endswith("FacturaStage2.class") for d in t["dumps"])
+    urls = [n["url"] for n in t["network"]]
+    assert "http://cdn-update.example.net/factura-2026-0187.jar" in urls and "198.51.100.23:4444" in urls
+    assert any(str(f["path"]).endswith("factura_2026-0187.txt") for f in t["files"])
+    assert any(p["command_line"] == "cmd.exe /c echo Factura 2026-0187" for p in t["processes"])
+
+
+def test_java_needs_a_jdk_in_the_image() -> None:
+    out = runs._execute(_sample("java/sample_java_dynamic_loader.jar"), "factura.jar",
+                        image={"path": "/nonexistent.tar", "tools": {}}, exe="wsl.exe",
+                        run=lambda a: (_ for _ in ()).throw(AssertionError("no WSL")),
+                        long_run=lambda a: (_ for _ in ()).throw(AssertionError("no WSL")))
+    assert out["state"] == "not_supported" and "no JDK" in out["error"]

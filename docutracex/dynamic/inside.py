@@ -1542,7 +1542,39 @@ def run_script():
     node_ffi = CFG["kind"] == "js" and _re.search(rb"""require\s*\(\s*['"`](?:koffi|ffi-napi|ffi|node-ffi|"""
                                                    rb"""@lwahonen/ffi-napi)['"`]""", SAMPLE)
     lang = "ps" if pinvoke else "node" if node_ffi else CFG["kind"]
-    if CFG["kind"] == "dotnet":
+    if CFG["kind"] == "java":
+        # a .jar on the JVM with DtxAgent (shipped with the runner, compiled with javac): every class it loads has its
+        # calls rewritten to the recorders (ASM); winmock's output format
+        tool = "java"
+        asm = "/usr/share/java/asm.jar"
+        if not all(os.path.isfile(p) for p in ("/usr/bin/java", "/usr/bin/javac", "/usr/bin/jar", asm)):
+            raise RuntimeError("the JDK / ASM are not installed in this image: run prepare_dtx.sh again and create a "
+                               "new image")
+        jsrc = os.path.join(work, "DtxAgent.java")
+        with open(jsrc, "w", encoding="utf-8") as f:
+            f.write(globals().get("DTXAGENT_SRC") or "")
+        STATE["last"] = "compiling the Java agent"
+        jenv = {k: v for k, v in env.items()}
+        c = subprocess.run(["/usr/bin/javac", "-nowarn", "-cp", asm, "-d", os.path.join(work, "agent"), jsrc], cwd=work,
+                           env=jenv, capture_output=True, timeout=180, check=False)
+        with open(os.path.join(work, "agent.mf"), "w") as f:
+            f.write(f"Premain-Class: DtxAgent\nClass-Path: {asm}\n")
+        agent = os.path.join(work, "dtxagent.jar")
+        if c.returncode == 0:
+            c = subprocess.run(["/usr/bin/jar", "cfm", agent, os.path.join(work, "agent.mf"), "-C",
+                                os.path.join(work, "agent"), "."], cwd=work, env=jenv, capture_output=True, timeout=120,
+                               check=False)
+        if c.returncode != 0 or not os.path.isfile(agent):
+            raise RuntimeError("the Java agent did not build: " + (c.stdout + c.stderr).decode("utf-8", "replace")[-400:])
+        for cname, cdata in COMPANIONS:           # its libraries next to it (a Class-Path in its manifest)
+            cp = os.path.join(work, _re.sub(r"[^A-Za-z0-9._ -]+", "_", cname).strip(" .")[:100] or "file")
+            if not os.path.exists(cp):
+                with open(cp, "wb") as f:
+                    f.write(cdata)
+        import shlex as _shlex
+        cmd = ["/usr/bin/java", "-Xmx512m", "-XX:+UseSerialGC", "-XX:-UsePerfData", "-Djava.io.tmpdir=" + work,
+               "-javaagent:" + agent + "=" + out, "-jar", src] + _shlex.split(CFG.get("arguments") or "")
+    elif CFG["kind"] == "dotnet":
         # a .NET assembly on Mono: dtxnet.cs (shipped with the runner) compiled with mcs, its calls rewritten to the
         # recorders (Mono.Cecil) before they run; winmock's output format
         tool = "dotnet"
@@ -1697,7 +1729,7 @@ def run_script():
         if data and total + len(data) <= SCRIPT_MAX and not any(a == arc for a, _d, _o in files):
             files.append((arc, data, origin))
             total += len(data)
-    if tool in ("winmock", "evaluator", "dotnet"):
+    if tool in ("winmock", "evaluator", "dotnet", "java"):
         ev = {}
         if os.path.isfile(os.path.join(out, "events.json")):
             with open(os.path.join(out, "events.json"), encoding="utf-8", errors="replace") as f:
@@ -1810,7 +1842,7 @@ def rescue():
     what it saw so far from this thread, then end the process. Best effort: the emulator is still busy."""
     out = {"tool": {"elf": "qiling", "js": "WSH model / box-js", "ps": "box-ps", "lua": "winmock", "py": "winmock",
                    **{k: "evaluator" for k in ("au3", "sh", "tcl", "applescript", "php", "pl", "rb", "ahk", "reg", "url", "wsh",
-                                               "inf", "msc", "chm")}, "dotnet": "dotnet",
+                                               "inf", "msc", "chm")}, "dotnet": "dotnet", "java": "java",
                    "vbs": "evaluator", "bat": "evaluator", "lnk": "evaluator",
                    "hta": "evaluator", "wsf": "evaluator", "vba": "evaluator"}.get(
                CFG["kind"], "speakeasy"), "partial": True,
@@ -1837,7 +1869,7 @@ threading.Thread(target=_stop_waiter, daemon=True).start()
 threading.Thread(target=ticker, daemon=True).start()
 try:
     out = (run_script() if CFG["kind"] in ("js", "ps", "lua", "py", "vbs", "bat", "lnk", "hta", "wsf", "vba", "au3", "sh", "tcl", "applescript", "php",
-                                                 "pl", "rb", "ahk", "reg", "url", "wsh", "inf", "msc", "chm", "dotnet") else run_qiling() if CFG["kind"] == "elf"
+                                                 "pl", "rb", "ahk", "reg", "url", "wsh", "inf", "msc", "chm", "dotnet", "java") else run_qiling() if CFG["kind"] == "elf"
            else run_speakeasy())
     out["elapsed"] = round(time.time() - T0, 1)
     out["stopped"] = STOP.is_set() and not STATE.get("stuck")       # a loop stop is the run's own end
