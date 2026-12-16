@@ -14,7 +14,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_dynamic_runs import Wsl
-from test_dynamic_scripts import env  # noqa: F401 - the fixture
+from test_dynamic_scripts import _run, env  # noqa: F401 - the fixture
 
 from docutracex.dynamic import hardening, pyreleases, runs
 
@@ -70,7 +70,10 @@ def test_image_pythons_old_and_new_images() -> None:
 
 def test_prepare_script_pins_every_python() -> None:
     sh = (ROOT / "docutracex" / "dynamic" / "prepare_dtx.sh").read_text()
+    assert f"PY27={hardening.PY_PINNED['2.7']}" in sh and "PY27_SHA256=" in sh     # 2.7: built from source
     for minor, full in hardening.PY_PINNED.items():
+        if minor == "2.7":
+            continue
         line = next(ln for ln in sh.splitlines() if ln.startswith(f"{minor}:{full}:"))
         parts = line.split(":")
         assert len(parts) == 5 and all(len(h) == 64 for h in parts[3:])
@@ -119,8 +122,10 @@ def test_a_version_the_image_lacks(env, monkeypatch) -> None:  # noqa: F811
     out = runs.execute(_sample("python/sample_pyc_future_magic.pyc"), "factura.pyc", **NO_WSL)
     assert out["state"] == "not_supported" and "not one DocuTraceX knows" in out["error"]
     assert "update DocuTraceX" in out["error"]
+    _tools(env, Pythons=",".join(v for m, v in hardening.PY_PINNED.items() if m != "2.7"))
     out = runs.execute(_sample("python/sample_pyc_py27_dropper.pyc"), "factura.pyc", **NO_WSL)
-    assert out["state"] == "not_supported" and "Python 2.7 is not in the image" in out["error"]
+    assert out["state"] == "not_supported" and "Python 2.7 is not in this image" in out["error"]
+    assert "prepare_dtx.sh again with the 'python' part" in out["error"]
 
 
 def test_py2exe_picks_its_python(env, monkeypatch) -> None:  # noqa: F811
@@ -205,3 +210,23 @@ def test_winmock_on_every_real_python(env, tmp_path, monkeypatch) -> None:  # no
         r = runs.execute(_sample("python/sample_pyc_py38_dropper.pyc"), "factura.pyc", run=w.run,
                          popen=w.popen(env / "stub"), exe="wsl.exe")
         assert r["state"] == "done" and r["python"]["version"] == "3.8", r["error"]
+
+
+@pytest.mark.skipif(not Path("/opt/dtx/py/2.7/bin/python2.7").is_file() and not os.environ.get("DTX_TEST_PY27"),
+                    reason="CPython 2.7 is not built here (prepare_dtx.sh builds it in /opt/dtx/py/2.7)")
+def test_python27_bytecode_on_winmock27(env, monkeypatch) -> None:  # noqa: F811
+    """2.7 bytecode runs on CPython 2.7 under winmock27 (winmock's recorders in Python 2): ctypes.windll memory and
+    threads on the model, the network, processes and written files recorded."""
+    root = Path(os.environ.get("DTX_TEST_PY27") or "/opt/dtx/py")
+    monkeypatch.setitem(runs.XTOOLS, "pyroot", str(root))
+    _tools(env, winmock="1", Python=HERE, Pythons="2.7.18")
+    r, t = _run(env, _sample("python/sample_pyc_py27_winapi.pyc"), "factura27.pyc")
+    assert r["result"]["tool"] == "winmock" and r["python"]["version"] == "2.7", r["result"].get("log")
+    assert "bytecode runs as it is on the image's Python 2.7" in r["warnings"][0]
+    assert any(n["url"] == "http://cdn-update.example.net/factura-2026-0187.bin" for n in t["network"])
+    apis = [c["api"] for c in t["calls"]]
+    assert "kernel32.VirtualAlloc" in apis and "kernel32.CreateThread" in apis
+    ct = next(c for c in t["calls"] if c["api"] == "kernel32.CreateThread")
+    assert "would run 31 bytes of code (not run" in ct["note"]
+    assert any(str(f["path"]).endswith("factura_2026-0187.txt") for f in t["files"])
+    assert any(p["command_line"] == "cmd.exe /c echo Factura 2026-0187" for p in t["processes"])

@@ -138,8 +138,12 @@ records them. The version is read from the bytecode's magic number (the `.pyc` h
 py2exe's `pythonXY.dll`) and the runner starts winmock on that Python. When the image does not have it, the run
 falls back to the source from pycdc (`tools/pycdc`) when it is complete; otherwise it ends as `not_supported` and
 says which version it needs and what to do: *run prepare_dtx.sh again and create a new image* (an image from before
-several Pythons only has winmock's), or *update DocuTraceX* for a version newer than it knows. Python 2.7 has no
-standalone build to pin: 2.7 bytecode only runs as its pycdc source. A PyInstaller executable with no entry script
+several Pythons only has winmock's), or *update DocuTraceX* for a version newer than it knows. **Python 2.7** (old
+PyInstaller / py2exe programs, 2.7 `.pyc`) has no standalone build, so `prepare_dtx.sh` builds CPython 2.7.18 from
+python.org's source (pinned by SHA-256) into `/opt/dtx/py/2.7`. winmock is Python 3, so 2.7 bytecode runs under
+`winmock27.py`, its recorders in Python 2: processes (`subprocess`, `os.system`, `os.popen`), the network (`urllib`,
+`urllib2`, sockets), files written (kept), sleeps (skipped) and `ctypes.windll` on a small Windows model (memory it
+allocates and fills is kept, the code a thread would start is kept, never run). A PyInstaller executable with no entry script
 found is emulated as a PE, as before.
 
 In the static analysis a `.pyc` whose magic number is newer than every Python DocuTraceX knows gets an *info*

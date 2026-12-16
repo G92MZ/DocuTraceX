@@ -1,3 +1,10 @@
+## 1.380.0 — 2026-12-16 (#484)
+
+**Dynamic runs Python 2.7 bytecode**
+
+- prepare_dtx.sh now builds CPython 2.7 too, so old PyInstaller / py2exe programs and 2.7 .pyc files run in Dynamic as they are, not only from decompiled source.
+- They run under winmock's recorders written for Python 2: downloads, processes, files, and ctypes calls into Windows (the code a thread would run is kept, never run). Run prepare_dtx.sh again and create a new image.
+
 ## 1.379.0 — 2026-12-16 (#483)
 
 **Dynamic Java: native code (JNI / JNA) answered by a Windows model**

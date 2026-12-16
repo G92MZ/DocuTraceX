@@ -44,14 +44,14 @@ XPINNED = {"box-js": ("box-js", "1.9.29"), "pwsh": ("PowerShell", "7.4.6"),
            "stpyv8": ("WSH model", "13.1.201.22")}
 # CPython builds (python-build-standalone) in /opt/dtx/py/<minor>/, one per version: bytecode (.pyc, PyInstaller,
 # py2exe, cx_Freeze) only runs on the Python version that compiled it. prepare_dtx.sh installs exactly these.
-PY_PINNED = {"3.8": "3.8.20", "3.9": "3.9.25", "3.10": "3.10.20", "3.11": "3.11.15", "3.12": "3.12.13",
+PY_PINNED = {"2.7": "2.7.18", "3.8": "3.8.20", "3.9": "3.9.25", "3.10": "3.10.20", "3.11": "3.11.15", "3.12": "3.12.13",
              "3.13": "3.13.14", "3.14": "3.14.6"}
 PY_ROOT = "/opt/dtx/py"
 # prepare_dtx.sh installs its tools in parts; a check of a missing tool says which part adds it
 PARTS = {"base": "speakeasy + Qiling: Windows programs, shellcode, Linux ELF",
          "scripts": "box-js, the WSH model, PowerShell + box-ps, winmock: JScript, PowerShell, Lua, Python",
          "dotnet": "Mono: .NET assemblies", "java": "the JDK: .jar files",
-         "python": "CPython 3.8–3.14: Python bytecode of each version"}
+         "python": "CPython 2.7 and 3.8–3.14: Python bytecode of each version"}
 
 
 def add_part(part: str) -> str:
@@ -110,7 +110,7 @@ echo "mono $(mono --version 2>/dev/null | head -1 | sed -n 's/.*version \\([0-9.
 echo "cecil $([ -f /usr/lib/mono-cecil/Mono.Cecil.dll ] && [ -x /usr/bin/mcs ] && [ -f /usr/lib/mono/4.5/System.Net.Http.dll ] && echo yes || echo -)"
 echo "java $(java -version 2>&1 | sed -n 's/.*version "\\([0-9][0-9.]*\\)".*/\\1/p' | head -1 | grep . || echo -)"
 echo "asm $([ -f /usr/share/java/asm.jar ] && [ -x /usr/bin/javac ] && [ -x /usr/bin/jar ] && echo yes || echo -)"
-echo "pythons $(for p in {PY_ROOT}/*/bin/python3; do [ -x "$p" ] && "$p" -I -c "import sys; print('%d.%d.%d' % sys.version_info[:3])" 2>/dev/null; done | tr '\\n' ' ' | sed 's/ *$//; s/ /,/g' | grep . || echo -)"
+echo "pythons $(for p in {PY_ROOT}/*/bin/python3 {PY_ROOT}/2.7/bin/python2.7; do [ -x "$p" ] && "$p" -E -s -c "import sys; print('%d.%d.%d' % sys.version_info[:3])" 2>/dev/null; done | tr '\\n' ' ' | sed 's/ *$//; s/ /,/g' | grep . || echo -)"
 echo "pyver $(/opt/dtx/winmock/bin/python -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>/dev/null || echo -)"
 echo @@probe; timeout 12 python3 -c "{PROBE}" 2>/dev/null
 echo @@lo; ip -o -4 addr show dev lo 2>/dev/null
@@ -233,7 +233,7 @@ def judge(text: str) -> list[dict]:
         add("tool:python", "Python of the scripts (winmock)", True, xt["pyver"], "")
     pys = sorted({v for v in xt.get("pythons", "-").split(",") if re.fullmatch(r"\d+\.\d+\.\d+", v)}, key=_vt)
     have = {".".join(v.split(".")[:2]): v for v in pys}
-    add("tool:pythons", "Pythons for bytecode (3.8–3.14)", bool(pys), ", ".join(pys) if pys else
+    add("tool:pythons", "Pythons for bytecode (2.7, 3.8–3.14)", bool(pys), ", ".join(pys) if pys else
         "not installed: Python bytecode (.pyc, PyInstaller, py2exe, cx_Freeze) only runs when it is the winmock "
         "Python's version", add_part("python"), warn=True)
     if pys:
