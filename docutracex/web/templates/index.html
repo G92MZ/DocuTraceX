@@ -334,7 +334,7 @@
                 <label for="dyn-file-in" class="btn btn-ghost btn-sm" title="One or several files: each one gets its case and its run, queued one after another">Choose files…</label>
                 <span id="dyn-file-name" class="file-name">no file chosen</span>
                 <input type="password" name="password" placeholder="Archive password (infected…)" autocomplete="off">
-                <label class="hint-line" title="An archive whose files are the samples: each one gets its case and run. A file that is not an archive is run as it is."><input type="checkbox" name="unwrap" checked> unwrap archives</label>
+                <label class="hint-line" title="Auto: a password-protected ZIP / 7z / RAR (or one holding only archives) is opened and each file inside gets its case and run; anything else — an ISO / VHD / OneNote, a .jar, a frozen Python program, a document, a plain ZIP — is run as it is. Always / never: force it.">unwrap <select name="unwrap" class="dyn-min"><option value="auto" selected>auto</option><option value="true">always</option><option value="false">never</option></select></label>
                 <label class="hint-line"><input type="checkbox" name="static" checked> static analysis too</label>
                 <label class="hint-line" title="The archive is one set: run one file (main, or its only EXE) with the others next to it — its DLLs (side-loading), data files it reads."><input type="checkbox" name="together"> run together</label>
                 <input type="text" name="main" class="dyn-min" style="width:150px" placeholder="main (auto: the EXE)" maxlength="200">

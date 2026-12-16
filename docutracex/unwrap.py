@@ -53,6 +53,39 @@ def program_zip(path: Path) -> str:
     return ""
 
 
+_BAGS = (".zip", ".7z", ".rar")
+
+
+def sample_bag(path: Path) -> tuple[bool, str]:
+    """Is this upload an archive that only carries samples (open it: each file its own case and run) or a
+    sample in its own right (run it as it is)? For the Dynamic tab's "unwrap: auto".
+
+    Opened: a password-protected ZIP / 7z / RAR (how samples are shared: MalwareBazaar, a RAR of ZIPs) and a
+    plain one whose files are archives themselves. Run as it is: anything that is not an archive, a delivery
+    container a victim opens (ISO / IMG / VHD / CAB / OneNote: Dynamic opens it as Explorer would), a .jar or a
+    frozen Python program, an Office document, and a plain ZIP of loose files (Dynamic opens it as a victim
+    would and runs the entry they would click)."""
+    det = unlock.detect(path)
+    kind = det.get("kind")
+    if kind not in ("zip", "7z", "rar"):
+        return False, f"not an archive of samples ({kind or 'a file'}): run as it is"
+    what = program_zip(path) if kind == "zip" else ""
+    if what:
+        return False, f"a {what}: run as one program"
+    if det.get("encrypted"):
+        return True, "a password-protected archive: each file inside is a sample"
+    if kind == "zip":
+        import zipfile
+        try:
+            with zipfile.ZipFile(path) as z:
+                names = [i.filename.lower() for i in z.infolist() if not i.is_dir()]
+        except (zipfile.BadZipFile, OSError, ValueError):
+            names = []
+        if names and all(n.endswith(_BAGS) for n in names):
+            return True, "an archive of archives: each file inside is a sample"
+    return False, "a plain archive: run as a victim would open it (the entry they would click)"
+
+
 def samples(archive: Path, password: str = "", work: Path | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """The files the archive carries: ``[{name, path, inner: [archive names]}]`` and a report
     ``{kind, password_source, skipped: [...]}``. Raises UnwrapError when it cannot be opened."""

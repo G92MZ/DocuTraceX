@@ -97,6 +97,35 @@ def test_unwrap_takes_a_file_that_is_not_an_archive_as_the_sample(client, monkey
     assert r.status_code == 400 and "two or more files" in r.json()["detail"]
 
 
+def test_unwrap_auto_opens_only_archives_of_samples(client, monkeypatch) -> None:
+    """unwrap=auto: a password-protected archive is opened; a plain ZIP, a .jar or a file is run as it is."""
+    import pyzipper
+    monkeypatch.setattr(queue, "start", lambda a, r, t, arch=None, execute=None, _s=queue.start, **kw: _s(a, r, t, arch, _fake(), **kw))
+    enc = io.BytesIO()
+    with pyzipper.AESZipFile(enc, "w", encryption=pyzipper.WZ_AES) as z:
+        z.setpassword(b"infected")
+        z.writestr("a.bin", SC)
+        z.writestr("b.bin", SC + b"\x90")
+    plain, jar = io.BytesIO(), io.BytesIO()
+    with zipfile.ZipFile(plain, "w") as z:
+        z.writestr("factura.lnk", b"L\0\0\0")
+        z.writestr("factlib.dll", b"MZ")
+    with zipfile.ZipFile(jar, "w") as z:
+        z.writestr("META-INF/MANIFEST.MF", "Main-Class: FacturaLoader\n")
+        z.writestr("FacturaLoader.class", b"\xca\xfe\xba\xbe")
+    for name, data, n, opened in (("muestras.zip", enc.getvalue(), 2, True), ("factura.zip", plain.getvalue(), 1, False),
+                                  ("factura.jar", jar.getvalue(), 1, False), ("factura_wait.exe", b"MZ" + SC, 1, False)):
+        r = client.post("/api/dynamic/upload", data={"unwrap": "auto", "password": "infected", "static": "false"},
+                        files={"file": (name, data)})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert len(body["cases"]) == n and body["unwrapped"] is opened and body["why"], (name, body)
+        if not opened:
+            assert body["cases"][0]["original"]["filename"] == name
+        for c in body["cases"]:
+            _wait(c["task"]["id"])
+
+
 def test_one_at_a_time_live_counter_and_stop(client, monkeypatch) -> None:
     gate = threading.Event()
     r = client.post("/api/cases", files={"file": ("factura.bin", SC)}).json()

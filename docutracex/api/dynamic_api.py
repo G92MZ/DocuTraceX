@@ -177,13 +177,14 @@ async def run_case_file(analysis_id: str = Body(...), path: str = Body(""), minu
 
 @router.post("/upload")
 async def upload_and_run(request: Request, file: UploadFile = File(...), password: str = Form(""),  # noqa: B008
-                         unwrap: bool = Form(False), minutes: int = Form(30), static: bool = Form(True),
+                         unwrap: str = Form("false"), minutes: int = Form(30), static: bool = Form(True),
                          image: str = Form(""), memdump: bool = Form(False), export: str = Form(""),
                          together: bool = Form(False), main: str = Form(""), arguments: str = Form(""),
                          responses: str = Form(""), builtin_responses: bool = Form(True)) -> dict:
     """Upload from the Dynamic tab: the case is marked ``origin: dynamic`` and its file is run. With
     ``unwrap`` every sample inside the archive (password or the usual ones) gets its own case and run. With
-    ``together`` the archive is one set: ``main`` (or its only EXE) is run with the other files next to it."""
+    ``together`` the archive is one set: ``main`` (or its only EXE) is run with the other files next to it.
+    ``unwrap``: true / false / auto (opened only when it is an archive that just carries samples)."""
     from .. import cases as case_service
     from .. import unwrap as unwrapper
     from ..config import settings
@@ -203,6 +204,13 @@ async def upload_and_run(request: Request, file: UploadFile = File(...), passwor
         with up.open("wb") as fh:
             shutil.copyfileobj(file.file, fh)
         items, skipped = [(up, file.filename or "sample", None)], []
+        mode = (unwrap or "").strip().lower()
+        decided = ""
+        if mode == "auto" and not together:
+            opened, decided = unwrapper.sample_bag(up)
+            unwrap = opened
+        else:
+            unwrap = together or mode in ("true", "1", "on", "yes")
         if unwrap:
             try:
                 found, report = unwrapper.samples(up, password, work / "x")
@@ -245,7 +253,7 @@ async def upload_and_run(request: Request, file: UploadFile = File(...), passwor
                                     arguments=arguments, responses=answers,
                                     builtin_responses=builtin_responses).public()
             made.append(m)
-        return {"cases": made, "skipped": skipped}
+        return {"cases": made, "skipped": skipped, "unwrapped": bool(unwrap), "why": decided}
     finally:
         unwrapper.cleanup(work)
 
