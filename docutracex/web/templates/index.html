@@ -330,8 +330,8 @@
           <div class="dyn-pane" data-dyn-pane="run">
             <div class="dyn-card"><h3>Upload a sample</h3>
               <form id="dyn-upload" class="dyn-form">
-                <input type="file" name="file" id="dyn-file-in" class="file-native" required>
-                <label for="dyn-file-in" class="btn btn-ghost btn-sm">Choose file…</label>
+                <input type="file" name="file" id="dyn-file-in" class="file-native" required multiple>
+                <label for="dyn-file-in" class="btn btn-ghost btn-sm" title="One or several files: each one gets its case and its run, queued one after another">Choose files…</label>
                 <span id="dyn-file-name" class="file-name">no file chosen</span>
                 <input type="password" name="password" placeholder="Archive password (infected…)" autocomplete="off">
                 <label class="hint-line" title="An archive whose files are the samples: each one gets its case and run. A file that is not an archive is run as it is."><input type="checkbox" name="unwrap" checked> unwrap archives</label>
