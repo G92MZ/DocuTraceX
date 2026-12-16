@@ -116,6 +116,142 @@ STOP = threading.Event()
 STOPPERS = []
 
 
+# ---- the run watches itself (no eBPF, no privileges: /proc of its own PID namespace). Any process of the run's
+# tree that is not one of the tools the runner starts, and any network socket (TCP / UDP / raw) one of them holds,
+# is something the emulators and models should never let happen: a possible escape attempt, reported as such.
+import re as _wre
+WATCH = {"processes": [], "sockets": []}
+WATCH_SEEN = {"p": set(), "s": set()}
+WATCH_TOOLS = _wre.compile(r"^(python[0-9.]*|mono(-sgen)?|mcs|csc|java|javac|jar|node(js)?|pwsh|dotnet)$")
+WATCH_EVERY = 0.5
+_NET = ("tcp", "tcp6", "udp", "udp6", "raw", "raw6")
+_TCP_STATE = {"01": "established", "02": "syn-sent", "03": "syn-recv", "04": "fin-wait1", "05": "fin-wait2",
+              "06": "time-wait", "07": "close", "08": "close-wait", "09": "last-ack", "0A": "listen", "0B": "closing"}
+
+
+def _proc_stat(root, pid):
+    try:
+        with open(f"{root}/{pid}/stat", "rb") as f:
+            raw = f.read().decode("utf-8", "replace")
+        comm = raw[raw.index("(") + 1:raw.rindex(")")]
+        ppid = int(raw[raw.rindex(")") + 2:].split()[1])
+        return comm, ppid
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _addr(hexaddr):
+    ip, _, port = hexaddr.partition(":")
+    try:
+        b = bytes.fromhex(ip)
+        if len(b) == 4:
+            host = ".".join(str(x) for x in b[::-1])
+        else:
+            words = [b[i:i + 4][::-1] for i in range(0, 16, 4)]
+            host = ":".join(w.hex() for w in words)
+        return f"{host}:{int(port, 16)}"
+    except ValueError:
+        return hexaddr
+
+
+def watch_once(root="/proc", me=None, seen=None):
+    """One look at the run's processes: the new unexpected ones and the network sockets of any of them. ``root``
+    and ``me``: tests point them at a made-up /proc."""
+    import os
+    me = me if me is not None else os.getpid()
+    seen = seen if seen is not None else {"p": set(), "s": set()}
+    procs = {}
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return [], []
+    for n in names:
+        if n.isdigit():
+            st = _proc_stat(root, int(n))
+            if st:
+                procs[int(n)] = st
+    mine = {me}                                  # the runner's descendants (the whole namespace when it is near
+    if me < 50:                                  # its root: something that daemonised is re-parented to pid 1)
+        mine |= set(procs)
+    grew = True
+    while grew:
+        grew = False
+        for pid, (_c, ppid) in procs.items():
+            if pid not in mine and ppid in mine:
+                mine.add(pid)
+                grew = True
+    up, cur = set(), me                          # the launch chain above the runner is not the run
+    while cur in procs and cur not in up:
+        up.add(cur)
+        cur = procs[cur][1]
+    new_p, new_s = [], []
+    pat = WATCH_TOOLS
+    for pid in sorted(mine - up - {me}):
+        comm, ppid = procs[pid]
+        if pat.match(comm) or pid in seen["p"] or len(seen["p"]) >= 200:
+            continue
+        seen["p"].add(pid)
+        try:
+            with open(f"{root}/{pid}/cmdline", "rb") as f:
+                cmd = f.read(2000).replace(b"\0", b" ").decode("utf-8", "replace").strip()
+        except OSError:
+            cmd = ""
+        new_p.append({"pid": pid, "ppid": ppid, "comm": comm, "cmdline": cmd,
+                      "parent": procs.get(ppid, ("?", 0))[0], "t": round(time.time() - T0, 1)})
+    for pid in sorted(mine - (up - {me})):
+        try:
+            fds = os.listdir(f"{root}/{pid}/fd")
+        except OSError:
+            continue
+        inodes = set()
+        for fd in fds:
+            try:
+                link = os.readlink(f"{root}/{pid}/fd/{fd}")
+            except OSError:
+                continue
+            if link.startswith("socket:["):
+                inodes.add(link[8:-1])
+        if not inodes:
+            continue
+        for proto in _NET:
+            try:
+                with open(f"{root}/{pid}/net/{proto}", encoding="ascii", errors="replace") as f:
+                    rows = f.read().splitlines()[1:]
+            except OSError:
+                continue
+            for row in rows:
+                c = row.split()
+                if len(c) < 10 or c[9] not in inodes or (proto, c[9]) in seen["s"] or len(seen["s"]) >= 200:
+                    continue
+                seen["s"].add((proto, c[9]))
+                new_s.append({"proto": proto, "local": _addr(c[1]), "remote": _addr(c[2]),
+                              "state": _TCP_STATE.get(c[3], c[3]) if proto.startswith("tcp") else "",
+                              "pid": pid, "comm": procs[pid][0], "t": round(time.time() - T0, 1)})
+    return new_p, new_s
+
+
+def watcher():
+    while not DONE.is_set():
+        try:
+            p, s = watch_once(seen=WATCH_SEEN)
+            WATCH["processes"] += p
+            WATCH["sockets"] += s
+        except Exception:  # noqa: BLE001, S110 - best effort, never stops the run
+            pass
+        time.sleep(WATCH_EVERY)
+
+
+def watch_report():
+    """What the watch saw, for the result ({} when nothing)."""
+    try:
+        p, s = watch_once(seen=WATCH_SEEN)      # a last look: what started since the previous one
+        WATCH["processes"] += p
+        WATCH["sockets"] += s
+    except Exception:  # noqa: BLE001, S110
+        pass
+    return {k: v for k, v in WATCH.items() if v}
+
+
 def _on_stop(_sig, _frm):
     # Stop button / time limit: end the emulation but still report everything seen so far.
     STOP.set()
@@ -1877,12 +2013,15 @@ def rescue():
         if CFG.get("memdump"):
             out["memdump_error"] = "skipped: the emulator did not stop"
     out.update(elapsed=round(time.time() - T0, 1), stopped=True, sandbox=SANDBOX)
+    if any(WATCH.values()):
+        out["watch"] = {k: v for k, v in WATCH.items() if v}
     emit("result", out)
     os._exit(0)
 
 
 threading.Thread(target=_stop_waiter, daemon=True).start()
 threading.Thread(target=ticker, daemon=True).start()
+threading.Thread(target=watcher, daemon=True).start()
 try:
     out = (run_script() if CFG["kind"] in ("js", "ps", "lua", "py", "vbs", "bat", "lnk", "hta", "wsf", "vba", "au3", "sh", "tcl", "applescript", "php",
                                                  "pl", "rb", "ahk", "reg", "url", "wsh", "inf", "msc", "chm", "dotnet", "java") else run_qiling() if CFG["kind"] == "elf"
@@ -1890,6 +2029,9 @@ try:
     out["elapsed"] = round(time.time() - T0, 1)
     out["stopped"] = STOP.is_set() and not STATE.get("stuck")       # a loop stop is the run's own end
     out["sandbox"] = SANDBOX
+    w = watch_report()
+    if w:
+        out["watch"] = w
     emit("result", out)
 except Exception as e:  # noqa: BLE001
     import traceback

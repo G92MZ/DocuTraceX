@@ -961,6 +961,15 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
               timeout, cancel, on_progress,
               lambda: run([exe, "-d", distro, "-u", "root", "--exec", "pkill", "-USR1", "-f", "dtxboot"]),
               lambda: run([exe, "--terminate", distro]))
+        if isinstance(out.get("result"), dict) and out["result"].get("watch"):
+            w = out["result"]["watch"]
+            out["warnings"].insert(0, "Possible escape attempt / activity outside the emulator: the run's own watch saw "
+                                   + ", ".join(x for x in (f"{len(w.get('processes') or [])} unexpected process(es)"
+                                                           if w.get("processes") else "",
+                                                           f"{len(w.get('sockets') or [])} network socket(s)"
+                                                           if w.get("sockets") else "") if x)
+                                   + " (see Highlights). The isolated copy contained it and was destroyed; look at "
+                                     "what the sample did right before.")
         if isinstance(out.get("result"), dict):
             out["result"]["builtin_responses"] = bool(builtin_responses and kind in ("pe", "shellcode"))
             for k in ("companions", "arguments", "renamed", "responses"):

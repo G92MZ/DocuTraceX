@@ -299,6 +299,14 @@ interop. So each run stacks, from the outside in:
    refused (x86_64 and aarch64; other architectures do not run). The filter is inherited across `execve`, so it
    also binds WSL's `/init` if a Windows program were started.
    If any layer cannot be applied, nothing runs.
+6. **The run watches itself.** While it runs, the runner reads `/proc` of its own PID namespace every half second
+   (no eBPF, no privileges): any process of the run that is not one of the tools it starts itself (`python*`,
+   `mono`, `mcs`, `java` / `javac` / `jar`, `node`, `pwsh`) and any network socket (TCP, UDP, raw) held by any of
+   them is reported. With the emulators and models in place neither should ever happen, so each one is a
+   **highlight** (category *escape*: *possible escape attempt / activity outside the emulator*, with the process'
+   command line and parent, or the socket's addresses, state and owner) and the first **warning** of the run. Best
+   effort: a process that lives less than half a second can be missed; unix sockets are not listed (the network
+   namespace is empty anyway).
 
 DocuTraceX reads at most 512 MB of output from a run (past that the run is killed), checks that the
 disposable copy is really unregistered, and warns when other WSL distros were running.
