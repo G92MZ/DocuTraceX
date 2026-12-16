@@ -1,3 +1,10 @@
+## 1.379.0 — 2026-12-16 (#483)
+
+**Dynamic Java: native code (JNI / JNA) answered by a Windows model**
+
+- A .jar that loads native code no longer just fails: JNI native methods are recorded (the bytes they get are kept) and JNA calls into kernel32 go to a model of Windows, like .NET's P/Invoke.
+- Memory a loader fills and the code it would start with CreateThread are kept for Nested, never run; WinExec / CreateProcess show as launches.
+
 ## 1.378.0 — 2026-12-16 (#482)
 
 **Why Dynamic does not run macOS programs**

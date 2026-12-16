@@ -347,7 +347,13 @@ A **Java archive** (`.jar`) runs on the JDK (installed by `prepare_dtx.sh`, with
 defines from memory, which are kept as dumps — is rewritten as it loads, so `Runtime.exec` / `ProcessBuilder.start`,
 `URL.openStream` / `openConnection`, file writes (`Files.write`, `FileOutputStream.write`), `Thread.sleep`,
 `System.exit` and `defineClass` go to recorders: recorded, never done. `java.net.http.HttpClient.send` / `sendAsync` and `Files.copy` are recorded too, and a call made **by
-reflection** (`Method.invoke`) of any of them goes through the same recorders. Sockets are refused by a socket
+reflection** (`Method.invoke`) of any of them goes through the same recorders. **Native code** never loads on Linux, so it is
+answered by a model: `System.loadLibrary` / `System.load` are recorded (a DLL file it loads by path is kept); a
+JNI `native` method gets a body that records its arguments (a `byte[]` it hands over is kept) and returns a default
+value; **JNA** (`Native.load` / `loadLibrary` → a proxy of the interface, `Native.register` direct mappings) goes to a
+small model of the Windows API like the .NET one — `VirtualAlloc` / `RtlMoveMemory` / `WriteProcessMemory` keep the
+bytes, `CreateThread` / `CreateRemoteThread` / `QueueUserAPC` record the code they would run (kept, never run),
+`CreateProcess` / `ShellExecute` / `WinExec` are launches, `URLDownloadToFile` a download. Sockets are refused by a socket
 factory that records the address. An image without Java ends the run as `not_supported`.
 
 A **.NET assembly** runs on **Mono** (installed by `prepare_dtx.sh`; speakeasy has no CLR and refuses .NET). Before
@@ -369,7 +375,7 @@ another process are kept as dumps), `VirtualProtect` is recorded (*made executab
 injection*). `CreateProcess` (with its `PROCESS_INFORMATION` filled), `OpenProcess`, `NtUnmapViewOfSection`,
 `SetThreadContext`, `LoadLibrary`, `WinExec` / `ShellExecute`, `URLDownloadToFile` and `Sleep` are recorded; any
 other Windows call is listed and answered 1. Out / ref arguments are written back. Externs into non-Windows
-libraries still go to Mono (and are listed if they fail). JNI in Java is not modelled yet. A library with no entry point is loaded but not run. An image without Mono ends the run as `not_supported`
+libraries still go to Mono (and are listed if they fail). A library with no entry point is loaded but not run. An image without Mono ends the run as `not_supported`
 (run `prepare_dtx.sh` again and create a new image). `HttpClient` (`GetStringAsync`, `GetByteArrayAsync`, `GetStreamAsync`, `GetAsync`, `PostAsync`,
 `SendAsync`) is recorded and answered empty. Calls made **by reflection** reach the recorders too: `MethodBase.Invoke`,
 `Type.InvokeMember` and `Delegate.CreateDelegate` look the target up in the same table.
