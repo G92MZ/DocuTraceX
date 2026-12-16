@@ -297,6 +297,13 @@ silently cut. An unknown export fails the run with the list of exports.
 A file with no runner (a document, archive, installer…) is not emulated as shellcode either:
 the run ends as `not_supported` at once. Raw shellcode is recognised as such, or by naming it `.bin`.
 
+A **Java archive** (`.jar`) runs on the JDK (installed by `prepare_dtx.sh`, with ASM) under DocuTraceX's agent
+(`dynamic/DtxAgent.java`, compiled with `javac` at each run): every class the sample loads — its own and those it
+defines from memory, which are kept as dumps — is rewritten as it loads, so `Runtime.exec` / `ProcessBuilder.start`,
+`URL.openStream` / `openConnection`, file writes (`Files.write`, `FileOutputStream.write`), `Thread.sleep`,
+`System.exit` and `defineClass` go to recorders: recorded, never done. Sockets are refused by a socket factory that
+records the address. An image without Java ends the run as `not_supported`.
+
 A **.NET assembly** runs on **Mono** (installed by `prepare_dtx.sh`; speakeasy has no CLR and refuses .NET). Before
 any of it runs, a small host (`dynamic/dtxnet.cs`, compiled with `mcs` at each run) rewrites its IL with Mono.Cecil:
 every call to `Assembly.Load(byte[])` / `AppDomain.Load` / `LoadFile`, `Process.Start`, `WebClient` (download / upload),
