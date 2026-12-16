@@ -397,3 +397,20 @@ def test_dotnet_pinvoke_goes_to_the_model(env) -> None:  # noqa: F811
     assert any(n.endswith("written_into_self.exe") for n in dumps)
     assert any("would run 51 bytes" in h["text"] for h in t["highlights"])
     assert "Factura 2026-0187 ok" in r["result"]["log"]                    # out-params came back: it ran to the end
+
+
+def test_java_jni_and_jna(env, monkeypatch) -> None:  # noqa: F811
+    import shutil
+    if not (shutil.which("java") and shutil.which("javac") and Path("/usr/share/java/asm.jar").is_file()):
+        pytest.skip("the JDK / ASM are not installed here")
+    for v in ("JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS"):
+        monkeypatch.delenv(v, raising=False)
+    _with_tools(env, Java="21")
+    r, t = _run(env, _sample("java/sample_java_dynamic_native.jar"), "factura_native.jar")
+    apis = [c["api"] for c in t["calls"]]
+    assert "java.lang.System.loadLibrary" in apis and "jni.FacturaNative.decrypt" in apis
+    assert "com.sun.jna.Native.load" in apis and "kernel32.VirtualAlloc" in apis
+    ct = next(c for c in t["calls"] if c["api"] == "kernel32.CreateThread")      # the "shellcode": kept, never run
+    assert "would run 51 bytes of code" in ct["note"] and "not run" in ct["note"]
+    assert any(d["name"].endswith(("code_at_20000000.bin", "FacturaNative_decrypt.bin")) for d in t["dumps"])
+    assert any(p["command_line"] == "cmd.exe /c echo Factura 2026-0187" for p in t["processes"])

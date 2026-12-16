@@ -57,6 +57,19 @@ public final class DtxAgent {
         // files copied from a stream (a download saved) or from another file
         map("java/nio/file/Files", "copy", "(Ljava/io/InputStream;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)J", "filesCopyIn", "(Ljava/io/InputStream;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)J");
         map("java/nio/file/Files", "copy", "(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)Ljava/nio/file/Path;", "filesCopy", "(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)Ljava/nio/file/Path;");
+        // native code: the DLL never loads on Linux; JNA's Windows calls go to the model (Win)
+        map("java/lang/System", "loadLibrary", "(" + S + ")V", "loadLibrary", "(" + S + ")V");
+        map("java/lang/System", "load", "(" + S + ")V", "loadFile", "(" + S + ")V");
+        map("java/lang/Runtime", "loadLibrary", "(" + S + ")V", "rtLoadLibrary", "(Ljava/lang/Runtime;" + S + ")V");
+        map("java/lang/Runtime", "load", "(" + S + ")V", "rtLoadFile", "(Ljava/lang/Runtime;" + S + ")V");
+        for (String n : new String[] {"load", "loadLibrary"}) {
+            for (String r : new String[] {"Lcom/sun/jna/Library;", O}) {
+                map("com/sun/jna/Native", n, "(" + S + C + ")" + r, "jnaLoad", "(" + S + C + ")" + O);
+                map("com/sun/jna/Native", n, "(" + S + C + "Ljava/util/Map;)" + r, "jnaLoadMap", "(" + S + C + "Ljava/util/Map;)" + O);
+            }
+        }
+        map("com/sun/jna/Native", "register", "(" + S + ")V", "jnaRegister", "(" + S + ")V");
+        map("com/sun/jna/Native", "register", "(" + C + S + ")V", "jnaRegister2", "(" + C + S + ")V");
         // reflection: a call made by name reaches the recorders too
         map("java/lang/reflect/Method", "invoke", "(" + O + "[" + O + ")" + O, "reflInvoke", "(Ljava/lang/reflect/Method;" + O + "[" + O + ")" + O);
     }
@@ -233,12 +246,334 @@ public final class DtxAgent {
     }
 
     // ---------------------------------------------------------------- the rewriter
+    // ---------------------------------------------------------------- native code (JNI, JNA)
+    public static void loadLibrary(String lib) {
+        ev("java.lang.System.loadLibrary", new String[] {lib}, "loading", "module_load",
+           "a native library (JNI): never loaded on Linux; its native methods are answered by the model", "path", lib);
+    }
+    public static void loadFile(String path) {
+        File f = new File(path == null ? "" : path);
+        String arc = "";
+        try { if (f.isFile() && f.length() < (64 << 20)) arc = keep("native", f.getName(), Files.readAllBytes(f.toPath()), "the native library it loads: " + path); }
+        catch (IOException e) { }
+        ev("java.lang.System.load", new String[] {path}, "loading", "module_load",
+           "a native library (JNI): never loaded" + (arc.isEmpty() ? "" : "; kept (" + arc + ")"), "path", path);
+    }
+    public static void rtLoadLibrary(Runtime r, String lib) { loadLibrary(lib); }
+    public static void rtLoadFile(Runtime r, String p) { loadFile(p); }
+    static final Map<String, String> registered = new HashMap<>();
+    public static void jnaRegister(String lib) {
+        ev("com.sun.jna.Native.register", new String[] {lib}, "loading", "module_load", "JNA direct mapping: its native methods go to the model");
+    }
+    public static void jnaRegister2(Class<?> c, String lib) { registered.put(c.getName(), lib); jnaRegister(lib); }
+    public static Object jnaLoadMap(String lib, Class<?> iface, Map<?, ?> opts) { return jnaLoad(lib, iface); }
+    public static Object jnaLoad(String lib, Class<?> iface) {
+        ev("com.sun.jna.Native.load", new String[] {lib, iface == null ? "?" : iface.getName()}, "loading", "module_load",
+           "JNA: every call of " + (iface == null ? "the interface" : iface.getSimpleName()) + " goes to the model of " + lib, "path", lib);
+        return java.lang.reflect.Proxy.newProxyInstance(iface.getClassLoader(), new Class<?>[] {iface}, (proxy, m, a) -> {
+            if (m.getDeclaringClass() == Object.class) {
+                switch (m.getName()) {
+                    case "hashCode": return System.identityHashCode(proxy);
+                    case "equals": return proxy == a[0];
+                    default: return "JNA(" + lib + ")";
+                }
+            }
+            return Win.call(lib, m.getName(), a == null ? new Object[0] : a, m.getReturnType());
+        });
+    }
+    // a JNI native method (its DLL is not there): a JNA direct mapping of a Windows API goes to the model, anything
+    // else is recorded with its arguments (a byte[] it hands over is kept) and answered with a default value
+    public static Object nativeCall(String cls, String name, String desc, Object[] a) {
+        String lib = registered.get(cls.replace('/', '.'));
+        org.objectweb.asm.Type ret = org.objectweb.asm.Type.getReturnType(desc);
+        Class<?> rc = Win.cls(ret);
+        if (lib != null || Win.knows(name)) return Win.call(lib == null ? "kernel32" : lib, name, a, rc);
+        List<String> shown = new ArrayList<>();
+        for (Object o : a) {
+            if (o instanceof byte[]) {
+                byte[] b = (byte[]) o;
+                String arc = keep("native", cls.replace('/', '_') + "_" + name + ".bin", b, "bytes handed to the native method " + name);
+                shown.add(b.length + " bytes" + (arc.isEmpty() ? "" : " (" + arc + ")"));
+            } else shown.add(Win.show(o));
+        }
+        ev("jni." + cls.replace('/', '.') + "." + name, shown.toArray(new String[0]), "loading", "",
+           "a native method (JNI): its DLL never loads here; answered with a default value");
+        return Win.as(0, rc);
+    }
+
+    // a small model of the Windows API for JNA / JNI calls (memory, threads, processes), as winmock / the .NET model
+    static final class Win {
+        static long nextAddr = 0x20000000L, nextHandle = 0x100;
+        static final TreeMap<Long, byte[]> mem = new TreeMap<>();
+        static final Map<Long, String> handles = new HashMap<>();
+        static final Set<String> KNOWN = new HashSet<>(Arrays.asList("virtualalloc", "virtualallocex", "localalloc",
+            "globalalloc", "heapalloc", "virtualprotect", "virtualprotectex", "rtlmovememory", "rtlcopymemory", "copymemory",
+            "writeprocessmemory", "ntwritevirtualmemory", "createthread", "createremotethread", "ntcreatethreadex",
+            "queueuserapc", "ntqueueapcthread", "createprocess", "openprocess", "loadlibrary", "getprocaddress",
+            "getmodulehandle", "resumethread", "setthreadcontext", "waitforsingleobject", "closehandle",
+            "shellexecute", "winexec", "regsetvalueex", "regcreatekeyex", "urldownloadtofile", "sleep"));
+        static String key(String n) {
+            String k = n.toLowerCase(Locale.ROOT);
+            if ((k.endsWith("a") || k.endsWith("w")) && KNOWN.contains(k.substring(0, k.length() - 1))) k = k.substring(0, k.length() - 1);
+            return k;
+        }
+        static boolean knows(String n) { return KNOWN.contains(key(n)); }
+        static long n(Object o) {
+            if (o == null) return 0;
+            if (o instanceof Number) return ((Number) o).longValue();
+            if (o instanceof Boolean) return ((Boolean) o) ? 1 : 0;
+            try {                                   // a JNA Pointer / PointerType: its address
+                for (Class<?> c = o.getClass(); c != null; c = c.getSuperclass())
+                    for (String f : new String[] {"peer", "pointer"}) {
+                        try {
+                            java.lang.reflect.Field fl = c.getDeclaredField(f);
+                            fl.setAccessible(true);
+                            Object v = fl.get(o);
+                            return v instanceof Number ? ((Number) v).longValue() : n(v);
+                        } catch (NoSuchFieldException e) { }
+                    }
+            } catch (Exception e) { }
+            return 0;
+        }
+        static String str(Object o) {
+            if (o == null) return "";
+            if (o instanceof String) return (String) o;
+            if (o instanceof char[]) return new String((char[]) o);
+            String c = o.getClass().getName();
+            return c.endsWith("WString") ? o.toString() : "";
+        }
+        static String show(Object o) {
+            if (o == null) return "null";
+            if (o instanceof byte[]) return ((byte[]) o).length + " bytes";
+            if (o instanceof Number) {
+                long v = ((Number) o).longValue();
+                return handles.containsKey(v) ? handles.get(v) : (v > 0xFFFF ? "0x" + Long.toHexString(v) : String.valueOf(v));
+            }
+            String s = str(o);
+            return s.isEmpty() ? o.getClass().getSimpleName() : s;
+        }
+        static Class<?> cls(org.objectweb.asm.Type t) {
+            switch (t.getSort()) {
+                case org.objectweb.asm.Type.VOID: return void.class;
+                case org.objectweb.asm.Type.BOOLEAN: return boolean.class;
+                case org.objectweb.asm.Type.INT: return int.class;
+                case org.objectweb.asm.Type.LONG: return long.class;
+                case org.objectweb.asm.Type.SHORT: return short.class;
+                case org.objectweb.asm.Type.BYTE: return byte.class;
+                case org.objectweb.asm.Type.CHAR: return char.class;
+                case org.objectweb.asm.Type.FLOAT: return float.class;
+                case org.objectweb.asm.Type.DOUBLE: return double.class;
+                default: return Object.class;
+            }
+        }
+        static Object as(long v, Class<?> rc) {
+            if (rc == void.class || rc == Void.class) return null;
+            if (rc == boolean.class || rc == Boolean.class) return v != 0;
+            if (rc == int.class || rc == Integer.class) return (int) v;
+            if (rc == long.class || rc == Long.class) return v;
+            if (rc == short.class || rc == Short.class) return (short) v;
+            if (rc == byte.class || rc == Byte.class) return (byte) v;
+            if (rc == char.class || rc == Character.class) return (char) v;
+            if (rc == float.class || rc == Float.class) return (float) v;
+            if (rc == double.class || rc == Double.class) return (double) v;
+            if (rc.getName().startsWith("com.sun.jna.") && v != 0) {
+                try { return rc.getConstructor(long.class).newInstance(v); } catch (Exception e) { return null; }
+            }
+            return null;
+        }
+        static long alloc(long size, String where) {
+            long a = nextAddr;
+            nextAddr += Math.max(0x1000, (size + 0xFFF) & ~0xFFFL);
+            if (where.equals("self")) mem.put(a, new byte[(int) Math.min(Math.max(size, 1), 64 << 20)]);
+            return a;
+        }
+        static boolean write(long addr, byte[] d) {
+            Map.Entry<Long, byte[]> e = mem.floorEntry(addr);
+            if (e == null || addr - e.getKey() + d.length > e.getValue().length) return false;
+            System.arraycopy(d, 0, e.getValue(), (int) (addr - e.getKey()), d.length);
+            return true;
+        }
+        static byte[] read(long addr) {
+            Map.Entry<Long, byte[]> e = mem.floorEntry(addr);
+            if (e == null || addr - e.getKey() >= e.getValue().length) return new byte[0];
+            byte[] b = Arrays.copyOfRange(e.getValue(), (int) (addr - e.getKey()), e.getValue().length);
+            int end = b.length;
+            while (end > 0 && b[end - 1] == 0) end--;
+            return Arrays.copyOf(b, end);
+        }
+        static byte[] data(Object o, long len) {
+            if (o instanceof byte[]) {
+                byte[] b = (byte[]) o;
+                return len > 0 && len < b.length ? Arrays.copyOf(b, (int) len) : b;
+            }
+            long a = n(o);
+            byte[] r = read(a);
+            return len > 0 && len < r.length ? Arrays.copyOf(r, (int) len) : r;
+        }
+        static long handle(String what) { long h = nextHandle; nextHandle += 4; handles.put(h, what); return h; }
+        static String proc(Object o) {
+            long v = n(o);
+            return v == -1 || v == 0xFFFFFFFFL || v == 0 ? "self" : handles.getOrDefault(v, "process 0x" + Long.toHexString(v));
+        }
+        static long runCode(String api, long addr, String where) {
+            byte[] code = where.equals("self") ? read(addr) : new byte[0];
+            String arc = code.length == 0 ? "" : keep("native", "code_at_" + Long.toHexString(addr)
+                + (code.length > 1 && code[0] == 'M' && code[1] == 'Z' ? ".exe" : ".bin"), code, "code it would run through " + api);
+            ev(api, new String[] {"0x" + Long.toHexString(addr)}, "memory", "", "would run " + code.length + " bytes of code"
+               + (where.equals("self") ? "" : " in " + where) + " (not run: kept" + (arc.isEmpty() ? "" : ", " + arc) + ")");
+            return handle("thread");
+        }
+        static Object call(String lib, String name, Object[] a, Class<?> rc) {
+            String l = lib == null ? "" : lib.toLowerCase(Locale.ROOT).replaceAll("\\.dll$", "");
+            String api = l + "." + name, k = key(name);
+            Object[] x = Arrays.copyOf(a, Math.max(a.length, 12));
+            List<String> shown = new ArrayList<>();
+            for (Object o : a) shown.add(show(o));
+            String[] args = shown.toArray(new String[0]);
+            long r;
+            switch (k) {
+                case "virtualalloc": case "localalloc": case "globalalloc": case "heapalloc":
+                    r = alloc(n(x[k.equals("heapalloc") ? 2 : 1]), "self");
+                    ev(api, args, "memory", "", "0x" + Long.toHexString(r));
+                    return as(r, rc);
+                case "virtualallocex":
+                    r = alloc(n(x[2]), proc(x[0]));
+                    ev(api, args, "memory", "", "in " + proc(x[0]) + ": 0x" + Long.toHexString(r));
+                    return as(r, rc);
+                case "virtualprotect": case "virtualprotectex": {
+                    long prot = n(x[k.equals("virtualprotect") ? 2 : 3]);
+                    ev(api, args, "memory", "", (prot & 0xF0) != 0 ? "made executable (in the model only)" : "");
+                    return as(1, rc);
+                }
+                case "rtlmovememory": case "rtlcopymemory": case "copymemory": {
+                    byte[] d = data(x[1], n(x[2]));
+                    boolean ok = write(n(x[0]), d);
+                    ev(api, new String[] {show(x[0]), d.length + " bytes"}, "memory", "", ok ? "" : "outside the model's memory: not written");
+                    return as(n(x[0]), rc);
+                }
+                case "writeprocessmemory": case "ntwritevirtualmemory": {
+                    byte[] d = data(x[2], n(x[3]));
+                    String t = proc(x[0]);
+                    if (t.equals("self")) write(n(x[1]), d);
+                    keep("native", "written_into_" + t.replace(' ', '_') + ".bin", d, "bytes written into " + t + " (" + name + ")");
+                    ev(api, new String[] {t, show(x[1]), d.length + " bytes"}, "process", "",
+                       t.equals("self") ? "writes into its own memory" : "writes " + d.length + " bytes into another process (" + t + ")");
+                    return as(k.equals("ntwritevirtualmemory") ? 0 : 1, rc);
+                }
+                case "createthread": return as(runCode(api, n(x[2]), "self"), rc);
+                case "createremotethread": return as(runCode(api, n(x[3]), proc(x[0])), rc);
+                case "ntcreatethreadex": return as(runCode(api, n(x[4]), proc(x[3])) * 0, rc);
+                case "queueuserapc": case "ntqueueapcthread": return as(runCode(api, n(x[k.equals("queueuserapc") ? 0 : 1]), "a thread") > 0 ? 1 : 0, rc);
+                case "createprocess": {
+                    String line = (str(x[1]).isEmpty() ? str(x[0]) : str(x[1])).trim();
+                    ev(api, new String[] {line}, "process", "process_create", (n(x[5]) & 4) != 0 ? "suspended" : "would run (recorded, not run)",
+                       "command_line", line);
+                    return as(1, rc);
+                }
+                case "shellexecute": {
+                    String line = (str(x[2]) + " " + str(x[3])).trim();
+                    ev(api, new String[] {line}, "process", "process_create", "would run (recorded, not run)", "command_line", line);
+                    return as(42, rc);
+                }
+                case "winexec": {
+                    ev(api, new String[] {str(x[0])}, "process", "process_create", "would run (recorded, not run)", "command_line", str(x[0]));
+                    return as(33, rc);
+                }
+                case "urldownloadtofile": {
+                    ev(api, new String[] {str(x[1]), str(x[2])}, "network", "http_request", "the network is not there: nothing was fetched", "url", str(x[1]));
+                    return as(0, rc);
+                }
+                case "openprocess":
+                    r = handle("pid " + n(x[2]));
+                    ev(api, args, "process", "", "a handle to process " + n(x[2]));
+                    return as(r, rc);
+                case "loadlibrary": case "getmodulehandle":
+                    r = handle(str(x[0]).isEmpty() ? "module" : str(x[0]));
+                    ev(api, args, "loading", "module_load", "", "path", str(x[0]));
+                    return as(r, rc);
+                case "getprocaddress":
+                    r = handle(show(x[0]) + "!" + str(x[1]));
+                    ev(api, args, "loading", "", "");
+                    return as(r, rc);
+                case "regsetvalueex": {
+                    String path = show(x[0]) + "\\" + str(x[1]);
+                    ev(api, new String[] {path}, "registry", "reg_write_value", "", "path", path);
+                    return as(0, rc);
+                }
+                case "sleep":
+                    ev(api, args, "anti-analysis", "", "skipped");
+                    return as(0, rc);
+                default:
+                    ev(api, args, "loading", "", "a Windows call through JNA / JNI: recorded, answered with a default value");
+                    return as(k.startsWith("close") || k.startsWith("wait") ? 0 : 1, rc);
+            }
+        }
+    }
+
+    // a native method gets a body: its arguments boxed into Object[], nativeCall, the result unboxed
+    static void nativeBody(MethodVisitor mv, int acc, String owner, String name, String desc) {
+        org.objectweb.asm.Type[] at = org.objectweb.asm.Type.getArgumentTypes(desc);
+        org.objectweb.asm.Type rt = org.objectweb.asm.Type.getReturnType(desc);
+        mv.visitCode();
+        mv.visitLdcInsn(owner);
+        mv.visitLdcInsn(name);
+        mv.visitLdcInsn(desc);
+        mv.visitLdcInsn(at.length);
+        mv.visitTypeInsn(Opcodes.ANEWARRAY, "java/lang/Object");
+        int slot = (acc & Opcodes.ACC_STATIC) != 0 ? 0 : 1;
+        for (int i = 0; i < at.length; i++) {
+            mv.visitInsn(Opcodes.DUP);
+            mv.visitLdcInsn(i);
+            mv.visitVarInsn(at[i].getOpcode(Opcodes.ILOAD), slot);
+            box(mv, at[i]);
+            mv.visitInsn(Opcodes.AASTORE);
+            slot += at[i].getSize();
+        }
+        mv.visitMethodInsn(Opcodes.INVOKESTATIC, "DtxAgent", "nativeCall",
+                           "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/Object;", false);
+        if (rt.getSort() == org.objectweb.asm.Type.VOID) {
+            mv.visitInsn(Opcodes.POP);
+            mv.visitInsn(Opcodes.RETURN);
+        } else {
+            unbox(mv, rt);
+            mv.visitInsn(rt.getOpcode(Opcodes.IRETURN));
+        }
+        mv.visitMaxs(0, 0);
+        mv.visitEnd();
+    }
+    static final String[][] BOX = {
+        {"Z", "java/lang/Boolean", "booleanValue"}, {"C", "java/lang/Character", "charValue"},
+        {"B", "java/lang/Byte", "byteValue"}, {"S", "java/lang/Short", "shortValue"}, {"I", "java/lang/Integer", "intValue"},
+        {"J", "java/lang/Long", "longValue"}, {"F", "java/lang/Float", "floatValue"}, {"D", "java/lang/Double", "doubleValue"}};
+    static void box(MethodVisitor mv, org.objectweb.asm.Type t) {
+        for (String[] b : BOX)
+            if (t.getDescriptor().equals(b[0])) {
+                mv.visitMethodInsn(Opcodes.INVOKESTATIC, b[1], "valueOf", "(" + b[0] + ")L" + b[1] + ";", false);
+                return;
+            }
+    }
+    static void unbox(MethodVisitor mv, org.objectweb.asm.Type t) {
+        for (String[] b : BOX)
+            if (t.getDescriptor().equals(b[0])) {
+                mv.visitTypeInsn(Opcodes.CHECKCAST, b[1]);
+                mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, b[1], b[2], "()" + b[0], false);
+                return;
+            }
+        mv.visitTypeInsn(Opcodes.CHECKCAST, t.getInternalName());
+    }
+
     static byte[] rewrite(byte[] cls) {
         ClassReader r = new ClassReader(cls);
-        ClassWriter w = new ClassWriter(r, 0);
+        ClassWriter w = new ClassWriter(r, ClassWriter.COMPUTE_MAXS);
         final int[] n = {0};
+        final String owner = r.getClassName();
         r.accept(new ClassVisitor(Opcodes.ASM9, w) {
             @Override public MethodVisitor visitMethod(int acc, String name, String desc, String sig, String[] ex) {
+                if ((acc & Opcodes.ACC_NATIVE) != 0) {         // JNI: a body that asks the model
+                    n[0]++;
+                    nativeBody(super.visitMethod(acc & ~Opcodes.ACC_NATIVE, name, desc, sig, ex), acc, owner, name, desc);
+                    return null;
+                }
                 return new MethodVisitor(Opcodes.ASM9, super.visitMethod(acc, name, desc, sig, ex)) {
                     @Override public void visitMethodInsn(int op, String owner, String nm, String d, boolean itf) {
                         String[] to = MAP.get(owner + "." + nm + d);
