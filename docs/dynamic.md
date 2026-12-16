@@ -118,6 +118,12 @@ in the checks; create a new image to get it), else as its source when pycdc (`to
 Otherwise the run ends as `not_supported` and says which version it needs. A PyInstaller executable with no entry
 script found is emulated as a PE, as before.
 
+A **py2exe** program (its code in the `PYTHONSCRIPT` resource, its library appended to the executable or next to it)
+and a **cx_Freeze** program (a launcher next to `lib/library.zip` with its `<name>__main__.pyc` — run the
+distribution's folder or ZIP, the library is placed next to the launcher) run the same way: the code goes to winmock
+as it is, so the image's Python must be the version they were built with (`pythonXY.dll`). **Nuitka** compiles the
+Python to C: there is no bytecode, so the program is emulated as a PE.
+
 **VBScript, batch files, shortcuts, HTA and WSF** (`.vbs`, `.vbe`, `.bat`, `.cmd`, `.lnk`, `.hta`, `.wsf` — a shortcut is recognised by its
 header whatever its name) run on DocuTraceX's own evaluators (`resolve.vbs_eval`, `resolve.bat_eval`, the
 launcher model of `resolve.commands`), shipped with the runner and run by the image's Python: nothing to install,

@@ -134,7 +134,8 @@ def open_container(data: bytes, name: str, depth: int = 0) -> list[tuple[str, by
                 continue
             p, inner = Path(e["file"]), str(e.get("name") or Path(e["file"]).name)
             blob = p.read_bytes()
-            if depth < 2 and (is_container(blob, inner) and kind_of(blob, inner) == "container"
+            if depth < 2 and Path(inner).name.lower() not in ("library.zip", "base_library.zip") \
+                    and (is_container(blob, inner) and kind_of(blob, inner) == "container"
                               or Path(inner).suffix.lower() in (".ntfs", ".fat")):   # the partition of a disk
                 out += [(f"{Path(inner).name}/{n}", b) for n, b in open_container(blob, inner, depth + 1)]
                 continue
@@ -280,9 +281,67 @@ def pyinstaller_parts(data: bytes, name: str) -> dict | None:
                 "data": files[f"{safe}.pyc"].read_bytes(), "modules": mods}
 
 
+_PY2EXE_RUN = """# DocuTraceX: a py2exe program's code (the PYTHONSCRIPT resource), run as py2exe's launcher does
+import marshal, os, sys
+here = os.path.dirname(os.path.abspath(__file__))
+lib = os.path.join(here, "library.zip")
+if os.path.isfile(lib):
+    sys.path.insert(0, lib)
+sys.frozen = "console_exe"
+with open(os.path.join(here, "py2exe_code.bin"), "rb") as f:
+    codes = marshal.loads(f.read())
+for code in (codes[1:] if len(codes) > 1 else codes):      # the first is py2exe's own boot code
+    exec(code, {"__name__": "__main__", "__file__": %r, "__builtins__": __builtins__})
+"""
+_CXFREEZE_RUN = """# DocuTraceX: a cx_Freeze program's main module (lib/library.zip), run as its launcher does
+import os, runpy, sys
+here = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(here, "library.zip"))
+sys.frozen = True
+runpy.run_module(%r, run_name="__main__", alter_sys=True)
+"""
+
+
+def _frozen(data: bytes, name: str, companions: list[tuple[str, bytes]]) -> dict | None:
+    """py2exe (code in the executable) or cx_Freeze (library.zip next to it): what to run with winmock."""
+    from ..parsers import py2exe
+    if data[:2] != b"MZ":
+        return None
+    p2 = py2exe.py2exe(data)
+    if p2:
+        lib = p2["library"] or next((b for n, b in companions if Path(n).name.lower() == "library.zip"), b"")
+        files = [("py2exe_code.bin", p2["code"])] + ([("library.zip", lib)] if lib else [])
+        return {"tool": "py2exe", "version": p2["version"], "entry": "PYTHONSCRIPT",
+                "run": (_PY2EXE_RUN % (Path(name or "main").stem + ".py")).encode(), "files": files}
+    lib = next((b for n, b in companions if Path(n).name.lower() == "library.zip"), b"")
+    cx = py2exe.cx_freeze_main(lib) if lib else None
+    if cx:
+        return {"tool": "cx_Freeze", "version": cx["version"], "entry": cx["module"],
+                "run": (_CXFREEZE_RUN % cx["module"]).encode(), "files": []}
+    return None
+
+
 def _run_python_bytecode(data: bytes, name: str, image: dict | None, **kw) -> dict | None:
-    """A .pyc or a PyInstaller executable: the bytecode runs with winmock when the image's Python is its version,
-    else its pycdc source when complete; otherwise a clear not_supported. None: not Python bytecode."""
+    """A .pyc or a PyInstaller / py2exe / cx_Freeze executable: the bytecode runs with winmock when the image's
+    Python is its version, else (a .pyc, PyInstaller) its pycdc source when complete; otherwise a clear
+    not_supported. None: not Python bytecode."""
+    have = str(((image or {}).get("tools") or {}).get("Python") or "")
+    fz = _frozen(data, name, list(kw.get("companions") or []))
+    if fz:
+        if not (have and fz["version"] and have == fz["version"]):
+            return {"state": "not_supported", "kind": "py", "distro": "", "image": None, "result": None, "stderr": "",
+                    "error": (f"{Path(name or '').name}: a {fz['tool']} program, Python {fz['version'] or '?'} bytecode. "
+                              f"The image's Python is {have or 'unknown (create a new image)'}: its code only runs on its "
+                              "own Python version. The static analysis covers the executable."),
+                    "log": [f"not run: {fz['tool']} bytecode of another Python version"], "warnings": []}
+        kw["companions"] = list(kw.get("companions") or []) + fz["files"]
+        r = _execute(fz["run"], f"{Path(name or 'main').stem}_{fz['tool'].lower().replace('_', '')}.py", image=image, **kw)
+        how = f"its bytecode runs as it is on the image's Python {have}"
+        r.setdefault("warnings", []).insert(0, f"{fz['tool']} program: its code ({fz['entry']}) was taken from the "
+                                               f"{'executable' if fz['tool'] == 'py2exe' else 'library.zip next to it'}"
+                                               f" and {how} (winmock).")
+        r["python"] = {"version": fz["version"], "entry": fz["entry"], "how": how, "frozen": fz["tool"]}
+        return r
     pyi = pyinstaller_parts(data, name) if data[:2] == b"MZ" else None
     if pyi is None and not (Path(name or "").suffix.lower() == ".pyc"):
         return None
@@ -290,7 +349,6 @@ def _run_python_bytecode(data: bytes, name: str, image: dict | None, **kw) -> di
         return None                               # no entry script found: emulate the loader as before
     ver, code, entry, mods = ((pyi["version"], pyi["data"], pyi["entry"], pyi["modules"]) if pyi
                               else (pyc_version(data), data, Path(name).name, []))
-    have = str(((image or {}).get("tools") or {}).get("Python") or "")
     how = ""
     if have and ver and have == ver:
         run_data, run_name = code, entry

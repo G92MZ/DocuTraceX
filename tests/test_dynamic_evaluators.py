@@ -345,3 +345,33 @@ def test_java_reflection_and_http(env, monkeypatch) -> None:  # noqa: F811
     assert [n["url"] for n in t["network"]] == ["https://factura-sync.example.net/config.txt"]
     assert any(str(f["path"]).endswith("factura_cfg.txt") for f in t["files"])
     assert any(p["command_line"] == "cmd.exe /c echo Factura 2026-0187" for p in t["processes"])
+
+
+def _frozen_samples() -> tuple[bytes, bytes]:
+    return _sample("windows-pe/sample_py2exe.exe"), _sample("archives/sample_cxfreeze_dist.zip")
+
+
+@pytest.mark.parametrize("which", ["py2exe", "cx_Freeze"])
+def test_py2exe_and_cx_freeze(env, which) -> None:  # noqa: F811
+    from docutracex.parsers import py2exe
+    exe, dist = _frozen_samples()
+    ver = py2exe.version(exe)
+    here = "%d.%d" % sys.version_info[:2]
+    if ver != here:
+        pytest.skip(f"the samples are Python {ver} bytecode, this Python is {here}")
+    _with_tools(env, winmock="1", Python=here)
+    r, t = (_run(env, exe, "visor.exe") if which == "py2exe" else _run(env, dist, "sample_cxfreeze_dist.zip"))
+    assert r["result"]["tool"] == "winmock" and r["python"]["frozen"] == which, r["result"].get("log")
+    assert f"{which} program" in " ".join(r["warnings"])
+    assert any("factura-2026-0187.bin" in str(n["url"]) for n in t["network"]), t["network"]
+    assert any("Factura 2026-0187" in str(p["command_line"]) for p in t["processes"])
+    assert any(str(f["path"]).endswith("factura_2026-0187.txt") for f in t["files"])
+
+
+def test_py2exe_of_another_python(env) -> None:  # noqa: F811
+    exe, _dist = _frozen_samples()
+    _with_tools(env, winmock="1", Python="3.8")
+    out = runs.execute(exe, "visor.exe", exe="wsl.exe",
+                       run=lambda a: (_ for _ in ()).throw(AssertionError("no WSL")),
+                       long_run=lambda a: (_ for _ in ()).throw(AssertionError("no WSL")))
+    assert out["state"] == "not_supported" and "py2exe program" in out["error"]

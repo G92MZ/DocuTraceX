@@ -390,7 +390,7 @@
                 <tr><th>CHM (compiled HTML help)</th><td>its pages' scripts and the HTML Help control used as a launcher (ShortCut); VHD and CHM need 7-Zip in tools/7zip</td></tr>
                 <tr><th>.NET assemblies</th><td>Mono, with Assembly.Load / Process.Start / WebClient / HttpClient / files / registry / Sleep rewritten to recorders (also when called by reflection); every assembly loaded from memory kept and run the same way. P/Invoke into Windows fails and is listed</td></tr>
                 <tr><th>Java (.jar)</th><td>the JVM with DocuTraceX's agent: Runtime.exec / ProcessBuilder, URL, java.net.http, sockets, files, sleep, exit and classes defined in memory rewritten to recorders (also when called by reflection); the in-memory classes kept</td></tr>
-                <tr><th>Python bytecode: .pyc, PyInstaller</th><td>winmock: the entry script's bytecode on the image's Python when it is its version, else its complete pycdc source; another version without pycdc is not run</td></tr>
+                <tr><th>Python bytecode: .pyc, PyInstaller, py2exe, cx_Freeze</th><td>winmock: the entry script's bytecode on the image's Python when it is its version, else its complete pycdc source; another version without pycdc is not run</td></tr>
                 <tr><th>Office macros (VBA, Excel 4.0 / XLM)</th><td>the own VBA and XLM evaluators: entry points (AutoOpen, Auto_Open…) with the document's text, properties, cells and controls</td></tr>
               </tbody></table></div>
             <div class="dyn-card"><h3>Not covered: needs a real Windows or a real network</h3>
@@ -409,10 +409,7 @@
                 <tr><th>VM-based protectors</th><td>VMProtect, Themida, CodeVirtualizer: very slow under emulation and they detect it.</td></tr>
                 <tr><th>Anti-analysis, time bombs</th><td>Checks for a real machine, uptime or hardware, or waits of hours: the emulator is detected or the run's time ends first.</td></tr>
                 <tr><th>macOS, Android</th><td>Mach-O and APK have no runner in the image.</td></tr>
-              </tbody></table></div>
-            <div class="dyn-card"><h3>Not yet (planned)</h3>
-              <table class="dyn-limits"><tbody>
-                <tr><th>py2exe, cx_Freeze, Nuitka</th><td>Only the loader is emulated, not the Python inside.</td></tr>
+                <tr><th>Nuitka</th><td>Compiled to C: there is no Python bytecode to run, so the program itself is emulated (speakeasy) like any PE; a onefile's payload is unpacked by the static analysis.</td></tr>
               </tbody></table></div>
           </div>
         </div>

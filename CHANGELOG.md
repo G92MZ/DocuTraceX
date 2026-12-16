@@ -1,3 +1,10 @@
+## 1.372.0 — 2026-12-16 (#476)
+
+**Dynamic runs the Python inside py2exe and cx_Freeze programs**
+
+- py2exe executables and cx_Freeze distributions now run their Python code in Dynamic with winmock (on an image whose Python is the version they were built with), instead of only emulating the launcher.
+- Python scripts in Dynamic now record urllib downloads and network connections too. Nuitka (compiled to C) is still emulated as a program; the Not covered tab says why.
+
 ## 1.371.0 — 2026-12-16 (#475)
 
 **Dynamic .NET and Java see calls made by reflection and HttpClient**
