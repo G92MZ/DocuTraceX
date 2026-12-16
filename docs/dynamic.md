@@ -189,7 +189,7 @@ too) or a OneNote page's embedded files — is opened on the host as the static 
 would open in it runs with its own runner: a shortcut first, then a script, a program, the other launchers, a macro
 document, a DLL; at the top of the image before a sub-folder. The rest of the container is placed next to it (a
 shortcut's `rundll32 factlib.dll` finds its DLL). The run says which file ran and lists the others; a container with
-nothing a victim would run ends as `not_supported`. A **VHD / VHDX** is opened the same way with 7-Zip (`tools/7zip`; without it the run says so):
+nothing a victim would run ends as `not_supported`. A **VHD / VHDX** is opened the same way with 7-Zip (`tools/7zip`, downloaded by the setup or by *Retry* on 7-Zip in Diagnostics; without it the run says so):
 the files of its volume, the shortcut first.
 
 A **CHM** (compiled HTML help, by extension or its `ITSF` header) has its pages extracted with 7-Zip on the host;

@@ -681,7 +681,8 @@ def _run_container(sample: bytes, name: str, **kw) -> dict:
         from ..parsers.unpack import sevenzip_exe
         if sevenzip_exe() is None:
             return {"state": "not_supported", "kind": "container", "distro": "", "image": None, "result": None,
-                    "error": "A virtual disk (VHD / VHDX) is opened with 7-Zip, which is not in tools/7zip: add it and "
+                    "error": "A virtual disk (VHD / VHDX) is opened with 7-Zip, which is not in tools/7zip: press Retry on "
+                             "7-Zip in Diagnostics (it downloads it) and "
                              "run again.", "stderr": "", "log": ["not run: 7-Zip missing for a VHD"], "warnings": []}
     if not pick:
         what = (f"holds {len(files)} file(s), none a victim would run (shortcut, script, program, macro document)"
@@ -805,8 +806,8 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
         if not pages:
             from ..parsers.unpack import sevenzip_exe
             out["state"] = "not_supported"
-            out["error"] = ("A compiled HTML help file is opened with 7-Zip, which is not in tools/7zip: add it and run "
-                            "again." if sevenzip_exe() is None else
+            out["error"] = ("A compiled HTML help file is opened with 7-Zip, which is not in tools/7zip: press Retry on "
+                            "7-Zip in Diagnostics (it downloads it) and run again." if sevenzip_exe() is None else
                             f"{Path(name or 'the file').name}: no HTML page could be read from it.")
             log.append("not run: no CHM page")
             return out
