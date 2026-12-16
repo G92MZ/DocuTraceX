@@ -920,6 +920,11 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
                                   " (its entry points — AutoOpen, Document_Open, Workbook_Open… — with the document's "
                                   "text, properties, cells and controls; Office itself is not there)." if kind == "vba"
                                   else "."))
+        import importlib.util
+        if kind in ("hta", "wsf", "vba", "msc", "chm", "msica") and importlib.util.find_spec("esprima") is None:
+            out["warnings"].append("esprima is not installed in DocuTraceX's Python, so JScript (script blocks, "
+                                   "javascript: links, ScriptControl) is not run, only VBScript: install it with "
+                                   "scripts/setup_portable_python.py (or pip install esprima) and restart.")
         if memdump or (export or "").strip():
             out["warnings"].append("Memory dump and export are only for Windows PE samples (speakeasy).")
     out["image"] = {k: image.get(k) for k in ("file", "sha256", "distro", "created", "format")}
