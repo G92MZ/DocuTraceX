@@ -3,6 +3,7 @@ extra tool in the image); launches, downloads, registry writes and written files
 
 from __future__ import annotations
 
+import io
 import sys
 from pathlib import Path
 
@@ -57,6 +58,19 @@ def test_evaluators_zip_runs_jscript_without_site_packages(tmp_path) -> None:
             "assert not getattr(s, 'errors', None), s.errors; import esprima; assert 'ev.zip' in esprima.__file__")
     r = subprocess.run([sys.executable, "-I", "-S", "-c", code, str(z)], cwd=tmp_path, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
+
+
+def test_esprima_from_the_portable_when_the_service_lacks_it(monkeypatch) -> None:
+    """The web service can run on a Python without esprima while the portable interpreter (Diagnostics) has it:
+    the zip takes it from there."""
+    import zipfile
+
+    from docutracex.parsers import unpack
+    monkeypatch.setitem(sys.modules, "esprima", None)           # import esprima → ImportError here
+    monkeypatch.setattr(runs, "_ESPRIMA", [])
+    monkeypatch.setattr(unpack, "_portable", lambda: Path(sys.executable))
+    names = zipfile.ZipFile(io.BytesIO(runs.evaluators_zip())).namelist()
+    assert "esprima/__init__.py" in names and "esprima/parser.py" in names
 
 
 def test_vbscript(env) -> None:  # noqa: F811

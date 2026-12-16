@@ -1,3 +1,10 @@
+## 1.381.3 — 2026-12-16 (#493)
+
+**Dynamic: JScript runs even when the app's own Python lacks esprima**
+
+- JScript in WSF, HTA, MSC, MSI custom actions and VBA ScriptControl now runs even when the web service's Python has no esprima: it is taken from the portable Python, where Diagnostics checks it.
+- Containers and frozen Python programs no longer warn that companion files are "only used with Windows PE samples" (they are placed next to what runs).
+
 ## 1.381.2 — 2026-12-16 (#492)
 
 **Dynamic: ISO / CAB / TAR open with 7-Zip when their reader can't**

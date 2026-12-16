@@ -437,6 +437,33 @@ def has_xlm(data: bytes) -> bool:
     return bool(book is not None and book.macro_sheets)
 
 
+_ESPRIMA: list = []
+
+
+def esprima_dir() -> Path | None:
+    """esprima's package folder: from this process, or from the portable interpreter (where the analysis tools
+    live: the web service may run on another Python that lacks it). None when neither has it."""
+    if _ESPRIMA:
+        return _ESPRIMA[0]
+    found = None
+    try:
+        import esprima
+        found = Path(esprima.__file__).parent
+    except ImportError:
+        from ..parsers.unpack import _portable
+        py = _portable()
+        try:
+            r = subprocess.run([str(py), "-I", "-c", "import esprima, os; print(os.path.dirname(esprima.__file__))"],
+                               capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL, check=False)
+            d = Path(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip() else None
+            found = d if d is not None and (d / "__init__.py").is_file() else None
+        except (OSError, subprocess.SubprocessError):
+            found = None
+    if found is not None:
+        _ESPRIMA.append(found)
+    return found
+
+
 def evaluators_zip() -> bytes:
     """The own evaluators for the sandbox: the resolve package (stdlib only) + the .lnk reader and the .vbe
     decoder, importable from the zip with nothing installed in the image."""
@@ -460,15 +487,14 @@ def evaluators_zip() -> bytes:
                 z.writestr("olefile/LICENSE.txt", lic.read_bytes())
         except ImportError:
             pass
-        try:                                          # esprima (BSD, pure Python): the JScript evaluator parses with it;
-            import esprima                            # without it every JScript block (WSF, HTA, MSC, MSI, VBA's
-            root = Path(esprima.__file__).parent      # ScriptControl) was skipped in the image
+        # esprima (BSD, pure Python): the JScript evaluator parses with it; without it every JScript block (WSF,
+        # HTA, MSC, MSI, VBA's ScriptControl) is skipped in the image
+        root = esprima_dir()
+        if root is not None:
             for p in sorted(root.glob("*.py")):
                 z.writestr(f"esprima/{p.name}", p.read_bytes())
             for lic in root.parent.glob("esprima-*.dist-info/LICENSE*"):
                 z.writestr("esprima/LICENSE", lic.read_bytes())
-        except ImportError:
-            pass
     return buf.getvalue()
 # Each run: its own empty network namespace (no interface, not even the DNS tunnel), resource limits, then
 # the non-root worker with no capabilities and no_new_privs. Generous limits: they stop a runaway, not the emulation.
@@ -714,6 +740,8 @@ def _run_container(sample: bytes, name: str, **kw) -> dict:
     rest = [(Path(n).name, b) for j, (n, b) in enumerate(files) if j != i]
     kw["companions"] = list(kw.get("companions") or []) + rest
     r = _execute(data, Path(entry).name, **kw)
+    # the rest of the container is placed next to the entry as on the mounted drive, whatever runs it
+    r["warnings"] = [w for w in r.get("warnings") or [] if not w.startswith("Companion files are only used")]
     r["container"] = {"name": Path(name or "").name, "ran": entry, "why": why, "files": [n for n, _b in files]}
     r.setdefault("warnings", []).insert(0, f"{Path(name or '').name} opened as Explorer would show it: ran {entry} ({why}); "
                                            f"the other {len(rest)} file(s) placed next to it. To run another one, extract "
@@ -930,8 +958,7 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
                                   " (its entry points — AutoOpen, Document_Open, Workbook_Open… — with the document's "
                                   "text, properties, cells and controls; Office itself is not there)." if kind == "vba"
                                   else "."))
-        import importlib.util
-        if kind in ("hta", "wsf", "vba", "msc", "chm", "msica") and importlib.util.find_spec("esprima") is None:
+        if kind in ("hta", "wsf", "vba", "msc", "chm", "msica") and esprima_dir() is None:
             out["warnings"].append("esprima is not installed in DocuTraceX's Python, so JScript (script blocks, "
                                    "javascript: links, ScriptControl) is not run, only VBScript: install it with "
                                    "scripts/setup_portable_python.py (or pip install esprima) and restart.")
@@ -988,7 +1015,7 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
                                    f"partly emulates: if the run stops early, add the real DLL to the set.")
     if companions:
         out["companions"] = [{"name": n, "size": len(b)} for n, b in companions]
-        if kind != "pe":
+        if kind not in ("pe", "py"):              # a frozen Python program reads its library.zip
             out["warnings"].append("Companion files are only used with Windows PE samples (speakeasy).")
     if responses:
         out["responses"] = [{"match": m or "(any URL)", "file": n, "size": len(b)} for m, n, b in responses]
