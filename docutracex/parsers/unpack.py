@@ -1027,6 +1027,13 @@ def process(path: Path, blob: bytes, pe: Any | None, out_dir: Path | None,
     rec: dict[str, Any] = {"detected": heuristics(blob, pe), "no_static": no_static_hits(pe, blob),
                            "status": "none", "files": [], "scripts": [], "findings": []}
     prot = code_protection(pe)
+    if not prot and pe is not None:
+        # no protector by its sections: compiler-level obfuscation by the shape of the code itself
+        from . import codeobf
+        for t in codeobf.scan(blob)["techniques"]:
+            prot.append({"label": t["label"], "kind": "virtualiser" if t["id"] == "interpreter" else "obfuscator",
+                         "section": "", "evidence": t["detail"], "functions": t["functions"], "whole": False,
+                         "technique": t["id"]})
     if prot:
         rec["code_protection"] = prot
         for x in prot:
