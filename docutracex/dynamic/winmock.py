@@ -7,6 +7,9 @@ would run become dumps), processes (CreateProcess, hollowing, remote writes), th
 (recorded, the network is not there). The script runs at native speed, so a decoder that would take hours
 instruction by instruction in the emulator finishes in seconds; what it does is recorded in order.
 
+Python: ``urllib.request.urlopen`` / ``socket.create_connection`` / ``subprocess`` / ``os.system`` / ``open`` for
+writing are recorded (no network, no process, the file kept).
+
 Usage (inside the sandbox only): ``python3 winmock.py <lua|py|ps|node> <script> <out dir>`` → ``<out>/events.json`` and
 ``<out>/files/*`` (+ ``origins.json``). A language adds an adapter, never its own model.
 """
@@ -633,6 +636,19 @@ def run_python(win: Win, path: str) -> None:
         def __getattr__(self, n):
             return lambda *a, **k: None
     socket.socket = NoSocket
+
+    def create_connection(addr, *a, **k):              # urllib / http.client / smtplib… reach the network here
+        where = f"{addr[0]}:{addr[1]}" if isinstance(addr, tuple) and len(addr) > 1 else str(addr)
+        win.event("socket.create_connection", [where], "", "network", op="connect", url=where)
+        raise OSError("DocuTraceX: no network")
+    socket.create_connection = create_connection
+    import urllib.request as _ur
+
+    def urlopen(url, *a, **k):                         # the whole URL (the connection alone only has the host)
+        u = url if isinstance(url, str) else getattr(url, "full_url", str(url))
+        win.event("urllib.request.urlopen", [u], "", "network", op="http_request", url=u)
+        raise OSError("DocuTraceX: no network")
+    _ur.urlopen = urlopen
     real_open = builtins.open
 
     def _open(file, mode="r", *a, **k):
