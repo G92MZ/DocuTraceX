@@ -72,6 +72,9 @@ PYTHONS="
 3.13:3.13.14:20260718:571a710c62520b26dbadbd16e8850e24565c01dea94440223bc16caa21614021:8d5ac68458a4df9bc3c349d607da2674d8390ad26162482b17215563e45aca83
 3.14:3.14.6:20260718:86bf107f65fc30b56f2b263b26797fcbb1661f5315910cdbf27f733eb8738b74:c2a2caa03aa9beb77a5bbb5a009c8fe77b96a56925da2dba18095237e30faf04
 "
+# Python 2.7 has no standalone build: compiled from python.org's source (old PyInstaller / py2exe programs, .pyc)
+PY27=2.7.18
+PY27_SHA256=da3080e3b488f648a3d7a4560ddee895284c3380b11d6de75edb986526b9a814
 
 echo "[3/7] base: speakeasy $SPEAKEASY and Qiling $QILING, each in its own venv"
 mkdir -p /opt/dtx
@@ -112,7 +115,7 @@ if want scripts; then
   fi
 else skip scripts; fi
 
-echo "[5/7] python: CPython 3.8-3.14 in /opt/dtx/py (Python bytecode runs on its own version)"
+echo "[5/7] python: CPython 2.7 and 3.8-3.14 in /opt/dtx/py (Python bytecode runs on its own version)"
 if want python; then
   # python-build-standalone builds (install_only_stripped), pinned by version and SHA-256. A .pyc / PyInstaller /
   # py2exe / cx_Freeze program's bytecode only runs on the Python that compiled it: DocuTraceX picks one by its magic.
@@ -133,6 +136,17 @@ if want python; then
     tar xzf /tmp/dtx-py.tgz -C "/opt/dtx/py/$minor" --strip-components=1 && rm -f /tmp/dtx-py.tgz
     echo "  CPython $full"
   done
+  if [ "$(/opt/dtx/py/2.7/bin/python2.7 -E -s -c 'import platform; print(platform.python_version())' 2>/dev/null)" != "$PY27" ]; then
+    apt-get install -y -qq zlib1g-dev libbz2-dev >/dev/null
+    curl -fsSL -o /tmp/dtx-py27.tgz "https://www.python.org/ftp/python/$PY27/Python-$PY27.tgz"
+    echo "$PY27_SHA256  /tmp/dtx-py27.tgz" | sha256sum -c - >/dev/null || { echo "CPython $PY27 download: SHA-256 mismatch"; rm -f /tmp/dtx-py27.tgz; exit 1; }
+    rm -rf /tmp/dtx-py27 && mkdir -p /tmp/dtx-py27 && tar xzf /tmp/dtx-py27.tgz -C /tmp/dtx-py27 --strip-components=1
+    ( cd /tmp/dtx-py27 && ./configure -q --prefix=/opt/dtx/py/2.7 --without-ensurepip >/dev/null \
+      && make -s -j"$(nproc)" >/dev/null 2>&1 && make -s altinstall >/dev/null 2>&1 ) \
+      || { echo "CPython $PY27: the build failed"; exit 1; }
+    rm -rf /tmp/dtx-py27 /tmp/dtx-py27.tgz
+    echo "  CPython $PY27 (built from source)"
+  fi
 else skip python; fi
 
 echo "[6/7] Qiling rootfs (base) at commit $ROOTFS_COMMIT"

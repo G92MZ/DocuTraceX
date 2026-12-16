@@ -1657,10 +1657,10 @@ def _bytecode_python():
         return sys.executable
     if not _re.fullmatch(r"[23]\.[0-9]{1,2}", ver):
         raise RuntimeError(f"bad Python version {ver[:20]!r}")
-    py = os.path.join(_XT.get("pyroot") or "/opt/dtx/py", ver, "bin", "python3")
+    py = os.path.join(_XT.get("pyroot") or "/opt/dtx/py", ver, "bin", "python2.7" if ver == "2.7" else "python3")
     if not os.access(py, os.X_OK):
         raise RuntimeError(f"Python {ver} is not installed in this image ({py}): run prepare_dtx.sh again (it "
-                           "installs CPython 3.8–3.14) and create a new image")
+                           "installs CPython 2.7 and 3.8–3.14) and create a new image")
     return py
 
 
@@ -1786,7 +1786,14 @@ def run_script():
             if not os.path.exists(cp):
                 with open(cp, "wb") as f:
                     f.write(cdata)
-        cmd = [_bytecode_python(), "-I", wm, lang, src, out]
+        if str(CFG.get("python") or "") == "2.7":
+            # Python 2.7 bytecode: winmock is Python 3, so its recorders in Python 2 (winmock27.py) run it
+            wm = os.path.join(work, "winmock27.py")
+            with open(wm, "w", encoding="utf-8") as f:
+                f.write(globals().get("WINMOCK27_SRC") or "")
+            cmd = [_bytecode_python(), "-E", "-s", wm, lang, src, out]       # 2.7 has no -I
+        else:
+            cmd = [_bytecode_python(), "-I", wm, lang, src, out]
     elif CFG["kind"] == "js":
         # DocuTraceX's own WSH / ActiveX model (js_sandbox on STPyV8) runs first; box-js, while it is still
         # in the image, runs next to it and the two are compared. Without STPyV8 only box-js runs.

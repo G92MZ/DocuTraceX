@@ -75,7 +75,7 @@ def missing(latest: dict[str, str], image: dict | None) -> list[dict[str, str]]:
     have = runs.image_pythons(image)
     out = []
     for minor in sorted(set(latest) | set(hardening.PY_PINNED), key=_vt):
-        if _vt(minor) < (3, 8) or minor in have:
+        if (_vt(minor) < (3, 8) and minor not in hardening.PY_PINNED) or minor in have:
             continue
         if minor in hardening.PY_PINNED:
             out.append({"minor": minor, "version": hardening.PY_PINNED[minor], "why": "image"})

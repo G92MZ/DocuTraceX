@@ -45,6 +45,7 @@ PYTHON = {"pe": "/opt/dtx/speakeasy/bin/python", "shellcode": "/opt/dtx/speakeas
           **{k: "/usr/bin/python3" for k in ("au3", "sh", "tcl", "applescript", "php", "pl", "rb", "ahk", "reg", "url", "wsh",
                                               "inf", "msc", "chm", "msica")}}
 WINMOCK = Path(__file__).with_name("winmock.py")
+WINMOCK27 = Path(__file__).with_name("winmock27.py")     # Python 2.7 bytecode: winmock's recorders in Python 2
 JS_SANDBOX = Path(__file__).resolve().parents[1] / "js_sandbox.py"
 EVALRUN = Path(__file__).with_name("evalrun.py")
 DTXNET = Path(__file__).with_name("dtxnet.cs")
@@ -346,8 +347,8 @@ def _no_python(fname: str, what: str, ver: str, avail: dict[str, str], tail: str
     if not ver or ver == "unknown" or ver.endswith("+"):
         why = ("its version is not one DocuTraceX knows (a newer Python?): update DocuTraceX, run prepare_dtx.sh "
                "again and create a new image")
-    elif _vkey(ver) < (3, 8):
-        why = f"Python {ver} is not in the image (it installs 3.8–3.14)"
+    elif ver not in hardening.PY_PINNED and _vkey(ver) < (3, 8):
+        why = f"Python {ver} is not in the image (it installs 2.7 and 3.8–3.14)"
     elif ver in hardening.PY_PINNED:
         why = (f"Python {ver} is not in this image (made before several Pythons, or without the 'python' part). "
                + hardening.add_part("python").rstrip("."))
@@ -566,6 +567,8 @@ def payload(sample: bytes, cfg: dict, companions: list[tuple[str, bytes]] | None
     if cfg.get("kind") in ("lua", "py", "ps", "js"):   # winmock goes with the runner (it has no file in the image):
         # Lua / Python always, PowerShell with P/Invoke and Node with an FFI package too
         code = b"WINMOCK_SRC = " + repr(WINMOCK.read_text(encoding="utf-8")).encode() + b"\n" + code
+    if cfg.get("kind") == "py" and cfg.get("python") == "2.7":
+        code = b"WINMOCK27_SRC = " + repr(WINMOCK27.read_text(encoding="utf-8")).encode() + b"\n" + code
     if cfg.get("kind") == "java":                 # the Java agent (compiled with javac in the sandbox)
         code = b"DTXAGENT_SRC = " + repr(DTXAGENT.read_text(encoding="utf-8")).encode() + b"\n" + code
     if cfg.get("kind") == "dotnet":               # the .NET host (compiled with mcs in the sandbox)
