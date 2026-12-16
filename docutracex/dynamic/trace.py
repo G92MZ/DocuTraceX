@@ -464,6 +464,16 @@ def _iocs(t: dict) -> None:
                  and not (i.get("type") == "ipv4" and str(i.get("value")) in EMULATOR_IPS)]
 
 
+_SANDBOX_TMP = re.compile(r"^/tmp/(?:dtx-[A-Za-z0-9_]+/)?(?=[^/])")
+
+
+def windows_temp(path: object) -> object:
+    """``/tmp/dtx-xxxx/a/b.txt`` (the sandbox's temp folder) → ``%TEMP%\\a\\b.txt``; anything else as it is."""
+    if not isinstance(path, str) or not _SANDBOX_TMP.match(path):
+        return path
+    return "%TEMP%\\" + _SANDBOX_TMP.sub("", path).replace("/", "\\")
+
+
 ESCAPE = "possible escape attempt / activity outside the emulator"
 _LOOP4 = re.compile(r"^127\.\d+\.\d+\.\d+:\d+$")
 
@@ -552,6 +562,13 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
                               (result.get("origins") or {}).get(info.filename) or f"file written by the sample: {info.filename}")
         except (zipfile.BadZipFile, OSError, RuntimeError):
             pass
+    if result.get("tool") in ("winmock", "dotnet", "java", "evaluator"):
+        # the sample asked Python / .NET / Java for its temp folder and got the sandbox's (Linux) one: shown as
+        # Windows would have it; the real path stays in the call
+        for f in t["files"]:
+            win = windows_temp(f.get("path"))
+            if win != f.get("path"):
+                f["sandbox_path"], f["path"] = f.get("path"), win
     for c in t["calls"]:
         fn = c["api"].rsplit(".", 1)[-1].lower()
         if fn in _SHELL_CRT and c["args"]:
