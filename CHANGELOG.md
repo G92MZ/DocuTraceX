@@ -1,3 +1,10 @@
+## 1.381.2 — 2026-12-16 (#492)
+
+**Dynamic: ISO / CAB / TAR open with 7-Zip when their reader can't**
+
+- If the usual reader fails on a container (for example, the ISO library is missing), 7-Zip opens it instead and the run goes ahead.
+- If nothing can open it, the run says why instead of a generic "could not be opened".
+
 ## 1.381.1 — 2026-12-16 (#491)
 
 **Dynamic: a run that could not start says why**
