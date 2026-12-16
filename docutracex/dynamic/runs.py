@@ -41,12 +41,13 @@ PYTHON = {"pe": "/opt/dtx/speakeasy/bin/python", "shellcode": "/opt/dtx/speakeas
           "elf": "/opt/dtx/qiling/bin/python", "js": "/usr/bin/python3", "ps": "/usr/bin/python3",
           "lua": "/opt/dtx/winmock/bin/python", "py": "/opt/dtx/winmock/bin/python",
           "vbs": "/usr/bin/python3", "bat": "/usr/bin/python3", "lnk": "/usr/bin/python3", "hta": "/usr/bin/python3",
-          "wsf": "/usr/bin/python3", "vba": "/usr/bin/python3",
+          "wsf": "/usr/bin/python3", "vba": "/usr/bin/python3", "dotnet": "/usr/bin/python3",
           **{k: "/usr/bin/python3" for k in ("au3", "sh", "tcl", "applescript", "php", "pl", "rb", "ahk", "reg", "url", "wsh",
                                               "inf", "msc", "chm")}}
 WINMOCK = Path(__file__).with_name("winmock.py")
 JS_SANDBOX = Path(__file__).resolve().parents[1] / "js_sandbox.py"
 EVALRUN = Path(__file__).with_name("evalrun.py")
+DTXNET = Path(__file__).with_name("dtxnet.cs")
 RESOLVE = Path(__file__).resolve().parents[1] / "resolve"
 PARSERS = Path(__file__).resolve().parents[1] / "parsers"
 
@@ -461,6 +462,8 @@ def payload(sample: bytes, cfg: dict, companions: list[tuple[str, bytes]] | None
     if cfg.get("kind") in ("lua", "py", "ps", "js"):   # winmock goes with the runner (it has no file in the image):
         # Lua / Python always, PowerShell with P/Invoke and Node with an FFI package too
         code = b"WINMOCK_SRC = " + repr(WINMOCK.read_text(encoding="utf-8")).encode() + b"\n" + code
+    if cfg.get("kind") == "dotnet":               # the .NET host (compiled with mcs in the sandbox)
+        code = b"DTXNET_SRC = " + repr(DTXNET.read_text(encoding="utf-8")).encode() + b"\n" + code
     if cfg.get("kind") in EVAL_KINDS:             # VBScript / batch / shortcut: the own evaluators
         code = (b"EVALRUN_SRC = " + repr(EVALRUN.read_text(encoding="utf-8")).encode() + b"\n"
                 + b"EVAL_ZIP = " + repr(evaluators_zip()).encode() + b"\n" + code)
@@ -663,14 +666,24 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
         sample = json.dumps({"code": proj["code"], "ctx": proj["ctx"], "xlm_b64": proj.get("xlm_b64") or ""},
                             default=str).encode()
     if kind == "pe" and is_dotnet(sample):
-        # speakeasy refuses .NET assemblies outright (NotSupportedError: no CLR to run the IL): no copy is
-        # imported for a run that cannot start
-        out["state"] = "not_supported"
-        out["error"] = (".NET assembly: speakeasy has no .NET runtime and refuses it (NotSupportedError), so nothing "
-                        "ran. The static analysis covers it: the .NET tab (decompiled code, decrypted strings and "
-                        "resources, ConfuserEx clean-up) and the C2 tab. To watch it run, use your own sandbox.")
-        log.append("not run: .NET assembly (speakeasy refuses .NET)")
-        return out
+        # speakeasy refuses .NET assemblies (NotSupportedError: no CLR to run the IL): Mono runs them, with their
+        # calls rewritten to the recorders (dtxnet.cs). An image without Mono: nothing is imported for a run that
+        # cannot start
+        if image is not None and not (image.get("tools") or {}).get("Mono"):
+            out["state"] = "not_supported"
+            out["error"] = (".NET assembly: this image has no Mono (it was created before .NET support, or the check "
+                            "failed). Run prepare_dtx.sh again (it installs Mono, mcs and Mono.Cecil) and create a new "
+                            "image. Meanwhile the static analysis covers it: the .NET tab and the C2 tab.")
+            log.append("not run: .NET assembly, no Mono in the image")
+            return out
+        kind = out["kind"] = "dotnet"
+        out["warnings"].append("The .NET assembly runs on Mono inside the isolated copy, with no network: before it runs "
+                               "its calls (Assembly.Load, Process.Start, WebClient, files, registry, Sleep…) are rewritten "
+                               "to DocuTraceX's recorders — recorded, never done — and every assembly it loads from memory "
+                               "is kept and rewritten the same way. Calls into Windows (P/Invoke) fail on Mono and are "
+                               "listed.")
+        if memdump or (export or "").strip():
+            out["warnings"].append("Memory dump and export are only for Windows PE samples (speakeasy).")
     if not exe:
         out["error"] = "WSL is not installed on this machine."
         return out
@@ -743,9 +756,9 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
             out["error"] = "The arguments have an unclosed quote or end in a backslash: fix them and run again."
             return out
         out["arguments"] = arguments
-        if kind not in ("pe", "elf"):
-            out["warnings"].append("Arguments are only used with programs: Windows PE (speakeasy) and Linux ELF "
-                                   "(Qiling).")
+        if kind not in ("pe", "elf", "dotnet"):
+            out["warnings"].append("Arguments are only used with programs: Windows PE (speakeasy), .NET (Mono) and "
+                                   "Linux ELF (Qiling).")
     if kind == "pe":
         companions, renamed, missing = setnames.fix(sample, companions, arguments)
         if renamed:
@@ -808,7 +821,7 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
                             if c.get("warn") and not c["ok"] and c["id"].startswith("host:")]
         cfg = {"kind": kind, "name": Path(name).name[:100] or "sample", "timeout": timeout, "arch": arch,
                "max_api_calls": MAX_API_CALLS, "memdump": bool(memdump), "export": (export or "").strip()[:100]}
-        if arguments and kind in ("pe", "elf"):
+        if arguments and kind in ("pe", "elf", "dotnet"):
             cfg["arguments"] = arguments
         if builtin_responses and kind in ("pe", "shellcode"):
             cfg["builtin_responses"] = True      # inert answers by file type for the downloads nobody answered
