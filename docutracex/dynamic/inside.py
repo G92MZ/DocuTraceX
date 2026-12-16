@@ -1590,7 +1590,7 @@ def run_script():
         host = os.path.join(work, "dtxnet.exe")
         STATE["last"] = "compiling the .NET host"
         c = subprocess.run(["/usr/bin/mcs", "-nologo", "-r:Mono.Cecil.dll", "-r:System.dll", "-r:System.Core.dll",
-                            "-out:" + host, cs], cwd=work, env=env, capture_output=True, timeout=120, check=False)
+                            "-r:System.Net.Http.dll", "-out:" + host, cs], cwd=work, env=env, capture_output=True, timeout=120, check=False)
         if c.returncode != 0 or not os.path.isfile(host):
             raise RuntimeError("the .NET host did not compile: " + (c.stdout + c.stderr).decode("utf-8", "replace")[-400:])
         for cname, cdata in COMPANIONS:           # the assembly's own DLLs next to it

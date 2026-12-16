@@ -317,3 +317,31 @@ def test_java_needs_a_jdk_in_the_image() -> None:
                         run=lambda a: (_ for _ in ()).throw(AssertionError("no WSL")),
                         long_run=lambda a: (_ for _ in ()).throw(AssertionError("no WSL")))
     assert out["state"] == "not_supported" and "no JDK" in out["error"]
+
+
+def test_dotnet_reflection_and_httpclient(env) -> None:  # noqa: F811
+    import shutil
+    if not (shutil.which("mono") and shutil.which("mcs") and Path("/usr/lib/mono-cecil/Mono.Cecil.dll").is_file()
+            and Path("/usr/lib/mono/4.5/System.Net.Http.dll").is_file()):
+        pytest.skip("Mono / mcs / Mono.Cecil / System.Net.Http are not installed here")
+    _with_tools(env, Mono="6.8.0.105")
+    r, t = _run(env, _sample("dotnet/sample_dotnet_dynamic_reflection.exe"), "factura_reflect.exe")
+    apis = [c["api"] for c in t["calls"]]
+    assert "System.Reflection.MethodBase.Invoke" in apis and "System.Reflection.Assembly.Load" in apis
+    urls = [n["url"] for n in t["network"]]
+    assert "https://factura-sync.example.net/config.txt" in urls and "https://factura-sync.example.net/pago.php" in urls
+    assert any(p["command_line"] == "cmd.exe /c echo Factura 2026-0187" for p in t["processes"])
+
+
+def test_java_reflection_and_http(env, monkeypatch) -> None:  # noqa: F811
+    import shutil
+    if not (shutil.which("java") and shutil.which("javac") and Path("/usr/share/java/asm.jar").is_file()):
+        pytest.skip("the JDK / ASM are not installed here")
+    for v in ("JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS"):
+        monkeypatch.delenv(v, raising=False)
+    _with_tools(env, Java="21")
+    r, t = _run(env, _sample("java/sample_java_dynamic_reflection.jar"), "factura_reflect.jar")
+    assert any(c["api"] == "java.lang.reflect.Method.invoke" for c in t["calls"])
+    assert [n["url"] for n in t["network"]] == ["https://factura-sync.example.net/config.txt"]
+    assert any(str(f["path"]).endswith("factura_cfg.txt") for f in t["files"])
+    assert any(p["command_line"] == "cmd.exe /c echo Factura 2026-0187" for p in t["processes"])

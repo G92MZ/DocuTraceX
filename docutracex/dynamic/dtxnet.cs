@@ -159,6 +159,74 @@ public static class H
     }
     public static void SetValue3(Microsoft.Win32.RegistryKey k, string name, object v, Microsoft.Win32.RegistryValueKind kind) { SetValue(k, name, v); }
 
+    // ---------------------------------------------------------------- HttpClient (no network: empty answers)
+    static System.Net.Http.HttpResponseMessage Empty()
+    {
+        return new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.NotFound)
+        { Content = new System.Net.Http.ByteArrayContent(new byte[0]) };
+    }
+    static string Body(System.Net.Http.HttpContent c)
+    {
+        try { return c == null ? "" : c.ReadAsStringAsync().Result; } catch (Exception) { return ""; }
+    }
+    public static System.Threading.Tasks.Task<string> HcGetString(System.Net.Http.HttpClient c, string u)
+    { Net("System.Net.Http.HttpClient.GetStringAsync", u); return System.Threading.Tasks.Task.FromResult(""); }
+    public static System.Threading.Tasks.Task<string> HcGetStringU(System.Net.Http.HttpClient c, Uri u) { return HcGetString(c, "" + u); }
+    public static System.Threading.Tasks.Task<byte[]> HcGetBytes(System.Net.Http.HttpClient c, string u)
+    { Net("System.Net.Http.HttpClient.GetByteArrayAsync", u); return System.Threading.Tasks.Task.FromResult(new byte[0]); }
+    public static System.Threading.Tasks.Task<byte[]> HcGetBytesU(System.Net.Http.HttpClient c, Uri u) { return HcGetBytes(c, "" + u); }
+    public static System.Threading.Tasks.Task<Stream> HcGetStream(System.Net.Http.HttpClient c, string u)
+    { Net("System.Net.Http.HttpClient.GetStreamAsync", u); return System.Threading.Tasks.Task.FromResult<Stream>(new MemoryStream()); }
+    public static System.Threading.Tasks.Task<System.Net.Http.HttpResponseMessage> HcGet(System.Net.Http.HttpClient c, string u)
+    { Net("System.Net.Http.HttpClient.GetAsync", u); return System.Threading.Tasks.Task.FromResult(Empty()); }
+    public static System.Threading.Tasks.Task<System.Net.Http.HttpResponseMessage> HcGetU(System.Net.Http.HttpClient c, Uri u) { return HcGet(c, "" + u); }
+    public static System.Threading.Tasks.Task<System.Net.Http.HttpResponseMessage> HcPost(System.Net.Http.HttpClient c, string u, System.Net.Http.HttpContent b)
+    { Net("System.Net.Http.HttpClient.PostAsync", u, Body(b)); return System.Threading.Tasks.Task.FromResult(Empty()); }
+    public static System.Threading.Tasks.Task<System.Net.Http.HttpResponseMessage> HcPostU(System.Net.Http.HttpClient c, Uri u, System.Net.Http.HttpContent b) { return HcPost(c, "" + u, b); }
+    public static System.Threading.Tasks.Task<System.Net.Http.HttpResponseMessage> HcSend(System.Net.Http.HttpClient c, System.Net.Http.HttpRequestMessage r)
+    {
+        Net("System.Net.Http.HttpClient.SendAsync", r == null ? "" : "" + r.RequestUri, r == null ? "" : r.Method + " " + Body(r.Content));
+        return System.Threading.Tasks.Task.FromResult(Empty());
+    }
+
+    // ---------------------------------------------------------------- reflection: a table call made by name
+    public static object Invoke(MethodBase m, object target, object[] args)
+    {
+        var hook = Rewriter.HookFor(m);
+        if (hook == null) return m.Invoke(target, args);
+        Ev("System.Reflection.MethodBase.Invoke", new[] { m.DeclaringType + "." + m.Name }, "loading", "",
+           "called by reflection: through the recorders");
+        var a = new List<object>();
+        if (!m.IsStatic) a.Add(target);
+        if (args != null) a.AddRange(args);
+        try { return hook.Invoke(null, a.ToArray()); }
+        catch (TargetInvocationException e) { throw e.InnerException ?? e; }
+    }
+    public static object Invoke5(MethodBase m, object target, BindingFlags f, Binder b, object[] args, System.Globalization.CultureInfo c)
+    { return Invoke(m, target, args); }
+    public static object InvokeMember(Type t, string name, BindingFlags f, Binder b, object target, object[] args)
+    {
+        if (t != null && (f & BindingFlags.InvokeMethod) != 0)
+        {
+            var cands = t.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance)
+                .Where(m => m.Name == name && m.GetParameters().Length == (args == null ? 0 : args.Length)).ToArray();
+            var hit = cands.FirstOrDefault(m => Rewriter.HookFor(m) != null);
+            if (hit != null) return Invoke(hit, target, args);
+        }
+        return t.InvokeMember(name, f, b, target, args);
+    }
+    public static Delegate CreateDelegate(Type dt, MethodInfo m)
+    {
+        var hook = m == null || !m.IsStatic ? null : Rewriter.HookFor(m);
+        if (hook != null)
+        {
+            Ev("System.Delegate.CreateDelegate", new[] { m.DeclaringType + "." + m.Name }, "loading", "",
+               "a delegate to it: through the recorders");
+            return Delegate.CreateDelegate(dt, hook);
+        }
+        return Delegate.CreateDelegate(dt, m);
+    }
+
     // ---------------------------------------------------------------- time and exit
     public static void Sleep(int ms) { Ev("System.Threading.Thread.Sleep", new[] { ms + " ms" }, "anti-analysis", "", "skipped"); }
     public static void SleepT(TimeSpan t) { Sleep((int)t.TotalMilliseconds); }
@@ -242,7 +310,41 @@ public static class Rewriter
         {"System.Void System.Threading.Thread::Sleep(System.Int32)", "Sleep"},
         {"System.Void System.Threading.Thread::Sleep(System.TimeSpan)", "SleepT"},
         {"System.Void System.Environment::Exit(System.Int32)", "Exit"},
+        {"System.Threading.Tasks.Task`1<System.String> System.Net.Http.HttpClient::GetStringAsync(System.String)", "HcGetString"},
+        {"System.Threading.Tasks.Task`1<System.String> System.Net.Http.HttpClient::GetStringAsync(System.Uri)", "HcGetStringU"},
+        {"System.Threading.Tasks.Task`1<System.Byte[]> System.Net.Http.HttpClient::GetByteArrayAsync(System.String)", "HcGetBytes"},
+        {"System.Threading.Tasks.Task`1<System.Byte[]> System.Net.Http.HttpClient::GetByteArrayAsync(System.Uri)", "HcGetBytesU"},
+        {"System.Threading.Tasks.Task`1<System.IO.Stream> System.Net.Http.HttpClient::GetStreamAsync(System.String)", "HcGetStream"},
+        {"System.Threading.Tasks.Task`1<System.Net.Http.HttpResponseMessage> System.Net.Http.HttpClient::GetAsync(System.String)", "HcGet"},
+        {"System.Threading.Tasks.Task`1<System.Net.Http.HttpResponseMessage> System.Net.Http.HttpClient::GetAsync(System.Uri)", "HcGetU"},
+        {"System.Threading.Tasks.Task`1<System.Net.Http.HttpResponseMessage> System.Net.Http.HttpClient::PostAsync(System.String,System.Net.Http.HttpContent)", "HcPost"},
+        {"System.Threading.Tasks.Task`1<System.Net.Http.HttpResponseMessage> System.Net.Http.HttpClient::PostAsync(System.Uri,System.Net.Http.HttpContent)", "HcPostU"},
+        {"System.Threading.Tasks.Task`1<System.Net.Http.HttpResponseMessage> System.Net.Http.HttpClient::SendAsync(System.Net.Http.HttpRequestMessage)", "HcSend"},
+        // reflection and delegates: a call made by name reaches the recorders too (H.Invoke looks it up)
+        {"System.Object System.Reflection.MethodBase::Invoke(System.Object,System.Object[])", "Invoke"},
+        {"System.Object System.Reflection.MethodInfo::Invoke(System.Object,System.Object[])", "Invoke"},
+        {"System.Object System.Reflection.MethodBase::Invoke(System.Object,System.Reflection.BindingFlags,System.Reflection.Binder,System.Object[],System.Globalization.CultureInfo)", "Invoke5"},
+        {"System.Object System.Type::InvokeMember(System.String,System.Reflection.BindingFlags,System.Reflection.Binder,System.Object,System.Object[])", "InvokeMember"},
+        {"System.Delegate System.Delegate::CreateDelegate(System.Type,System.Reflection.MethodInfo)", "CreateDelegate"},
     };
+
+    // the same key from reflection (MethodBase.Invoke, CreateDelegate): the recorder for it, or null
+    public static MethodInfo HookFor(MethodBase m)
+    {
+        if (m == null || m.DeclaringType == null) return null;
+        var ret = m is MethodInfo ? ((MethodInfo)m).ReturnType : typeof(void);
+        string k = Name(ret) + " " + Name(m.DeclaringType) + "::" + m.Name + "(" +
+                   string.Join(",", m.GetParameters().Select(p => Name(p.ParameterType))) + ")";
+        string to;
+        return Map.TryGetValue(k, out to) ? typeof(H).GetMethod(to) : null;
+    }
+    static string Name(Type t)
+    {
+        if (t == typeof(void)) return "System.Void";
+        if (t.IsGenericType && !t.IsGenericTypeDefinition)
+            return t.GetGenericTypeDefinition().FullName + "<" + string.Join(",", t.GetGenericArguments().Select(Name)) + ">";
+        return (t.FullName ?? t.Name).Replace('+', '/');
+    }
 
     static string Key(MethodReference m)
     {

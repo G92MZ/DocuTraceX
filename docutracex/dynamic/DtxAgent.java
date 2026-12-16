@@ -49,6 +49,16 @@ public final class DtxAgent {
         String dc = "(" + S + "[BII)" + C;
         map("*", "defineClass", dc, "defineClass", "(Ljava/lang/ClassLoader;" + S + "[BII)" + C);
         map("java/lang/invoke/MethodHandles$Lookup", "defineClass", "([B)" + C, "lookupDefine", "(Ljava/lang/invoke/MethodHandles$Lookup;[B)" + C);
+        // java.net.http (no network): the request is recorded, the call fails as with no connection
+        map("java/net/http/HttpClient", "send", "(Ljava/net/http/HttpRequest;Ljava/net/http/HttpResponse$BodyHandler;)Ljava/net/http/HttpResponse;",
+            "httpSend", "(Ljava/net/http/HttpClient;Ljava/net/http/HttpRequest;Ljava/net/http/HttpResponse$BodyHandler;)Ljava/net/http/HttpResponse;");
+        map("java/net/http/HttpClient", "sendAsync", "(Ljava/net/http/HttpRequest;Ljava/net/http/HttpResponse$BodyHandler;)Ljava/util/concurrent/CompletableFuture;",
+            "httpSendAsync", "(Ljava/net/http/HttpClient;Ljava/net/http/HttpRequest;Ljava/net/http/HttpResponse$BodyHandler;)Ljava/util/concurrent/CompletableFuture;");
+        // files copied from a stream (a download saved) or from another file
+        map("java/nio/file/Files", "copy", "(Ljava/io/InputStream;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)J", "filesCopyIn", "(Ljava/io/InputStream;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)J");
+        map("java/nio/file/Files", "copy", "(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)Ljava/nio/file/Path;", "filesCopy", "(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)Ljava/nio/file/Path;");
+        // reflection: a call made by name reaches the recorders too
+        map("java/lang/reflect/Method", "invoke", "(" + O + "[" + O + ")" + O, "reflInvoke", "(Ljava/lang/reflect/Method;" + O + "[" + O + ")" + O);
     }
 
     static String j(String s) {
@@ -145,6 +155,56 @@ public final class DtxAgent {
     public static void fosWrite(FileOutputStream f, byte[] d) throws IOException { fosWrite3(f, d, 0, d.length); }
     public static void fosWrite3(FileOutputStream f, byte[] d, int off, int len) throws IOException {
         wrote("java.io.FileOutputStream.write", fosPath(f), Arrays.copyOfRange(d, off, off + len));
+    }
+
+    // ---------------------------------------------------------------- java.net.http, Files.copy
+    public static java.net.http.HttpResponse<?> httpSend(java.net.http.HttpClient c, java.net.http.HttpRequest r,
+                                                         java.net.http.HttpResponse.BodyHandler<?> h) throws IOException {
+        ev("java.net.http.HttpClient.send", new String[] {r.method() + " " + r.uri()}, "network", "http_request",
+           "the network is not there: nothing was fetched", "url", String.valueOf(r.uri()));
+        throw new IOException("no network in the sandbox");
+    }
+    public static java.util.concurrent.CompletableFuture<?> httpSendAsync(java.net.http.HttpClient c, java.net.http.HttpRequest r,
+                                                                         java.net.http.HttpResponse.BodyHandler<?> h) {
+        ev("java.net.http.HttpClient.sendAsync", new String[] {r.method() + " " + r.uri()}, "network", "http_request",
+           "the network is not there: nothing was fetched", "url", String.valueOf(r.uri()));
+        return java.util.concurrent.CompletableFuture.failedFuture(new IOException("no network in the sandbox"));
+    }
+    public static long filesCopyIn(InputStream in, Path p, CopyOption... o) throws IOException {
+        byte[] d = in == null ? new byte[0] : in.readAllBytes();
+        wrote("java.nio.file.Files.copy", p.toString(), d);
+        return d.length;
+    }
+    public static Path filesCopy(Path a, Path b, CopyOption... o) {
+        ev("java.nio.file.Files.copy", new String[] {a.toString(), b.toString()}, "file", "file_write", "", "path", b.toString());
+        return b;
+    }
+
+    // ---------------------------------------------------------------- reflection
+    public static Object reflInvoke(Method m, Object target, Object[] args) throws Exception {
+        String owner = m.getDeclaringClass().getName().replace('.', '/');
+        String desc = org.objectweb.asm.Type.getMethodDescriptor(m);
+        String[] to = MAP.get(owner + "." + m.getName() + desc);
+        if (to == null && !java.lang.reflect.Modifier.isStatic(m.getModifiers())) to = MAP.get("*." + m.getName() + desc);
+        if (to == null || to[0].equals("reflInvoke")) return m.invoke(target, args);
+        ev("java.lang.reflect.Method.invoke", new String[] {m.getDeclaringClass().getName() + "." + m.getName()},
+           "loading", "", "called by reflection: through the recorders");
+        Method hook = null;
+        for (Method h : DtxAgent.class.getMethods())
+            if (h.getName().equals(to[0]) && org.objectweb.asm.Type.getMethodDescriptor(h).equals(to[1])) hook = h;
+        if (hook == null) return m.invoke(target, args);
+        List<Object> a = new ArrayList<>();
+        if (!java.lang.reflect.Modifier.isStatic(m.getModifiers())) a.add(target);
+        if (args != null) a.addAll(Arrays.asList(args));
+        Object[] call = a.toArray();
+        if (hook.isVarArgs() && call.length == hook.getParameterCount() - 1)           // the empty options array
+            call = Arrays.copyOf(call, call.length + 1);
+        try { return hook.invoke(null, call); }
+        catch (java.lang.reflect.InvocationTargetException e) {
+            Throwable c = e.getCause();
+            if (c instanceof Exception) throw (Exception) c;
+            throw e;
+        }
     }
 
     // ---------------------------------------------------------------- time and exit
