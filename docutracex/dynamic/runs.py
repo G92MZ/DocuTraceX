@@ -349,7 +349,8 @@ def _no_python(fname: str, what: str, ver: str, avail: dict[str, str], tail: str
     elif _vkey(ver) < (3, 8):
         why = f"Python {ver} is not in the image (it installs 3.8–3.14)"
     elif ver in hardening.PY_PINNED:
-        why = f"Python {ver} is not in this image: run prepare_dtx.sh again (it installs 3.8–3.14) and create a new image"
+        why = (f"Python {ver} is not in this image (made before several Pythons, or without the 'python' part). "
+               + hardening.add_part("python").rstrip("."))
     else:
         why = (f"Python {ver} is not in the image yet: update DocuTraceX, run prepare_dtx.sh again and create a new "
                "image")
@@ -767,8 +768,8 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
     if kind == "java":
         if image is not None and not (image.get("tools") or {}).get("Java"):
             out["state"] = "not_supported"
-            out["error"] = ("Java (.jar): this image has no JDK (it was created before Java support, or the check "
-                            "failed). Run prepare_dtx.sh again (it installs the JDK and ASM) and create a new image. "
+            out["error"] = ("Java (.jar): this image has no JDK (it was created before Java support, without the "
+                            f"'java' part, or the check failed). {hardening.add_part('java')} "
                             "Meanwhile the static analysis covers it: the Java tab.")
             log.append("not run: .jar, no Java in the image")
             return out
@@ -784,9 +785,9 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
         # cannot start
         if image is not None and not (image.get("tools") or {}).get("Mono"):
             out["state"] = "not_supported"
-            out["error"] = (".NET assembly: this image has no Mono (it was created before .NET support, or the check "
-                            "failed). Run prepare_dtx.sh again (it installs Mono, mcs and Mono.Cecil) and create a new "
-                            "image. Meanwhile the static analysis covers it: the .NET tab and the C2 tab.")
+            out["error"] = (".NET assembly: this image has no Mono (it was created before .NET support, without the "
+                            f"'dotnet' part, or the check failed). {hardening.add_part('dotnet')} "
+                            "Meanwhile the static analysis covers it: the .NET tab and the C2 tab.")
             log.append("not run: .NET assembly, no Mono in the image")
             return out
         kind = out["kind"] = "dotnet"
@@ -804,14 +805,23 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
     if not image:
         out["error"] = "There is no image yet: create one in the Dynamic tab (Crear imagen)."
         return out
+    if kind in ("pe", "shellcode", "elf") and image.get("tools"):
+        need = "Qiling" if kind == "elf" else "speakeasy"
+        if not image["tools"].get(need):         # an image made without the 'base' part
+            out["state"] = "not_supported"
+            out["error"] = (f"{'A Linux ELF' if kind == 'elf' else 'A Windows program / shellcode'} runs on {need}, "
+                            f"which this image does not have. {hardening.add_part('base')} Meanwhile the static "
+                            "analysis covers it.")
+            log.append(f"not run: no {need} in the image")
+            return out
     if kind in ("js", "ps", "lua", "py"):
         tools = image.get("tools") or {}
         need = {"js": ["WSH model"], "ps": ["PowerShell"]}.get(kind, ["winmock"])
         if kind == "js" and tools.get("box-js") and not tools.get("WSH model"):
             need = ["box-js"]                     # an image from before the own WSH model: box-js alone
         if not all(tools.get(t) for t in need):
-            out["error"] = (f"This image has no {' / '.join(need)} (it was created before extended mode): run "
-                            f"prepare_dtx.sh again, pass the checks and create a new image.")
+            out["error"] = (f"This image has no {' / '.join(need)} (it was created before extended mode, or "
+                            f"without the 'scripts' part). {hardening.add_part('scripts')}")
             return out
         how = {"js": "DocuTraceX's WSH / ActiveX model" + (", compared with box-js" if tools.get("box-js") else ""),
                "ps": "PowerShell with DocuTraceX's recorders" + (", compared with box-ps" if tools.get("box-ps") else "")

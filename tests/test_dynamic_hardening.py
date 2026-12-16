@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+import pytest
+
 from docutracex.dynamic import hardening
 
 LIST = "  NAME          STATE      VERSION\n* dtx-sandbox   Stopped    2\n  legacy-box    Stopped    1\n"
@@ -154,9 +158,9 @@ def test_open_distro_lists_every_fix() -> None:
     r = hardening.check("dtx-sandbox", _run(OPEN)[0], exe="wsl.exe")
     bad = {c["id"]: c for c in r["checks"] if not c["ok"] and not c.get("warn")}
     warned = {c["id"] for c in r["checks"] if not c["ok"] and c.get("warn")}
-    assert not r["ready"] and set(bad) == {"automount", "interop", "network", "worker", "tool:speakeasy", "tool:qiling",
+    assert not r["ready"] and set(bad) == {"automount", "interop", "network", "worker", "tools",
                                            "offline", "listening", "systemd", "privileges", "tools_owner", "kernel"}
-    assert {"wslg", "shared"} <= warned
+    assert {"wslg", "shared", "tool:speakeasy", "tool:qiling"} <= warned           # parts: base may be left out
     assert "user.max_user_namespaces=15000 (want ≤0)" in bad["kernel"]["detail"] and "fs.suid_dumpable missing" in bad["kernel"]["detail"]
     assert "/mnt/c" in bad["automount"]["detail"] and "default route" in bad["network"]["detail"]
     assert "DNS lookup works" in bad["offline"]["detail"] and "10.255.255.254 on lo" in bad["offline"]["detail"]
@@ -294,3 +298,51 @@ def test_setup_says_how_to_remove_the_distro() -> None:
     last = setup.STEPS[-1]
     assert "from scratch" in last["title"] and f"wsl --unregister {setup.DISTRO}" in last["command"]
     assert "wsl --shutdown" in last["command"] and "every WSL distro" in last["text"]
+
+
+def _parts(*args: str, env: dict | None = None) -> tuple[int, str]:
+    """prepare_dtx.sh's choice of parts (its head, up to the "Parts:" line), run with sh."""
+    import subprocess
+    src = (Path(__file__).resolve().parent.parent / "docutracex" / "dynamic" / "prepare_dtx.sh").read_text()
+    head = src[src.index("ALL_PARTS="):src.index('echo "Parts:')] + 'echo "Parts: $(echo $PARTS)"\n' \
+        + 'for p in $ALL_PARTS; do want $p && echo "want $p"; done; exit 0\n'
+    r = subprocess.run(["sh", "-c", "set -eu\n" + head, "sh", *args], capture_output=True, text=True,
+                       env={"PATH": "/usr/bin:/bin", **(env or {})})
+    return r.returncode, r.stdout
+
+
+@pytest.mark.skipif(not Path("/bin/sh").exists(), reason="needs a POSIX sh")
+def test_prepare_script_parts() -> None:
+    code, out = _parts()
+    assert code == 0 and "Parts: base scripts dotnet java python" in out
+    code, out = _parts("base", "dotnet")
+    assert code == 0 and "want base" in out and "want dotnet" in out and "want java" not in out
+    code, out = _parts(env={"DTX_PARTS": "Java,python"})
+    assert code == 0 and out.count("want ") == 2 and "want java" in out and "want python" in out
+    code, out = _parts("mono")
+    assert code == 1 and "Unknown part 'mono'" in out
+    src = (Path(__file__).resolve().parent.parent / "docutracex" / "dynamic" / "prepare_dtx.sh").read_text()
+    for part in hardening.PARTS:
+        assert f"if want {part}; then" in src
+    assert "else skip base; fi" in src
+
+
+def test_missing_parts_say_how_to_add_them() -> None:
+    c = {x["id"]: x for x in hardening.judge(HARDENED.replace("speakeasy-emulator 2.1.0", "speakeasy-emulator -")
+                                             + "\n@@xtools\nmono 6.12\ncecil yes\njava -\n")}
+    assert c["tool:speakeasy"]["warn"] and "'base' part" in c["tool:speakeasy"]["fix"]
+    assert c["tool:java"]["warn"] and "sh -s -- java" in c["tool:java"]["fix"] and c["tools"]["ok"]
+    assert "Mono" in c["tools"]["detail"]
+
+
+def test_a_run_says_which_part_is_missing() -> None:
+    from docutracex.dynamic import runs
+    no_wsl = {"exe": "wsl.exe", "run": lambda a: (_ for _ in ()).throw(AssertionError("no WSL")),
+              "long_run": lambda a: (_ for _ in ()).throw(AssertionError("no WSL"))}
+    img = {"path": "/nonexistent.tar", "tools": {"Mono": "6.12", "Java": "21"}}
+    out = runs._execute(b"MZ\x90\x00inert factura 2026-0187", "factura.exe", image=img, **no_wsl)
+    assert out["state"] == "not_supported" and "'base' part" in out["error"] and "speakeasy" in out["error"]
+    out = runs._execute(b"\x7fELF\x02\x01\x01" + b"\0" * 64, "factura", image=img, **no_wsl)
+    assert out["state"] == "not_supported" and "Qiling" in out["error"]
+    out = runs._execute(b"iex 1", "factura.ps1", image=img, **no_wsl)
+    assert "'scripts' part" in out["error"]

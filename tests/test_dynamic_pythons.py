@@ -113,7 +113,8 @@ def test_a_version_the_image_lacks(env, monkeypatch) -> None:  # noqa: F811
     _tools(env, winmock="1", Python="3.12")                    # an image from before several Pythons
     out = runs.execute(_sample("python/sample_pyc_py38_dropper.pyc"), "factura.pyc", **NO_WSL)
     assert out["state"] == "not_supported"
-    assert "Python 3.8 is not in this image: run prepare_dtx.sh again" in out["error"] and "3.12" in out["error"]
+    assert "Python 3.8 is not in this image" in out["error"] and "3.12" in out["error"]
+    assert "prepare_dtx.sh again with the 'python' part" in out["error"]
     _tools(env, Pythons=",".join(hardening.PY_PINNED.values()))
     out = runs.execute(_sample("python/sample_pyc_future_magic.pyc"), "factura.pyc", **NO_WSL)
     assert out["state"] == "not_supported" and "not one DocuTraceX knows" in out["error"]

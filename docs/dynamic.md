@@ -26,6 +26,24 @@ wsl --shutdown
 open. Then start again from step 1 (`wsl --install Ubuntu-24.04 --name dtx-sandbox`), run the checks and create a
 new image.
 
+**Parts.** By default the script installs every part. To keep the distro smaller, name the parts you want after
+`sh -s --` (or in `DTX_PARTS`, comma-separated):
+`type prepare_dtx.sh | wsl -d dtx-sandbox -u root --exec sh -c "tr -d '\r' | sh -s -- base scripts"`.
+
+| part | installs | runs |
+|---|---|---|
+| `base` | speakeasy + Qiling and its rootfs | Windows programs (PE), shellcode, Linux ELF |
+| `scripts` | Node + box-js, STPyV8 (the WSH model), PowerShell + box-ps, winmock (lupa) | JScript, PowerShell, Lua, Python scripts; the evaluators (VBScript, batch, shortcuts, HTA…) use the image's Python |
+| `dotnet` | Mono, mcs, Mono.Cecil | .NET assemblies |
+| `java` | OpenJDK 21 + ASM | `.jar` |
+| `python` | CPython 3.8–3.14 in `/opt/dtx/py` | Python bytecode of each version |
+
+The hardening (worker user, `/etc/wsl.conf`, no network) is always done. Running it again with another part adds it
+(nothing is removed). A missing tool is a **warning** in the checks that names the part that adds it; an image needs
+at least one (*Something to run samples with*, blocking), records what it has, and a run of a type it cannot run
+ends as `not_supported` saying which part to add (*Run prepare_dtx.sh again with the 'dotnet' part …, then create a
+new image*).
+
 What the script leaves:
 
 | | |
@@ -245,7 +263,8 @@ exactly those.
 Blocking (all must pass): Windows drives, Windows programs, interfaces / default route, WSLg, `/mnt/wsl`,
 a real connection / DNS attempt (internet, the nameservers, `example.com`) that must fail, no DNS-tunnel
 address on `lo`, nothing listening, no systemd, `dtx` without privileges, `/opt/dtx` root-owned and not
-world-writable, speakeasy and Qiling installed.
+world-writable, at least one part installed (speakeasy, Qiling, the script tools, Mono or Java; each missing one is
+a warning naming its part).
 
 Warnings (`%USERPROFILE%\.wslconfig`, global to every distro, so they do not block): mirrored networking,
 WSLg, DNS tunnelling, no memory cap. `wslconfig_dtx.ps1` (setup steps, `GET /api/dynamic/setup/wslconfig`)

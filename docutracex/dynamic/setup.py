@@ -21,6 +21,13 @@ STEPS = [
      "text": "From cmd or PowerShell, in the folder where you saved it. The script goes in on stdin (tr drops the "
              "CRs PowerShell adds), so it does not depend on the Windows drives being mounted.",
      "command": f"type prepare_dtx.sh | wsl -d {DISTRO} -u root --exec sh -c \"tr -d '\\r' | sh\""},
+    {"title": "Optional: only some parts",
+     "text": "By default it installs every part. To keep the distro smaller, name the parts you want after sh -s -- "
+             "(base: speakeasy + Qiling for Windows programs, shellcode and ELF; scripts: JScript, PowerShell, Lua, "
+             "Python and the evaluators' tools; dotnet: Mono; java: the JDK; python: CPython 3.8-3.14 for bytecode). "
+             "The checks then warn about what is missing, and a run of a type the image cannot run says which part "
+             "adds it. Running it again with another part adds that part.",
+     "command": f"type prepare_dtx.sh | wsl -d {DISTRO} -u root --exec sh -c \"tr -d '\\r' | sh -s -- base scripts\""},
     {"title": "Restart the distro", "text": "The new /etc/wsl.conf only applies after a restart.",
      "command": f"wsl --terminate {DISTRO}"},
     {"title": "Optional: the Windows-side settings (clears the ⚠)",
@@ -30,9 +37,10 @@ STEPS = [
      "download": "/api/dynamic/setup/wslconfig", "download_name": "wslconfig_dtx.ps1",
      "command": "powershell -ExecutionPolicy Bypass -File .\\wslconfig_dtx.ps1\nwsl --shutdown"},
     {"title": "Run the checks", "text": "Pick the distro in the list and run the hardening checks; every check must pass."},
-    {"title": "To run it again later (to update speakeasy / Qiling)",
+    {"title": "To run it again later (to update the tools or add a part)",
      "text": "Once prepared the distro has no network, no DNS and no Windows drives. Turn network and DNS back on for one boot, "
-             "run the script (it writes /etc/wsl.conf again, network off included) and restart.",
+             "run the script (it writes /etc/wsl.conf again, network off included) and restart. To add only one part, "
+             "end the third line with sh -s -- <part> instead of sh. Then run the checks and create a new image.",
      "command": f"wsl -d {DISTRO} -u root --exec sed -i -e \"s/^command/#command/\" "
                 f"-e \"s/^generateResolvConf = false/generateResolvConf = true/\" /etc/wsl.conf\n"
                 f"wsl --terminate {DISTRO}\n"

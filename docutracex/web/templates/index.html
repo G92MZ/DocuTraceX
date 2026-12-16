@@ -379,7 +379,7 @@
 
           <div class="dyn-pane" data-dyn-pane="limits" hidden>
             <div class="dyn-card"><h3>What Dynamic runs</h3>
-              <p class="hint-line">The sandbox is a disposable Linux copy (WSL) with no network: Windows is emulated or modelled, never really there.</p>
+              <p class="hint-line">The sandbox is a disposable Linux copy (WSL) with no network: Windows is emulated or modelled, never really there. Each row needs its part of prepare_dtx.sh in the image (base: PE, shellcode, ELF; scripts; dotnet; java; python): a type whose part is missing is not run, and the run says which part to add.</p>
               <table class="dyn-limits"><tbody>
                 <tr><th>Windows PE, shellcode</th><td>speakeasy (user-mode emulation)</td></tr>
                 <tr><th>Linux ELF</th><td>Qiling</td></tr>
