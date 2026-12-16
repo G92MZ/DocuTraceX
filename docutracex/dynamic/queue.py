@@ -234,7 +234,9 @@ def start(analysis_id: str, rel: str, timeout: int = runs.DEFAULT_TIMEOUT, arch:
             manager.submit("rerun", analysis_id, target.name, target="full", cases_dir=settings.cases_dir)
         if out["state"] == "failed":
             raise RuntimeError(out["error"] or "the run failed")
-        return f"{out['state']}: {out.get('result', {}).get('tool', '')} on {target.name}"
+        if out["state"] != "done":                # not_supported / stopped…: no result, its reason is the note
+            return f"{out['state']}: {(out.get('error') or '').strip()[:300] or target.name}"
+        return f"{out['state']}: {(out.get('result') or {}).get('tool', '')} on {target.name}"
 
     return manager.start_background("dynamic", analysis_id, target.name, rel, job, "Dynamic analysis (WSL)",
                                     cases_dir=settings.cases_dir)
