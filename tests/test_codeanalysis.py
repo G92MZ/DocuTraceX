@@ -611,3 +611,25 @@ def test_first_pass_over_budget_stops_the_analysis(tmp_path, monkeypatch):
     s = ca.analyze(b, mode="native", names=None, out_file=tmp_path / "x.json", lock_path=tmp_path / "lock")
     assert any("stopped" in w for w in s["warnings"])
     assert s["functions_total"] == 0
+
+
+def test_pdata_lists_functions_no_call_reaches() -> None:
+    """x64 PE without symbols: the functions come from its exception directory (.pdata), chained entries
+    skipped; anything that is not a PE32+ gives none."""
+    data = CODE["code/sample_stripped_x64_pdata.exe"]
+    starts = ca.pe_function_starts(data)
+    assert len(starts) == 5 and starts == sorted(starts) and all(a >= 0x140001000 for a in starts)
+    assert ca.pe_function_starts(b"MZ" + b"\0" * 200) == [] and ca.pe_function_starts(b"\x7fELF") == []
+
+
+@needs_rizin
+def test_native_engine_finds_functions_reached_through_pointers(tmp_path: Path) -> None:
+    p = tmp_path / "factura.exe"
+    p.write_bytes(CODE["code/sample_stripped_x64_pdata.exe"])
+    out = tmp_path / "code.json"
+    s = ca.analyze(p, mode="native", names=None, out_file=out, lock_path=tmp_path / "lock")
+    assert s["status"] == "ok" and s["functions_total"] == 5, s       # aa alone: entry0 only
+    full = json.loads(out.read_text())
+    seen = {st["value"] for st in full["strings"]}
+    assert {"http://cdn-update.example.net/factura-2026-0187.bin", "%TEMP%\\factura_2026-0187.exe",
+            "Factura 2026-0187"} <= seen

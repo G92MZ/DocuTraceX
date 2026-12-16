@@ -54,6 +54,7 @@ MAX_BLOCKS = 400                  # CFG view
 BLOCK_OPS = 40
 DECOMPILE_MAX_SIZE = _env_int("DOCUTRACEX_CODE_DECOMPILE_MAX_BYTES", 24000)   # bigger: on demand only
 DECOMPILE_MAX_SIZE = _env_int("DOCUTRACEX_CODE_DECOMPILE_MAX_BYTES", 24000)   # bigger: on demand only
+AAC_MAX_BYTES = 32 << 20       # larger binaries without .pdata: aa only (aac walks every call: minutes)
 MAX_FN_BYTES = 256 * 1024     # larger 'functions' are data / zeros walked as code
 BATCH = 250
 DEC_BATCH = 10
@@ -151,6 +152,61 @@ _IMM = re.compile(r"mov\s+\w+,\s*(0x[0-9a-f]+|\d+)$")
 _XOR_IMM = re.compile(r"xor\s+(?:byte |word |dword |qword )?[^,]+,\s*(0x[0-9a-f]+|\d+)$")
 
 
+def pe_function_starts(data: bytes, limit: int = INVENTORY_MAX) -> list[int]:
+    """Where the functions of an x64 PE start, from its exception directory (.pdata): every function
+    that has a stack frame has a RUNTIME_FUNCTION entry, chained ones (a function's later parts) skipped.
+    Rizin's ``aa`` only follows the entry point and the symbols, so without this a binary with no
+    export / debug symbols shows a single function. Virtual addresses, in order; [] for anything else."""
+    import struct
+    try:
+        if data[:2] != b"MZ":
+            return []
+        pe = struct.unpack_from("<I", data, 0x3C)[0]
+        if data[pe:pe + 4] != b"PE\0\0" or struct.unpack_from("<H", data, pe + 24)[0] != 0x20B:
+            return []                                   # PE32+ only: x86 has no .pdata
+        nsec = struct.unpack_from("<H", data, pe + 6)[0]
+        opt = pe + 24
+        base = struct.unpack_from("<Q", data, opt + 24)[0]
+        if struct.unpack_from("<I", data, opt + 108)[0] <= 3:
+            return []
+        exc_rva, exc_size = struct.unpack_from("<II", data, opt + 112 + 3 * 8)
+        sh = opt + struct.unpack_from("<H", data, pe + 20)[0]
+        secs = []
+        for i in range(nsec):
+            o = sh + 40 * i
+            vsize, va, rsize, raw = struct.unpack_from("<IIII", data, o + 8)
+            chars = struct.unpack_from("<I", data, o + 36)[0]
+            secs.append((va, max(vsize, rsize), raw, rsize, bool(chars & 0x20000000)))
+
+        def off(rva: int) -> int | None:
+            for va, size, raw, rsize, _x in secs:
+                if va <= rva < va + size and rva - va < rsize:
+                    return raw + rva - va
+            return None
+
+        def code(rva: int) -> bool:
+            return any(va <= rva < va + size and x for va, size, _r, _rs, x in secs)
+        o = off(exc_rva) if exc_rva and exc_size else None
+        if o is None:
+            return []
+        out: list[int] = []
+        seen: set[int] = set()
+        for i in range(min(exc_size // 12, 1 << 20)):
+            begin, end, unwind = struct.unpack_from("<III", data, o + 12 * i)
+            if not begin or end <= begin or begin in seen or not code(begin):
+                continue
+            u = off(unwind & ~1)
+            if unwind & 1 or (u is not None and (data[u] >> 3) & 0x4):
+                continue                                # chained: the rest of a function already listed
+            seen.add(begin)
+            out.append(base + begin)
+            if len(out) >= limit:
+                break
+        return out
+    except (struct.error, IndexError):
+        return []
+
+
 def _is_rust(data: bytes) -> bool:
     from . import rustlib
     return rustlib.is_rust(data)
@@ -244,10 +300,18 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
 
     with rz.exclusive(lock_path):
         prelude: list[str] = ["f- reloc.*"] if mode == "go" else ["aa"]
-        if mode == "native" and _is_rust(data):
+        rust = mode == "native" and _is_rust(data)
+        if rust:
             prelude.append("aac")          # stripped Rust: its functions are only found through the calls
+        elif mode == "native":
+            starts = pe_function_starts(data)
+            if starts:                     # x64 PE: every function from .pdata (aa alone finds the entry only)
+                prelude += [f"af @ {a:#x}" for a in starts]
+            elif len(data) <= AAC_MAX_BYTES:
+                prelude.append("aac")      # no .pdata (x86, ELF…): the functions the calls reach
         names_by_addr: dict[int, str] = {}
         fn_list: list[dict[str, Any]] = []
+        project: Path | None = None
         if mode == "go":
             for n in names or []:
                 flag = _flag(n["name"], "go.")
@@ -258,7 +322,7 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
             if len([n for n in names or [] if n.get("user")]) > INVENTORY_MAX:
                 summary["warnings"].append(f"only the first {INVENTORY_MAX} program functions are analysed")
         else:
-            if "aac" in prelude:
+            if rust:
                 # Rust's own main is only handed to std::rt::lang_start as a pointer (lea), never called:
                 # define the code the C entry functions point at, so the author's code is a function too
                 r0 = rz.run(path, [("m", "pdfj @ main"), ("e", "pdfj @ entry0")], timeout=min(left(), 120),
@@ -270,7 +334,15 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
                         if op.get("type") == "lea" and isinstance(p, int) and reader.is_code(p) and p not in ptrs:
                             ptrs.append(p)
                 prelude += [f"af @ {p:#x}" for p in ptrs[:32]]
-            r = rz.run(path, [("afl", "aflj")], timeout=min(left(), BUDGET_S), mem_mb=MEM_MB, prelude=prelude)
+            # the analysis is saved as a Rizin project: the later steps load it instead of running the
+            # prelude again (thousands of functions from .pdata take minutes to analyse, a load seconds)
+            import tempfile
+            keep_dir = tempfile.TemporaryDirectory(prefix="dtx-rzdb-")    # removed when analyze returns
+            proj = Path(keep_dir.name) / "analysis.rzdb"
+            r = rz.run(path, [("afl", "aflj"), ("ps", f"Ps {proj.as_posix()}")], timeout=min(left(), BUDGET_S),
+                       mem_mb=MEM_MB, prelude=prelude)
+            if not r.get("killed") and proj.is_file() and proj.stat().st_size:
+                project, prelude = proj, []
             afl = rz.as_json(r["outputs"].get("afl")) or []
             if r.get("killed"):
                 summary["warnings"].append(f"Rizin analysis stopped: {r['killed']}")
@@ -312,7 +384,8 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
                 groups.append((str(a), cmds))
             if progress:
                 progress(f"inventory {i + len(chunk)}/{len(fn_list)}")
-            r = rz.run_groups(path, groups, timeout=left(), mem_mb=MEM_MB, prelude=prelude, deadline=hard)
+            r = rz.run_groups(path, groups, timeout=left(), mem_mb=MEM_MB, prelude=prelude, deadline=hard,
+                                 project=project)
             if r.get("killed"):
                 summary["warnings"].append(f"Rizin stopped during the inventory: {r['killed']}")
             for n in chunk:
@@ -404,7 +477,8 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
                 groups.append((str(f["addr"]), cmds + [(f"g:{f['addr']}", f"pdgj @ {f['addr']:#x}")]))
             if progress:
                 progress(f"decompiling {i + len(chunk)}/{len(todo)}")
-            r = rz.run_groups(path, groups, timeout=left(), mem_mb=MEM_MB, prelude=prelude, deadline=hard)
+            r = rz.run_groups(path, groups, timeout=left(), mem_mb=MEM_MB, prelude=prelude, deadline=hard,
+                                 project=project)
             outs = dict(r["outputs"])
             if r.get("killed"):
                 # one function blew the limits: retry the rest of the batch one by one
@@ -413,7 +487,7 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
                     if rz.as_json(outs.get(f"g:{f['addr']}")) or time.monotonic() > hard:
                         continue
                     r1 = rz.run_groups(path, [grp], timeout=min(left(), 300), mem_mb=MEM_MB, prelude=prelude,
-                                       deadline=hard)
+                                       deadline=hard, project=project)
                     outs.update(r1["outputs"])
                     if r1.get("killed"):
                         f["decompile_note"] = f"automatic pass stopped: {r1['killed']}; decompile it on demand"
@@ -495,7 +569,8 @@ def decompile_one(path: Path, addr: int, *, mode: str, names: list[dict[str, Any
     for n in names or []:
         names_by_addr[n["start"]] = n["name"]
         prelude.append(f"f {_flag(n['name'], 'go.')} {max(1, n['end'] - n['start'])} @ {n['start']:#x}")
-    cmds = ([("af", f"af @ {addr:#x}")] if mode == "go" else []) + [("d", f"pdfj @ {addr:#x}"),
+    # af: the function may be one found only through .pdata (not by aa)
+    cmds = [("af", f"af @ {addr:#x}")] + [("d", f"pdfj @ {addr:#x}"),
                                                                     ("g", f"pdgj @ {addr:#x}")]
     with rz.exclusive(lock_path, wait_s=600):
         r = rz.run(path, cmds, timeout=600, mem_mb=MEM_MB, prelude=prelude)
@@ -521,8 +596,7 @@ def decompile_many(path: Path, addrs: list[int], *, mode: str, names: list[dict[
         prelude.append(f"f {_flag(n['name'], 'go.')} {max(1, n['end'] - n['start'])} @ {n['start']:#x}")
     cmds: list[tuple[str, str]] = []
     for i, addr in enumerate(addrs):
-        if mode == "go":
-            cmds.append((f"af{i}", f"af @ {addr:#x}"))
+        cmds.append((f"af{i}", f"af @ {addr:#x}"))     # Go names, or a function found only through .pdata
         cmds += [(f"d{i}", f"pdfj @ {addr:#x}"), (f"g{i}", f"pdgj @ {addr:#x}")]
     with rz.exclusive(lock_path, wait_s=1800):
         r = rz.run(path, cmds, timeout=300 + 240 * len(addrs), mem_mb=MEM_MB, prelude=prelude)
@@ -549,7 +623,7 @@ def cfg_one(path: Path, addr: int, *, mode: str, names: list[dict[str, Any]] | N
     prelude = ["f- reloc.*"] if mode == "go" else ["aa"]
     for n in names or []:
         prelude.append(f"f {_flag(n['name'], 'go.')} {max(1, n['end'] - n['start'])} @ {n['start']:#x}")
-    cmds = ([("af", f"af @ {addr:#x}")] if mode == "go" else []) + [("b", f"afbj @ {addr:#x}"),
+    cmds = [("af", f"af @ {addr:#x}")] + [("b", f"afbj @ {addr:#x}"),
                                                                     ("d", f"pdfj @ {addr:#x}")]
     with rz.exclusive(lock_path, wait_s=600):
         r = rz.run(path, cmds, timeout=300, mem_mb=MEM_MB, prelude=prelude)
