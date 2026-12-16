@@ -1,3 +1,9 @@
+## 1.381.4 — 2026-12-16 (#494)
+
+**Diagnostics: the dependency check waits longer on the first start**
+
+- The first start after an update could log "Could not run probe … timed out after 30 seconds" and check the wrong Python. The check now waits up to 2 minutes.
+
 ## 1.381.3 — 2026-12-16 (#493)
 
 **Dynamic: JScript runs even when the app's own Python lacks esprima**
