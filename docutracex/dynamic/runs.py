@@ -793,8 +793,9 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
         out["warnings"].append("The .NET assembly runs on Mono inside the isolated copy, with no network: before it runs "
                                "its calls (Assembly.Load, Process.Start, WebClient, files, registry, Sleep…) are rewritten "
                                "to DocuTraceX's recorders — recorded, never done — and every assembly it loads from memory "
-                               "is kept and rewritten the same way. Calls into Windows (P/Invoke) fail on Mono and are "
-                               "listed.")
+                               "is kept and rewritten the same way. Calls into Windows (P/Invoke: VirtualAlloc, "
+                               "CreateThread, WriteProcessMemory, CreateProcess…) go to DocuTraceX's model of the "
+                               "Windows API: code they would run is kept as a dump, never run.")
         if memdump or (export or "").strip():
             out["warnings"].append("Memory dump and export are only for Windows PE samples (speakeasy).")
     if not exe:
