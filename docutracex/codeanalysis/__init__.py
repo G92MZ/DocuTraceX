@@ -192,18 +192,23 @@ def pe_function_starts(data: bytes, limit: int = INVENTORY_MAX) -> list[int]:
             return []
         out: list[int] = []
         seen: set[int] = set()
-        for i in range(min(exc_size // 12, 1 << 20)):
+        bad = prev = 0
+        n = min(exc_size // 12, 1 << 20)
+        for i in range(n):
             begin, end, unwind = struct.unpack_from("<III", data, o + 12 * i)
-            if not begin or end <= begin or begin in seen or not code(begin):
+            u = off(unwind & ~1) if not unwind & 1 else None
+            # a real table is sorted, each entry inside code, its UNWIND_INFO version 1 or 2; a packed
+            # program (Enigma, UPX…) keeps the directory pointing at bytes that only exist once unpacked
+            if begin < prev or end <= begin or not code(begin) or (not unwind & 1 and (u is None or data[u] & 7 not in (1, 2))):
+                bad += 1
                 continue
-            u = off(unwind & ~1)
-            if unwind & 1 or (u is not None and (data[u] >> 3) & 0x4):
+            prev = begin
+            if unwind & 1 or (data[u] >> 3) & 0x4 or begin in seen:
                 continue                                # chained: the rest of a function already listed
             seen.add(begin)
-            out.append(base + begin)
-            if len(out) >= limit:
-                break
-        return out
+            if len(out) < limit:
+                out.append(base + begin)
+        return out if n and bad * 20 <= n else []       # more than 5 % garbage: not a table to trust
     except (struct.error, IndexError):
         return []
 
