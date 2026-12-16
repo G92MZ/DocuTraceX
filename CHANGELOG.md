@@ -1,3 +1,10 @@
+## 1.376.0 — 2026-12-16 (#480)
+
+**Dynamic flags possible escape attempts from the sandbox**
+
+- Each run now watches its own processes and network sockets: anything that is not one of the sandbox's own tools is shown as a highlight and a warning ("possible escape attempt / activity outside the emulator").
+- New inert sample: python/sample_py_escape_attempt.py.
+
 ## 1.375.0 — 2026-12-16 (#479)
 
 **Prepare a smaller sandbox: install only the parts you need**

@@ -459,6 +459,9 @@ def _iocs(t: dict) -> None:
                  and not (i.get("type") == "ipv4" and str(i.get("value")) in EMULATOR_IPS)]
 
 
+ESCAPE = "possible escape attempt / activity outside the emulator"
+
+
 def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_zip: bytes = b"",
           static: list[bytes] | None = None, files: list[tuple[str, bytes]] | None = None,
           state: str = "") -> dict:
@@ -546,6 +549,19 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
                                         "text": f"{c['name']} loaded from the sample's own folder (side-loading)"})
     if result.get("note"):
         t["log"].append(str(result["note"]))
+    watch = result.get("watch") or {}
+    if watch:                                    # the runner's own watch: nothing of this should ever happen
+        t["watch"] = watch
+        for p in watch.get("processes") or []:
+            t["highlights"].append({"cat": "escape", "i": None,
+                                    "text": f"{ESCAPE}: process {p.get('comm')} (pid {p.get('pid')}, started by "
+                                            f"{p.get('parent')}, {p.get('t')} s into the run) "
+                                            f"{_short(p.get('cmdline') or '', 300)}"})
+        for k in watch.get("sockets") or []:
+            t["highlights"].append({"cat": "escape", "i": None,
+                                    "text": f"{ESCAPE}: {k.get('proto')} socket {k.get('local')} → {k.get('remote')}"
+                                            f"{(' ' + k['state']) if k.get('state') else ''} held by {k.get('comm')} "
+                                            f"(pid {k.get('pid')}, {k.get('t')} s into the run)"})
     stubbed = result.get("stubbed") or {}
     if stubbed:
         t["stubbed"] = stubbed

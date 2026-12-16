@@ -403,6 +403,7 @@
                 <tr><th>Kernel</th><td>Drivers (.sys), rootkits, BYOVD and kernel exploits have no Windows kernel to act on.</td></tr>
                 <tr><th>Injection and child processes</th><td>Hollowing (RegAsm, MSBuild…) and remote writes are recorded and the payload is kept as a dump, but the child process never runs.</td></tr>
                 <tr><th>User interaction</th><td>Samples that wait for clicks, windows, the clipboard or a logged-on desktop may do nothing.</td></tr>
+                <tr><th>Escape attempts</th><td>The run watches its own processes and sockets (/proc, every 0.5 s): one that is not the runner's tool is flagged as a possible escape attempt, but a process shorter than that, or what happens in the kernel, is not seen. Kernel exploits are only stopped by the sandbox's layers, not detected.</td></tr>
                 <tr><th>Live C2</th><td>No network by design: downloads are only pretended (or answered with files you give), so the real next stage from the server is never seen.</td></tr>
               </tbody></table></div>
             <div class="dyn-card"><h3>Possible, but often fails</h3>
