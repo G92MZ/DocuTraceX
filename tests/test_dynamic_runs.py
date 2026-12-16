@@ -201,16 +201,20 @@ def test_only_wslconfig_warnings_reach_the_run(env, monkeypatch) -> None:
 
 
 def test_unknown_types_are_not_emulated_as_shellcode() -> None:
-    assert runs.kind_of(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "factura.msi") == "unsupported"
+    assert runs.kind_of(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "factura.msi") == "msi"     # its custom actions
     assert runs.kind_of(b"PK\x03\x04rest", "factura.apk") == "unsupported"
     assert runs.kind_of(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "x") == "unsupported"
     assert runs.kind_of(b"@echo off\r\nstart x.exe\r\n", "run") == "unsupported"
     assert runs.kind_of(b"\xfc\x48\x83\xe4\xf0\xe8", "x") == "shellcode"
     assert runs.kind_of(b"plain text that is really shellcode?", "payload.bin") == "shellcode"
-    out = runs._execute(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "factura.msi", image=None, exe="wsl.exe",
+    out = runs._execute(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "factura.ole", image=None, exe="wsl.exe",
                         run=lambda a: (_ for _ in ()).throw(AssertionError("no WSL call")),
                         long_run=lambda a: (_ for _ in ()).throw(AssertionError("no WSL call")))
     assert out["state"] == "not_supported" and ".bin" in out["error"]
+    out = runs._execute(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "factura.msi", image=None, exe="wsl.exe",
+                        run=lambda a: (_ for _ in ()).throw(AssertionError("no WSL call")),
+                        long_run=lambda a: (_ for _ in ()).throw(AssertionError("no WSL call")))
+    assert out["state"] == "not_supported" and "msiexec itself is not in the sandbox" in out["error"]
 
 
 def test_vbe_sample_runs_in_the_evaluator() -> None:

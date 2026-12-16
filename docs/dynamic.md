@@ -374,6 +374,24 @@ libraries still go to Mono (and are listed if they fail). JNI in Java is not mod
 `SendAsync`) is recorded and answered empty. Calls made **by reflection** reach the recorders too: `MethodBase.Invoke`,
 `Type.InvokeMember` and `Delegate.CreateDelegate` look the target up in the same table.
 
+## MSI packages (Windows Installer)
+
+msiexec is a Windows program and is not in the sandbox, so an `.msi` is read on the host, as the static analysis
+reads it (`parsers.msidb` for the tables, olefile for the `Binary.*` and file streams, 7-Zip for files in a CAB), by
+`dynamic/msirun.py`. Its **custom actions** — what an installer runs on purpose — are listed in the run
+(`msi.actions`: name, type, what it runs, severity) and **one** runs with the runner it needs:
+
+| custom action | runs on |
+|---|---|
+| VBScript / JScript: from the Binary table (5 / 6), installed with the product (21 / 22), inline (37 / 38), in a property (53 / 54) | the own VBScript / JScript evaluators (kind `msica`), with msiexec's `Session` standing in: `Session.Property("NAME")` answers from the Property table, what type-51 actions set and `CustomActionData` (the property named like the action); the entry function is called after the code, as msiexec does |
+| EXE (2 / 18 / 50) and DLL (1 / 17, its entry point as the export) | speakeasy, with the package's other files next to it |
+| command line (34) | recorded as the process msiexec starts, then on the batch evaluator (what it starts in turn) |
+
+By default the riskiest runs (scripts and commands that look like what droppers do, then programs; the installer
+builders' own DLLs last; ties in sequence order); to run another one, put its **name in Arguments**. Types 19, 35,
+51 and nested installations (7 / 23 / 39) are listed, not run. What msiexec itself does — copy the files, write the
+Registry table, services, shortcuts, the UI — does not happen (*Not covered*); the static analysis has it.
+
 ## Simulated network responses
 
 The sample never reaches the network. A download normally gets the emulator's default data, so a loader that

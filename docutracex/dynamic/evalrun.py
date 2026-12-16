@@ -232,8 +232,37 @@ LANGS = {"au3": ("au3_eval", None, "autoit", ".au3"), "sh": ("sh_eval", None, "s
          "tcl": ("tcl_eval", None, "tcl", ".tcl"), "applescript": ("as_eval", None, "applescript", ".applescript"),
          "php": ("dyn_eval", "PHP", "php", ".php"), "pl": ("dyn_eval", "Perl", "perl", ".pl"),
          "rb": ("dyn_eval", "Ruby", "ruby", ".rb"), "ahk": ("dyn_eval", "AutoHotkey", "autohotkey", ".ahk")}
-LABELS = {"vbs": "vbscript", "bat": "batch", "lnk": "shortcut", "hta": "hta", "wsf": "wsf", "vba": "vba", "reg": "reg",
+LABELS = {"msica": "msi", "vbs": "vbscript", "bat": "batch", "lnk": "shortcut", "hta": "hta", "wsf": "wsf", "vba": "vba", "reg": "reg",
           "url": "url", "wsh": "wsh", "inf": "inf", "msc": "msc", "chm": "chm", **{k: v[2] for k, v in LANGS.items()}}
+
+
+def run_msica(data: bytes, rec: Recorder) -> list:
+    """An MSI script custom action: {"action", "lang" (vbs / js), "code", "entry" (the function msiexec calls),
+    "props" (the package's properties)}. Run on the VBScript / JScript evaluator with msiexec's Session standing in
+    (Session.Property answers from the properties); the entry function is called after the code, as msiexec does."""
+    from docutracex.resolve import js_eval, msisession, vbs_eval
+    job = json.loads(data.decode("utf-8"))
+    if job.get("lang") == "cmd":                     # type 34: msiexec starts the command line as a process
+        from docutracex.resolve import bat_eval
+        cmd = str(job.get("code") or "")
+        rec.ext = ".cmd"
+        rec.ev("msiexec.CreateProcess", [str(job.get("action") or ""), cmd], "process", "process_create",
+               "a custom action's command line: would run (recorded, not run)", command_line=cmd)
+        s = bat_eval.resolve("@echo off\r\n" + cmd + "\r\n")   # what it would start in turn (cmd /c, powershell…)
+        return list(getattr(s, "errors", None) or [])
+    code, entry, vb = str(job.get("code") or ""), str(job.get("entry") or "").strip(), job.get("lang") == "vbs"
+    if entry and re.fullmatch(r"[A-Za-z_]\w{0,80}", entry):
+        code += f"\r\nCall {entry}()\r\n" if vb else f"\n;{entry}();\n"
+    rec.ext = ".vbs" if vb else ".js"
+    rec.ev("msiexec.CustomAction", [str(job.get("action") or ""), f"{'VBScript' if vb else 'JScript'}, {len(code)} "
+           f"characters" + (f", calls {entry}()" if entry else "")], "loading", "",
+           "a custom action script, run with msiexec's Session standing in (Session.Property from the package)")
+    tok = msisession.PROPS.set({str(k): str(v) for k, v in (job.get("props") or {}).items()})
+    try:
+        s = vbs_eval.resolve(code) if vb else js_eval.resolve(code)
+    finally:
+        msisession.PROPS.reset(tok)
+    return list(getattr(s, "errors", None) or [])
 
 
 def run_lang(kind: str, data: bytes, rec: Recorder):  # noqa: ANN201
@@ -517,6 +546,10 @@ def main(argv: list[str]) -> int:
             if proj.get("xlm_b64"):
                 import base64
                 run_xlm(base64.b64decode(proj["xlm_b64"]), rec)
+        elif kind == "msica":
+            s = None
+            for e in run_msica(data, rec)[:20]:
+                rec.ev("evaluator.error", [e], "other", note="the evaluator stopped here; what came before is recorded")
         elif kind in ("hta", "wsf"):
             s = None
             for e in run_markup(data, rec, kind)[:20]:

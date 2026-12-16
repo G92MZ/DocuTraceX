@@ -43,7 +43,7 @@ PYTHON = {"pe": "/opt/dtx/speakeasy/bin/python", "shellcode": "/opt/dtx/speakeas
           "vbs": "/usr/bin/python3", "bat": "/usr/bin/python3", "lnk": "/usr/bin/python3", "hta": "/usr/bin/python3",
           "wsf": "/usr/bin/python3", "vba": "/usr/bin/python3", "dotnet": "/usr/bin/python3", "java": "/usr/bin/python3",
           **{k: "/usr/bin/python3" for k in ("au3", "sh", "tcl", "applescript", "php", "pl", "rb", "ahk", "reg", "url", "wsh",
-                                              "inf", "msc", "chm")}}
+                                              "inf", "msc", "chm", "msica")}}
 WINMOCK = Path(__file__).with_name("winmock.py")
 JS_SANDBOX = Path(__file__).resolve().parents[1] / "js_sandbox.py"
 EVALRUN = Path(__file__).with_name("evalrun.py")
@@ -489,10 +489,11 @@ SCRIPT_KINDS = {".js": "js", ".jse": "js", ".ps1": "ps", ".psm1": "ps", ".lua": 
                 ".vbs": "vbs", ".vbe": "vbs", ".bat": "bat", ".cmd": "bat", ".lnk": "lnk", ".hta": "hta",
                 ".wsf": "wsf", ".au3": "au3", ".sh": "sh", ".bash": "sh", ".tcl": "tcl", ".applescript": "applescript",
                 ".php": "php", ".phtml": "php", ".pl": "pl", ".pm": "pl", ".rb": "rb", ".ahk": "ahk", ".reg": "reg",
-                ".url": "url", ".wsh": "wsh", ".inf": "inf", ".msc": "msc", ".chm": "chm", ".pyc": "py", ".jar": "java"}
+                ".url": "url", ".wsh": "wsh", ".inf": "inf", ".msc": "msc", ".chm": "chm", ".pyc": "py", ".jar": "java",
+                ".msica": "msica"}      # .msica: an MSI's script custom action, prepared by _run_msi (msirun.py)
 # run by DocuTraceX's own evaluators (evalrun.py + the resolve package) on the image's Python: no extra tool
 EVAL_KINDS = ("vbs", "bat", "lnk", "hta", "wsf", "vba", "au3", "sh", "tcl", "applescript", "php", "pl", "rb", "ahk",
-              "reg", "url", "wsh", "inf", "msc", "chm")
+              "reg", "url", "wsh", "inf", "msc", "chm", "msica")
 # Office files: their VBA project (read on this side with olevba, as the static analysis does) runs on the own VBA
 # evaluator inside the sandbox, with the document's text, properties, cells and form controls
 _EXCEL_EXTS = {".xls", ".xlsm", ".xlsx", ".xlsb", ".xla", ".xlam", ".xlt", ".xltm"}
@@ -532,6 +533,9 @@ def kind_of(data: bytes, name: str = "") -> str:
         return "chm"                               # compiled HTML help, whatever its name
     if ext in OFFICE_EXTS and data[:4] in (b"PK\x03\x04", b"\xd0\xcf\x11\xe0"):
         return "vba"                               # its macros, if it has any (vba_project)
+    from . import msirun
+    if msirun.is_msi(data, name):
+        return "msi"                               # its custom actions, read here (msirun), run with their runners
     if data[:2] != b"MZ" and data[:4] != b"\x7fELF" and is_container(data, name):
         return "container"                         # opened, and what a victim would open in it is run
     if data[:2] == b"MZ":
@@ -692,6 +696,47 @@ def _run_container(sample: bytes, name: str, **kw) -> dict:
     return r
 
 
+def _run_msi(sample: bytes, name: str, **kw) -> dict:
+    """A Windows Installer package: msiexec is not in the sandbox, so its custom actions are read here (msirun) and
+    one runs with its runner — the riskiest, or the one named in the arguments; the package's files go next to a
+    program. What msiexec itself does (copy files, the Registry table, services, nested installs) does not happen."""
+    from . import msirun
+    p = msirun.plan(sample, name)
+    acts = p["actions"]
+    wanted = " ".join(str(kw.get("arguments") or "").split())
+    a = msirun.pick(acts, wanted)
+    fname = Path(name or "").name or "package.msi"
+    listing = "; ".join(f"{x['action']} ({x['what']}, {x['severity']})" for x in acts[:12]) or "none"
+    base = {"state": "not_supported", "kind": "msi", "distro": "", "image": None, "result": None, "stderr": "",
+            "warnings": [], "msi": {"name": fname, "ran": "", "actions": msirun.summary(acts)}}
+    if p["error"] or a is None or not a["kind"] or not (a.get("code") or a["runs"] if a["kind"] in ("msica", "cmd")
+                                                        else a.get("blob", b"")[:2] == b"MZ"):
+        why = (p["error"] or (f"no custom action called {wanted!r} (its custom actions: {listing})" if wanted and a is None
+               else f"its custom action {a['action']} is {a.get('why') or a['what']}: not something Dynamic runs, or "
+                    "its code is not in the package" if a is not None else
+               f"none of its custom actions runs code Dynamic can run (custom actions: {listing})"))
+        return {**base, "error": f"{fname}: {why}. msiexec itself is not in the sandbox (see Not covered); the static "
+                                 "analysis covers the package (its tables, files and custom actions).",
+                "log": [f"not run: MSI, {why}"]}
+    sample2, name2, extra = msirun.job(a, p["props"])
+    kw = dict(kw, arguments=extra.get("arguments", ""), export=extra.get("export", kw.get("export") or ""))
+    if a["kind"] in ("exe", "dll"):              # the package's other files next to the program, as installed
+        kw["companions"] = list(kw.get("companions") or []) + [(n, b) for n, b in p["files"].items()
+                                                                if n.lower() != name2.lower() and b is not a["blob"]]
+    r = _execute(sample2, name2, **kw)
+    r["msi"] = dict(base["msi"], ran=a["action"])
+    others = [x for x in acts if x is not a and x["kind"]]
+    r.setdefault("warnings", []).insert(0, (
+        f"{fname}: Windows Installer package, opened here (msiexec is not in the sandbox). Ran its custom action "
+        f"{a['action']} ({a['what']}" + (f", calls {a['entry']}" if a.get("entry") and a["kind"] == "msica" else "")
+        + f"; {'with Session.Property answered from the package' if a['kind'] == 'msica' else 'its package files next to it' if a['kind'] in ('exe', 'dll') else 'as a command line'})"
+        + (f". The other runnable custom action(s): {', '.join(x['action'] for x in others[:8])} — put a name in "
+           "Arguments to run that one instead" if others else "")
+        + ". What msiexec itself does (copying files, the Registry table, services, nested installs) does not happen."))
+    r.setdefault("log", []).insert(0, f"MSI {fname}: {len(acts)} custom action(s), ran {a['action']}")
+    return r
+
+
 def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, timeout: int = DEFAULT_TIMEOUT,
             arch: str | None = None, cancel: threading.Event | None = None,
             on_progress: Callable[[dict], None] | None = None,
@@ -721,6 +766,11 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
             _REROUTE.python = False
         if r is not None:
             return r
+    if kind == "msi":
+        return _run_msi(sample, name, image=image, timeout=timeout, arch=arch, cancel=cancel,
+                        on_progress=on_progress, run=run, popen=popen, exe=exe, long_run=long_run,
+                        memdump=memdump, export=export, companions=companions, arguments=arguments,
+                        responses=responses, builtin_responses=builtin_responses)
     if kind == "container":
         return _run_container(sample, name, image=image, timeout=timeout, arch=arch, cancel=cancel,
                               on_progress=on_progress, run=run, popen=popen, exe=exe, long_run=long_run,
@@ -732,7 +782,7 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
     if kind == "unsupported":
         out["state"] = "not_supported"
         out["error"] = (f"{Path(name or 'the file').name}: not a Windows / Linux program, shellcode or a script Dynamic runs "
-                        "(JS, PowerShell, Lua, Python, .NET, Java, VBScript, batch, shortcut, HTA, WSF, Office macros, AutoIt, shell, PHP, Perl, Ruby, Tcl, AutoHotkey, AppleScript, .reg / .url / .wsh / .inf / .msc). Emulating it as machine code would only give a meaningless trace; "
+                        "(JS, PowerShell, Lua, Python, .NET, Java, VBScript, batch, shortcut, HTA, WSF, Office macros, AutoIt, shell, PHP, Perl, Ruby, Tcl, AutoHotkey, AppleScript, .reg / .url / .wsh / .inf / .msc, MSI custom actions). Emulating it as machine code would only give a meaningless trace; "
                         "the static analysis covers it. Raw shellcode: name it .bin.")
         log.append("not run: no runner for this type")
         return out
@@ -837,7 +887,7 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
                 "applescript": "AppleScript", "php": "PHP script", "pl": "Perl script", "rb": "Ruby script",
                 "ahk": "AutoHotkey script", "reg": "registry file (.reg)", "url": "Internet shortcut",
                 "wsh": "WSH settings file", "inf": "setup INF", "msc": "console file (.msc)",
-                "chm": "compiled HTML help (.chm)"}[kind]
+                "chm": "compiled HTML help (.chm)", "msica": "MSI custom action script"}[kind]
         out["warnings"].append(f"The {what} is run by DocuTraceX's own evaluator inside the isolated copy, with no "
                                "network: its commands, downloads, registry writes and files are recorded, never done"
                                + (" (the shortcut's target and arguments, as Explorer would start them)."

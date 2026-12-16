@@ -1412,6 +1412,8 @@ class Interp:  # noqa: PLR0904
                 return self.builtins[low](self.eval_args(args, sc), line, sc)
             if low in ("wscript", "wsh"):
                 return self.com.builtins["WScript"]
+            if low == "session" and "Session" in self.com.builtins:      # an MSI custom action: msiexec's Session
+                return self.com.builtins["Session"]
             if low in _MEM_APIS:
                 self.api_load(name, args, sc, line)
                 return 0

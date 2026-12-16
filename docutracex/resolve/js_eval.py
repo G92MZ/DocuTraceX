@@ -2218,6 +2218,9 @@ class Interp:  # noqa: PLR0904
         B["ObjC"] = Host("ObjC")
         B["WScript"] = Host("WScript")
         B["WSH"] = B["WScript"]
+        from . import msisession
+        if msisession.active():                         # an MSI custom action: msiexec's Session object
+            B["Session"] = Host("MsiSession")
         B["document"] = Host("document")
         B["location"] = Host("location")
         B["navigator"] = Host("navigator")
@@ -2515,6 +2518,17 @@ class Interp:  # noqa: PLR0904
                     return UNDEF
                 return mth(sc_run)
             return mth(lambda a, n: UNDEF)
+        if kind == "MsiSession":                       # Windows Installer's Session (a custom action script)
+            from . import msisession
+            if kl == "property":
+                def msi_prop(a: list, n: Any) -> Any:
+                    return msisession.prop(to_str(a[0]) if a else "")
+                return mth(msi_prop)
+            if kl in ("installer", "database", "record"):
+                return Host("MsiObject", what=k)
+            return mth(lambda a, n: 0)
+        if kind == "MsiObject":
+            return mth(lambda a, n: 0)
         if kind == "WScript":
             if kl in ("createobject",):
                 return mth(lambda a, n: self.com(a[0] if a else "", n))

@@ -392,6 +392,7 @@
                 <tr><th>.NET assemblies</th><td>Mono, with Assembly.Load / Process.Start / WebClient / HttpClient / files / registry / Sleep rewritten to recorders (also when called by reflection); every assembly loaded from memory kept and run the same way. P/Invoke into Windows (VirtualAlloc, CreateThread, WriteProcessMemory, CreateProcess, GetProcAddress, function pointers…) answered by a model like winmock's: code it would run kept as a dump, never run</td></tr>
                 <tr><th>Java (.jar)</th><td>the JVM with DocuTraceX's agent: Runtime.exec / ProcessBuilder, URL, java.net.http, sockets, files, sleep, exit and classes defined in memory rewritten to recorders (also when called by reflection); the in-memory classes kept</td></tr>
                 <tr><th>Python bytecode: .pyc, PyInstaller, py2exe, cx_Freeze</th><td>winmock: the entry script's bytecode on the image's Python of its version (CPython 3.8–3.14, picked by the magic number), else its complete pycdc source; a version the image lacks (2.7, a newer one) without pycdc is not run</td></tr>
+                <tr><th>MSI (Windows Installer)</th><td>read here (msiexec is not there); one custom action runs with its runner: VBScript / JScript on the own evaluators with msiexec's Session standing in, EXE / DLL on speakeasy with the package's files next to them, command lines recorded and on the batch evaluator. The riskiest by default, another by its name in Arguments</td></tr>
                 <tr><th>Office macros (VBA, Excel 4.0 / XLM)</th><td>the own VBA and XLM evaluators: entry points (AutoOpen, Auto_Open…) with the document's text, properties, cells and controls</td></tr>
               </tbody></table></div>
             <div class="dyn-card"><h3>Not covered: needs a real Windows or a real network</h3>
@@ -399,7 +400,7 @@
               <table class="dyn-limits"><tbody>
                 <tr><th>Office run by Office</th><td>No Word / Excel: DDE, OLE objects, remote templates and Equation Editor / RTF exploits do not happen (only the VBA and Excel 4.0 macros run).</td></tr>
                 <tr><th>Browser engine</th><td>No mshta / Internet Explorer: an HTA's or CHM's page events and DOM, mshta / IE exploits and HTML exploits are not reproduced (only their script blocks and the CHM ShortCut control run).</td></tr>
-                <tr><th>Installers</th><td>No msiexec: an MSI is not installed (its files and custom actions are in the static analysis).</td></tr>
+                <tr><th>Installers</th><td>No msiexec: an MSI is not installed. Its custom actions run (one per run: scripts, programs, command lines), but what msiexec itself does — copying the files, the Registry table, services, shortcuts, nested installations, the UI — does not happen; the static analysis has it.</td></tr>
                 <tr><th>Kernel</th><td>Drivers (.sys), rootkits, BYOVD and kernel exploits have no Windows kernel to act on.</td></tr>
                 <tr><th>Injection and child processes</th><td>Hollowing (RegAsm, MSBuild…) and remote writes are recorded and the payload is kept as a dump, but the child process never runs.</td></tr>
                 <tr><th>User interaction</th><td>Samples that wait for clicks, windows, the clipboard or a logged-on desktop may do nothing.</td></tr>
