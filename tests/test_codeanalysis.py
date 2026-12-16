@@ -611,3 +611,36 @@ def test_first_pass_over_budget_stops_the_analysis(tmp_path, monkeypatch):
     s = ca.analyze(b, mode="native", names=None, out_file=tmp_path / "x.json", lock_path=tmp_path / "lock")
     assert any("stopped" in w for w in s["warnings"])
     assert s["functions_total"] == 0
+
+
+def test_pdata_lists_functions_no_call_reaches() -> None:
+    """x64 PE without symbols: the functions come from its exception directory (.pdata), chained entries
+    skipped; anything that is not a PE32+ gives none."""
+    data = CODE["code/sample_stripped_x64_pdata.exe"]
+    starts = ca.pe_function_starts(data)
+    assert len(starts) == 5 and starts == sorted(starts) and all(a >= 0x140001000 for a in starts)
+    assert ca.pe_function_starts(b"MZ" + b"\0" * 200) == [] and ca.pe_function_starts(b"\x7fELF") == []
+    # a packed program keeps the directory pointing at bytes that only exist once unpacked: not trusted
+    import struct
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    rva, size = struct.unpack_from("<II", data, pe + 24 + 112 + 3 * 8)
+    sec = max((va, raw) for va, raw in ((struct.unpack_from("<I", data, pe + 24 + 240 + 40 * i + 12)[0],
+                                         struct.unpack_from("<I", data, pe + 24 + 240 + 40 * i + 20)[0])
+                                        for i in range(struct.unpack_from("<H", data, pe + 6)[0])) if va <= rva)
+    off = sec[1] + rva - sec[0]
+    junk = bytearray(data)
+    junk[off:off + size] = bytes((i * 151 + 7) & 0xFF for i in range(size))
+    assert ca.pe_function_starts(bytes(junk)) == []
+
+
+@needs_rizin
+def test_native_engine_finds_functions_reached_through_pointers(tmp_path: Path) -> None:
+    p = tmp_path / "factura.exe"
+    p.write_bytes(CODE["code/sample_stripped_x64_pdata.exe"])
+    out = tmp_path / "code.json"
+    s = ca.analyze(p, mode="native", names=None, out_file=out, lock_path=tmp_path / "lock")
+    assert s["status"] == "ok" and s["functions_total"] == 5, s       # aa alone: entry0 only
+    full = json.loads(out.read_text())
+    seen = {st["value"] for st in full["strings"]}
+    assert {"http://cdn-update.example.net/factura-2026-0187.bin", "%TEMP%\\factura_2026-0187.exe",
+            "Factura 2026-0187"} <= seen

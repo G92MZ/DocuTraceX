@@ -86,9 +86,10 @@ MAX_OUTPUT = 128 * 1024 * 1024          # rizin's printed output kept per run
 
 
 def run(binary: Path, commands: list[tuple[str, str]], timeout: float, mem_mb: int,
-        prelude: list[str] | None = None) -> dict[str, Any]:
+        prelude: list[str] | None = None, project: Path | None = None) -> dict[str, Any]:
     """Run ``commands`` ([(label, rizin command)]) on ``binary``. Returns
-    {outputs: {label: text}, stderr, elapsed_s, killed, returncode}."""
+    {outputs: {label: text}, stderr, elapsed_s, killed, returncode}. ``project``: a Rizin project
+    (``Ps``) of that binary, loaded instead of analysing it again — seconds instead of minutes."""
     exe = executable()
     if exe is None:
         return {"outputs": {}, "error": "rizin not provisioned"}
@@ -109,7 +110,8 @@ def run(binary: Path, commands: list[tuple[str, str]], timeout: float, mem_mb: i
         # would hold in this process's memory (the analysis was killed by the OOM killer)
         out_f = tempfile.TemporaryFile()
         err_f = tempfile.TemporaryFile()
-        lp = limits.spawn([str(exe), "-q", "-e", "bin.dbginfo=false", "-i", script, str(binary)], lim,
+        target = ["-p", str(project)] if project is not None else [str(binary)]
+        lp = limits.spawn([str(exe), "-q", "-e", "bin.dbginfo=false", "-i", script, *target], lim,
                           stdout=out_f, stderr=err_f, stdin=subprocess.DEVNULL, env=env(exe))
         proc = lp.proc
     except Exception as exc:  # noqa: BLE001
@@ -228,7 +230,8 @@ def exclusive(lock_path: Path, wait_s: float = 3600):
 
 
 def run_groups(binary: Path, groups: list[tuple[str, list[tuple[str, str]]]], timeout: float, mem_mb: int,
-               prelude: list[str] | None = None, deadline: float | None = None) -> dict[str, Any]:
+               prelude: list[str] | None = None, deadline: float | None = None,
+               project: Path | None = None) -> dict[str, Any]:
     """Run command groups ([(key, [(label, cmd)])]) resiliently: a command that
     fails aborts a Rizin script, so the group whose output stops is recorded as
     failed and the run resumes with the next group. Returns {outputs, failed,
@@ -243,7 +246,7 @@ def run_groups(binary: Path, groups: list[tuple[str, list[tuple[str, str]]]], ti
         if deadline is not None and time.monotonic() > deadline:
             break
         cmds = [c for _k, cs in todo for c in cs] + [("__end__", "echo end")]
-        r = run(binary, cmds, timeout=timeout, mem_mb=mem_mb, prelude=prelude)
+        r = run(binary, cmds, timeout=timeout, mem_mb=mem_mb, prelude=prelude, project=project)
         runs += 1
         out = r.get("outputs") or {}
         outputs.update({k: v for k, v in out.items() if k != "__end__"})
