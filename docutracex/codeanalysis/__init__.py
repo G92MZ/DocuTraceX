@@ -47,6 +47,7 @@ BUDGET_S = _env_int("DOCUTRACEX_CODE_BUDGET_MIN", 30) * 60
 MAX_S = _env_int("DOCUTRACEX_CODE_MAX_MIN", 40) * 60
 MEM_MB = _env_int("DOCUTRACEX_CODE_MEM_MB", 3072)
 DECOMPILE_N = _env_int("DOCUTRACEX_CODE_DECOMPILE", 100)
+DEC_FN_S = _env_int("DOCUTRACEX_CODE_DECOMPILE_FN_S", 90)    # automatic decompilation, per function
 INVENTORY_MAX = _env_int("DOCUTRACEX_CODE_FUNCTIONS", 4000)
 DISASM_KEEP = 300                 # functions whose instructions are stored
 OPS_KEEP = 1500                   # instructions kept per function
@@ -477,8 +478,10 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
                 groups.append((str(f["addr"]), cmds + [(f"g:{f['addr']}", f"pdgj @ {f['addr']:#x}")]))
             if progress:
                 progress(f"decompiling {i + len(chunk)}/{len(todo)}")
-            r = rz.run_groups(path, groups, timeout=left(), mem_mb=MEM_MB, prelude=prelude, deadline=hard,
-                                 project=project)
+            # a time per function, not the whole budget: rz-ghidra can spin for an hour on one obfuscated or
+            # virtualised function (a VMProtect / CodeVirtualizer entry) and leave the rest undone
+            r = rz.run_groups(path, groups, timeout=min(left(), DEC_FN_S + 20 * len(groups)), mem_mb=MEM_MB,
+                              prelude=prelude, deadline=hard, project=project)
             outs = dict(r["outputs"])
             if r.get("killed"):
                 # one function blew the limits: retry the rest of the batch one by one
@@ -486,7 +489,7 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
                 for f, grp in zip(chunk, groups):
                     if rz.as_json(outs.get(f"g:{f['addr']}")) or time.monotonic() > hard:
                         continue
-                    r1 = rz.run_groups(path, [grp], timeout=min(left(), 300), mem_mb=MEM_MB, prelude=prelude,
+                    r1 = rz.run_groups(path, [grp], timeout=min(left(), DEC_FN_S), mem_mb=MEM_MB, prelude=prelude,
                                        deadline=hard, project=project)
                     outs.update(r1["outputs"])
                     if r1.get("killed"):
