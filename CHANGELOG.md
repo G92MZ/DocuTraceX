@@ -1,3 +1,11 @@
+## 1.374.0 — 2026-12-16 (#478)
+
+**.NET programs that call Windows directly (P/Invoke) now run in Dynamic**
+
+- Shellcode loaders written in .NET (VirtualAlloc, Marshal.Copy, VirtualProtect, CreateThread, WriteProcessMemory, CreateProcess, GetProcAddress…) no longer stop with "DLL not found": their calls go to DocuTraceX's Windows model.
+- The code they would run is kept as a dump and highlighted ("would run N bytes of code"); it never runs. Bytes written into other processes are kept too.
+- New inert sample: dotnet/sample_dotnet_pinvoke_loader.exe.
+
 ## 1.373.0 — 2026-12-16 (#477)
 
 **Dynamic runs Python bytecode of any version from 3.8 to 3.14**

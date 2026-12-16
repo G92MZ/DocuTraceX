@@ -375,3 +375,25 @@ def test_py2exe_of_another_python(env) -> None:  # noqa: F811
                        run=lambda a: (_ for _ in ()).throw(AssertionError("no WSL")),
                        long_run=lambda a: (_ for _ in ()).throw(AssertionError("no WSL")))
     assert out["state"] == "not_supported" and "py2exe program" in out["error"]
+
+
+def test_dotnet_pinvoke_goes_to_the_model(env) -> None:  # noqa: F811
+    import shutil
+    if not (shutil.which("mono") and shutil.which("mcs") and Path("/usr/lib/mono-cecil/Mono.Cecil.dll").is_file()):
+        pytest.skip("Mono / mcs / Mono.Cecil are not installed here")
+    _with_tools(env, Mono="6.8.0.105")
+    exe = _sample("dotnet/sample_dotnet_pinvoke_loader.exe")
+    r, t = _run(env, exe, "factura_pinvoke.exe")
+    assert r["kind"] == "dotnet" and "model of the Windows API" in " ".join(r["warnings"])
+    calls = {c["api"]: c for c in t["calls"]}
+    assert "pinvoke" not in calls, calls.get("pinvoke")                    # nothing failed as DllNotFound
+    assert calls["kernel32.CreateThread"]["note"].startswith("would run 51 bytes of code")
+    assert calls["kernel32.VirtualProtect"]["note"].startswith("made executable")
+    assert calls["call through a function pointer"]["note"] == "would run kernel32.Sleep (0)"
+    assert "writes 45 bytes into its own memory" in calls["kernel32.WriteProcessMemory"]["note"]
+    dumps = {d["name"]: d for d in t["dumps"]}
+    code = next(n for n in dumps if "code_at_" in n)
+    assert b"DTX inert shellcode - Factura 2026-0187" in (env / "t" / "dumps" / code).read_bytes()
+    assert any(n.endswith("written_into_self.exe") for n in dumps)
+    assert any("would run 51 bytes" in h["text"] for h in t["highlights"])
+    assert "Factura 2026-0187 ok" in r["result"]["log"]                    # out-params came back: it ran to the end

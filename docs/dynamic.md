@@ -329,8 +329,20 @@ every call to `Assembly.Load(byte[])` / `AppDomain.Load` / `LoadFile`, `Process.
 `WebRequest.Create`, `File.WriteAllBytes` / `WriteAllText` / `Copy` / `Delete`, `RegistryKey.SetValue`,
 `Thread.Sleep` and `Environment.Exit` goes to a recorder instead — recorded, never done; downloads return nothing
 (there is no network), sleeps are skipped. An assembly it loads from memory is kept (a dump, then Nested), rewritten
-the same way and run, so every stage of a crypter chain is seen. Calls into Windows (P/Invoke) fail on Mono and are
-listed. A library with no entry point is loaded but not run. An image without Mono ends the run as `not_supported`
+the same way and run, so every stage of a crypter chain is seen.
+
+**P/Invoke into Windows** (`[DllImport("kernel32.dll")]`, ntdll, user32, advapi32…) does not exist on Mono, so the
+same rewrite gives every such `extern` a body that hands its arguments to DocuTraceX's model of the Windows API (in
+`dtxnet.cs`, the same model as winmock's): `VirtualAlloc` / `VirtualAllocEx` / `HeapAlloc` get **real, non-executable
+heap memory** (so `Marshal.Copy` into it works), `RtlMoveMemory` / `WriteProcessMemory` copy into it (writes into
+another process are kept as dumps), `VirtualProtect` is recorded (*made executable*, in the model only),
+`CreateThread` / `CreateRemoteThread` / `QueueUserAPC` / the `Enum*` callbacks and
+`Marshal.GetDelegateForFunctionPointer` **never run anything**: the bytes they would run are kept as a dump
+(*would run N bytes of code*), a pointer from `GetProcAddress` is named (*would run kernel32.LoadLibraryA in …: DLL
+injection*). `CreateProcess` (with its `PROCESS_INFORMATION` filled), `OpenProcess`, `NtUnmapViewOfSection`,
+`SetThreadContext`, `LoadLibrary`, `WinExec` / `ShellExecute`, `URLDownloadToFile` and `Sleep` are recorded; any
+other Windows call is listed and answered 1. Out / ref arguments are written back. Externs into non-Windows
+libraries still go to Mono (and are listed if they fail). JNI in Java is not modelled yet. A library with no entry point is loaded but not run. An image without Mono ends the run as `not_supported`
 (run `prepare_dtx.sh` again and create a new image). `HttpClient` (`GetStringAsync`, `GetByteArrayAsync`, `GetStreamAsync`, `GetAsync`, `PostAsync`,
 `SendAsync`) is recorded and answered empty. Calls made **by reflection** reach the recorders too: `MethodBase.Invoke`,
 `Type.InvokeMember` and `Delegate.CreateDelegate` look the target up in the same table.
