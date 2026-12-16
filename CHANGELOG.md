@@ -1,3 +1,11 @@
+## 1.381.6 — 2026-12-16 (#496)
+
+**Dynamic: cleaner traces and timelines**
+
+- Files a Python, .NET or Java sample writes to its temp folder show as `%TEMP%\…`, not as the sandbox's `/tmp/dtx-…` path.
+- `cmd /c start X` now records X as the new process, not an extra "start X" one. `cmd /c echo …` and other cmd built-ins no longer count as processes.
+- `VirtualAllocEx` / `WriteProcessMemory` on the sample's own process stay in the trace but are no longer shown as injection (Sysmon 10) in the timeline.
+
 ## 1.381.5 — 2026-12-16 (#495)
 
 **Dynamic: code a macro hands to MSScriptControl now runs**

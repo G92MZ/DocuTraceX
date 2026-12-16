@@ -119,6 +119,9 @@ def test_hta_and_wsf(env) -> None:  # noqa: F811
     assert any("Run\\FacturaSync" in str(g["path"]) for g in t["registry"])
     assert any(n["url"] == "http://cdn-update.example.net/factura-2026-0187.txt" for n in t["network"])
     assert any("start %TEMP%\\factura.exe" in str(p["command_line"]) for p in t["processes"])
+    # what cmd /c starts is the new process (start's target), not a second "start …" process
+    assert not any(str(p["command_line"]).lower().startswith("start ") for p in t["processes"]), t["processes"]
+    assert any(str(p["command_line"]) == "%TEMP%\\factura.exe" for p in t["processes"]), t["processes"]
     hta = b'<html><script language="VBScript">CreateObject("WScript.Shell").Run "calc.exe"</script></html>'
     r, t = _run(env, hta, "factura.hta")
     assert any("browser engine" in w for w in r["warnings"]) and t["processes"]

@@ -67,6 +67,20 @@ def _full(value: object) -> str:
         return "?"
 
 
+_CMD_BUILTINS = {"echo", "set", "cd", "chdir", "type", "copy", "del", "erase", "md", "mkdir", "rd", "rmdir", "ren",
+                 "rename", "move", "dir", "cls", "exit", "rem", "if", "for", "pause", "title", "ver", "vol", "pushd",
+                 "popd", "setlocal", "endlocal", "goto", "shift", "color", "mklink", "assoc", "ftype", "path", "prompt",
+                 "date", "time", "break", "verify", "call"}
+_START_OPT = re.compile(r'(?i)^\s*start(?:\s+"[^"]*")?((?:\s+/(?:b|min|max|wait|i|separate|shared|low|normal|high|'
+                        r'realtime|abovenormal|belownormal|node\s+\S+|affinity\s+\S+|d\s*(?:"[^"]*"|\S+)))*)\s*')
+
+
+def _start_target(cmd: str) -> str:
+    """``start "" /b "%TEMP%\\x.exe" a`` → ``"%TEMP%\\x.exe" a`` (the program start opens)."""
+    m = _START_OPT.match(cmd)
+    return cmd[m.end():].strip() if m else cmd
+
+
 _SC_SINK = re.compile(r"(?i)^ScriptControl\.\w+ \((JScript|VBScript)\)$")
 _NESTED = [0]
 
@@ -86,6 +100,16 @@ def hook(sinks_mod: object, rec: Recorder, lang: str) -> None:
         if w.endswith(("launches", " runs")) or w.startswith("runs "):
             via = (w.rsplit(" launches", 1)[0] if w.endswith("launches") else w.rsplit(" runs", 1)[0]
                    if w.endswith(" runs") else "run")
+            if via == "cmd /c":
+                first = text.strip().split(None, 1)[0].lower().strip('"') if text.strip() else ""
+                if first == "start":
+                    text = _start_target(text)       # start opens its target: that is the new process
+                    if not text:
+                        return
+                elif first in _CMD_BUILTINS:
+                    rec.ev(f"{lang}.cmd /c", [text], "other", note="a cmd.exe built-in: runs inside cmd, no new process",
+                           line=line)
+                    return
             rec.ev(f"{lang}.{'run' if via in ('batch', 'command', lang) else via}", [text], "process",
                    "process_create", "would run (recorded, not run)", command_line=text, line=line)
         elif _REG.search(word) or w.lower().startswith("wscript.shell.reg"):

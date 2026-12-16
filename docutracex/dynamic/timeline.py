@@ -21,6 +21,9 @@ _INJECT_THREAD = ("createremotethread", "ntcreatethreadex", "rtlcreateuserthread
                   "setthreadcontext")
 _INJECT_WRITE = ("writeprocessmemory", "ntwritevirtualmemory", "virtualallocex", "mapviewofsection",
                  "unmapviewofsection")
+# the current-process pseudo handle (GetCurrentProcess() = -1) or the model's "self": not another process,
+# so not what Sysmon 8 / 10 report
+_SELF = {"self", "-1", "0xffffffff", "0xffffffffffffffff", "4294967295", "18446744073709551615"}
 _SCHTASK = re.compile(r"(?i)\bschtasks(?:\.exe)?\b.*?/create\b|Register-ScheduledTask|New-ScheduledTask")
 _SERVICE = re.compile(r"(?i)\bsc(?:\.exe)?\s+create\b|New-Service\b")
 NAMES = {1: "Process create", 3: "Network connection", 7: "Image loaded", 8: "CreateRemoteThread",
@@ -87,6 +90,9 @@ def build(t: dict, image: str = "") -> list[dict]:
         add(m.get("i"), 7, {"ImageLoaded": m.get("path") or m.get("name")})
     for c in t.get("calls") or []:
         fn = str(c.get("api") or "").rsplit(".", 1)[-1].lower()
+        if (c.get("args") or [None])[0] is not None and str(c["args"][0]).strip().lower() in _SELF \
+                and fn in _INJECT_THREAD + _INJECT_WRITE:
+            continue                                 # its own memory: the trace has it, Sysmon would not
         if fn in _INJECT_THREAD:
             add(c.get("i"), 8, {"Function": c.get("api"), "Arguments": ", ".join(map(str, c.get("args") or []))},
                 ("injection",))
