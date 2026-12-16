@@ -55,3 +55,18 @@ def test_user_password_and_wrong_password(client) -> None:
 def test_not_an_archive_is_refused(client) -> None:
     r = client.post("/api/cases/unwrap", files={"file": ("factura.txt", b"Factura 2026-0187")})
     assert r.status_code == 400
+
+
+def test_programs_in_a_zip_are_not_split(tmp_path: Path) -> None:
+    """A .jar or a frozen Python program (EXE + library.zip) is one sample: never unpacked into its classes."""
+    from docutracex import unwrap
+    jar = _zip({"META-INF/MANIFEST.MF": b"Main-Class: FacturaLoader\n", "FacturaLoader.class": b"\xca\xfe\xba\xbe"}, None)
+    frozen = _zip({"visor/visor.exe": b"MZ factura", "visor/lib/library.zip": _zip({"visor__main__.pyc": b"x"}, None)},
+                  None)
+    for name, data, what in (("factura.jar", jar, "Java archive"), ("visor.zip", frozen, "frozen Python program")):
+        (tmp_path / name).write_bytes(data)
+        with pytest.raises(unwrap.NotAnArchive, match=what):
+            unwrap.samples(tmp_path / name, "", tmp_path / f"w_{name}")
+    (tmp_path / "lote.zip").write_bytes(_zip({"factura.jar": jar, "visor.zip": frozen, "f.vbs": b"MsgBox 1"}, "infected"))
+    found, _ = unwrap.samples(tmp_path / "lote.zip", "infected", tmp_path / "w")
+    assert sorted(f["name"] for f in found) == ["f.vbs", "factura.jar", "visor.zip"]

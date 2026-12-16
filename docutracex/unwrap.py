@@ -36,6 +36,23 @@ def _sha256(p: Path) -> str:
     return h.hexdigest()
 
 
+def program_zip(path: Path) -> str:
+    """A ZIP that is one program, not a bag of samples: a Java archive (classes / a manifest) or a frozen Python
+    distribution (an EXE with library.zip). Unwrapping it would run each class or module on its own."""
+    import zipfile
+    try:
+        with zipfile.ZipFile(path) as z:
+            names = [n.lower() for n in z.namelist()]
+    except (zipfile.BadZipFile, OSError, ValueError):
+        return ""
+    if "meta-inf/manifest.mf" in names or (names and sum(n.endswith(".class") for n in names) * 2 >= len(names)):
+        return "Java archive"
+    base = {n.rsplit("/", 1)[-1] for n in names}
+    if ("library.zip" in base or "base_library.zip" in base) and any(n.endswith(".exe") for n in names):
+        return "frozen Python program"
+    return ""
+
+
 def samples(archive: Path, password: str = "", work: Path | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """The files the archive carries: ``[{name, path, inner: [archive names]}]`` and a report
     ``{kind, password_source, skipped: [...]}``. Raises UnwrapError when it cannot be opened."""
@@ -45,6 +62,8 @@ def samples(archive: Path, password: str = "", work: Path | None = None) -> tupl
     report: dict[str, Any] = {"skipped": [], "password_source": ""}
 
     def walk(path: Path, chain: list[str], depth: int) -> None:
+        if depth == 0 and program_zip(path):
+            raise NotAnArchive(f"{path.name} is a {program_zip(path)}: one sample, not an archive of samples")
         work.mkdir(parents=True, exist_ok=True)
         dest = work / f"x{len(list(work.iterdir()))}"
         rec = unlock.extract_archive(path, dest, tries, name=path.name)
@@ -65,7 +84,7 @@ def samples(archive: Path, password: str = "", work: Path | None = None) -> tupl
                 continue
             p = Path(e["file"])
             name = Path(e["name"]).name or p.name
-            if depth < MAX_DEPTH and unlock.detect(p).get("kind") in ("zip", "7z", "rar"):
+            if depth < MAX_DEPTH and unlock.detect(p).get("kind") in ("zip", "7z", "rar") and not program_zip(p):
                 walk(p, [*chain, name], depth + 1)       # an archive inside: its files are the samples
                 continue
             if len(out) >= MAX_SAMPLES:

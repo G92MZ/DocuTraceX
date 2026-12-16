@@ -257,6 +257,9 @@ def _winmock(events: list, t: dict) -> None:
                            "ret": e.get("ret") or "", "pc": "", "ra": "", "pid": None, "tid": None, "calls": 1,
                            "cat": e.get("cat") or "other", "note": e.get("note") or ""})
         op = e.get("op")
+        if str(e.get("api") or "").endswith("evaluator.error"):
+            t["highlights"].append({"cat": "emulator", "i": n, "text": f"the evaluator stopped: "
+                                    f"{_short(str((e.get('args') or [''])[0]), 300)}"})
         if op == "process_create":
             t["processes"].append({"op": op, "i": n, "command_line": e.get("command_line")})
         elif op in ("file_write", "file_create", "file_delete"):
@@ -477,15 +480,29 @@ def runner_loopback(sock: dict) -> bool:
             and (bool(_LOOP4.match(remote)) or (remote == "0.0.0.0:0" and sock.get("state") == "listen")))
 
 
+_SYNC_RPC_NC = re.compile(r"^nc 127\.\d+\.\d+\.\d+ \d+$")
+
+
+def runner_ping(proc: dict) -> bool:
+    """sync-rpc's liveness check: node runs ``nc 127.0.0.1 <port>`` to ping its own helper (box-js)."""
+    return (str(proc.get("comm") or "") == "nc" and str(proc.get("parent") or "") in ("node", "nodejs")
+            and bool(_SYNC_RPC_NC.match(str(proc.get("cmdline") or "").strip())))
+
+
 def watch_split(watch: dict) -> tuple[dict, list]:
-    """The watch without the runner's own loopback sockets, and those sockets apart (informational)."""
-    socks = list((watch or {}).get("sockets") or [])
-    own = [k for k in socks if isinstance(k, dict) and runner_loopback(k)]
-    rest = {k: v for k, v in (watch or {}).items() if k != "sockets"}
-    left = [k for k in socks if k not in own]
-    if left:
-        rest["sockets"] = left
-    return {k: v for k, v in rest.items() if v}, own
+    """The watch without the runner's own loopback traffic (box-js's sync-rpc helper, the nc that pings it), and
+    those apart (informational)."""
+    procs = [p for p in (watch or {}).get("processes") or [] if isinstance(p, dict)]
+    pings = [p for p in procs if runner_ping(p)]
+    ping_pids = {p.get("pid") for p in pings}
+    socks = [k for k in (watch or {}).get("sockets") or [] if isinstance(k, dict)]
+    own = [k for k in socks if runner_loopback(k) or (k.get("pid") in ping_pids and k.get("comm") == "nc"
+                                                     and _LOOP4.match(str(k.get("local") or ""))
+                                                     and _LOOP4.match(str(k.get("remote") or "")))]
+    rest = {k: v for k, v in (watch or {}).items() if k not in ("sockets", "processes")}
+    rest["processes"] = [p for p in procs if p not in pings]
+    rest["sockets"] = [k for k in socks if k not in own]
+    return {k: v for k, v in rest.items() if v}, own + [dict(p, proto="process") for p in pings]
 
 
 def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_zip: bytes = b"",
@@ -587,6 +604,10 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
         t["log"].append(str(result["note"]))
     watch, own_socks = watch_split(result.get("watch") or {})
     for k in own_socks:
+        if k.get("proto") == "process":
+            t["log"].append(f"the runner's own {k.get('cmdline')} (pid {k.get('pid')}, started by {k.get('parent')}): "
+                            "box-js pinging its download helper on loopback, not the sample")
+            continue
         t["log"].append(f"the runner's own {k.get('proto')} socket on loopback {k.get('local')} ({k.get('comm')}, "
                         f"pid {k.get('pid')}): the tool talking to itself inside the namespace, not the sample")
     if watch:                                    # the runner's own watch: nothing of this should ever happen

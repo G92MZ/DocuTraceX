@@ -1,3 +1,12 @@
+## 1.380.5 — 2026-12-16 (#489)
+
+**Dynamic: .jar and frozen Python programs stay whole; no false "escape" from box-js's ping**
+
+- With "unwrap" on, a `.jar` or a cx_Freeze / py2exe distribution in a ZIP is run as one program instead of being split into its classes or modules.
+- box-js checking its own download helper (`nc 127.0.0.1 …`) is a log note, not a "possible escape".
+- When the evaluator stops (for example, JScript it could not parse), the reason is a highlight instead of a hidden line.
+- A run warns when esprima is missing from DocuTraceX's Python, since then JScript blocks are skipped.
+
 ## 1.380.4 — 2026-12-16 (#488)
 
 **Dynamic: JScript runs again in the sandbox; no false "escape" from box-js**

@@ -151,3 +151,23 @@ def test_box_js_talking_to_itself_is_not_an_escape() -> None:
     assert sum("runner's own tcp socket on loopback" in ln for ln in t["log"]) == 2
     t = trace.build({"tool": "box-js", "report": [], "watch": {"sockets": own + other}}, Path("/nonexistent"))
     assert len([h for h in t["highlights"] if h["cat"] == "escape"]) == 2 and t["watch"]["sockets"] == other
+
+
+def test_box_js_ping_with_nc_is_not_an_escape() -> None:
+    """sync-rpc pings its helper with ``nc 127.0.0.1 <port>`` (started by node): a log note."""
+    watch = {"processes": [{"pid": 68, "ppid": 37, "comm": "nc", "cmdline": "nc 127.0.0.1 46725", "parent": "node",
+                            "t": 3.6}],
+             "sockets": [{"proto": "tcp", "local": "127.0.0.1:52766", "remote": "127.0.0.1:46725",
+                          "state": "established", "pid": 68, "comm": "nc", "t": 3.6}]}
+    t = trace.build({"tool": "box-js", "report": [], "watch": watch}, Path("/nonexistent"))
+    assert not [h for h in t["highlights"] if h["cat"] == "escape"] and "watch" not in t
+    assert any("nc 127.0.0.1 46725" in ln for ln in t["log"])
+    watch["processes"][0]["cmdline"] = "nc 198.51.100.23 4444"        # anywhere else: still flagged
+    t = trace.build({"tool": "box-js", "report": [], "watch": watch}, Path("/nonexistent"))
+    assert any(h["cat"] == "escape" and "nc 198.51.100.23" in h["text"] for h in t["highlights"])
+
+
+def test_an_evaluator_error_is_a_highlight() -> None:
+    t = trace.build({"tool": "evaluator", "report": [{"api": "wsf.evaluator.error", "args": ["esprima is not installed"],
+                                                     "cat": "other"}]}, Path("/nonexistent"))
+    assert any(h["cat"] == "emulator" and "esprima is not installed" in h["text"] for h in t["highlights"])
