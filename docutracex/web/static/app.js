@@ -9145,14 +9145,32 @@ async function dynChecks() {
 
 function dynImageBtn() { document.getElementById("dyn-image").disabled = !(DYN.distro && DYN.ready); }
 
+// the preparation steps: one card each (number, title, text, the file to download, the commands with a Copy
+// button); the optional ones marked, the maintenance ones (run again, start from scratch) apart at the end
 async function dynSetup() {
-  const ol = document.getElementById("dyn-steps");
-  if (ol.dataset.done) return;
+  const box = document.getElementById("dyn-steps");
+  if (box.dataset.done) return;
   const d = await dynJson("/api/dynamic/setup").catch(() => ({ steps: [] }));
-  ol.innerHTML = d.steps.map((s) => `<li><b>${escapeHtml(s.title)}</b> — ${escapeHtml(s.text || "")}${
-    s.command ? `<pre class="dyn-cmd">${escapeHtml(s.command)}</pre>` : ""}${
-    s.download ? ` <a class="btn btn-ghost btn-sm" href="${escapeHtml(s.download)}" download="${escapeHtml(s.download_name || "prepare_dtx.sh")}">Download ${escapeHtml(s.download_name || "prepare_dtx.sh")}</a>` : ""}</li>`).join("");
-  ol.dataset.done = "1";
+  const card = (s, n) => `<li class="dyn-step${s.kind ? ` dyn-step-${s.kind}` : ""}">
+    <div class="dyn-step-head">${n ? `<span class="dyn-step-n">${n}</span>` : ""}<span class="dyn-step-title">${escapeHtml(s.title)}</span>${
+      s.kind === "optional" ? ' <span class="badge badge-muted">optional</span>' : ""}</div>
+    ${s.text ? `<p class="dyn-step-text">${escapeHtml(s.text)}</p>` : ""}
+    ${s.download ? `<a class="btn btn-primary dyn-step-dl" href="${escapeHtml(s.download)}" download="${escapeHtml(s.download_name || "prepare_dtx.sh")}">⬇ Download ${escapeHtml(s.download_name || "prepare_dtx.sh")}</a>` : ""}
+    ${s.command ? `<div class="dyn-cmdbox"><pre class="dyn-cmd">${escapeHtml(s.command)}</pre><button class="btn btn-ghost btn-sm dyn-copy" type="button" data-copy="${escapeHtml(s.command)}">Copy</button></div>` : ""}
+  </li>`;
+  const main = d.steps.filter((s) => s.kind !== "later");
+  const later = d.steps.filter((s) => s.kind === "later");
+  box.innerHTML = `<ol class="dyn-steps">${main.map((s, i) => card(s, i + 1)).join("")}</ol>${
+    later.length ? `<h4 class="dyn-steps-later">Later</h4><ol class="dyn-steps">${later.map((s) => card(s, 0)).join("")}</ol>` : ""}`;
+  box.querySelectorAll(".dyn-copy").forEach((b) => b.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copy); }
+    catch (e) {                              // no clipboard API (http, old browser): select the text instead
+      const r = document.createRange(); r.selectNodeContents(b.previousElementSibling);
+      const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); document.execCommand("copy");
+    }
+    b.textContent = "Copied ✓"; setTimeout(() => { b.textContent = "Copy"; }, 1500);
+  }));
+  box.dataset.done = "1";
 }
 
 const dynSize = (n) => n > 1 << 30 ? `${(n / (1 << 30)).toFixed(2)} GB` : `${(n / (1 << 20)).toFixed(1)} MB`;
@@ -9169,6 +9187,8 @@ async function dynImages() {
   const d = await dynJson("/api/dynamic/images").catch(() => null);
   if (!d) return;
   dynPythons();
+  const setup = document.getElementById("dyn-setup");     // no image yet: the preparation steps start open
+  if (setup && !d.images.length && !setup.dataset.auto) { setup.open = true; setup.dataset.auto = "1"; dynSetup(); }
   const dir = document.getElementById("dyn-dir");
   if (document.activeElement !== dir) dir.value = d.dir;
   const j = d.job || {};

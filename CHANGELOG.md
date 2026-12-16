@@ -1,3 +1,10 @@
+## 1.380.2 — 2026-12-16 (#486)
+
+**Clearer sandbox preparation steps**
+
+- "How to prepare a sandbox distro" now shows one numbered card per step, with the download buttons in plain sight and a Copy button on every command.
+- Optional steps are marked, and "run it again" / "start from scratch" sit apart under Later. With no image yet, the steps open by themselves.
+
 ## 1.380.1 — 2026-12-16 (#485)
 
 **7-Zip: Retry downloads it**
