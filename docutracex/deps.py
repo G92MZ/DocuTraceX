@@ -451,7 +451,7 @@ _UNPACKERS = (
      "put upx.exe in tools/upx/"),
     ("7zip", "7-Zip", "Extracts MSI payloads, RAR archives and 7-Zip / RAR / ZIP self-extracting PEs",
      "MSI payloads, RAR attachments and SFX archives are not extracted",
-     "put 7z.exe + 7z.dll in tools/7zip/"),
+     "press Retry (downloads 7-Zip, pinned and SHA-256-verified, into tools/7zip/) or put 7z.exe + 7z.dll there"),
     ("die", "Detect It Easy", "Identifies packers, protectors and installers (diec)",
      "packers are detected only by section names and markers",
      "put diec.exe (with its db/ folder) in tools/die/"),

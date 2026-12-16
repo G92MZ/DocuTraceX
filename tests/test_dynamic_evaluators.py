@@ -221,9 +221,9 @@ def test_vhd_and_chm_without_sevenzip(monkeypatch) -> None:
     no_wsl = {"image": None, "exe": "wsl.exe", "run": lambda a: (_ for _ in ()).throw(AssertionError("no WSL")),
               "long_run": lambda a: (_ for _ in ()).throw(AssertionError("no WSL"))}
     out = runs._execute(_sample("disk-images/sample_dynamic_factura.vhd"), "factura.vhd", **no_wsl)
-    assert out["state"] == "not_supported" and "7-Zip" in out["error"]
+    assert out["state"] == "not_supported" and "7-Zip" in out["error"] and "Retry" in out["error"]
     out = runs._execute(_sample("html/sample_dynamic_factura.chm"), "factura.chm", **no_wsl)
-    assert out["state"] == "not_supported" and "7-Zip" in out["error"]
+    assert out["state"] == "not_supported" and "7-Zip" in out["error"] and "Retry" in out["error"]
 
 
 @pytest.mark.parametrize("name", ["excel/sample_xlm_staged.xls", "excel/sample_xlm_staged.xlsm"])

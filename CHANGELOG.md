@@ -1,3 +1,9 @@
+## 1.380.1 — 2026-12-16 (#485)
+
+**7-Zip: Retry downloads it**
+
+- The messages about a missing 7-Zip (Diagnostics, Dynamic VHD / CHM runs, MSI) now say that Retry downloads it (the pinned, SHA-256-verified release), instead of asking you to copy it by hand.
+
 ## 1.380.0 — 2026-12-16 (#484)
 
 **Dynamic runs Python 2.7 bytecode**
