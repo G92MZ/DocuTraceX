@@ -218,7 +218,7 @@ split in three tabs, in the order you use them:
 - **1 · Sandbox** — the WSL distros (WSL 1 cannot be picked), the hardening checks with the fix for each
   failure, the preparation steps and script; then **Crear imagen** (only for a distro that passed every check),
   the image folder and the images, each with **Delete**.
-- **2 · Run** — *Upload a sample* (password, unwrap archives — a file that is not one is run as it is —, static
+- **2 · Run** — *Upload a sample* (password, unwrap *auto* / *always* / *never* — auto opens a password-protected ZIP / 7z / RAR, or one holding only archives, and runs everything else as it is: an ISO / VHD / OneNote, a .jar, a frozen Python program, a document, a plain ZIP —, static
   analysis too, run together / main) or *Or a file of a case* (the file, and the case files to put next to it),
   with the box *As the dropper runs it* when the case is a dropper; *Options* shared by both (image,
   time limit, process memory dump, export, arguments); and the guide *Running a program that needs its DLLs or

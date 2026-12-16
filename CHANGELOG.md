@@ -1,3 +1,11 @@
+## 1.381.0 — 2026-12-16 (#490)
+
+**Dynamic: "unwrap" decides by itself**
+
+- "unwrap" in Dynamic is now *auto* by default: a password-protected ZIP / 7z / RAR, or one holding only archives, is opened and each sample inside gets its own run.
+- Anything else runs as it is: ISO / VHD / OneNote, `.jar`, frozen Python programs, documents and plain ZIPs.
+- *always* / *never* force it; after the upload, the status line says which files were opened.
+
 ## 1.380.5 — 2026-12-16 (#489)
 
 **Dynamic: .jar and frozen Python programs stay whole; no false "escape" from box-js's ping**

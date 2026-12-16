@@ -9438,28 +9438,29 @@ async function dynResponses() {
       status.textContent = "Run together takes one archive (the set): zip the files, or untick it to run each one on its own.";
       return;
     }
-    const cases = [], skipped = [], failed = [];
+    const cases = [], skipped = [], failed = [], opened = [];
     for (const [i, file] of files.entries()) {
       status.textContent = `Uploading ${files.length > 1 ? `${i + 1}/${files.length}: ` : ""}${file.name}…`;
       try {
         const d = await dynUploadOne(f, file);
         cases.push(...d.cases); skipped.push(...d.skipped);
+        if (d.unwrapped && f.unwrap.value === "auto") opened.push(file.name);
       } catch (e) {
         if (files.length === 1) { status.textContent = e.message; return; }
         failed.push(`${file.name} (${e.message})`);
       }
     }
-    status.textContent = `${cases.length} case(s) created and queued${skipped.length ? `; skipped: ${skipped.map((s) => s.name || s).join(", ")}` : ""}${
+    status.textContent = `${cases.length} case(s) created and queued${opened.length ? ` (opened as archives of samples: ${opened.join(", ")})` : ""}${skipped.length ? `; skipped: ${skipped.map((s) => s.name || s).join(", ")}` : ""}${
       failed.length ? `; not uploaded: ${failed.join("; ")}` : ""}.`;
     if (!cases.length) return;
-    f.reset(); f.unwrap.checked = true; f.static.checked = true; document.getElementById("dyn-file-name").textContent = "no file chosen";
+    f.reset(); f.unwrap.value = "auto"; f.static.checked = true; document.getElementById("dyn-file-name").textContent = "no file chosen";
     await dynCases(cases[cases.length - 1].analysis_id); dynPane("results");
     dynLive();
   });
   async function dynUploadOne(f, file) {
     const fd = new FormData(f);
     fd.set("file", file, file.name);
-    fd.set("unwrap", f.unwrap.checked || f.together.checked ? "true" : "false"); fd.set("static", f.static.checked ? "true" : "false");
+    fd.set("unwrap", f.together.checked ? "true" : f.unwrap.value); fd.set("static", f.static.checked ? "true" : "false");
     fd.set("together", f.together.checked ? "true" : "false");
     fd.set("image", document.getElementById("dyn-run-image").value);
     fd.set("memdump", document.getElementById("dyn-memdump").checked ? "true" : "false");
