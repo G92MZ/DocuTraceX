@@ -1,3 +1,12 @@
+## 1.383.0 — 2026-12-17 (#498)
+
+**PE: VMProtect 3.x, CodeVirtualizer, Enigma Protector and code obfuscators are named**
+
+- VMProtect 3.x (its random section name) and Oreans CodeVirtualizer are reported as code virtualisers: the protected functions are VM bytecode, their behaviour is seen in Dynamic. Strings and capabilities are still extracted, since nothing is packed.
+- Enigma Protector 6–8 is recognised by its unnamed, writable and executable sections and its taggant, and is no longer mistaken for Enigma Virtual Box.
+- The Alcatraz, Perses and es3n1n/obfuscator code obfuscators are named from the section they add.
+- The finding says how many functions are protected, or that the whole program is.
+
 ## 1.382.0 — 2026-12-16 (#497)
 
 **Code: every function of an x64 program, not just the entry point**
