@@ -3,21 +3,43 @@
 #   type prepare_dtx.sh | wsl -d dtx-sandbox -u root --exec sh -c "tr -d '\r' | sh"      (cmd or PowerShell, in its folder)
 # Then restart it (wsl --terminate dtx-sandbox): from then on it has no Windows drives, no Windows programs
 # and no network. Use a distro only for this; do not prepare the one you work in.
+#
+# Parts (default: all of them). To install only some, name them after "sh -s --" (or in DTX_PARTS, comma-separated):
+#   type prepare_dtx.sh | wsl -d dtx-sandbox -u root --exec sh -c "tr -d '\r' | sh -s -- base dotnet"
+#   base     speakeasy + Qiling and its rootfs: Windows programs (PE), shellcode, Linux ELF
+#   scripts  box-js, the WSH model (STPyV8), PowerShell + box-ps, winmock (Lua / Python): scripts and the evaluators' tools
+#   dotnet   Mono, mcs, Mono.Cecil: .NET assemblies
+#   java     OpenJDK 21 + ASM: .jar files
+#   python   CPython 3.8-3.14 in /opt/dtx/py: Python bytecode (.pyc, PyInstaller, py2exe, cx_Freeze) of each version
+# Running it again with other parts adds them (nothing installed before is removed). The hardening (user, wsl.conf,
+# no network) is always done.
 set -eu
 [ "$(id -u)" = 0 ] || { echo 'Run it as root (wsl -d <distro> -u root ...), see the Dynamic tab setup steps.'; exit 1; }
+ALL_PARTS="base scripts dotnet java python"
+PARTS=$(echo "${*:-${DTX_PARTS:-all}}" | tr ',' ' ' | tr 'A-Z' 'a-z')
+[ "$(echo $PARTS)" = all ] && PARTS=$ALL_PARTS
+for p in $PARTS; do
+  case " $ALL_PARTS " in *" $p "*) ;; *) echo "Unknown part '$p'. Parts: $ALL_PARTS (or all)."; exit 1 ;; esac
+done
+want() { case " $(echo $PARTS) " in *" $1 "*) return 0 ;; esac; return 1; }
+skip() { echo "  (part '$1' not chosen: skipped)"; }
+echo "Parts: $(echo $PARTS)"
 
 echo "[1/7] packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq python3 python3-venv python3-dev build-essential git iproute2 curl ca-certificates \
-  nodejs npm libicu-dev >/dev/null
+apt-get install -y -qq python3 python3-venv python3-dev build-essential git iproute2 curl ca-certificates >/dev/null
+# scripts: Node for box-js, ICU for PowerShell
+if want scripts; then apt-get install -y -qq nodejs npm libicu-dev >/dev/null; fi
 # .NET assemblies: Mono runs them, Mono.Cecil rewrites their calls to DocuTraceX's recorders (dtxnet.cs, compiled
 # with mcs at each run). From Ubuntu's own repository.
-apt-get install -y -qq mono-runtime mono-mcs libmono-cecil-cil libmono-system-core4.0-cil libmono-system4.0-cil \
-  libmono-system-net-http4.0-cil >/dev/null
+if want dotnet; then
+  apt-get install -y -qq mono-runtime mono-mcs libmono-cecil-cil libmono-system-core4.0-cil libmono-system4.0-cil \
+    libmono-system-net-http4.0-cil >/dev/null
+fi
 # Java (.jar): the JDK runs them with DocuTraceX's agent (DtxAgent.java, compiled at each run), which rewrites their
 # calls with ASM. From Ubuntu's own repository.
-apt-get install -y -qq openjdk-21-jdk-headless libasm-java >/dev/null
+if want java; then apt-get install -y -qq openjdk-21-jdk-headless libasm-java >/dev/null; fi
 
 echo "[2/7] worker user dtx (non-root, no login shell, no privileged group, not in sudoers)"
 id -u dtx >/dev/null 2>&1 || useradd -m -s /usr/sbin/nologin dtx
@@ -51,69 +73,77 @@ PYTHONS="
 3.14:3.14.6:20260718:86bf107f65fc30b56f2b263b26797fcbb1661f5315910cdbf27f733eb8738b74:c2a2caa03aa9beb77a5bbb5a009c8fe77b96a56925da2dba18095237e30faf04
 "
 
-echo "[3/7] speakeasy $SPEAKEASY and Qiling $QILING, each in its own venv"
+echo "[3/7] base: speakeasy $SPEAKEASY and Qiling $QILING, each in its own venv"
 mkdir -p /opt/dtx
-[ -x /opt/dtx/speakeasy/bin/python ] || python3 -m venv /opt/dtx/speakeasy
-/opt/dtx/speakeasy/bin/pip install -q --upgrade pip
-/opt/dtx/speakeasy/bin/pip install -q "speakeasy-emulator==$SPEAKEASY" "unicorn==$SPEAKEASY_UNICORN"
-[ -x /opt/dtx/qiling/bin/python ] || python3 -m venv /opt/dtx/qiling
-/opt/dtx/qiling/bin/pip install -q --upgrade pip
-/opt/dtx/qiling/bin/pip install -q "qiling==$QILING"
+if want base; then
+  [ -x /opt/dtx/speakeasy/bin/python ] || python3 -m venv /opt/dtx/speakeasy
+  /opt/dtx/speakeasy/bin/pip install -q --upgrade pip
+  /opt/dtx/speakeasy/bin/pip install -q "speakeasy-emulator==$SPEAKEASY" "unicorn==$SPEAKEASY_UNICORN"
+  [ -x /opt/dtx/qiling/bin/python ] || python3 -m venv /opt/dtx/qiling
+  /opt/dtx/qiling/bin/pip install -q --upgrade pip
+  /opt/dtx/qiling/bin/pip install -q "qiling==$QILING"
+else skip base; fi
 
-echo "[4/7] extended mode: box-js $BOXJS, PowerShell $PWSH, box-ps and winmock (lupa $LUPA) (scripts run inside the sandbox)"
-[ -x /opt/dtx/winmock/bin/python ] || python3 -m venv /opt/dtx/winmock
-/opt/dtx/winmock/bin/pip install -q --upgrade pip
-/opt/dtx/winmock/bin/pip install -q "lupa==$LUPA"
-# the own WSH / ActiveX model for JScript (js_sandbox, shipped with each run) runs on STPyV8
-/opt/dtx/winmock/bin/pip install -q "stpyv8==$STPYV8"
-mkdir -p /opt/dtx/box-js
-npm install -q --prefix /opt/dtx/box-js --no-audit --no-fund --no-update-notifier "box-js@$BOXJS" >/dev/null
-case "$(uname -m)" in
-  x86_64) PWSH_ARCH=x64; PWSH_SHA256=$PWSH_SHA256_X64 ;;
-  aarch64) PWSH_ARCH=arm64; PWSH_SHA256=$PWSH_SHA256_ARM64 ;;
-  *) PWSH_ARCH=; echo "  PowerShell: no build for $(uname -m), PowerShell scripts will not run" ;;
-esac
-if [ -n "$PWSH_ARCH" ] && [ "$(/opt/dtx/pwsh/pwsh --version 2>/dev/null)" != "PowerShell $PWSH" ]; then
-  curl -fsSL -o /tmp/dtx-pwsh.tgz "https://github.com/PowerShell/PowerShell/releases/download/v$PWSH/powershell-$PWSH-linux-$PWSH_ARCH.tar.gz"
-  echo "$PWSH_SHA256  /tmp/dtx-pwsh.tgz" | sha256sum -c - >/dev/null || { echo "PowerShell download: SHA-256 mismatch"; rm -f /tmp/dtx-pwsh.tgz; exit 1; }
-  rm -rf /opt/dtx/pwsh && mkdir -p /opt/dtx/pwsh && tar xzf /tmp/dtx-pwsh.tgz -C /opt/dtx/pwsh && chmod 755 /opt/dtx/pwsh/pwsh
-  rm -f /tmp/dtx-pwsh.tgz
-fi
-if [ "$(git -C /opt/dtx/box-ps rev-parse HEAD 2>/dev/null)" != "$BOXPS_COMMIT" ]; then
-  rm -rf /opt/dtx/box-ps
-  git init -q /opt/dtx/box-ps
-  git -C /opt/dtx/box-ps fetch -q --depth 1 https://github.com/ConnorShride/box-ps "$BOXPS_COMMIT"
-  git -C /opt/dtx/box-ps checkout -q FETCH_HEAD
-fi
-
-echo "[5/7] CPython 3.8-3.14 in /opt/dtx/py (Python bytecode runs on its own version)"
-# python-build-standalone builds (install_only_stripped), pinned by version and SHA-256. A .pyc / PyInstaller /
-# py2exe / cx_Freeze program's bytecode only runs on the Python that compiled it: DocuTraceX picks one by its magic.
-case "$(uname -m)" in x86_64) PYARCH=x86_64 ;; aarch64) PYARCH=aarch64 ;; *) PYARCH= ;; esac
-mkdir -p /opt/dtx/py
-for spec in $PYTHONS; do
-  minor=${spec%%:*}; rest=${spec#*:}; full=${rest%%:*}; rest=${rest#*:}; rel=${rest%%:*}; rest=${rest#*:}
-  sha_x64=${rest%%:*}; sha_arm=${rest#*:}
-  [ -n "$PYARCH" ] || { echo "  no CPython build for $(uname -m): Python bytecode only runs on winmock's Python"; break; }
-  [ "$PYARCH" = x86_64 ] && sha=$sha_x64 || sha=$sha_arm
-  if [ "$(/opt/dtx/py/$minor/bin/python3 -I -c 'import platform; print(platform.python_version())' 2>/dev/null)" = "$full" ]; then
-    continue
+echo "[4/7] scripts: box-js $BOXJS, PowerShell $PWSH, box-ps and winmock (lupa $LUPA) (scripts run inside the sandbox)"
+if want scripts; then
+  [ -x /opt/dtx/winmock/bin/python ] || python3 -m venv /opt/dtx/winmock
+  /opt/dtx/winmock/bin/pip install -q --upgrade pip
+  /opt/dtx/winmock/bin/pip install -q "lupa==$LUPA"
+  # the own WSH / ActiveX model for JScript (js_sandbox, shipped with each run) runs on STPyV8
+  /opt/dtx/winmock/bin/pip install -q "stpyv8==$STPYV8"
+  mkdir -p /opt/dtx/box-js
+  npm install -q --prefix /opt/dtx/box-js --no-audit --no-fund --no-update-notifier "box-js@$BOXJS" >/dev/null
+  case "$(uname -m)" in
+    x86_64) PWSH_ARCH=x64; PWSH_SHA256=$PWSH_SHA256_X64 ;;
+    aarch64) PWSH_ARCH=arm64; PWSH_SHA256=$PWSH_SHA256_ARM64 ;;
+    *) PWSH_ARCH=; echo "  PowerShell: no build for $(uname -m), PowerShell scripts will not run" ;;
+  esac
+  if [ -n "$PWSH_ARCH" ] && [ "$(/opt/dtx/pwsh/pwsh --version 2>/dev/null)" != "PowerShell $PWSH" ]; then
+    curl -fsSL -o /tmp/dtx-pwsh.tgz "https://github.com/PowerShell/PowerShell/releases/download/v$PWSH/powershell-$PWSH-linux-$PWSH_ARCH.tar.gz"
+    echo "$PWSH_SHA256  /tmp/dtx-pwsh.tgz" | sha256sum -c - >/dev/null || { echo "PowerShell download: SHA-256 mismatch"; rm -f /tmp/dtx-pwsh.tgz; exit 1; }
+    rm -rf /opt/dtx/pwsh && mkdir -p /opt/dtx/pwsh && tar xzf /tmp/dtx-pwsh.tgz -C /opt/dtx/pwsh && chmod 755 /opt/dtx/pwsh/pwsh
+    rm -f /tmp/dtx-pwsh.tgz
   fi
-  f="cpython-$full+$rel-$PYARCH-unknown-linux-gnu-install_only_stripped.tar.gz"
-  curl -fsSL -o /tmp/dtx-py.tgz "https://github.com/astral-sh/python-build-standalone/releases/download/$rel/$(echo "$f" | sed 's/+/%2B/')"
-  echo "$sha  /tmp/dtx-py.tgz" | sha256sum -c - >/dev/null || { echo "CPython $full download: SHA-256 mismatch"; rm -f /tmp/dtx-py.tgz; exit 1; }
-  rm -rf "/opt/dtx/py/$minor" && mkdir -p "/opt/dtx/py/$minor"
-  tar xzf /tmp/dtx-py.tgz -C "/opt/dtx/py/$minor" --strip-components=1 && rm -f /tmp/dtx-py.tgz
-  echo "  CPython $full"
-done
+  if [ "$(git -C /opt/dtx/box-ps rev-parse HEAD 2>/dev/null)" != "$BOXPS_COMMIT" ]; then
+    rm -rf /opt/dtx/box-ps
+    git init -q /opt/dtx/box-ps
+    git -C /opt/dtx/box-ps fetch -q --depth 1 https://github.com/ConnorShride/box-ps "$BOXPS_COMMIT"
+    git -C /opt/dtx/box-ps checkout -q FETCH_HEAD
+  fi
+else skip scripts; fi
 
-echo "[6/7] Qiling rootfs at commit $ROOTFS_COMMIT"
-if [ "$(git -C /opt/dtx/qiling-rootfs rev-parse HEAD 2>/dev/null)" != "$ROOTFS_COMMIT" ]; then
-  rm -rf /opt/dtx/qiling-rootfs
-  git init -q /opt/dtx/qiling-rootfs
-  git -C /opt/dtx/qiling-rootfs fetch -q --depth 1 https://github.com/qilingframework/rootfs "$ROOTFS_COMMIT"
-  git -C /opt/dtx/qiling-rootfs checkout -q FETCH_HEAD
-fi
+echo "[5/7] python: CPython 3.8-3.14 in /opt/dtx/py (Python bytecode runs on its own version)"
+if want python; then
+  # python-build-standalone builds (install_only_stripped), pinned by version and SHA-256. A .pyc / PyInstaller /
+  # py2exe / cx_Freeze program's bytecode only runs on the Python that compiled it: DocuTraceX picks one by its magic.
+  case "$(uname -m)" in x86_64) PYARCH=x86_64 ;; aarch64) PYARCH=aarch64 ;; *) PYARCH= ;; esac
+  mkdir -p /opt/dtx/py
+  for spec in $PYTHONS; do
+    minor=${spec%%:*}; rest=${spec#*:}; full=${rest%%:*}; rest=${rest#*:}; rel=${rest%%:*}; rest=${rest#*:}
+    sha_x64=${rest%%:*}; sha_arm=${rest#*:}
+    [ -n "$PYARCH" ] || { echo "  no CPython build for $(uname -m): Python bytecode only runs on winmock's Python"; break; }
+    [ "$PYARCH" = x86_64 ] && sha=$sha_x64 || sha=$sha_arm
+    if [ "$(/opt/dtx/py/$minor/bin/python3 -I -c 'import platform; print(platform.python_version())' 2>/dev/null)" = "$full" ]; then
+      continue
+    fi
+    f="cpython-$full+$rel-$PYARCH-unknown-linux-gnu-install_only_stripped.tar.gz"
+    curl -fsSL -o /tmp/dtx-py.tgz "https://github.com/astral-sh/python-build-standalone/releases/download/$rel/$(echo "$f" | sed 's/+/%2B/')"
+    echo "$sha  /tmp/dtx-py.tgz" | sha256sum -c - >/dev/null || { echo "CPython $full download: SHA-256 mismatch"; rm -f /tmp/dtx-py.tgz; exit 1; }
+    rm -rf "/opt/dtx/py/$minor" && mkdir -p "/opt/dtx/py/$minor"
+    tar xzf /tmp/dtx-py.tgz -C "/opt/dtx/py/$minor" --strip-components=1 && rm -f /tmp/dtx-py.tgz
+    echo "  CPython $full"
+  done
+else skip python; fi
+
+echo "[6/7] Qiling rootfs (base) at commit $ROOTFS_COMMIT"
+if want base; then
+  if [ "$(git -C /opt/dtx/qiling-rootfs rev-parse HEAD 2>/dev/null)" != "$ROOTFS_COMMIT" ]; then
+    rm -rf /opt/dtx/qiling-rootfs
+    git init -q /opt/dtx/qiling-rootfs
+    git -C /opt/dtx/qiling-rootfs fetch -q --depth 1 https://github.com/qilingframework/rootfs "$ROOTFS_COMMIT"
+    git -C /opt/dtx/qiling-rootfs checkout -q FETCH_HEAD
+  fi
+else skip base; fi
 chown -R root:root /opt/dtx && chmod -R go-w /opt/dtx
 
 echo "[7/7] /etc/wsl.conf and /opt/dtx/boot.sh (take effect after a restart)"
@@ -158,5 +188,6 @@ CONF
 rm -f /etc/resolv.conf && echo "# DocuTraceX sandbox: no DNS" > /etc/resolv.conf
 
 echo
+echo "Parts installed this time: $(echo $PARTS)"
 echo "Done. Now, from Windows:  wsl --terminate ${WSL_DISTRO_NAME:-<distro>}"
 echo "and run the checks again in the Dynamic tab of DocuTraceX."

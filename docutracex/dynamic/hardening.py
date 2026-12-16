@@ -21,7 +21,9 @@ between ``@@`` markers; they are judged here so the rules are testable without W
   mirrored networking, WSLg, DNS tunnelling, no memory cap. Each run also gets its own empty network
   namespace (``unshare --net``), so these are a second layer.
 - **tools**: speakeasy in ``/opt/dtx/speakeasy`` and Qiling in ``/opt/dtx/qiling`` (separate venvs: they need
-  different unicorn versions), versions reported.
+  different unicorn versions), versions reported. prepare_dtx.sh installs them in parts (base, scripts, dotnet,
+  java, python): a missing tool is a warning that names the part that adds it (``add_part``); the image records
+  what it has and a run of a type it cannot run says the same.
 """
 
 from __future__ import annotations
@@ -45,6 +47,19 @@ XPINNED = {"box-js": ("box-js", "1.9.29"), "pwsh": ("PowerShell", "7.4.6"),
 PY_PINNED = {"3.8": "3.8.20", "3.9": "3.9.25", "3.10": "3.10.20", "3.11": "3.11.15", "3.12": "3.12.13",
              "3.13": "3.13.14", "3.14": "3.14.6"}
 PY_ROOT = "/opt/dtx/py"
+# prepare_dtx.sh installs its tools in parts; a check of a missing tool says which part adds it
+PARTS = {"base": "speakeasy + Qiling: Windows programs, shellcode, Linux ELF",
+         "scripts": "box-js, the WSH model, PowerShell + box-ps, winmock: JScript, PowerShell, Lua, Python",
+         "dotnet": "Mono: .NET assemblies", "java": "the JDK: .jar files",
+         "python": "CPython 3.8–3.14: Python bytecode of each version"}
+
+
+def add_part(part: str) -> str:
+    """How to add a part to the sandbox distro (the image then has to be created again)."""
+    return (f"Run prepare_dtx.sh again with the '{part}' part (… | sh -s -- {part}; with no part named it installs "
+            "every part), then create a new image.")
+
+
 TOOLS = {"speakeasy-emulator": ("speakeasy", "/opt/dtx/speakeasy"), "qiling": ("Qiling", "/opt/dtx/qiling")}
 # sysctl → minimum value. Required ones must exist; the others only where this kernel has them.
 SYSCTL_REQUIRED = {"user.max_user_namespaces": 0, "kernel.unprivileged_bpf_disabled": 1, "kernel.kptr_restrict": 2,
@@ -192,8 +207,10 @@ def judge(text: str) -> list[dict]:
     tools = dict(ln.split(None, 1) for ln in s.get("tools", []) if len(ln.split()) == 2)
     for pkg, (label, venv) in TOOLS.items():
         v = tools.get(pkg, "-")
-        add(f"tool:{label.lower()}", f"{label} installed", v != "-", v if v != "-" else f"not found in {venv}",
-            "Run prepare_dtx.sh again: see 'To run it again later' in How to prepare a sandbox distro.")
+        add(f"tool:{label.lower()}", f"{label} installed", v != "-", v if v != "-" else
+            f"not found in {venv}: {'Windows programs and shellcode' if pkg == 'speakeasy-emulator' else 'Linux ELF'} "
+            "cannot run", add_part("base") + " See 'To run it again later' in How to prepare a sandbox distro.",
+            warn=True)
         if v != "-" and v != PINNED[pkg]:
             add(f"pin:{label.lower()}", f"{label} is the tested version", False, f"{v} installed, tested {PINNED[pkg]}",
                 "Run prepare_dtx.sh again (it installs the tested version).", warn=True)
@@ -202,32 +219,34 @@ def judge(text: str) -> list[dict]:
         v = xt.get(key, "-")
         add(f"tool:{label.lower()}", f"{label} installed", v != "-",
             (v[:12] if key == "box-ps" else v) if v != "-" else "not installed: those scripts cannot run (extended mode: "
-            "JScript, PowerShell, Lua / Python with winmock)", "Run prepare_dtx.sh again (it installs the extended-mode tools), then create a new image.",
-            warn=True)
+            "JScript, PowerShell, Lua / Python with winmock)", add_part("scripts"), warn=True)
         if v != "-" and v != want:
             add(f"pin:{label.lower()}", f"{label} is the tested version", False, f"{v[:12]} installed, tested {want[:12]}",
                 "Run prepare_dtx.sh again (it installs the tested version).", warn=True)
     mono = xt.get("mono", "-") if xt.get("cecil", "-") != "-" else "-"
     add("tool:mono", "Mono (.NET assemblies)", mono != "-", mono if mono != "-" else
-        "not installed: .NET assemblies cannot run", "Run prepare_dtx.sh again (it installs Mono, mcs and Mono.Cecil), "
-        "then create a new image.", warn=True)
+        "not installed: .NET assemblies cannot run", add_part("dotnet"), warn=True)
     java = xt.get("java", "-") if xt.get("asm", "-") != "-" else "-"
     add("tool:java", "Java (.jar)", java != "-", java if java != "-" else "not installed: .jar files cannot run",
-        "Run prepare_dtx.sh again (it installs the JDK and ASM), then create a new image.", warn=True)
+        add_part("java"), warn=True)
     if xt.get("pyver", "-") != "-":               # bytecode (.pyc, PyInstaller) of this version runs as it is
         add("tool:python", "Python of the scripts (winmock)", True, xt["pyver"], "")
     pys = sorted({v for v in xt.get("pythons", "-").split(",") if re.fullmatch(r"\d+\.\d+\.\d+", v)}, key=_vt)
     have = {".".join(v.split(".")[:2]): v for v in pys}
     add("tool:pythons", "Pythons for bytecode (3.8–3.14)", bool(pys), ", ".join(pys) if pys else
         "not installed: Python bytecode (.pyc, PyInstaller, py2exe, cx_Freeze) only runs when it is the winmock "
-        "Python's version", "Run prepare_dtx.sh again (it installs CPython 3.8–3.14 in /opt/dtx/py), then create a "
-        "new image.", warn=True)
+        "Python's version", add_part("python"), warn=True)
     if pys:
         off = [f"{m} missing" if m not in have else f"{have[m]} (tested {v})" for m, v in PY_PINNED.items()
                if have.get(m) != v]
         if off:
             add("pin:pythons", "Pythons are the tested versions", False, "; ".join(off),
                 "Run prepare_dtx.sh again (it installs the tested versions), then create a new image.", warn=True)
+    runners = [c["label"].split()[0] for c in checks if c["id"].startswith("tool:") and c["ok"]
+               and c["id"] not in ("tool:python", "tool:pythons", "tool:box-ps")]
+    add("tools", "Something to run samples with (at least one part)", bool(runners),
+        ", ".join(runners) if runners else "no emulator, interpreter or runtime installed",
+        "Run prepare_dtx.sh (with no part named it installs every part), then run the checks again.")
     mpoints = [ln.split()[1] for ln in s.get("mounts", []) if len(ln.split()) > 2]
     gui = [m for m in mpoints if m == "/mnt/wslg" or m.startswith(("/mnt/wslg/", "/tmp/.X11-unix"))]
     add("wslg", "WSLg not mounted in the distro", not gui, f"mounted: {', '.join(gui[:4])}" if gui else "not mounted",

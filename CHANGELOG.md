@@ -1,3 +1,10 @@
+## 1.375.0 — 2026-12-16 (#479)
+
+**Prepare a smaller sandbox: install only the parts you need**
+
+- prepare_dtx.sh can install only some parts (base, scripts, dotnet, java, python), e.g. `… | sh -s -- base scripts`; with no part named it installs everything, as before.
+- The checks warn about each missing part and say how to add it; a run of a type the image cannot run tells you which part to add.
+
 ## 1.374.0 — 2026-12-16 (#478)
 
 **.NET programs that call Windows directly (P/Invoke) now run in Dynamic**
