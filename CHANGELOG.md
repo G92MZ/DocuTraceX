@@ -1,3 +1,10 @@
+## 1.371.0 — 2026-12-16 (#475)
+
+**Dynamic .NET and Java see calls made by reflection and HttpClient**
+
+- In .NET and Java runs, calls hidden behind reflection (MethodInfo.Invoke, InvokeMember, delegates, Method.invoke) now go through the recorders too, as obfuscated loaders do.
+- HttpClient (.NET) and java.net.http requests, and Java's Files.copy, are recorded. Run prepare_dtx.sh again and create a new image (it adds Mono's HTTP library).
+
 ## 1.370.0 — 2026-12-16 (#474)
 
 **Dynamic runs Java (.jar)**

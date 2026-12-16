@@ -301,8 +301,9 @@ A **Java archive** (`.jar`) runs on the JDK (installed by `prepare_dtx.sh`, with
 (`dynamic/DtxAgent.java`, compiled with `javac` at each run): every class the sample loads — its own and those it
 defines from memory, which are kept as dumps — is rewritten as it loads, so `Runtime.exec` / `ProcessBuilder.start`,
 `URL.openStream` / `openConnection`, file writes (`Files.write`, `FileOutputStream.write`), `Thread.sleep`,
-`System.exit` and `defineClass` go to recorders: recorded, never done. Sockets are refused by a socket factory that
-records the address. An image without Java ends the run as `not_supported`.
+`System.exit` and `defineClass` go to recorders: recorded, never done. `java.net.http.HttpClient.send` / `sendAsync` and `Files.copy` are recorded too, and a call made **by
+reflection** (`Method.invoke`) of any of them goes through the same recorders. Sockets are refused by a socket
+factory that records the address. An image without Java ends the run as `not_supported`.
 
 A **.NET assembly** runs on **Mono** (installed by `prepare_dtx.sh`; speakeasy has no CLR and refuses .NET). Before
 any of it runs, a small host (`dynamic/dtxnet.cs`, compiled with `mcs` at each run) rewrites its IL with Mono.Cecil:
@@ -312,8 +313,9 @@ every call to `Assembly.Load(byte[])` / `AppDomain.Load` / `LoadFile`, `Process.
 (there is no network), sleeps are skipped. An assembly it loads from memory is kept (a dump, then Nested), rewritten
 the same way and run, so every stage of a crypter chain is seen. Calls into Windows (P/Invoke) fail on Mono and are
 listed. A library with no entry point is loaded but not run. An image without Mono ends the run as `not_supported`
-(run `prepare_dtx.sh` again and create a new image). Reflection-only calls (`MethodInfo.Invoke` of those APIs) are
-not redirected yet.
+(run `prepare_dtx.sh` again and create a new image). `HttpClient` (`GetStringAsync`, `GetByteArrayAsync`, `GetStreamAsync`, `GetAsync`, `PostAsync`,
+`SendAsync`) is recorded and answered empty. Calls made **by reflection** reach the recorders too: `MethodBase.Invoke`,
+`Type.InvokeMember` and `Delegate.CreateDelegate` look the target up in the same table.
 
 ## Simulated network responses
 

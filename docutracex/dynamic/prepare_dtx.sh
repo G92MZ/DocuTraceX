@@ -14,7 +14,7 @@ apt-get install -y -qq python3 python3-venv python3-dev build-essential git ipro
 # .NET assemblies: Mono runs them, Mono.Cecil rewrites their calls to DocuTraceX's recorders (dtxnet.cs, compiled
 # with mcs at each run). From Ubuntu's own repository.
 apt-get install -y -qq mono-runtime mono-mcs libmono-cecil-cil libmono-system-core4.0-cil libmono-system4.0-cil \
-  >/dev/null
+  libmono-system-net-http4.0-cil >/dev/null
 # Java (.jar): the JDK runs them with DocuTraceX's agent (DtxAgent.java, compiled at each run), which rewrites their
 # calls with ASM. From Ubuntu's own repository.
 apt-get install -y -qq openjdk-21-jdk-headless libasm-java >/dev/null
