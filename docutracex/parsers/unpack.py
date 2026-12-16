@@ -352,8 +352,8 @@ def _is_dotnet(pe: Any | None) -> bool:
         return False
 
 
-def no_static_hits(pe: Any | None) -> list[str]:
-    """Protector/packer labels with no static unpacker (by section names)."""
+def no_static_hits(pe: Any | None, blob: bytes = b"") -> list[str]:
+    """Protector/packer labels with no static unpacker (by section names; Enigma Protector also by its layout)."""
     if pe is None:
         return []
     out: list[str] = []
@@ -362,6 +362,87 @@ def no_static_hits(pe: Any | None) -> list[str]:
         for key, label in _NO_STATIC:
             if key in n and label not in out:
                 out.append(label)
+    if "Enigma Protector" not in out and _enigma_protector(pe, blob):
+        out.append("Enigma Protector")
+    return out
+
+
+def _enigma_protector(pe: Any, blob: bytes) -> bool:
+    """Enigma Protector 6–8: every section but .rsrc without a name, the packed ones writable and executable,
+    and its taggant (a certificate chain of 'Enigma Protector CA') in the file."""
+    try:
+        secs = pe.sections
+        unnamed = [s for s in secs if not s.Name.rstrip(b"\x00")]
+        rwx = [s for s in unnamed if s.Characteristics & 0xE0000000 == 0xE0000000]
+        return len(unnamed) >= 3 and len(unnamed) >= len(secs) - 2 and bool(rwx) and (
+            b"Enigma Protector" in blob or len(rwx) >= 3)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+_STD_SECTIONS = {".text", ".rdata", ".data", ".pdata", ".rsrc", ".reloc", ".idata", ".edata", ".tls", ".bss",
+                 ".crt", ".gfids", ".00cfg", ".didat", "init", "page", ".fptable", ".retplne", "_rdata", ".xdata",
+                 "code", "data", ".orpc"}
+# code obfuscators that leave the code readable to a disassembler but rewritten (moved, mutated,
+# flattened) and add a section of their own with this default name
+_OBF_SECTIONS = ((".0dev", "Alcatraz", "control-flow flattening, mov / lea / add mutation, anti-disassembly"),
+                 (".perses", "Perses", "mutation; calls and jumps through ret instructions"),
+                 (".s_code", "es3n1n/obfuscator", "substitution, encrypted constants, bogus control flow"))
+
+
+def _pdata_in(pe: Any, sec: Any) -> int:
+    """How many functions the exception directory (.pdata) places inside ``sec``."""
+    try:
+        d = pe.OPTIONAL_HEADER.DATA_DIRECTORY[3]
+        if not (d.VirtualAddress and d.Size):
+            return 0
+        raw = pe.get_data(d.VirtualAddress, min(d.Size, 12 << 20))
+        lo, hi = sec.VirtualAddress, sec.VirtualAddress + max(sec.Misc_VirtualSize, sec.SizeOfRawData)
+        return sum(1 for i in range(0, len(raw) - 11, 12)
+                   if lo <= int.from_bytes(raw[i:i + 4], "little") < hi)
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def code_protection(pe: Any | None) -> list[dict[str, Any]]:
+    """Code virtualisers and obfuscators that do not pack: the program is all there, its strings usually in
+    clear, but the code of some (or all) functions is a virtual machine's bytecode or rewritten. Static
+    strings / capa still run; what the protected functions do is seen in Dynamic.
+    [{label, kind (virtualiser | obfuscator), section, evidence, functions}]"""
+    if pe is None:
+        return []
+    out: list[dict[str, Any]] = []
+    try:
+        driver = pe.OPTIONAL_HEADER.Subsystem == 1
+        secs = list(pe.sections)
+    except AttributeError:
+        return []
+    names = {s.Name.rstrip(b"\x00").decode("latin-1", "replace").lower(): s for s in secs}
+    text = names.get(".text")
+    own = _pdata_in(pe, text) if text is not None else 0
+    for s in secs:
+        raw = s.Name.rstrip(b"\x00").decode("latin-1", "replace")
+        n = raw.lower()
+        ch = s.Characteristics
+        exe = bool(ch & 0x20000000)
+        # VMProtect 3.x: one big executable section with a random 3-character name, marked not paged (a flag
+        # only kernel drivers use); its .pdata entries are the virtualised functions
+        if (exe and ch & 0x08000000 and not driver and n not in _STD_SECTIONS and not n.startswith(".vmp")
+                and s.SizeOfRawData >= 0x10000 and len(raw) <= 8):
+            k = _pdata_in(pe, s)
+            out.append({"label": "VMProtect 3.x", "kind": "virtualiser", "section": raw,
+                        "evidence": f"executable section '{raw}' ({s.SizeOfRawData // 1024} KB, not paged, random name)",
+                        "functions": k, "whole": bool(own and k >= own)})
+        elif exe and n == ".rtcod" and (".rtdat" in names or ".ehx" in names):
+            out.append({"label": "Oreans CodeVirtualizer (TIGER / FISH / DOLPHIN VM)", "kind": "virtualiser",
+                        "section": raw, "evidence": "sections .rtcod / .rtdat / .ehx / .rtreloc",
+                        "functions": _pdata_in(pe, s), "whole": False})
+        else:
+            for key, label, how in _OBF_SECTIONS:
+                if n == key and exe:
+                    out.append({"label": label, "kind": "obfuscator", "section": raw,
+                                "evidence": f"executable section '{raw}' ({how})", "functions": _pdata_in(pe, s),
+                                "whole": False})
     return out
 
 
@@ -921,8 +1002,23 @@ def process(path: Path, blob: bytes, pe: Any | None, out_dir: Path | None,
       _files        [(abs_path, display_name)]  — popped by the caller
       findings      [...] (pe-style dicts, tool "unpack")
     """
-    rec: dict[str, Any] = {"detected": heuristics(blob, pe), "no_static": no_static_hits(pe),
+    rec: dict[str, Any] = {"detected": heuristics(blob, pe), "no_static": no_static_hits(pe, blob),
                            "status": "none", "files": [], "scripts": [], "findings": []}
+    prot = code_protection(pe)
+    if prot:
+        rec["code_protection"] = prot
+        for x in prot:
+            what = ("its code is a virtual machine's bytecode: the protected functions cannot be read or "
+                    "decompiled statically; what they do is seen in Dynamic") if x["kind"] == "virtualiser" else (
+                    "its code is rewritten (moved, mutated or flattened): readable to a disassembler but hard "
+                    "to follow; strings and imports are usually intact")
+            fn = (" — the whole program, entry point and C runtime included" if x.get("whole") else
+                  f" — {x['functions']} function(s) inside it" if x.get("functions") else "")
+            rec["findings"].append({
+                "tool": "unpack", "rule": "pe_code_virtualised" if x["kind"] == "virtualiser" else "pe_code_obfuscated",
+                "severity": "medium",
+                "detail": f"{x['label']}{fn}: {what} · T1027.002",
+                "location": "unpack", "evidence": x["evidence"]})
     if use_die:
         die = run_die(path)
         rec["die"] = die
@@ -937,8 +1033,10 @@ def process(path: Path, blob: bytes, pe: Any | None, out_dir: Path | None,
                             x["label"] = h["label"] or x["label"]
                             x["by"] = x["by"] + "+die"
             for o in other:
+                # the same protector named twice ("Enigma 5.X" by DIE, "Enigma Protector" here): once
                 if not any(o.lower().startswith(f.lower().split()[0]) for f in
-                           [x["label"] for x in rec["detected"]]) and o not in rec["no_static"]:
+                           [x["label"] for x in rec["detected"]] + rec["no_static"]
+                           + [x["label"] for x in rec.get("code_protection") or []]):
                     rec["no_static"].append(o)
     # Order by unpacking priority (outer layer first).
     order = list(FAMILIES)

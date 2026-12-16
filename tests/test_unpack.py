@@ -327,3 +327,37 @@ def test_inno_both_fail_and_none_installed(tmp_path, monkeypatch) -> None:  # no
     _fake_tools(monkeypatch, tmp_path, innoextract=False, innounp=False)
     rec = unpack.process(p, _INNO_NEW, _pe(_INNO_NEW), tmp_path / "out2", use_die=False)
     assert rec["status"] == "not_provisioned" and "Retry innoextract / innounp" in rec["detail"]
+
+
+def test_code_protectors_are_named_from_their_layout() -> None:
+    """VMProtect 3.x (random section name, not paged), CodeVirtualizer, Alcatraz, Perses and es3n1n are named
+    as code protection (FLOSS / capa still run: nothing is packed); Enigma Protector as a protector with no
+    static unpacker."""
+    import sys as _s
+    from pathlib import Path as _P
+
+    import pefile
+    _s.path.insert(0, str(_P(__file__).resolve().parents[1] / "scripts"))
+    import make_samples as ms
+    want = {"sample_vmprotect3_layout.exe": ("VMProtect 3.x", "virtualiser"),
+            "sample_codevirtualizer_layout.exe": ("Oreans CodeVirtualizer", "virtualiser"),
+            "sample_alcatraz_layout.exe": ("Alcatraz", "obfuscator"),
+            "sample_perses_layout.exe": ("Perses", "obfuscator"),
+            "sample_es3n1n_layout.exe": ("es3n1n/obfuscator", "obfuscator")}
+    for name, data in ms.protector_layout_exes().items():
+        pe = pefile.PE(data=data, fast_load=True)
+        rec = unpack.process(_P(name), data, pe, None, use_die=False)
+        if name in want:
+            label, kind = want[name]
+            (hit,) = rec["code_protection"]
+            assert hit["label"].startswith(label) and hit["kind"] == kind, (name, hit)
+            assert rec["status"] == "none" and not rec["no_static"], name       # not packed: FLOSS / capa run
+            rule = "pe_code_virtualised" if kind == "virtualiser" else "pe_code_obfuscated"
+            assert any(f["rule"] == rule and label in f["detail"] for f in rec["findings"]), rec["findings"]
+        else:
+            assert rec["no_static"] == ["Enigma Protector"] and rec["status"] == "no_static"
+            assert "code_protection" not in rec
+    plain = ms.protector_layout_exes()["sample_alcatraz_layout.exe"]
+    pe = pefile.PE(data=plain, fast_load=True)
+    pe.sections[-1].Name = b".text2\0\0"                     # a second code section of any other name: nothing
+    assert unpack.code_protection(pefile.PE(data=pe.write(), fast_load=True)) == []
