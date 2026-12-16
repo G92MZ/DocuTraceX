@@ -116,6 +116,12 @@ class Native:
         return f"function {self.name}() {{ [native code] }}"
 
 
+# the ProgID behind a COM host object (what ScriptControl.AddObject hands to the code it runs)
+_SC_PROGID = {"Shell": "WScript.Shell", "FSO": "Scripting.FileSystemObject", "Stream": "ADODB.Stream",
+              "XMLDOM": "MSXML2.DOMDocument", "ShellApp": "Shell.Application", "Dictionary": "Scripting.Dictionary",
+              "WMI": "WbemScripting.SWbemLocator"}
+
+
 class Host:
     """An object of the environment (a COM object, ``document``, a CryptoJS WordArray…)."""
 
@@ -2506,11 +2512,21 @@ class Interp:  # noqa: PLR0904
         if kind == "ScriptControl":                    # MSScriptControl: code a macro hands to JScript / VBScript
             if kl == "language":
                 return h.st.get("lang", "VBScript")
+            if kl == "addobject":                     # AddObject name, obj: the code sees obj under that name
+                def sc_add(a: list, n: Any) -> Any:
+                    o = a[1] if len(a) >= 2 else None
+                    progid = (o.st.get("progid") or _SC_PROGID.get(o.kind)) if isinstance(o, Host) else None
+                    if progid:
+                        h.st.setdefault("objects", {})[to_str(a[0])] = str(progid)
+                    return UNDEF
+                return mth(sc_add)
             if kl in ("addcode", "executestatement", "eval", "run"):
                 def sc_run(a: list, n: Any) -> Any:
                     code = a[0] if a else ""
                     lang = str(h.st.get("lang", "VBScript"))
                     sink = f"ScriptControl.{k} ({lang})"
+                    # the objects AddObject gave it, for whoever runs that code (Dynamic's evaluator)
+                    self.sinks.sc_objects = dict(h.st.get("objects") or {})
                     if isinstance(code, Unk):
                         self.sinks.exec_(Value.unknown(code.why), sink, self.line(n))
                     elif kl != "run":                  # Run(name): calls a procedure AddCode already gave

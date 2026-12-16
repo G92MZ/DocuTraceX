@@ -146,6 +146,8 @@ def test_office_macros(env) -> None:  # noqa: F811
     # the payload rebuilt from the document variables, written where the macro saves it
     assert any(str(f["path"]).lower().endswith("factura_2026-0187.exe") for f in t["files"])
     assert any(d["name"].endswith("factura_2026-0187.exe") for d in t["dumps"])
+    # the JScript the macro hands to MSScriptControl runs too: its launch of the rebuilt payload
+    assert any("factura_2026-0187.exe" in str(p["command_line"]).lower() for p in t["processes"]), [(c["api"], c["args"], c["note"]) for c in t["calls"]]
 
 
 def test_office_without_macros_is_not_run() -> None:
