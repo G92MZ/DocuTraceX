@@ -1,3 +1,10 @@
+## 1.378.0 — 2026-12-16 (#482)
+
+**Why Dynamic does not run macOS programs**
+
+- macOS programs (Mach-O) were tried in the sandbox's emulator: only static test binaries run, real ones need Apple's own system libraries that cannot ship in it. The Not covered tab and the docs now explain this; macOS scripts (AppleScript, JXA, shell, .pkg scripts) still run.
+- A Mach-O is no longer emulated as raw shellcode when it has no extension: the run says it is a macOS program and why it is not run.
+
 ## 1.377.0 — 2026-12-16 (#481)
 
 **Dynamic runs the custom actions of MSI installers**

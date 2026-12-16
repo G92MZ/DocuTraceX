@@ -502,6 +502,7 @@ OFFICE_EXTS = {".doc", ".docm", ".docx", ".dot", ".dotm", ".xls", ".xlsm", ".xls
 LNK_MAGIC = b"L\x00\x00\x00\x01\x14\x02\x00"
 
 
+MACHO_MAGIC = (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xfe\xed\xfa\xce")
 SHELLCODE_EXTS = {".bin", ".sc", ".shellcode", ".raw", ".payload"}
 NOT_CODE_EXTS = {".jar", ".class", ".doc", ".docx",
                  ".docm", ".xls", ".xlsx", ".xlsm", ".xlsb", ".ppt", ".pptx", ".pptm", ".rtf", ".pdf",
@@ -542,6 +543,8 @@ def kind_of(data: bytes, name: str = "") -> str:
         return "pe"
     if data[:4] == b"\x7fELF":
         return "elf"
+    if data[:4] in MACHO_MAGIC or (data[:4] == b"\xca\xfe\xba\xbe" and 0 < int.from_bytes(data[4:8], "big") < 20):
+        return "unsupported"                       # Mach-O (macOS): no runner, see Not covered (not shellcode)
     if ext in SHELLCODE_EXTS:
         return "shellcode"
     # a document, archive, shortcut or script Dynamic has no runner for is not machine code: emulating it as
@@ -779,6 +782,14 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
     out = {"state": "failed", "kind": kind, "distro": "", "image": None, "result": None, "error": "",
            "stderr": "", "log": [], "warnings": []}
     log = out["log"]
+    if kind == "unsupported" and (sample[:4] in MACHO_MAGIC or sample[:4] == b"\xca\xfe\xba\xbe"
+                                  and 0 < int.from_bytes(sample[4:8], "big") < 20):
+        out["state"] = "not_supported"
+        out["error"] = (f"{Path(name or 'the file').name}: a macOS program (Mach-O). Dynamic has no runner for it: "
+                        "real macOS programs need dyld and Apple's system libraries, which cannot ship in the sandbox "
+                        "(see Not covered). The static analysis covers it.")
+        log.append("not run: Mach-O")
+        return out
     if kind == "unsupported":
         out["state"] = "not_supported"
         out["error"] = (f"{Path(name or 'the file').name}: not a Windows / Linux program, shellcode or a script Dynamic runs "
