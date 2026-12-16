@@ -9,8 +9,10 @@ WORKER = "dtx"
 # Inside the new namespaces, before dropping to dtx: every Windows-side or shared mount is detached (WSLg,
 # /mnt/wsl, drvfs / 9p / virtiofs — WSL mounts some of them after the boot command, so the distro itself may
 # still show them), WSL's interop sockets (/run/WSL) hidden, a private /tmp and /dev/shm in memory, and the
-# whole filesystem read-only. The environment is emptied (no WSL_INTEROP / WSL_DISTRO_NAME…).
-SETUP = ("set -e; mount --make-rprivate /; "
+# whole filesystem read-only. The environment is emptied (no WSL_INTEROP / WSL_DISTRO_NAME…). The new network
+# namespace has only ``lo``, and down: it is brought up (127.0.0.1 only, nothing leaves the namespace) because
+# runners talk to themselves over it (box-js's synchronous downloads start a helper on 127.0.0.1).
+SETUP = ("set -e; mount --make-rprivate /; ip link set lo up 2>/dev/null || true; "
          "awk '$2 ~ \"^(/mnt/wslg|/tmp/.X11-unix|/mnt/wsl)(/|$)\" || $3 ~ \"^(drvfs|9p|virtiofs)$\" {print $2}' /proc/mounts "
          "| sort -r | while read -r m; do umount -l \"$m\" 2>/dev/null || true; done; "
          "if [ -d /run/WSL ]; then mount -t tmpfs -o size=1m,mode=755 dtx-nowsl /run/WSL; fi; "

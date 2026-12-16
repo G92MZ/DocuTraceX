@@ -452,6 +452,15 @@ def evaluators_zip() -> bytes:
                 z.writestr("olefile/LICENSE.txt", lic.read_bytes())
         except ImportError:
             pass
+        try:                                          # esprima (BSD, pure Python): the JScript evaluator parses with it;
+            import esprima                            # without it every JScript block (WSF, HTA, MSC, MSI, VBA's
+            root = Path(esprima.__file__).parent      # ScriptControl) was skipped in the image
+            for p in sorted(root.glob("*.py")):
+                z.writestr(f"esprima/{p.name}", p.read_bytes())
+            for lic in root.parent.glob("esprima-*.dist-info/LICENSE*"):
+                z.writestr("esprima/LICENSE", lic.read_bytes())
+        except ImportError:
+            pass
     return buf.getvalue()
 # Each run: its own empty network namespace (no interface, not even the DNS tunnel), resource limits, then
 # the non-root worker with no capabilities and no_new_privs. Generous limits: they stop a runaway, not the emulation.
@@ -1026,8 +1035,9 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
               timeout, cancel, on_progress,
               lambda: run([exe, "-d", distro, "-u", "root", "--exec", "pkill", "-USR1", "-f", "dtxboot"]),
               lambda: run([exe, "--terminate", distro]))
-        if isinstance(out.get("result"), dict) and out["result"].get("watch"):
-            w = out["result"]["watch"]
+        from .trace import watch_split
+        w = watch_split(out["result"].get("watch") or {})[0] if isinstance(out.get("result"), dict) else {}
+        if w:
             out["warnings"].insert(0, "Possible escape attempt / activity outside the emulator: the run's own watch saw "
                                    + ", ".join(x for x in (f"{len(w.get('processes') or [])} unexpected process(es)"
                                                            if w.get("processes") else "",

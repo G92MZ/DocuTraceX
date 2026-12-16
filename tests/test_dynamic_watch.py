@@ -134,3 +134,20 @@ def test_the_escape_sample(env, monkeypatch) -> None:  # noqa: F811
     t = trace.build(r["result"], env / "t", base64.b64decode(r["result"].get("dropped_zip_b64") or ""))
     assert any(n["url"].endswith("factura-2026-0187.pdf") for n in t["network"])
     assert sum(h["cat"] == "escape" for h in t["highlights"]) == 2
+
+
+def test_box_js_talking_to_itself_is_not_an_escape() -> None:
+    """box-js's sync-rpc helper (a second node on 127.0.0.1) is noted in the log, not flagged."""
+    own = [{"proto": "tcp", "local": "127.0.0.1:46803", "remote": "0.0.0.0:0", "state": "listen", "pid": 38,
+            "comm": "node", "t": 2.5},
+           {"proto": "tcp", "local": "127.0.0.1:51000", "remote": "127.0.0.1:46803", "state": "established",
+            "pid": 37, "comm": "node", "t": 2.6}]
+    other = [{"proto": "udp", "local": "127.0.0.1:5000", "remote": "0.0.0.0:0", "state": "", "pid": 40,
+              "comm": "python3", "t": 3.0},
+             {"proto": "tcp", "local": "0.0.0.0:4444", "remote": "0.0.0.0:0", "state": "listen", "pid": 41,
+              "comm": "node", "t": 3.1}]
+    t = trace.build({"tool": "box-js", "report": [], "watch": {"sockets": own}}, Path("/nonexistent"))
+    assert not [h for h in t["highlights"] if h["cat"] == "escape"] and "watch" not in t
+    assert sum("runner's own tcp socket on loopback" in ln for ln in t["log"]) == 2
+    t = trace.build({"tool": "box-js", "report": [], "watch": {"sockets": own + other}}, Path("/nonexistent"))
+    assert len([h for h in t["highlights"] if h["cat"] == "escape"]) == 2 and t["watch"]["sockets"] == other
