@@ -1,3 +1,11 @@
+## 1.377.0 — 2026-12-16 (#481)
+
+**Dynamic runs the custom actions of MSI installers**
+
+- An .msi in Dynamic now runs its custom actions: VBScript / JScript (with the installer's Session.Property answered from the package), EXE / DLL, and command lines. The riskiest runs by default; put another action's name in Arguments to run it.
+- The run lists every custom action; what msiexec itself does (copying files, registry table, services) stays in Not covered.
+- New inert sample: installers/sample_dynamic_msi_customaction.msi.
+
 ## 1.376.0 — 2026-12-16 (#480)
 
 **Dynamic flags possible escape attempts from the sandbox**
