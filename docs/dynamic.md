@@ -392,6 +392,26 @@ builders' own DLLs last; ties in sequence order); to run another one, put its **
 51 and nested installations (7 / 23 / 39) are listed, not run. What msiexec itself does — copy the files, write the
 Registry table, services, shortcuts, the UI — does not happen (*Not covered*); the static analysis has it.
 
+## macOS (Mach-O): evaluated, not run
+
+Qiling 1.4.6 (the version in the image) was tried on Mach-O x86_64 with the rootfs commit `prepare_dtx.sh` pins
+(`x8664_macos`):
+
+- a **static** Mach-O (no `LC_LOAD_DYLINKER`, Qiling's own `x8664_hello_usercorn` test binary) runs: its BSD
+  syscalls (`open`, `read`, `write`, `mmap`, `exit`) are traced;
+- a **dynamically linked** one (`DYLDLINK`, Qiling's `x8664_hello`) stops before its first instruction: the loader
+  needs `/usr/lib/dyld` and `libSystem.B.dylib`, which are Apple's and are not in the rootfs (they cannot be
+  redistributed), so every call into the system libraries has nothing to land on.
+
+Real macOS programs — and malware — are dynamically linked (macOS has no supported static linking; Go links
+`libSystem` since 1.11), many are universal (fat) binaries or arm64 (Apple Silicon), which Qiling's macOS support
+does not cover, and the interesting behaviour goes through Objective-C / Foundation / AppKit. A runner would only
+work for test binaries and would give an empty trace for the samples that matter, which reads as "harmless". So
+there is **no Mach-O kind**: a Mach-O (thin or universal, recognised by its header whatever its name) is not run —
+before, one without an extension was emulated as raw shellcode — the run says why, the static analysis covers it,
+and **Not covered** explains it. Scripts that target macOS (AppleScript, JXA,
+shell, `.pkg` install scripts) still run on the own evaluators.
+
 ## Simulated network responses
 
 The sample never reaches the network. A download normally gets the emulator's default data, so a loader that

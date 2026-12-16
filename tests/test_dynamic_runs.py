@@ -224,3 +224,17 @@ def test_vbe_sample_runs_in_the_evaluator() -> None:
     import zipcrypto
     z = Path(__file__).resolve().parents[1] / "samples" / "samples.zip"
     assert runs.kind_of(zipcrypto.read(z, "vbscript/sample_plain_named.vbe"), "sample_plain_named.vbe") == "vbs"
+
+
+def test_a_macho_is_not_emulated_as_shellcode() -> None:
+    import zipfile
+    from pathlib import Path as _P
+    with zipfile.ZipFile(_P(__file__).resolve().parent.parent / "samples" / "samples.zip") as z:
+        macho = z.read("other/sample_macho_factura.macho", pwd=b"infected")
+    for name in ("factura", "factura.macho", "payload.bin"):
+        assert runs.kind_of(macho, name) == "unsupported"
+    assert runs.kind_of(b"\xca\xfe\xba\xbe\x00\x00\x00\x02" + b"\0" * 64, "factura") == "unsupported"   # universal
+    out = runs._execute(macho, "factura", image=None, exe="wsl.exe",
+                        run=lambda a: (_ for _ in ()).throw(AssertionError("no WSL call")),
+                        long_run=lambda a: (_ for _ in ()).throw(AssertionError("no WSL call")))
+    assert out["state"] == "not_supported" and "macOS program (Mach-O)" in out["error"] and "Not covered" in out["error"]

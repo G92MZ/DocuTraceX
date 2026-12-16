@@ -411,7 +411,7 @@
               <table class="dyn-limits"><tbody>
                 <tr><th>VM-based protectors</th><td>VMProtect, Themida, CodeVirtualizer: very slow under emulation and they detect it.</td></tr>
                 <tr><th>Anti-analysis, time bombs</th><td>Checks for a real machine, uptime or hardware, or waits of hours: the emulator is detected or the run's time ends first.</td></tr>
-                <tr><th>macOS, Android</th><td>Mach-O and APK have no runner in the image.</td></tr>
+                <tr><th>macOS, Android</th><td>Mach-O and APK have no runner in the image. Qiling (in the image) was tried on Mach-O: only static binaries run; real macOS programs need dyld and libSystem, Apple's own libraries that cannot ship in the sandbox, and are often arm64 or universal, so they would give an empty trace. Scripts for macOS (AppleScript, JXA, shell, .pkg scripts) do run on the own evaluators.</td></tr>
                 <tr><th>Python 2.7 or newer than 3.14</th><td>Their bytecode only runs as its pycdc source (no 2.7 build in the image; a new Python needs a DocuTraceX update and prepare_dtx.sh again: the Sandbox tab warns when one is out).</td></tr>
                 <tr><th>Nuitka</th><td>Compiled to C: there is no Python bytecode to run, so the program itself is emulated (speakeasy) like any PE; a onefile's payload is unpacked by the static analysis.</td></tr>
               </tbody></table></div>
