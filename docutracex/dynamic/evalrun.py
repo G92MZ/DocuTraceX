@@ -67,6 +67,10 @@ def _full(value: object) -> str:
         return "?"
 
 
+_SC_SINK = re.compile(r"(?i)^ScriptControl\.\w+ \((JScript|VBScript)\)$")
+_NESTED = [0]
+
+
 def hook(sinks_mod: object, rec: Recorder, lang: str) -> None:
     """Every report of the evaluator becomes an event, in the order the script made it."""
     S = sinks_mod.Sinks
@@ -129,6 +133,28 @@ def hook(sinks_mod: object, rec: Recorder, lang: str) -> None:
             rec.ev(f"{lang}.{st.sink}", [str(st.data)[:300] if isinstance(st.data, str) else f"{len(data)} bytes"],
                    "loading" if st.kind == "exec" else "other", "", what + (f" ({arc})" if arc else ""),
                    line=st.line)
+            m = _SC_SINK.match(str(st.sink))
+            if st.kind == "exec" and m and _NESTED[0] < 3:
+                # MSScriptControl: the macro hands the code to JScript / VBScript, which runs it — so it runs
+                # here too, on that evaluator (what it does is recorded like the macro's own calls)
+                _NESTED[0] += 1
+                try:
+                    from docutracex.resolve import js_eval, vbs_eval
+                    code = data.decode("utf-8", "replace")
+                    objs = {k: v for k, v in (getattr(self, "sc_objects", None) or {}).items()
+                            if re.fullmatch(r"[A-Za-z_$][\w$]*", k) and '"' not in v}
+                    if m.group(1).lower() == "jscript":      # AddObject's objects, declared as the control has them
+                        pre = "".join(f'var {k} = new ActiveXObject("{v}");' for k, v in objs.items())
+                        inner = js_eval.resolve(pre + "\n" + code if pre else code)
+                    else:
+                        pre = "".join(f'Set {k} = CreateObject("{v}")\r\n' for k, v in objs.items())
+                        inner = vbs_eval.resolve(pre + code)
+                    for e in (getattr(inner, "errors", None) or [])[:5]:
+                        rec.ev("evaluator.error", [e], "other", note="the code ScriptControl runs stopped here")
+                except Exception as exc:  # noqa: BLE001 - the macro's own trace stands
+                    rec.ev("evaluator.error", [f"ScriptControl code: {exc}"[:300]], "other")
+                finally:
+                    _NESTED[0] -= 1
 
     def unresolved(self, expr, depends, why, line=None):  # noqa: ANN001, ANN202
         n = len(self.unresolved)

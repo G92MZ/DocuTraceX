@@ -1,3 +1,10 @@
+## 1.381.5 — 2026-12-16 (#495)
+
+**Dynamic: code a macro hands to MSScriptControl now runs**
+
+- A macro that passes JScript or VBScript to MSScriptControl (`ExecuteStatement`, `AddCode`, `Eval`) now has that code run by the evaluator. Its launches, downloads and files appear in the trace.
+- Objects the macro passes with `AddObject` (for example, a `WScript.Shell` named `oSh`) are available to that code, as they would be in Office.
+
 ## 1.381.4 — 2026-12-16 (#494)
 
 **Diagnostics: the dependency check waits longer on the first start**
