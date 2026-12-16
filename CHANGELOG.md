@@ -1,3 +1,9 @@
+## 1.381.1 — 2026-12-16 (#491)
+
+**Dynamic: a run that could not start says why**
+
+- A run that ends without a trace (a container that cannot be opened, a file Dynamic does not run…) now shows its reason instead of "'NoneType' object has no attribute 'get'".
+
 ## 1.381.0 — 2026-12-16 (#490)
 
 **Dynamic: "unwrap" decides by itself**

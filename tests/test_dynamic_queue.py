@@ -176,3 +176,18 @@ def test_run_in_a_chosen_image(client, monkeypatch, tmp_path) -> None:
     assert seen["image"]["distro"] == "zeta-box"
     bad = client.post("/api/dynamic/runs", json={"analysis_id": r["analysis_id"], "image": "00" * 32})
     assert bad.status_code == 400 and "not available" in bad.json()["detail"]
+
+
+def test_a_run_without_result_ends_with_its_reason(client, monkeypatch) -> None:
+    """not_supported (an ISO that could not be opened, a file Dynamic does not run): result is None — the task
+    ends with the run's reason, not with "'NoneType' object has no attribute 'get'"."""
+    def nothing(data, name, *, timeout, arch, cancel, on_progress):
+        return {"state": "not_supported", "kind": "container", "distro": "", "image": None, "result": None,
+                "error": "factura.iso: could not be opened", "stderr": "", "log": [], "warnings": []}
+    monkeypatch.setattr(queue, "start", lambda a, r, t, arch=None, execute=None, _s=queue.start, **kw: _s(a, r, t, arch, nothing, **kw))
+    r = client.post("/api/dynamic/upload", data={"unwrap": "auto", "static": "false"},
+                    files={"file": ("factura.iso", b"CD001 factura")})
+    (case,) = r.json()["cases"]
+    t = _wait(case["task"]["id"])
+    assert t["state"] == "completed", t
+    assert "could not be opened" in t["steps"][0]["note"]
