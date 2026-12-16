@@ -1,3 +1,9 @@
+## 1.380.3 — 2026-12-16 (#487)
+
+**Dynamic: upload several samples at once**
+
+- "Upload a sample" in Dynamic takes several files: each one gets its own case and run, uploaded and queued one after another, with progress shown.
+
 ## 1.380.2 — 2026-12-16 (#486)
 
 **Clearer sandbox preparation steps**

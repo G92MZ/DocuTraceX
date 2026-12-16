@@ -9409,7 +9409,11 @@ async function dynResponses() {
   document.getElementById("dyn-case").addEventListener("change", (e) => dynCases(e.target.value));
   document.querySelectorAll("#dyn-subtabs .subtab").forEach((b) => b.addEventListener("click", () => dynPane(b.dataset.dynTab)));
   const fin = document.getElementById("dyn-file-in");
-  fin.addEventListener("change", () => { document.getElementById("dyn-file-name").textContent = fin.files[0] ? fin.files[0].name : "no file chosen"; });
+  fin.addEventListener("change", () => {
+    const n = fin.files.length;
+    document.getElementById("dyn-file-name").textContent = !n ? "no file chosen" : n === 1 ? fin.files[0].name
+      : `${n} files: ${[...fin.files].slice(0, 4).map((x) => x.name).join(", ")}${n > 4 ? ", …" : ""}`;
+  });
   document.getElementById("dyn-res-case").addEventListener("change", (e) => dynRuns(e.target.value));
   document.getElementById("dyn-resp-add").addEventListener("click", dynRespRow);
   const status = document.getElementById("dyn-status");
@@ -9426,9 +9430,35 @@ async function dynResponses() {
       await dynResCase(document.getElementById("dyn-case").value); dynPane("results");
     } catch (e) { status.textContent = e.message; }
   });
+  // several files: one upload each (each its case and its run), one after another, so they queue in order
   document.getElementById("dyn-upload").addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    const f = ev.target, fd = new FormData(f);
+    const f = ev.target, files = [...f.file.files];
+    if (files.length > 1 && f.together.checked) {
+      status.textContent = "Run together takes one archive (the set): zip the files, or untick it to run each one on its own.";
+      return;
+    }
+    const cases = [], skipped = [], failed = [];
+    for (const [i, file] of files.entries()) {
+      status.textContent = `Uploading ${files.length > 1 ? `${i + 1}/${files.length}: ` : ""}${file.name}…`;
+      try {
+        const d = await dynUploadOne(f, file);
+        cases.push(...d.cases); skipped.push(...d.skipped);
+      } catch (e) {
+        if (files.length === 1) { status.textContent = e.message; return; }
+        failed.push(`${file.name} (${e.message})`);
+      }
+    }
+    status.textContent = `${cases.length} case(s) created and queued${skipped.length ? `; skipped: ${skipped.map((s) => s.name || s).join(", ")}` : ""}${
+      failed.length ? `; not uploaded: ${failed.join("; ")}` : ""}.`;
+    if (!cases.length) return;
+    f.reset(); f.unwrap.checked = true; f.static.checked = true; document.getElementById("dyn-file-name").textContent = "no file chosen";
+    await dynCases(cases[cases.length - 1].analysis_id); dynPane("results");
+    dynLive();
+  });
+  async function dynUploadOne(f, file) {
+    const fd = new FormData(f);
+    fd.set("file", file, file.name);
     fd.set("unwrap", f.unwrap.checked || f.together.checked ? "true" : "false"); fd.set("static", f.static.checked ? "true" : "false");
     fd.set("together", f.together.checked ? "true" : "false");
     fd.set("image", document.getElementById("dyn-run-image").value);
@@ -9436,15 +9466,8 @@ async function dynResponses() {
     fd.set("export", document.getElementById("dyn-export").value.trim());
     fd.set("arguments", document.getElementById("dyn-args").value.trim());
     fd.set("minutes", String(+document.getElementById("dyn-min").value || 30));
-    status.textContent = "Uploading…";
-    try { fd.set("responses", JSON.stringify(await dynResponses())); } catch (e) { status.textContent = e.message; return; }
+    fd.set("responses", JSON.stringify(await dynResponses()));
     fd.set("builtin_responses", document.getElementById("dyn-builtin").checked ? "true" : "false");
-    try {
-      const d = await dynJson("/api/dynamic/upload", { method: "POST", body: fd });
-      status.textContent = `${d.cases.length} case(s) created and queued${d.skipped.length ? `; skipped: ${d.skipped.map((s) => s.name || s).join(", ")}` : ""}.`;
-      f.reset(); f.unwrap.checked = true; f.static.checked = true; document.getElementById("dyn-file-name").textContent = "no file chosen";
-      if (d.cases[0]) { await dynCases(d.cases[0].analysis_id); dynPane("results"); }
-      dynLive();
-    } catch (e) { status.textContent = e.message; }
-  });
+    return dynJson("/api/dynamic/upload", { method: "POST", body: fd });
+  }
 })();
