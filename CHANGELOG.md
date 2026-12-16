@@ -1,3 +1,13 @@
+## 1.384.0 — 2026-12-17 (#500)
+
+**PE: compiler-level obfuscation recognised by the shape of the code (OLLVM, xVMP, binprotect)**
+
+- Obfuscators that leave no section of their own are now recognised by the code itself:
+  - control-flow flattening and opaque predicates, as OLLVM does;
+  - a bytecode interpreter built into the program, as xVMP does;
+  - a program rewritten after linking, as binprotect does.
+- The finding says how many functions are affected. Strings and capabilities are still extracted.
+
 ## 1.383.1 — 2026-12-17 (#499)
 
 **PE: which CodeVirtualizer VM (TIGER, FISH or DOLPHIN)**
