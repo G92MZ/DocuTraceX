@@ -46,6 +46,19 @@ def test_evaluators_zip_is_self_contained(tmp_path) -> None:
     assert r.returncode == 0, r.stderr
 
 
+def test_evaluators_zip_runs_jscript_without_site_packages(tmp_path) -> None:
+    """The image's Python has no esprima: the zip carries it, or every JScript block (WSF, HTA, MSC, MSI, the
+    ScriptControl of VBA) is skipped. ``-S``: no site-packages, as in the image."""
+    import subprocess
+    z = tmp_path / "ev.zip"
+    z.write_bytes(runs.evaluators_zip())
+    code = ("import sys; sys.path.insert(0, sys.argv[1]); from docutracex.resolve import js_eval; "
+            "s = js_eval.resolve('new ActiveXObject(\"WScript.Shell\").Run(\"cmd /c start factura.exe\")'); "
+            "assert not getattr(s, 'errors', None), s.errors; import esprima; assert 'ev.zip' in esprima.__file__")
+    r = subprocess.run([sys.executable, "-I", "-S", "-c", code, str(z)], cwd=tmp_path, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+
 def test_vbscript(env) -> None:  # noqa: F811
     r, t = _run(env, VBS, "factura.vbs")
     assert r["kind"] == "vbs" and r["result"]["tool"] == "evaluator"
@@ -54,6 +67,9 @@ def test_vbscript(env) -> None:  # noqa: F811
     assert any(n["url"] == "http://cdn-update.example.net/factura-2026-0187.bin" for n in t["network"])
     assert any("CurrentVersion\\Run\\FacturaSync" in str(g["path"]) and g["op"] == "reg_write_value" for g in t["registry"])
     assert any(h["cat"] == "persistence" for h in t["highlights"])
+    # a launch is one process highlight (no "memory … would run (recorded, not run)" twin), a GET one network one
+    assert not any("would run (recorded, not run)" in h["text"] for h in t["highlights"])
+    assert not any(h["cat"] == "network" and h["text"].strip() == "http_request" for h in t["highlights"])
 
 
 def test_batch(env) -> None:  # noqa: F811

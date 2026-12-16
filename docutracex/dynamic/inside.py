@@ -1803,8 +1803,12 @@ def run_script():
         # STPyV8 lives in the winmock venv (the js runner itself is the system Python)
         wm_py = _XT.get("wsh_python") or ("/opt/dtx/winmock/bin/python" if os.path.isfile("/opt/dtx/winmock/bin/python")
                                           else sys.executable)
-        own_ok = bool(globals().get("JS_SANDBOX_SRC")) and subprocess.run(
-            [wm_py, "-I", "-c", "import STPyV8"], capture_output=True, check=False).returncode == 0
+        chk = subprocess.run([wm_py, "-I", "-c", "import STPyV8"], capture_output=True, check=False) \
+            if globals().get("JS_SANDBOX_SRC") else None
+        own_ok = bool(chk) and chk.returncode == 0
+        if not own_ok:                           # said in the result: a run with box-js alone is a smaller one
+            err = (chk.stderr.decode("utf-8", "replace").strip().splitlines() or ["?"])[-1] if chk else "not shipped"
+            OWN_JS["why"] = f"the own WSH model (STPyV8) could not start: {err[:300]}"
         if own_ok and os.path.isfile(BOXJS):
             STATE["phase"] = "running"
             STATE["last"] = "WSH model"
@@ -1906,6 +1910,8 @@ def run_script():
         res["report"] = _clip(ev)
         res["log"] = ""
     elif tool == "box-js":
+        if OWN_JS.get("why"):
+            res["wsh_model_error"] = OWN_JS["why"]
         if OWN_JS.get("events") is not None:
             _wsh_keep(OWN_JS["events"], keep)
             res["wsh_model"] = _clip(OWN_JS["events"])

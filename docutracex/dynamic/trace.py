@@ -265,8 +265,10 @@ def _winmock(events: list, t: dict) -> None:
             t["network"].append({"op": op, "i": n, "url": e.get("url"), "server": "", "query": ""})
         elif op in ("reg_write_value", "reg_open_key"):
             t["registry"].append({"op": op, "i": n, "path": e.get("path"), "data": e.get("data") or ""})
-        if e.get("note") and any(w in e["note"] for w in ("would run", "into another process", "hollowing",
-                                                           "made executable")):
+        if e.get("note") and e.get("op") != "process_create" \
+                and not re.match(r"would run \(recorded, not run\)", e["note"]) \
+                and any(w in e["note"] for w in ("would run", "into another process", "hollowing", "made executable")):
+            # a launch's "would run (recorded, not run)" is the process highlight already, not code in memory
             t["highlights"].append({"cat": "memory" if "run" in e["note"] else "process", "i": n,
                                     "text": f"{e.get('api')}: {e['note']}"})
 
@@ -460,6 +462,30 @@ def _iocs(t: dict) -> None:
 
 
 ESCAPE = "possible escape attempt / activity outside the emulator"
+_LOOP4 = re.compile(r"^127\.\d+\.\d+\.\d+:\d+$")
+
+
+def runner_loopback(sock: dict) -> bool:
+    """box-js's own helper: its synchronous downloads (sync-rpc) start a second node that listens on 127.0.0.1
+    and is called from the first. A TCP socket of node on 127.0.0.0/8, listening or connected to 127.0.0.0/8, is
+    that, not the script (it runs in box-js's VM, with no sockets of its own); the namespace has no other
+    interface, so nothing of it can leave. Anything else (another tool, UDP, 0.0.0.0, a remote address) stays a
+    possible escape."""
+    local, remote = str(sock.get("local") or ""), str(sock.get("remote") or "")
+    return (str(sock.get("comm") or "") in ("node", "nodejs") and str(sock.get("proto")) == "tcp"
+            and bool(_LOOP4.match(local))
+            and (bool(_LOOP4.match(remote)) or (remote == "0.0.0.0:0" and sock.get("state") == "listen")))
+
+
+def watch_split(watch: dict) -> tuple[dict, list]:
+    """The watch without the runner's own loopback sockets, and those sockets apart (informational)."""
+    socks = list((watch or {}).get("sockets") or [])
+    own = [k for k in socks if isinstance(k, dict) and runner_loopback(k)]
+    rest = {k: v for k, v in (watch or {}).items() if k != "sockets"}
+    left = [k for k in socks if k not in own]
+    if left:
+        rest["sockets"] = left
+    return {k: v for k, v in rest.items() if v}, own
 
 
 def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_zip: bytes = b"",
@@ -492,6 +518,12 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
         _winmock(result.get("report") or [], t)
     if result.get("tool") in ("box-js", "box-ps", "winmock", "evaluator", "dotnet", "java") and result.get("log"):
         t["log"] += [ln for ln in str(result["log"]).splitlines() if ln.strip()][-200:]
+    if result.get("wsh_model_error"):
+        t["errors"].append({"type": "tool", "message": str(result["wsh_model_error"])})
+    if result.get("tool") == "box-js" and result.get("exit_code") not in (0, None) and not t["calls"]:
+        lines = [ln.strip() for ln in str(result.get("log") or "").splitlines() if re.match(r"\s*\w*Error\b", ln)]
+        t["errors"].append({"type": "tool", "message": "box-js stopped before running the script"
+                            + (f": {lines[0][:300]}" if lines else f" (exit code {result.get('exit_code')})")})
     if result.get("tool_error"):
         t["errors"].append({"type": "tool", "message": str(result["tool_error"]) + ": nothing it did was recorded"})
     if dropped_zip:
@@ -522,9 +554,13 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
     for f in t["files"]:
         if f["op"] in ("file_write", "file_delete", "file_create"):
             t["highlights"].append({"cat": "file", "i": f["i"], "text": f"{f['op']} {f.get('path')}"})
+    lit = {(h["cat"], h["i"]) for h in t["highlights"] if h.get("i") is not None}
     for n in t["network"]:
-        t["highlights"].append({"cat": "network", "i": n["i"], "text": f"{n['op']} {n.get('query') or n.get('server') or ''}"
-                                                                     f"{':' + str(n['port']) if n.get('port') else ''}"})
+        if ("network", n["i"]) in lit:
+            continue                             # the call's own highlight already says it (with its URL)
+        t["highlights"].append({"cat": "network", "i": n["i"], "text": f"{n['op']} "
+                                f"{n.get('query') or n.get('server') or n.get('url') or ''}"
+                                f"{':' + str(n['port']) if n.get('port') else ''}".strip()})
     if t["resolved"]:
         t["highlights"].append({"cat": "loading", "i": None, "text": f"{len(set(t['resolved']))} APIs resolved with GetProcAddress"})
     t["highlights"].sort(key=lambda h: (h["i"] is None, h["i"] or 0))
@@ -549,7 +585,10 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
                                         "text": f"{c['name']} loaded from the sample's own folder (side-loading)"})
     if result.get("note"):
         t["log"].append(str(result["note"]))
-    watch = result.get("watch") or {}
+    watch, own_socks = watch_split(result.get("watch") or {})
+    for k in own_socks:
+        t["log"].append(f"the runner's own {k.get('proto')} socket on loopback {k.get('local')} ({k.get('comm')}, "
+                        f"pid {k.get('pid')}): the tool talking to itself inside the namespace, not the sample")
     if watch:                                    # the runner's own watch: nothing of this should ever happen
         t["watch"] = watch
         for p in watch.get("processes") or []:

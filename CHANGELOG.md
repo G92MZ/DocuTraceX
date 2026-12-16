@@ -1,3 +1,12 @@
+## 1.380.4 — 2026-12-16 (#488)
+
+**Dynamic: JScript runs again in the sandbox; no false "escape" from box-js**
+
+- JScript blocks now run inside the sandbox: WSF, HTA, MSC (GrimResource), MSI custom actions and the ScriptControl of VBA macros used to skip them silently.
+- `.js` files run under box-js again (its downloads helper needs the sandbox's loopback, which is now up; still no network). The helper's own socket is a log note, not a "possible escape".
+- If box-js or the own WSH model can't start, the trace now says why instead of showing 0 calls.
+- Fewer duplicate highlights: no extra "memory … would run" line per launch, no empty "http_request" line per download.
+
 ## 1.380.3 — 2026-12-16 (#487)
 
 **Dynamic: upload several samples at once**

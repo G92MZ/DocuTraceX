@@ -105,7 +105,7 @@ echo "box-js $(node -p "require('/opt/dtx/box-js/node_modules/box-js/package.jso
 echo "pwsh $(timeout 20 /opt/dtx/pwsh/pwsh --version 2>/dev/null | awk '{{print $2}}' | grep . || echo -)"
 echo "box-ps $(git -C /opt/dtx/box-ps rev-parse HEAD 2>/dev/null || echo -)"
 echo "lupa $(/opt/dtx/winmock/bin/python -c "import importlib.metadata as m; print(m.version('lupa'))" 2>/dev/null || echo -)"
-echo "stpyv8 $(/opt/dtx/winmock/bin/python -c "import importlib.metadata as m; print(m.version('stpyv8'))" 2>/dev/null || echo -)"
+echo "stpyv8 $(/opt/dtx/winmock/bin/python -c "import STPyV8, importlib.metadata as m; print(m.version('stpyv8'))" 2>/dev/null || echo -)"
 echo "mono $(mono --version 2>/dev/null | head -1 | sed -n 's/.*version \\([0-9.]*\\).*/\\1/p' | grep . || echo -)"
 echo "cecil $([ -f /usr/lib/mono-cecil/Mono.Cecil.dll ] && [ -x /usr/bin/mcs ] && [ -f /usr/lib/mono/4.5/System.Net.Http.dll ] && echo yes || echo -)"
 echo "java $(java -version 2>&1 | sed -n 's/.*version "\\([0-9][0-9.]*\\)".*/\\1/p' | head -1 | grep . || echo -)"
