@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .config import settings
+from .config import settings, tmo
 from .logging_config import get_logger
 
 log = get_logger(__name__)
@@ -315,7 +315,9 @@ def check_in_interpreter(
             text=True,
             encoding="utf-8",
             errors="replace",  # child output may not be valid UTF-8 (e.g. cp1252)
-            timeout=30,
+            # importing ~45 packages (lief, lightgbm, playwright, STPyV8…) cold, with the antivirus scanning
+            # each one, takes over 30 s on the first start after an update
+            timeout=tmo(120),
             env=native.subprocess_env(),
         )
     except Exception as exc:  # noqa: BLE001  (never let a probe failure break startup)
