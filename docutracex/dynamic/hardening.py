@@ -40,6 +40,11 @@ PINNED = {"speakeasy-emulator": "2.1.0", "qiling": "1.4.6"}
 XPINNED = {"box-js": ("box-js", "1.9.29"), "pwsh": ("PowerShell", "7.4.6"),
            "box-ps": ("box-ps", "f9d9498b98976b026e7ba13ec3e8404fa0e19557"), "lupa": ("winmock", "2.8"),
            "stpyv8": ("WSH model", "13.1.201.22")}
+# CPython builds (python-build-standalone) in /opt/dtx/py/<minor>/, one per version: bytecode (.pyc, PyInstaller,
+# py2exe, cx_Freeze) only runs on the Python version that compiled it. prepare_dtx.sh installs exactly these.
+PY_PINNED = {"3.8": "3.8.20", "3.9": "3.9.25", "3.10": "3.10.20", "3.11": "3.11.15", "3.12": "3.12.13",
+             "3.13": "3.13.14", "3.14": "3.14.6"}
+PY_ROOT = "/opt/dtx/py"
 TOOLS = {"speakeasy-emulator": ("speakeasy", "/opt/dtx/speakeasy"), "qiling": ("Qiling", "/opt/dtx/qiling")}
 # sysctl → minimum value. Required ones must exist; the others only where this kernel has them.
 SYSCTL_REQUIRED = {"user.max_user_namespaces": 0, "kernel.unprivileged_bpf_disabled": 1, "kernel.kptr_restrict": 2,
@@ -90,6 +95,7 @@ echo "mono $(mono --version 2>/dev/null | head -1 | sed -n 's/.*version \\([0-9.
 echo "cecil $([ -f /usr/lib/mono-cecil/Mono.Cecil.dll ] && [ -x /usr/bin/mcs ] && [ -f /usr/lib/mono/4.5/System.Net.Http.dll ] && echo yes || echo -)"
 echo "java $(java -version 2>&1 | sed -n 's/.*version "\\([0-9][0-9.]*\\)".*/\\1/p' | head -1 | grep . || echo -)"
 echo "asm $([ -f /usr/share/java/asm.jar ] && [ -x /usr/bin/javac ] && [ -x /usr/bin/jar ] && echo yes || echo -)"
+echo "pythons $(for p in {PY_ROOT}/*/bin/python3; do [ -x "$p" ] && "$p" -I -c "import sys; print('%d.%d.%d' % sys.version_info[:3])" 2>/dev/null; done | tr '\\n' ' ' | sed 's/ *$//; s/ /,/g' | grep . || echo -)"
 echo "pyver $(/opt/dtx/winmock/bin/python -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>/dev/null || echo -)"
 echo @@probe; timeout 12 python3 -c "{PROBE}" 2>/dev/null
 echo @@lo; ip -o -4 addr show dev lo 2>/dev/null
@@ -103,6 +109,10 @@ echo @@sysctl; for k in {" ".join([*SYSCTL_REQUIRED, *SYSCTL_OPTIONAL])}; do f=/
 echo @@kernel; uname -r
 echo @@end
 """
+
+
+def _vt(v: str) -> tuple:
+    return tuple(int(x) if x.isdigit() else 0 for x in v.split("."))
 
 
 def _sections(text: str) -> dict[str, list[str]]:
@@ -206,6 +216,18 @@ def judge(text: str) -> list[dict]:
         "Run prepare_dtx.sh again (it installs the JDK and ASM), then create a new image.", warn=True)
     if xt.get("pyver", "-") != "-":               # bytecode (.pyc, PyInstaller) of this version runs as it is
         add("tool:python", "Python of the scripts (winmock)", True, xt["pyver"], "")
+    pys = sorted({v for v in xt.get("pythons", "-").split(",") if re.fullmatch(r"\d+\.\d+\.\d+", v)}, key=_vt)
+    have = {".".join(v.split(".")[:2]): v for v in pys}
+    add("tool:pythons", "Pythons for bytecode (3.8–3.14)", bool(pys), ", ".join(pys) if pys else
+        "not installed: Python bytecode (.pyc, PyInstaller, py2exe, cx_Freeze) only runs when it is the winmock "
+        "Python's version", "Run prepare_dtx.sh again (it installs CPython 3.8–3.14 in /opt/dtx/py), then create a "
+        "new image.", warn=True)
+    if pys:
+        off = [f"{m} missing" if m not in have else f"{have[m]} (tested {v})" for m, v in PY_PINNED.items()
+               if have.get(m) != v]
+        if off:
+            add("pin:pythons", "Pythons are the tested versions", False, "; ".join(off),
+                "Run prepare_dtx.sh again (it installs the tested versions), then create a new image.", warn=True)
     mpoints = [ln.split()[1] for ln in s.get("mounts", []) if len(ln.split()) > 2]
     gui = [m for m in mpoints if m == "/mnt/wslg" or m.startswith(("/mnt/wslg/", "/tmp/.X11-unix"))]
     add("wslg", "WSLg not mounted in the distro", not gui, f"mounted: {', '.join(gui[:4])}" if gui else "not mounted",

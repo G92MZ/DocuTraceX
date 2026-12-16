@@ -321,22 +321,58 @@ def _frozen(data: bytes, name: str, companions: list[tuple[str, bytes]]) -> dict
     return None
 
 
+def image_pythons(image: dict | None) -> dict[str, str]:
+    """{"3.12": "" (the winmock Python, the runner's default) or "3.12" (its own CPython in /opt/dtx/py)}: the
+    Python versions bytecode can run on in this image. An image from before several Pythons has only winmock's."""
+    tools = (image or {}).get("tools") or {}
+    out: dict[str, str] = {}
+    for v in str(tools.get("Pythons") or "").replace(" ", "").split(","):
+        mm = ".".join(v.split(".")[:2])
+        if mm.count(".") == 1 and all(x.isdigit() for x in mm.split(".")):
+            out[mm] = mm
+    own = str(tools.get("Python") or "")
+    if own:
+        out[own] = ""                             # its own version: the runner's Python, nothing to choose
+    return out
+
+
+def _vkey(v: str) -> tuple:
+    return tuple(int(x) if x.isdigit() else 0 for x in v.split("."))
+
+
+def _no_python(fname: str, what: str, ver: str, avail: dict[str, str], tail: str) -> str:
+    """Why bytecode of version ``ver`` cannot run on this image, and what to do."""
+    have = ", ".join(sorted(avail, key=_vkey)) or "unknown (create a new image)"
+    if not ver or ver == "unknown" or ver.endswith("+"):
+        why = ("its version is not one DocuTraceX knows (a newer Python?): update DocuTraceX, run prepare_dtx.sh "
+               "again and create a new image")
+    elif _vkey(ver) < (3, 8):
+        why = f"Python {ver} is not in the image (it installs 3.8–3.14)"
+    elif ver in hardening.PY_PINNED:
+        why = f"Python {ver} is not in this image: run prepare_dtx.sh again (it installs 3.8–3.14) and create a new image"
+    else:
+        why = (f"Python {ver} is not in the image yet: update DocuTraceX, run prepare_dtx.sh again and create a new "
+               "image")
+    return f"{fname}: {what}, Python {ver or '?'} bytecode. The image has Python {have}; {why}. {tail}"
+
+
 def _run_python_bytecode(data: bytes, name: str, image: dict | None, **kw) -> dict | None:
-    """A .pyc or a PyInstaller / py2exe / cx_Freeze executable: the bytecode runs with winmock when the image's
-    Python is its version, else (a .pyc, PyInstaller) its pycdc source when complete; otherwise a clear
-    not_supported. None: not Python bytecode."""
-    have = str(((image or {}).get("tools") or {}).get("Python") or "")
+    """A .pyc or a PyInstaller / py2exe / cx_Freeze executable: the bytecode runs with winmock on the image's Python
+    of its version (picked by its magic number), else (a .pyc, PyInstaller) its pycdc source when complete;
+    otherwise a clear not_supported. None: not Python bytecode."""
+    avail = image_pythons(image)
     fz = _frozen(data, name, list(kw.get("companions") or []))
     if fz:
-        if not (have and fz["version"] and have == fz["version"]):
+        if fz["version"] not in avail:
             return {"state": "not_supported", "kind": "py", "distro": "", "image": None, "result": None, "stderr": "",
-                    "error": (f"{Path(name or '').name}: a {fz['tool']} program, Python {fz['version'] or '?'} bytecode. "
-                              f"The image's Python is {have or 'unknown (create a new image)'}: its code only runs on its "
-                              "own Python version. The static analysis covers the executable."),
-                    "log": [f"not run: {fz['tool']} bytecode of another Python version"], "warnings": []}
+                    "error": _no_python(Path(name or "").name, f"a {fz['tool']} program", fz["version"], avail,
+                                        "Its code only runs on its own Python version; the static analysis covers "
+                                        "the executable."),
+                    "log": [f"not run: {fz['tool']} bytecode of a Python the image does not have"], "warnings": []}
         kw["companions"] = list(kw.get("companions") or []) + fz["files"]
+        kw["python"] = avail[fz["version"]]
         r = _execute(fz["run"], f"{Path(name or 'main').stem}_{fz['tool'].lower().replace('_', '')}.py", image=image, **kw)
-        how = f"its bytecode runs as it is on the image's Python {have}"
+        how = f"its bytecode runs as it is on the image's Python {fz['version']}"
         r.setdefault("warnings", []).insert(0, f"{fz['tool']} program: its code ({fz['entry']}) was taken from the "
                                                f"{'executable' if fz['tool'] == 'py2exe' else 'library.zip next to it'}"
                                                f" and {how} (winmock).")
@@ -350,22 +386,23 @@ def _run_python_bytecode(data: bytes, name: str, image: dict | None, **kw) -> di
     ver, code, entry, mods = ((pyi["version"], pyi["data"], pyi["entry"], pyi["modules"]) if pyi
                               else (pyc_version(data), data, Path(name).name, []))
     how = ""
-    if have and ver and have == ver:
+    if ver in avail:
         run_data, run_name = code, entry
-        how = f"its bytecode runs as it is on the image's Python {have}"
+        kw["python"] = avail[ver]
+        how = f"its bytecode runs as it is on the image's Python {ver}"
     else:
         src = pyc_source(code, entry)
         if not src:
             out = {"state": "not_supported", "kind": "py", "distro": "", "image": None, "result": None, "stderr": "",
-                   "error": (f"{Path(name or '').name}: Python {ver or '?'} bytecode"
-                             + (f" ({'PyInstaller entry ' + entry})" if pyi else "")
-                             + f". The image's Python is {have or 'unknown (create a new image)'}: bytecode only runs on its "
-                             "own version, and the decompiler (tools/pycdc) " + ("could not give complete source."
-                             if _pycdc() else "is not provisioned.") + " The static analysis has the recovered code."),
-                   "log": ["not run: Python bytecode of another version"], "warnings": []}
+                   "error": _no_python(Path(name or "").name, "PyInstaller entry " + entry if pyi else "a .pyc", ver,
+                                       avail, "Its bytecode only runs on its own version, and the decompiler (tools/pycdc) "
+                                       + ("could not give complete source." if _pycdc() else "is not provisioned.")
+                                       + " The static analysis has the recovered code."),
+                   "log": ["not run: Python bytecode of a version the image does not have"], "warnings": []}
             return out
         run_data, run_name = src.encode("utf-8"), Path(entry).stem + ".py"
-        how = f"its decompiled source runs (Python {ver} bytecode, the image has {have or '?'})"
+        how = (f"its decompiled source runs (Python {ver} bytecode, the image has "
+               f"{', '.join(sorted(avail, key=_vkey)) or '?'})")
     kw["companions"] = list(kw.get("companions") or []) + mods
     r = _execute(run_data, run_name, image=image, **kw)
     r.setdefault("warnings", []).insert(0, (f"PyInstaller executable: the entry script {entry} was extracted and "
@@ -660,7 +697,8 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
             run: wsl.Runner | None = None, popen: Popen | None = None, exe: str | None = None,
             long_run: wsl.Runner | None = None, memdump: bool = False, export: str = "",
             companions: list[tuple[str, bytes]] | None = None, arguments: str = "",
-            responses: list[tuple[str, str, bytes]] | None = None, builtin_responses: bool = True) -> dict:
+            responses: list[tuple[str, str, bytes]] | None = None, builtin_responses: bool = True,
+            python: str = "") -> dict:
     """Run ``sample`` once. Returns {state, kind, distro, image, result, error, stderr, log}; state is
     done / stopped / timeout / failed / not_supported (a .NET assembly: nothing is imported or run).
     Never leaves the disposable distro behind."""
@@ -901,6 +939,8 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
         if builtin_responses and kind in ("pe", "shellcode"):
             cfg["builtin_responses"] = True      # inert answers by file type for the downloads nobody answered
         cfg["rescue"] = max(1, min(RESCUE, GRACE - 20))
+        if python and kind == "py":
+            cfg["python"] = python               # bytecode: its own CPython in /opt/dtx/py/<version>
         if XTOOLS:
             cfg["xtools"] = dict(XTOOLS)
         prep.step("starting the emulator")

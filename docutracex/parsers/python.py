@@ -47,8 +47,9 @@ _PY_EXT = {".py", ".pyw", ".pyc", ".pyo"}
 _PYC_MAGIC = {
     3230: "3.2", 3310: "3.3", 3350: "3.4", 3351: "3.5", 3379: "3.6", 3394: "3.7",
     3413: "3.8", 3425: "3.9", 3439: "3.10", 3495: "3.11", 3531: "3.12", 3571: "3.13",
-    3600: "3.14",
+    3600: "3.14", 3627: "3.14",
 }
+_PY27_MAGIC = range(62171, 62212)        # 2.7a0 … 2.7 final
 
 _SUSP_IMPORTS = re.compile(
     r"\b(?:subprocess|ctypes|socket|marshal|pickle|winreg|_winreg|base64|requests|urllib|"
@@ -115,6 +116,15 @@ def deobfuscate(src: str) -> dict[str, Any]:
 
 
 # --- .pyc recovery -----------------------------------------------------------
+def newer_magic(blob: bytes) -> int:
+    """The magic number of a .pyc newer than every Python in ``_PYC_MAGIC`` (a Python released after this
+    DocuTraceX), or 0."""
+    if len(blob) < 4 or blob[2:4] != b"\r\n":
+        return 0
+    val = int.from_bytes(blob[:2], "little")
+    return val if val not in _PY27_MAGIC and val > max(_PYC_MAGIC) and val < 20000 else 0
+
+
 def _pyc_version(blob: bytes) -> str:
     if len(blob) < 4 or blob[2:4] != b"\r\n":
         return "unknown"
@@ -122,6 +132,8 @@ def _pyc_version(blob: bytes) -> str:
     val = struct.unpack_from("<H", blob, 0)[0]
     if val in _PYC_MAGIC:
         return _PYC_MAGIC[val]
+    if val in _PY27_MAGIC:
+        return "2.7"
     # Nearest known release magic at or below this value (dev builds sit between).
     below = [v for v in _PYC_MAGIC if v <= val]
     return _PYC_MAGIC[max(below)] + "+" if below else "unknown"
@@ -459,6 +471,12 @@ def analyze(original: Path, extracted_dir: Path, modules: dict[str, Any] | None 
             res["findings"].append(_finding(chain["rule"], chain["severity"],
                                             f"[{origin}] {chain['label']}", loc, chain["detail"]))
         res["findings"].extend(_import_scan(code, loc, origin))
+        if is_pyc and newer_magic(it["raw"]):
+            res["findings"].append(_finding("py_pyc_newer_python", "info",
+                f"[{origin}] .pyc magic number {newer_magic(it['raw'])}: newer than every Python this DocuTraceX "
+                f"knows (up to {_PYC_MAGIC[max(_PYC_MAGIC)]}), so probably a new Python release. The recovered code "
+                "may be incomplete: update DocuTraceX; to run it in the Dynamic tab the sandbox also needs that "
+                "Python (run prepare_dtx.sh again after updating).", loc))
         if is_pyc and source_kind != "strings":
             res["findings"].append(_finding("py_pyc_recovered", "info",
                 f"[{origin}] .pyc recovered by {source_kind}"

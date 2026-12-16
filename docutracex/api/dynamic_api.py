@@ -12,7 +12,7 @@ from pathlib import Path
 from fastapi import APIRouter, Body, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import PlainTextResponse
 
-from ..dynamic import hardening, images, queue, runs, setup, wsl
+from ..dynamic import hardening, images, pyreleases, queue, runs, setup, wsl
 
 router = APIRouter(prefix="/api/dynamic", tags=["dynamic"])
 
@@ -71,6 +71,13 @@ async def setup_script() -> PlainTextResponse:
 async def list_images() -> dict:
     """Images created, where they are kept and the export in progress (with bytes written so far)."""
     return images.status()
+
+
+@router.get("/pythons")
+async def python_versions(refresh: bool = False) -> dict:
+    """Python versions the newest image lacks (pinned ones it predates, and new releases of python-build-standalone
+    found by the background check that runs with the update check)."""
+    return pyreleases.status(runs.pick_image(), force=refresh)
 
 
 @router.post("/images")

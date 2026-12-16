@@ -112,16 +112,28 @@ but scripts are refused (*run prepare_dtx.sh again and create a new image*). An 
 mode has none of them.
 
 **Python bytecode** — a `.pyc`, or the entry script of a **PyInstaller** executable (extracted on the host with
-its own top-level modules from the PYZ; the standard library is the sandbox's) — runs with winmock like a `.py`: as
-bytecode when the image's Python is the version it was compiled for (the image records it: *Python of the scripts*
-in the checks; create a new image to get it), else as its source when pycdc (`tools/pycdc`) gives it complete.
-Otherwise the run ends as `not_supported` and says which version it needs. A PyInstaller executable with no entry
-script found is emulated as a PE, as before.
+its own top-level modules from the PYZ; the standard library is the sandbox's) — runs with winmock like a `.py`, as
+bytecode on **the Python of its version**: `prepare_dtx.sh` installs CPython 3.8, 3.9, 3.10, 3.11, 3.12, 3.13 and
+3.14 side by side in `/opt/dtx/py/3.X/` (python-build-standalone builds, each pinned by version and SHA-256), the
+checks list them (*Pythons for bytecode*, a warning when one is missing or not the tested build) and the image
+records them. The version is read from the bytecode's magic number (the `.pyc` header, PyInstaller's cookie,
+py2exe's `pythonXY.dll`) and the runner starts winmock on that Python. When the image does not have it, the run
+falls back to the source from pycdc (`tools/pycdc`) when it is complete; otherwise it ends as `not_supported` and
+says which version it needs and what to do: *run prepare_dtx.sh again and create a new image* (an image from before
+several Pythons only has winmock's), or *update DocuTraceX* for a version newer than it knows. Python 2.7 has no
+standalone build to pin: 2.7 bytecode only runs as its pycdc source. A PyInstaller executable with no entry script
+found is emulated as a PE, as before.
+
+In the static analysis a `.pyc` whose magic number is newer than every Python DocuTraceX knows gets an *info*
+finding (*py_pyc_newer_python*): probably a new Python release, the recovered code may be incomplete. And next to the
+check for a newer DocuTraceX (same switch in Settings, once a day) the latest python-build-standalone release is
+read: a final 3.x that the newest image lacks shows a ⚠ in **Sandbox → Image** (update DocuTraceX for a version it
+does not pin yet; run prepare_dtx.sh again for one it pins and the image predates). Nothing is downloaded from there.
 
 A **py2exe** program (its code in the `PYTHONSCRIPT` resource, its library appended to the executable or next to it)
 and a **cx_Freeze** program (a launcher next to `lib/library.zip` with its `<name>__main__.pyc` — run the
 distribution's folder or ZIP, the library is placed next to the launcher) run the same way: the code goes to winmock
-as it is, so the image's Python must be the version they were built with (`pythonXY.dll`). **Nuitka** compiles the
+as it is, on the image's Python of the version they were built with (`pythonXY.dll`). **Nuitka** compiles the
 Python to C: there is no bytecode, so the program is emulated as a PE.
 
 **VBScript, batch files, shortcuts, HTA and WSF** (`.vbs`, `.vbe`, `.bat`, `.cmd`, `.lnk`, `.hta`, `.wsf` — a shortcut is recognised by its

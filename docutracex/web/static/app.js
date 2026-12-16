@@ -9157,9 +9157,18 @@ async function dynSetup() {
 
 const dynSize = (n) => n > 1 << 30 ? `${(n / (1 << 30)).toFixed(2)} GB` : `${(n / (1 << 20)).toFixed(1)} MB`;
 
+async function dynPythons() {
+  const box = document.getElementById("dyn-pynote");
+  const p = await dynJson("/api/dynamic/pythons").catch(() => null);
+  const notes = (p && p.notes) || [];
+  box.hidden = !notes.length;
+  box.innerHTML = notes.map((n) => `⚠ ${escapeHtml(n)}`).join("<br>");
+}
+
 async function dynImages() {
   const d = await dynJson("/api/dynamic/images").catch(() => null);
   if (!d) return;
+  dynPythons();
   const dir = document.getElementById("dyn-dir");
   if (document.activeElement !== dir) dir.value = d.dir;
   const j = d.job || {};

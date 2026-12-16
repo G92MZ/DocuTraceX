@@ -1,3 +1,11 @@
+## 1.373.0 — 2026-12-16 (#477)
+
+**Dynamic runs Python bytecode of any version from 3.8 to 3.14**
+
+- The sandbox gets CPython 3.8–3.14 side by side: .pyc files, PyInstaller, py2exe and cx_Freeze programs now run on the Python they were built with, picked automatically (run prepare_dtx.sh again and create a new image).
+- When the image lacks that Python the run says which one and what to do; a .pyc from a Python newer than DocuTraceX knows gets a note in the Python tab.
+- The Sandbox tab warns when a new Python release is out that your image does not have yet.
+
 ## 1.372.0 — 2026-12-16 (#476)
 
 **Dynamic runs the Python inside py2exe and cx_Freeze programs**
