@@ -5,7 +5,7 @@
 - The Code tab now finds the functions of x64 programs without symbols from the program's own function table (`.pdata`). Before, a stripped or protected binary showed only `entry0`, and the strings and APIs its other functions use were missing.
 - x86 and ELF programs up to 32 MB also get the functions their calls reach.
 - Large binaries analyse faster: the analysis is done once and reused by the later steps.
-- Automatic decompilation gives each function 90 s at most, so one virtualised or obfuscated function no longer holds up the rest.
+- Automatic decompilation gives each function 90 s at most and the whole pass 10 min. A program that looks virtualised or protected gets a short pass and a note pointing to Dynamic.
 
 ## 1.381.6 — 2026-12-16 (#496)
 

@@ -48,6 +48,8 @@ MAX_S = _env_int("DOCUTRACEX_CODE_MAX_MIN", 40) * 60
 MEM_MB = _env_int("DOCUTRACEX_CODE_MEM_MB", 3072)
 DECOMPILE_N = _env_int("DOCUTRACEX_CODE_DECOMPILE", 100)
 DEC_FN_S = _env_int("DOCUTRACEX_CODE_DECOMPILE_FN_S", 90)    # automatic decompilation, per function
+DEC_TOTAL_S = _env_int("DOCUTRACEX_CODE_DECOMPILE_TOTAL_S", 600)    # the whole automatic decompilation
+DEC_JUNK_S = 120              # … of a program that looks virtualised / protected
 INVENTORY_MAX = _env_int("DOCUTRACEX_CODE_FUNCTIONS", 4000)
 DISASM_KEEP = 300                 # functions whose instructions are stored
 OPS_KEEP = 1500                   # instructions kept per function
@@ -206,9 +208,20 @@ def pe_function_starts(data: bytes, limit: int = INVENTORY_MAX) -> list[int]:
             if unwind & 1 or (data[u] >> 3) & 0x4 or begin in seen:
                 continue                                # chained: the rest of a function already listed
             seen.add(begin)
-            if len(out) < limit:
-                out.append(base + begin)
-        return out if n and bad * 20 <= n else []       # more than 5 % garbage: not a table to trust
+            out.append(begin)
+        if not n or bad * 20 > n:
+            return []                                   # more than 5 % garbage: not a table to trust
+        # the program's own code is the first executable section; a protector adds its own (VMProtect,
+        # CodeVirtualizer: the virtualised functions' entries, whose code is the VM): left out, it only
+        # costs time and gives junk
+        def sec_of(rva: int) -> int:
+            return next((i for i, (va, size, _r, _rs, x) in enumerate(secs) if x and va <= rva < va + size), -1)
+        by: dict[int, int] = {}
+        for b in out:
+            by[sec_of(b)] = by.get(sec_of(b), 0) + 1
+        first = min((i for i in by if i >= 0), default=-1)
+        keep = first if by.get(first, 0) * 10 >= len(out) else max(by, key=by.get)
+        return [base + b for b in out if sec_of(b) == keep][:limit]
     except (struct.error, IndexError):
         return []
 
@@ -318,6 +331,7 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
         names_by_addr: dict[int, str] = {}
         fn_list: list[dict[str, Any]] = []
         project: Path | None = None
+        huge = 0
         if mode == "go":
             for n in names or []:
                 flag = _flag(n["name"], "go.")
@@ -469,8 +483,21 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
                 f["decompile_note"] = "too large for the automatic pass: decompile it on demand"
         todo = [f for f in ranked if f["user"] and (f.get("size") or 0) <= DECOMPILE_MAX_SIZE][:DECOMPILE_N]
         kills = 0
+        # a program where Rizin walks much of the code as 'functions' too big to be real is virtualised or
+        # protected (VMProtect, CodeVirtualizer…): its decompilation is the VM's, slow and of no use — a short
+        # pass, and the run says so; the rest stays on demand
+        junky = huge * 4 > huge + len(fn_list) if mode == "native" else False
+        dec_end = time.monotonic() + (DEC_JUNK_S if junky else DEC_TOTAL_S)
+        if junky:
+            summary["warnings"].append(f"{huge} of {huge + len(fn_list)} code regions look like data or a virtual "
+                                       "machine walked as code (a protector?): short automatic decompilation; "
+                                       "behaviour is better seen in Dynamic")
         for i in range(0, len(todo), DEC_BATCH):
             now = time.monotonic()
+            if now > dec_end:
+                summary["warnings"].append(f"decompilation time used up: {len(decompiled)} of {len(todo)} functions "
+                                           "decompiled automatically, the rest on demand")
+                break
             if now > hard or (now > deadline and not decompiled):
                 summary["warnings"].append(f"time limit reached: {len(decompiled)} of {len(todo)} functions decompiled")
                 break
