@@ -430,3 +430,25 @@ def test_java_jni_and_jna(env, monkeypatch) -> None:  # noqa: F811
     assert "would run 51 bytes of code" in ct["note"] and "not run" in ct["note"]
     assert any(d["name"].endswith(("code_at_20000000.bin", "FacturaNative_decrypt.bin")) for d in t["dumps"])
     assert any(p["command_line"] == "cmd.exe /c echo Factura 2026-0187" for p in t["processes"])
+
+
+def test_an_iso_opens_with_7zip_when_its_reader_fails(env, monkeypatch) -> None:  # noqa: F811
+    """pycdlib missing (or refusing the image) on the host: 7-Zip opens the ISO instead; if nothing can, the
+    run says why."""
+    import shutil
+
+    from docutracex import unlock
+    from docutracex.parsers import unpack
+    if shutil.which("7z"):                                  # a system 7-Zip stands in for tools/7zip
+        monkeypatch.setattr(unpack, "sevenzip_exe", lambda: Path(shutil.which("7z")))
+    sevenzip_exe = unpack.sevenzip_exe
+
+    def no_pycdlib(*_a, **_k):
+        raise ImportError("pycdlib", name="pycdlib")
+    monkeypatch.setitem(unlock._ARCHIVE_EXTRACTORS, "iso", no_pycdlib)
+    iso = _sample("disk-images/sample_lnk_rundll32.iso")
+    if sevenzip_exe() is not None:
+        assert {n for n, _b in runs.open_container(iso, "factura.iso")} >= {"factura.pdf.lnk", "factlib.dll"}
+    monkeypatch.setattr(runs, "sevenzip_entries", lambda *_a: [])
+    out = runs._run_container(iso, "factura.iso", image=None, exe="wsl.exe")
+    assert out["state"] == "not_supported" and "pycdlib not installed" in out["error"], out["error"]

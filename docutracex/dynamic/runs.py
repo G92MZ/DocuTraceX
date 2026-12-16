@@ -105,6 +105,9 @@ def is_container(data: bytes, name: str) -> bool:
     return data[0x8001:0x8006] == b"CD001" or data[0x9001:0x9006] == b"CD001"       # ISO 9660
 
 
+OPEN_ERRORS: dict[str, str] = {}                # container name → why its reader failed (said in the run)
+
+
 def open_container(data: bytes, name: str, depth: int = 0) -> list[tuple[str, bytes]]:
     """The files an ISO / IMG / ZIP / 7z / RAR / CAB / TAR / OneNote holds (the usual passwords tried, an archive
     inside opened once more), as Explorer would show them. Extracted here, with the static analysis' bounds;
@@ -125,9 +128,14 @@ def open_container(data: bytes, name: str, depth: int = 0) -> list[tuple[str, by
         else:
             try:
                 rec = unlock.extract_archive(src, Path(d) / "x", unlock.candidates(kind="archive"), name=src.name)
-            except Exception:  # noqa: BLE001 - a container that cannot be opened has nothing to run
-                return []
+            except Exception as exc:  # noqa: BLE001 - a container that cannot be opened has nothing to run
+                rec = {"error": str(exc) or exc.__class__.__name__}
             entries = rec.get("entries") or []
+            if not entries and not rec.get("encrypted"):
+                # the reader failed (pycdlib missing or refusing the image, an odd CAB / TAR…): 7-Zip reads them too
+                entries = sevenzip_entries(src, Path(d) / "y")
+            if not entries and rec.get("error") and depth == 0:
+                OPEN_ERRORS[Path(name or "").name] = str(rec["error"])[:300]
         if not entries and data[:4] == b"PK\x03\x04":
             entries = _zip_entries(src, Path(d) / "z")   # a small ZIP whose first file is a PDF can be taken for one
         for e in entries:
@@ -694,8 +702,10 @@ def _run_container(sample: bytes, name: str, **kw) -> dict:
                              "7-Zip in Diagnostics (it downloads it) and "
                              "run again.", "stderr": "", "log": ["not run: 7-Zip missing for a VHD"], "warnings": []}
     if not pick:
+        why = OPEN_ERRORS.pop(Path(name or "").name, "")
         what = (f"holds {len(files)} file(s), none a victim would run (shortcut, script, program, macro document)"
-                if files else "could not be opened (or it is empty, or its password is not one of the usual ones)")
+                if files else "could not be opened (or it is empty, or its password is not one of the usual ones)"
+                + (f": {why}" if why else ""))
         return {"state": "not_supported", "kind": "container", "distro": "", "image": None, "result": None,
                 "error": f"{Path(name or 'the file').name}: {what}. The static analysis covers the container.",
                 "stderr": "", "log": [f"not run: container {what}"], "warnings": [], "container_files": [n for n, _b in files]}
