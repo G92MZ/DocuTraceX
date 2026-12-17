@@ -117,7 +117,19 @@ def _readable(flag: str) -> str:
     return flag
 
 
-def _pretty(code: str, annotations: list[dict[str, Any]], names_by_addr: dict[int, str]) -> str:
+def _pretty(code: str, annotations: list, names: dict) -> str:  # noqa: ANN001
+    """rz-ghidra's pseudocode, named and with MBA / opaque expressions simplified (as Kuna's)."""
+    out = _pretty_raw(code, annotations, names)
+    try:
+        from . import mba
+        new, n = mba.simplify_code(out)
+    except Exception:  # noqa: BLE001
+        return out
+    return (f"// DocuTraceX: {n} mixed boolean-arithmetic / opaque expression(s) simplified "
+            "(each checked equal on random and corner values)\n" + new) if n else out
+
+
+def _pretty_raw(code: str, annotations: list[dict[str, Any]], names_by_addr: dict[int, str]) -> str:
     """Put the real (Go) names back where rz-ghidra printed flag names."""
     spans = sorted((a for a in annotations if a.get("type") == "function_name" and a.get("offset") in names_by_addr),
                    key=lambda a: -a["start"])

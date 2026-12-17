@@ -1,3 +1,10 @@
+## 1.394.0 — 2026-12-18 (#PR)
+
+**Code: mixed boolean-arithmetic and opaque expressions simplified in the pseudocode**
+
+- Obfuscators such as binprotect, OLLVM or Tigress turn `a - b` into things like `(a & ~b) - (~a & b)` and plant conditions that are always true or false. The pseudocode now shows the simple form (`a - b`, `x ^ 0x2497bca5`, `0`) — hundreds of expressions per function in a binprotect build.
+- Each rewrite is checked to give the same value on about a hundred random and corner inputs, and is only made when the result is shorter; a first comment line says how many were simplified. String literals, comparisons, shifts and narrowing casts are never touched.
+
 ## 1.392.2 — 2026-12-17 (#513)
 
 **Reputation: a failed lookup says why; lookups go out directly**
