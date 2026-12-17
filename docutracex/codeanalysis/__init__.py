@@ -355,7 +355,8 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
         if undone:
             summary["demutated"] = undone
             summary["warnings"].append(
-                "calls hidden behind 'ret' (Perses-style mutation) undone before the analysis: "
+                "code obfuscation undone before the analysis (calls hidden behind 'ret', mutated lea / "
+                "constants, overlapping instructions): "
                 + ", ".join(f"{n} {k}" for k, n in sorted(undone.items())))
 
     def left() -> float:

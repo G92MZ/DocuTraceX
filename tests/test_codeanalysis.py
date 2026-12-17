@@ -749,3 +749,33 @@ def test_ret_hidden_call_emulation_runs_in_its_own_process(tmp_path: Path, monke
         assert demutate.patches(data) == []
     finally:
         crash.unlink()
+
+
+def test_alcatraz_style_instruction_mutation_is_folded(tmp_path: Path) -> None:
+    """lea + pushf/sub/popf, mov + pushf/not/add/xor/rol/popf and the overlapping jmp $-1 into an import
+    call are folded back, byte for byte, in the section the obfuscator added; the program's own code and
+    a clean build are left alone."""
+    import struct
+
+    from docutracex.codeanalysis import demutate, peephole
+    data = ms.alcatraz_style_mutation_exe()
+    folds = {k: (o, b) for o, b, k in demutate._folds(data)}
+    assert set(folds) == {"lea", "constant", "overlap"}
+    o, b = folds["constant"]
+    assert b[0] == 0xBA and struct.unpack_from("<I", b, 1)[0] == 8443 and set(b[5:]) == {0x90}
+    o, b = folds["lea"]
+    assert b[:3] == b"\x48\x8d\x0d" and set(b[7:]) == {0x90}
+    rva = o - next(s.PointerToRawData - s.VirtualAddress for s in __import__("pefile").PE(data=data).sections
+                   if s.PointerToRawData <= o < s.PointerToRawData + s.SizeOfRawData)
+    url = data.find(b"http://cdn-update.example.net/")
+    pe = __import__("pefile").PE(data=data)
+    assert rva + 7 + struct.unpack_from("<i", b, 3)[0] == pe.get_rva_from_offset(url)
+    assert folds["overlap"][1] == b"\x90"
+    # a block whose arithmetic is not whole leaves the value alone; nothing in a clean build
+    half = b"\xb9\x26\x51\x33\x0b\x66\x9c\xf7\xd1\x66\x9d\x66\x9c\xf7\xd1" + b"\x90" * 20
+    assert peephole._mov(half, 0)[1][:5] == b"\xb9" + struct.pack("<I", ~0x0b335126 & 0xFFFFFFFF)
+    assert demutate._folds(ms.code_obfuscation_exes()["sample_rewritten_after_link.exe"]) == []
+    src = tmp_path / "a.exe"
+    src.write_bytes(data)
+    alt, counts = demutate.patched(src)
+    assert counts == {"lea": 1, "constant": 1, "overlap": 1}

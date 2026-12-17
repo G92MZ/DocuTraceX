@@ -65,12 +65,30 @@ def patches(data: bytes) -> list[tuple[int, bytes, str]]:
     return [(int(o), bytes.fromhex(h), str(k)) for o, h, k in out]
 
 
+def _folds(data: bytes) -> list[tuple[int, bytes, str]]:
+    """The ``peephole`` folds (lea / constant / overlap) in the sections an obfuscator added: the code it
+    moved there. The program's own section is left as the compiler wrote it."""
+    from . import peephole
+    from .demutate_emu import _pe                         # header parsing only: no emulator imported
+    info = _pe(data)
+    if not info:
+        return []
+    execs = [s for s in info["secs"] if s["exec"]]
+    out: list[tuple[int, bytes, str]] = []
+    for s in execs[1:]:
+        if s["vm"] or s["name"] == b".rtcod":
+            continue
+        out += peephole.patches(data[s["raw"]:s["raw"] + s["rsize"]], s["raw"], s["va"], info["iat"])
+    return out
+
+
 _CACHE: dict[str, tuple[Path | None, dict[str, int]]] = {}
 _DIR: tempfile.TemporaryDirectory | None = None
 
 
 def patched(path: Path) -> tuple[Path | None, dict[str, int]]:
-    """A copy of ``path`` with its call / jump stubs rewritten, and how many of each; (None, {}) when the
+    """A copy of ``path`` with its call / jump stubs rewritten and its mutated instructions folded, and how
+    many of each; (None, {}) when the
     file has none. Cached for the process (the same file is analysed, then decompiled on demand)."""
     global _DIR
     if Path(path).stat().st_size > MAX_FILE:
@@ -80,10 +98,14 @@ def patched(path: Path) -> tuple[Path | None, dict[str, int]]:
     if key in _CACHE and (_CACHE[key][0] is None or _CACHE[key][0].is_file()):
         return _CACHE[key]
     ps = patches(data)
+    taken = sorted((o, o + len(b)) for o, b, _k in ps)
+    for o, b, k in _folds(data):                          # Alcatraz-style instruction mutation
+        if not any(a < o + len(b) and o < e for a, e in taken):
+            ps.append((o, b, k))
     counts: dict[str, int] = {}
     for _o, _b, k in ps:
         counts[k] = counts.get(k, 0) + 1
-    if sum(counts.values()) < 3:                          # a ret that happens to fit: not an obfuscator
+    if sum(counts.values()) < 3:                          # a shape that happens to fit: not an obfuscator
         _CACHE[key] = (None, {})
         return _CACHE[key]
     buf = bytearray(data)
