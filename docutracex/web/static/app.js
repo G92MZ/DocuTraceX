@@ -6738,7 +6738,9 @@ async function loadReputation() {
   summary.textContent = d.state === "never" ? (_repCase ? "Not looked up yet" : "")
     : running ? `Looking up… ${pr.done || 0}/${pr.total || 0}`
     : `${c.malicious || 0} malicious · ${c.suspicious || 0} suspicious · ${c.clean || 0} clean · ${c.unknown || 0} not known`
+      + (c.new ? ` · ${c.new} new since the last lookup` : "")
       + (d.finished_utc ? ` · ${d.finished_utc.replace("T", " ").replace("Z", " UTC")}` : "");
+  if (c.new && !running) summary.className = "status warn-text";
   if (!items.length) {
     filters.innerHTML = "";
     body.innerHTML = `<p class="hint-line">${_repCase ? "No indicators in this case." : "Add indicators of your own (tick the box above) and press Look up."}</p>`;
@@ -6746,8 +6748,8 @@ async function loadReputation() {
     const counted = (f) => items.filter(f).length;
     const chips = [["all", "All", () => true], ["hits", "Malicious / suspicious", (i) => ["malicious", "suspicious"].includes(i.verdict)],
       ["file", "Files", (i) => i.kind === "file"], ["net", "Network", (i) => i.kind !== "file"],
-      ["mine", "Mine", (i) => !!i.manual], ["skipped", "Skipped", (i) => !!i.skip]];
-    filters.innerHTML = chips.filter(([id, , f]) => id !== "mine" || counted(f)).map(([id, label, f]) =>
+      ["new", "New", (i) => !!i.new], ["mine", "Mine", (i) => !!i.manual], ["skipped", "Skipped", (i) => !!i.skip]];
+    filters.innerHTML = chips.filter(([id, , f]) => !["mine", "new"].includes(id) || counted(f)).map(([id, label, f]) =>
       `<button class="subtab${id === _repFilter ? " is-active" : ""}" data-filter="${id}">${subtabLabel(`${label} (${counted(f)})`)}</button>`).join("");
     filters.querySelectorAll(".subtab").forEach((b) => b.addEventListener("click", () => {
       _repFilter = b.dataset.filter; loadReputation(); }));
@@ -6761,6 +6763,7 @@ async function loadReputation() {
       + shown.map((i) => {
         const v = i.skip ? `<span class="badge badge-muted" title="${escapeHtml(i.skip)}">Skipped</span><br><span class="hint-line">${escapeHtml(i.skip)}</span>`
           : i.verdict ? `<span class="badge ${REP_VERDICT[i.verdict][1]}">${REP_VERDICT[i.verdict][0]}</span>`
+          : i.new ? `<span class="badge badge-warn" title="found after the last lookup (C2, Dynamic or a re-run): press Look up">New</span>`
           : `<span class="hint-line">${running ? "pending…" : "to look up"}</span>`;
         const cells = provs.map((p) => `<td class="prov">${i.skip || !PROV_KINDS[p].includes(i.kind) ? `<span class="hint-line">—</span>` : repCell(p, (i.results || {})[p])}</td>`).join("");
         return `<tr><td>${REP_KIND[i.kind] || escapeHtml(i.kind)}</td><td class="mono">${escapeHtml(i.value)}</td>`

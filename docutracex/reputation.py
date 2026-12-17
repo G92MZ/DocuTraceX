@@ -136,6 +136,32 @@ def _url_host(url: str) -> str:
         return ""
 
 
+def _c2_iocs(c2: dict[str, Any]) -> list[dict[str, Any]]:
+    """The servers in the C2 tab's configurations (``host:port``, URLs, dead drops) as IOC records."""
+    out: list[dict[str, Any]] = []
+    for cfg in c2.get("configs") or []:
+        s = cfg.get("summary") or {}
+        fam = str(cfg.get("family") or "C2")
+        vals = [*(cfg.get("c2") or []), *(s.get("C2") or []), *(s.get("Hosts") or []), *(cfg.get("dead_drop") or [])]
+        for raw in vals:
+            raw = str(raw).strip()
+            if not raw:
+                continue
+            occ = [{"module": "c2", "location": f"{fam} configuration"}]
+            if raw.lower().startswith(("http://", "https://")):
+                out.append({"type": "url", "value": raw, "occurrences": occ, "count": 1})
+                host = _url_host(raw)
+            else:
+                host = raw.rsplit(":", 1)[0] if raw.count(":") == 1 else raw
+                host = host.strip("[]").lower()
+            c = classify(host) if host else None
+            if c and c["kind"] in ("ip", "domain"):
+                out.append({"type": "ipv4" if c["kind"] == "ip" and ":" not in c["value"] else
+                            "ipv6" if c["kind"] == "ip" else "domain", "value": c["value"],
+                            "occurrences": occ, "count": 1})
+    return out
+
+
 def collect(root: Path) -> list[dict[str, Any]]:
     """The case's indicators: [{kind, value, where, skip?}], files first (the case itself, then its components),
     then IPs, domains, URLs, then hashes found in the content."""
@@ -176,7 +202,9 @@ def collect(root: Path) -> list[dict[str, Any]]:
         own = [d.lower() for d in (appsettings.email_settings().get("own_domains") or [])]
     except Exception:  # noqa: BLE001  (settings unreadable: no trusted / own filtering)
         tm, own = None, []
-    iocs = (read_json(paths.subresult("iocs")) or {}).get("iocs") or []
+    from .dynamic.queue import with_dynamic_iocs
+    iocs = list((with_dynamic_iocs(paths, read_json(paths.subresult("iocs"))) or {}).get("iocs") or [])
+    iocs += _c2_iocs(read_json(paths.subresult("c2")) or {})
 
     def where(i: dict[str, Any]) -> str:
         occ = i.get("occurrences") or []
@@ -200,6 +228,8 @@ def collect(root: Path) -> list[dict[str, Any]]:
                 add(kind, v, where(i), why)
     n = 0
     for i in iocs:
+        if i.get("type") != "hash_like":
+            continue
         v = str(i.get("value") or "").lower()
         if i.get("type") == "hash_like" and len(v) in (32, 40, 64) and n < MAX_CONTENT_HASHES:
             n += 1
@@ -490,12 +520,33 @@ def state(root: Path | None) -> dict[str, Any]:
             cur["state"] = "stopped"                     # the app restarted mid-run
     k = keys()
     providers = [p for p in PROVIDERS if k.get(p)]
-    if cur["state"] == "never" and root is not None:
-        cur["items"] = collect(root)
+    if root is not None and cur["state"] != "running":
+        cur["items"] = _merge(collect(root), cur.get("items") or [], looked_up=cur["state"] != "never")
+        its = cur["items"]
+        cur["counts"] = {v: sum(1 for i in its if i.get("verdict") == v) for v in ("malicious", "suspicious", "clean",
+                                                                                 "unknown")}
+        cur["counts"].update(skipped=sum(1 for i in its if i.get("skip")), new=sum(1 for i in its if i.get("new")))
     if cur["state"] in ("never", "done", "stopped", "failed"):
-        cur["estimate"] = estimate([i for i in cur.get("items") or [] if not i.get("manual")], providers)
+        cur["estimate"] = estimate([i for i in cur.get("items") or [] if not i.get("manual") and not i.get("results")],
+                                   providers)
     cur["settings"] = public_settings()
     return cur
+
+
+def _merge(fresh: list[dict[str, Any]], stored: list[dict[str, Any]], looked_up: bool) -> list[dict[str, Any]]:
+    """The case's indicators as they are now (the C2 tab, Dynamic or a re-run may have added some), with the
+    answers of the last lookup on those it covered; the rest marked new. The analyst's own stay."""
+    old = {(i["kind"], str(i["value"]).lower()): i for i in stored}
+    out = []
+    for i in fresh:
+        prev = old.pop((i["kind"], str(i["value"]).lower()), None)
+        if prev and prev.get("results"):
+            i = {**i, "results": prev["results"], **({"verdict": prev["verdict"]} if prev.get("verdict") else {})}
+        elif looked_up and not i.get("skip"):
+            i = {**i, "new": True}
+        out.append(i)
+    out += [i for i in old.values() if i.get("manual")]
+    return out
 
 
 def start(root: Path | None, *, force: bool = False, extra: list[str] | None = None) -> dict[str, Any]:

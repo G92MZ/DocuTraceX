@@ -1,3 +1,11 @@
+## 1.392.1 — 2026-12-17 (#512)
+
+**Reputation: indicators found after the last lookup show up**
+
+- Every time you open the Reputation tab it reads the case's indicators again: those the C2 tab, Dynamic or a re-run found after the last lookup appear marked **New** (with their own filter), next to the answers already there.
+- The C2 tab's servers (C2 hosts, ports and dead-drop URLs) and the IOCs seen in Dynamic are now looked up too.
+- Look up again only asks about the new ones: the rest comes from the day's cache.
+
 ## 1.392.0 — 2026-12-17 (#511)
 
 **Code: Kuna devirtualises the program's own functions, not the virtual machine's**

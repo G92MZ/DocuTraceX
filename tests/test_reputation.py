@@ -254,3 +254,25 @@ def test_a_429_waits_and_tries_once_more(store: dict, tmp_path: Path, monkeypatc
 def test_pacing_stays_under_each_services_quota() -> None:
     assert reputation.PACE["vt"][0] < 4 and reputation.PACE["vt"][1] < 500
     assert reputation.PACE["abuseipdb"][1] < 1000
+
+
+def test_the_tab_shows_indicators_found_after_the_last_lookup(store: dict, tmp_path: Path,
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    """Look a case up, then the C2 tab (or Dynamic, or a re-run) finds more: the tab lists them as new, with the
+    old answers kept on the rest, and the next lookup asks only the cache-less ones."""
+    monkeypatch.setattr(reputation._Pacer, "wait", lambda self, stop: None)
+    root = _case(tmp_path)
+    reputation.run(root, session=FakeSession())
+    write_json(root / "results" / "c2.json", {"configs": [{"family": "AsyncRAT", "c2": ["9.9.9.9:6606"],
+                                                           "dead_drop": ["https://paste.example.org/raw/f2026"]}]})
+    st = reputation.state(root)
+    by = {(i["kind"], i["value"]): i for i in st["items"]}
+    assert by[("ip", "9.9.9.9")].get("new") and by[("ip", "9.9.9.9")]["where"].startswith("c2 · AsyncRAT")
+    assert by[("file", DLL_SHA)]["verdict"] == "malicious" and not by[("file", DLL_SHA)].get("new")
+    assert by[("domain", "paste.example.org")]["skip"]                  # a reserved name, from the dead drop URL
+    assert st["counts"]["new"] == 1 and st["counts"]["malicious"] == 1
+    assert st["estimate"]["lookups"] == {"vt": 1, "mb": 0, "abuseipdb": 1}
+    again = FakeSession()
+    res = reputation.run(root, session=again)
+    assert len(again.calls) == 2                                           # 9.9.9.9 in VT and AbuseIPDB: the rest cached
+    assert next(i for i in res["items"] if i["value"] == "9.9.9.9")["verdict"] == "clean"
