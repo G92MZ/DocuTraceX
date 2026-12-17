@@ -1,4 +1,4 @@
-## 1.387.1 — 2026-12-17 (#PR)
+## 1.387.1 — 2026-12-17 (#504)
 
 **Code: the Perses call emulation runs in a process of its own**
 
