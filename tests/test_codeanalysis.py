@@ -700,3 +700,28 @@ def test_decompiled_literals_and_peb_import_slots() -> None:
     ca._from_decompiled([f], dec, apis, reader)
     assert f["strings"][0]["value"] == "cdn-update.example.netA\n"           # C escapes read back
     assert "/* WinExec */" in dec["4096"]["code"] and apis[0]["used_by"] == ["fcn.1000"]
+
+
+def test_ret_hidden_call_undoing_is_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The emulation pass cannot be made to cost much: a forged SizeOfImage, an oversize file or the time
+    limit leave the file as it is, and a copy taken away (an antivirus) falls back to the original."""
+    import struct
+
+    from docutracex.codeanalysis import demutate
+    data = ms.perses_style_calls_exe()
+    opt = struct.unpack_from("<I", data, 0x3C)[0] + 24
+    forged = bytearray(data)
+    struct.pack_into("<I", forged, opt + 56, 0xFFFFF000)                   # SizeOfImage: 4 GB
+    assert demutate.patches(bytes(forged)) == []
+    assert demutate.patches(data[:0x100]) == []                            # truncated
+    monkeypatch.setattr(demutate, "TIME_S", -1.0)
+    assert demutate.patches(data) == []
+    monkeypatch.setattr(demutate, "TIME_S", 60.0)
+    src = tmp_path / "p.exe"
+    src.write_bytes(data)
+    monkeypatch.setattr(demutate, "MAX_FILE", 100)
+    assert demutate.patched(src) == (None, {})
+    monkeypatch.setattr(demutate, "MAX_FILE", 64 << 20)
+    gone = tmp_path / "gone.exe"
+    monkeypatch.setattr(demutate, "patched", lambda p: (gone, {"call": 1}))
+    assert ca._work_copy(src) == (src, {})

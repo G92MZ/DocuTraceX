@@ -718,7 +718,12 @@ def _work_copy(path: Path) -> tuple[Path, dict[str, int]]:
     except Exception as exc:  # noqa: BLE001 - never stop the analysis over it
         log.debug("demutate failed: %s", exc)
         return path, {}
-    return (alt, counts) if alt else (path, {})
+    try:
+        with open(alt, "rb") as fh:                       # an antivirus may have taken the copy away
+            fh.read(2)
+    except (OSError, TypeError):
+        return path, {}
+    return alt, counts
 
 
 def decompile_one(path: Path, addr: int, *, mode: str, names: list[dict[str, Any]] | None,

@@ -31,6 +31,9 @@ log = get_logger(__name__)
 MAX_STUBS = 400_000          # stub starts tried per section
 BACK = 400                   # longest stub (bytes)
 STEPS = 120                  # instructions per block
+MAX_FILE = 64 << 20          # larger files are analysed as they are
+MAX_IMAGE = 256 << 20        # SizeOfImage mapped in the emulator (a forged header cannot ask for more)
+TIME_S = 60.0                # whole pass; past it, the file is analysed as it is
 _SENTINEL = 0x7FFE_0000_0000  # import-table slots hold this + their RVA while emulating
 
 _SUB_RSP_8 = b"\x48\x83\xec\x08"
@@ -39,6 +42,13 @@ _CALL_NEXT = b"\xe8\x00\x00\x00\x00"
 
 
 def _pe(data: bytes) -> dict[str, Any] | None:
+    try:
+        return _pe_hdr(data)
+    except struct.error:
+        return None                                       # truncated / forged header
+
+
+def _pe_hdr(data: bytes) -> dict[str, Any] | None:
     if data[:2] != b"MZ":
         return None
     pe = struct.unpack_from("<I", data, 0x3C)[0]
@@ -59,6 +69,8 @@ def _pe(data: bytes) -> dict[str, Any] | None:
         chars = struct.unpack_from("<I", data, o + 36)[0]
         secs.append({"name": data[o:o + 8].rstrip(b"\0"), "va": va, "vsize": max(vsize, rsize), "raw": raw,
                      "rsize": rsize, "exec": bool(chars & 0x20000000), "vm": bool(chars & 0x08000000)})
+    if not size or size > MAX_IMAGE or base & 0xFFFF or not 0x10000 <= base < 0x7FF0_0000_0000 - size:
+        return None                                       # not an image the emulator should map
     return {"base": base, "size": size, "hdr": hdr, "iat": iat, "secs": secs}
 
 
@@ -160,6 +172,8 @@ def patches(data: bytes) -> list[tuple[int, bytes, str]]:
     except Exception as exc:  # noqa: BLE001 - no unicorn / a broken image: nothing to undo
         log.debug("demutate: emulator unavailable: %s", exc)
         return []
+    import time
+    stop = time.monotonic() + TIME_S
     out: list[tuple[int, bytes, str]] = []
     for s in [own] + moved:
         raw = data[s["raw"]:s["raw"] + s["rsize"]]
@@ -169,6 +183,9 @@ def patches(data: bytes) -> list[tuple[int, bytes, str]]:
         for st in starts[:MAX_STUBS]:
             if st < done:
                 continue                                  # inside a stub already rewritten
+            if time.monotonic() > stop:
+                log.info("demutate: time limit reached, analysing the file as it is")
+                return []
             va = base + s["va"] + st
             res = emu.run(va)
             if not res:
@@ -220,6 +237,8 @@ def patched(path: Path) -> tuple[Path | None, dict[str, int]]:
     """A copy of ``path`` with its call / jump stubs rewritten, and how many of each; (None, {}) when the
     file has none. Cached for the process (the same file is analysed, then decompiled on demand)."""
     global _DIR
+    if Path(path).stat().st_size > MAX_FILE:
+        return None, {}
     data = Path(path).read_bytes()
     key = hashlib.sha256(data).hexdigest()
     if key in _CACHE and (_CACHE[key][0] is None or _CACHE[key][0].is_file()):
