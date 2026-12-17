@@ -79,6 +79,23 @@ checks, your own domains and brands, and, under **Detection rules**, your
     only: `*.example` domains, RFC 5737 IP addresses and stub binaries. The password keeps antivirus
     engines from flagging them.
 
+## Reputation lookups (optional: VirusTotal, MalwareBazaar, AbuseIPDB)
+
+The **Reputation** tab asks VirusTotal, MalwareBazaar and AbuseIPDB what they know about a case's hashes (the file and
+each component), domains, IPs and URLs. Indicators are only **looked up, never uploaded**. Set the keys once in
+**Settings → Threat intelligence**:
+
+- **VirusTotal**: your API key ([virustotal.com → API key](https://www.virustotal.com/gui/my-apikey)). A free key is
+  paced to its quota (4 lookups a minute, 500 a day) and is for personal, non-commercial use; tick *Premium /
+  enterprise key* for your organisation's key.
+- **MalwareBazaar**: uses the free abuse.ch Auth-Key set under **Settings → Email intelligence**
+  ([auth.abuse.ch](https://auth.abuse.ch/)), the same one as the URLhaus list.
+- **AbuseIPDB**: your API key ([abuseipdb.com → API](https://www.abuseipdb.com/account/api)); IPs only.
+
+Then open a case, go to **Reputation** and press **Look up** (or tick *Look every new case up when its analysis ends*).
+Private and documentation IPs, reserved names, trusted services and your organisation's domains are skipped; answers
+are cached for a day.
+
 ## Dynamic analysis (optional, Windows + WSL 2)
 
 The **Dynamic** tab runs samples in an emulator inside a disposable, isolated copy of a WSL 2 distro made only

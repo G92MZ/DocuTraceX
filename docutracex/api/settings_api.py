@@ -148,6 +148,23 @@ async def abusech_put(body: dict = Body(...)) -> dict:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.get("/reputation")
+async def reputation_get() -> dict:
+    """VirusTotal / AbuseIPDB keys (never returned in full), the abuse.ch one MalwareBazaar shares, options."""
+    from .. import reputation
+    return reputation.public_settings()
+
+
+@router.put("/reputation")
+async def reputation_put(body: dict = Body(...)) -> dict:
+    """Store ``vt_key`` / ``abuseipdb_key`` ("" removes one), ``vt_premium`` and ``auto``."""
+    from .. import reputation
+    try:
+        return reputation.save_settings(body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.get("/tenant-lookup")
 async def tenant_lookup_get() -> dict:
     """Whether X-MS-Exchange-CrossTenant-Id is resolved with AZMap (on by default)."""

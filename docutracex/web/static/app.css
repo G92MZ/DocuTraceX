@@ -1293,3 +1293,10 @@ td.recipe { font-size: 12px; line-height: 1.9; }
 .dyn-sec > summary { cursor: pointer; padding: 4px 0; }
 .dyn-cats { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
 #dyn-runs a, #dyn-steps a:not(.btn) { color: inherit; text-decoration: underline; }
+
+/* Reputation tab */
+.view[data-view="reputation"] a { color: var(--accent); }
+.view[data-view="reputation"] td a { text-decoration: none; }
+table.cases.rep td.prov { min-width: 11em; font-size: 12px; line-height: 1.45; }
+table.cases.rep td.mono { max-width: 30em; }
+table.cases.rep td.where { max-width: 22em; color: var(--text-dim); }
