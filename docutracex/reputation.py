@@ -249,6 +249,7 @@ def _session():
 
 
 def _get_json(s: Any, method: str, url: str, **kw: Any) -> tuple[int, Any]:
+    kw["headers"] = {"User-Agent": "DocuTraceX", **(kw.get("headers") or {})}   # the session sends none of its own
     r = s.request(method, url, timeout=TIMEOUT_S, **kw)
     if r.status_code == 429:
         raise QuotaExhausted("quota reached (HTTP 429)")
@@ -263,6 +264,20 @@ def _ts(v: Any) -> str | None:
         return datetime.fromtimestamp(int(v), timezone.utc).strftime("%Y-%m-%d")
     except (TypeError, ValueError, OSError):
         return None
+
+
+def _why(exc: Exception) -> str:
+    """A network failure in a few words the analyst can act on (no key, no URL with a key in it)."""
+    name = type(exc).__name__
+    text = str(exc)
+    for k in keys().values():
+        if k:
+            text = text.replace(k, "…")
+    hint = ("the proxy refused or failed" if "Proxy" in name else
+            "TLS certificate not trusted (a TLS-inspecting proxy? set DOCUTRACEX_CA_BUNDLE)" if "SSL" in name else
+            "no answer in time" if "Timeout" in name else
+            "could not connect (network / firewall / DNS)" if "Connection" in name else "")
+    return f"{name}: {hint}" if hint else f"{name}: {text}"[:160]
 
 
 def vt_lookup(s: Any, key: str, kind: str, value: str) -> dict[str, Any]:
@@ -640,7 +655,7 @@ def run(root: Path | None, *, stop: threading.Event | None = None, force: bool =
                     res["notes"][prov] = str(exc)
                     hit = {"error": str(exc)}
                 except Exception as exc:  # noqa: BLE001  (network: this answer only)
-                    hit = {"error": type(exc).__name__ + (f": {exc}"[:150] if str(exc) else "")}
+                    hit = {"error": _why(exc)}
             out[prov] = hit
         item["verdict"] = verdict(out)
         res["progress"]["done"] = n

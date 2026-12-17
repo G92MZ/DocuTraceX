@@ -276,3 +276,22 @@ def test_the_tab_shows_indicators_found_after_the_last_lookup(store: dict, tmp_p
     res = reputation.run(root, session=again)
     assert len(again.calls) == 2                                           # 9.9.9.9 in VT and AbuseIPDB: the rest cached
     assert next(i for i in res["items"] if i["value"] == "9.9.9.9")["verdict"] == "clean"
+
+
+def test_a_failed_lookup_says_why_without_the_key(store: dict) -> None:
+    class ProxyError(Exception):
+        pass
+
+    class SSLError(Exception):
+        pass
+    assert "proxy" in reputation._why(ProxyError("Unable to connect to proxy"))
+    assert "CA_BUNDLE" in reputation._why(SSLError("certificate verify failed"))
+    assert "vt-test-key-0001" not in reputation._why(ValueError("https://x.example/?apikey=vt-test-key-0001"))
+    seen: dict = {}
+
+    class S(FakeSession):
+        def request(self, method: str, url: str, **kw: Any) -> FakeResp:
+            seen.update(kw.get("headers") or {})
+            return super().request(method, url, **kw)
+    reputation.abuseipdb_lookup(S(), "ab-test-key-0002", "ip", "8.8.4.4")
+    assert seen.get("User-Agent") == "DocuTraceX" and seen.get("Key") == "ab-test-key-0002"

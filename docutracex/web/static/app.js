@@ -6653,7 +6653,7 @@ let _repFilter = "all", _repTimer = null;
 
 function repCell(prov, r) {
   if (!r) return `<span class="hint-line">—</span>`;
-  if (r.error) return `<span class="bad-text" title="${escapeHtml(r.error)}">error</span>`;
+  if (r.error) return `<span class="bad-text">error</span><br><span class="hint-line">${escapeHtml(r.error)}</span>`;
   const link = (t) => r.link ? `<a href="${escapeHtml(r.link)}" target="_blank" rel="noopener noreferrer">${t}</a>` : t;
   if (!r.found) return link(`<span class="hint-line">not found</span>`);
   const bits = [];
