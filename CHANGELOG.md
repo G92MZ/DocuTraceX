@@ -1,4 +1,4 @@
-## 1.392.2 — 2026-12-17 (#PR)
+## 1.392.2 — 2026-12-17 (#513)
 
 **Reputation: a failed lookup says why**
 
