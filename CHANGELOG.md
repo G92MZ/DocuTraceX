@@ -6,6 +6,15 @@
 - The summary says when this happened ("the entry point is a loader's (packed?)").
 - New sample `sample_enigma_style_packed.exe` to try it.
 
+## 1.393.0 — 2026-12-18 (#514)
+
+**Reputation in findings, reports and the AI; the code result can be downloaded**
+
+- Indicators VirusTotal, MalwareBazaar or AbuseIPDB know as malicious become **high** findings (suspicious: medium) of the case, with what each service said and links, ready to mark like any other.
+- The HTML report has a Reputation section (the malicious and suspicious ones, with the date of the lookup), and the Markdown export a Reputation section with every indicator.
+- The AI tab (and the MCP server) can read the lookup: `get_reputation`.
+- Code → Summary has a "Result file" line to download the whole code analysis (functions, pseudocode, strings, APIs) as JSON or open its folder.
+
 ## 1.392.2 — 2026-12-17 (#513)
 
 **Reputation: a failed lookup says why; lookups go out directly**

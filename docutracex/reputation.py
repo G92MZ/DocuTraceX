@@ -685,3 +685,52 @@ def auto_after_analysis(root: Path) -> None:
             start(root)
     except Exception as exc:  # noqa: BLE001
         log.debug("reputation auto-run skipped: %s", exc)
+
+
+# ------------------------------------------------------------------ for findings, the report and the AI
+def describe(prov: str, r: dict[str, Any] | None) -> str:
+    """One provider's answer in a few words ("" when it has nothing to say)."""
+    if not r or r.get("error") or not r.get("found"):
+        return ""
+    if prov == "vt":
+        bits = [f"{r.get('malicious', 0)}/{r.get('engines', 0)} engines"]
+        bits += [x for x in (r.get("label"), r.get("first_seen") and f"first seen {r['first_seen']}") if x]
+    elif prov == "mb":
+        bits = [r.get("label") or "known sample", *(r.get("tags") or [])[:3]]
+    else:
+        bits = [f"abuse {r.get('score', 0)}%", f"{r.get('reports', 0)} reports",
+                *[x for x in (r.get("country"), r.get("isp")) if x], *(["Tor"] if r.get("tor") else [])]
+    return f"{PROVIDERS[prov]['name']}: " + ", ".join(str(b) for b in bits if b)
+
+
+def looked_up(root: Path) -> list[dict[str, Any]]:
+    """The case's indicators the last lookup answered, malicious first (empty when it was never looked up)."""
+    if not _out_path(root).is_file():
+        return []
+    st = state(root)
+    rank = {"malicious": 0, "suspicious": 1, "unknown": 2, "clean": 3}
+    return sorted((i for i in st.get("items") or [] if i.get("verdict")), key=lambda i: rank.get(i["verdict"], 9))
+
+
+def findings(root: Path) -> list[dict[str, Any]]:
+    """A finding per indicator the services know as malicious (high) or suspicious (medium)."""
+    from .findings import finding_id
+    out = []
+    for i in looked_up(root):
+        if i["verdict"] not in ("malicious", "suspicious"):
+            continue
+        res = i.get("results") or {}
+        said = "; ".join(x for x in (describe(p, res.get(p)) for p in PROVIDERS) if x)
+        detail = f"{i['kind']} {i['value']} is known as {i['verdict']}: {said}"[:600]
+        links = " ".join(r["link"] for r in res.values() if isinstance(r, dict) and r.get("link"))
+        rule = f"reputation:{i['kind']}"
+        out.append({"id": finding_id("reputation", rule, i.get("where", ""), f"{i['kind']} {i['value']}"),
+                    "severity": "high" if i["verdict"] == "malicious" else "medium", "source": "reputation",
+                    "rule": rule, "detail": detail, "location": i.get("where", ""),
+                    "evidence": f"looked up {st_date(root)}; {links}".strip()})
+    return out
+
+
+def st_date(root: Path) -> str:
+    cur = read_json(_out_path(root)) or {}
+    return str(cur.get("finished_utc") or cur.get("started_utc") or "")

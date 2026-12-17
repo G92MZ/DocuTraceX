@@ -10,6 +10,7 @@ Tools:
   - case_summary(case_id)                          file, type, hashes, counts, modules
   - get_findings(case_id, severity?, source?, mark?, contains?, limit?)
   - get_iocs(case_id, type?, contains?, limit?)
+  - get_reputation(case_id, verdict?, limit?)
   - get_module(case_id, module, max_chars?)        a module's raw result (trimmed)
   - get_network_checks(case_id)                    URL/domain/IP checks (condensed)
   - search_case(case_id, q, limit?)                text search across everything
@@ -54,6 +55,7 @@ TOOLS_DOC = [
     ("case_summary(case_id)", "file, detected type, hashes, counts, modules run, steps"),
     ("get_findings(case_id, severity?, source?, mark?, contains?, limit?)", "consolidated findings with evidence and analyst marks"),
     ("get_iocs(case_id, type?, contains?, limit?)", "URLs, domains, IPs, hashes with provenance"),
+    ("get_reputation(case_id, verdict?, limit?)", "VirusTotal / MalwareBazaar / AbuseIPDB verdicts of the case's indicators"),
     ("get_module(case_id, module, max_chars?)", "raw result of one module (olevba, pdf, email, rtf…), trimmed"),
     ("get_network_checks(case_id)", "URL/domain/IP checks: redirects, forms, cloaking, WHOIS age, ASN…"),
     ("search_case(case_id, q, limit?)", "text search across findings, IOCs and every module result"),
@@ -230,6 +232,28 @@ def get_iocs(case_id: str, type: str | None = None, contains: str | None = None,
             for i in items]
     page, meta = _page(rows, offset, max(1, min(int(limit or 100), MAX_ITEMS * 2)))
     return {**meta, "iocs": page}
+
+
+def get_reputation(case_id: str, verdict: str | None = None, limit: int = 100, offset: int = 0) -> dict[str, Any]:
+    """What VirusTotal / MalwareBazaar / AbuseIPDB said about the case's hashes, domains, IPs and URLs (the
+    analyst's last lookup in the Reputation tab), malicious first; indicators found since are flagged new."""
+    from . import reputation
+    paths = _paths(case_id)
+    st = reputation.state(paths.root)
+    items = st.get("items") or []
+    if verdict:
+        items = [i for i in items if i.get("verdict") == verdict]
+    rank = {"malicious": 0, "suspicious": 1, "unknown": 2, "clean": 3}
+    items = sorted(items, key=lambda i: (bool(i.get("skip")), rank.get(i.get("verdict"), 4)))
+    rows = [{"kind": i["kind"], "value": i["value"], "where": i.get("where"), "verdict": i.get("verdict"),
+             **({"skipped": i["skip"]} if i.get("skip") else {}), **({"new": True} if i.get("new") else {}),
+             "said": [t for t in (reputation.describe(p, (i.get("results") or {}).get(p))
+                                  for p in reputation.PROVIDERS) if t]} for i in items]
+    page, meta = _page(rows, offset, max(1, min(int(limit or 100), MAX_ITEMS * 2)))
+    return {**meta, "state": st.get("state"), "looked_up_utc": st.get("finished_utc"),
+            "counts": st.get("counts"), "items": page,
+            **({"note": "never looked up: the analyst presses Look up in the Reputation tab"}
+               if st.get("state") == "never" else {})}
 
 
 def get_module(case_id: str, module: str, max_chars: int = MAX_CHARS, offset: int = 0) -> dict[str, Any]:
@@ -850,6 +874,7 @@ def get_dynamic(case_id: str, run_id: str | None = None, category: str | None = 
 
 TOOLS = {
     "list_cases": list_cases, "case_summary": case_summary, "get_findings": get_findings, "get_iocs": get_iocs,
+    "get_reputation": get_reputation,
     "get_module": get_module, "get_network_checks": get_network_checks, "search_case": search_case,
     "list_code_objects": list_code_objects, "list_functions": list_functions, "get_function": get_function,
     "get_program_source": get_program_source,
@@ -891,6 +916,11 @@ SCHEMAS = [
                                       "parameters": {"type": "object", "properties": {
                                           **_CASE, "type": {"type": "string", "enum": ["url", "domain", "ipv4", "ipv6", "hash_like"]},
                                           "contains": {"type": "string"}, "limit": {"type": "integer"}}, "required": ["case_id"]}}},
+    {"type": "function", "function": {"name": "get_reputation",
+                                      "description": "What VirusTotal, MalwareBazaar and AbuseIPDB said about the case's hashes, domains, IPs and URLs (the analyst's last lookup): verdict, detections, family, abuse score; malicious first.",
+                                      "parameters": {"type": "object", "properties": {
+                                          **_CASE, "verdict": {"type": "string", "enum": ["malicious", "suspicious", "clean", "unknown"]},
+                                          "limit": {"type": "integer"}}, "required": ["case_id"]}}},
     {"type": "function", "function": {"name": "get_module",
                                       "description": "Raw JSON result of one module (ooxml, word, excel, oletools, vbatools, vipermonkey, officerules, pdf, pdftools, email, mailrules, javascript, rtf, nested, netcheck, yara, ml, c2…), trimmed.",
                                       "parameters": {"type": "object", "properties": {
