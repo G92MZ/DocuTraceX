@@ -1,4 +1,4 @@
-## 1.388.0 — 2026-12-17 (#PR)
+## 1.388.0 — 2026-12-17 (#505)
 
 **Code: Alcatraz's instruction mutation folded back**
 
