@@ -1,4 +1,4 @@
-## 1.387.0 — 2026-12-17 (#PR)
+## 1.387.0 — 2026-12-17 (#503)
 
 **Code: programs protected with Perses, Alcatraz or es3n1n's obfuscator read like the original**
 
