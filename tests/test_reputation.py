@@ -295,3 +295,14 @@ def test_a_failed_lookup_says_why_without_the_key(store: dict) -> None:
             return super().request(method, url, **kw)
     reputation.abuseipdb_lookup(S(), "ab-test-key-0002", "ip", "8.8.4.4")
     assert seen.get("User-Agent") == "DocuTraceX" and seen.get("Key") == "ab-test-key-0002"
+
+
+def test_lookups_go_direct_unless_the_proxy_is_asked_for(store: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    from docutracex.netcheck import http
+    got: list = []
+    monkeypatch.setattr(http, "session", lambda proxy, strict_tls=None: got.append(proxy) or object())
+    monkeypatch.setattr(appsettings, "proxy_url", lambda net=None: "http://proxy.example:8080")
+    reputation._session()
+    reputation.save_settings({"use_proxy": True})
+    reputation._session()
+    assert got == [None, "http://proxy.example:8080"]
