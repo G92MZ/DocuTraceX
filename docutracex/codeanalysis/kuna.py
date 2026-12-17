@@ -121,8 +121,18 @@ _LOCK_PAIR = re.compile(r"^[ \t]*LOCK\(\);[ \t]*\n[ \t]*UNLOCK\(\);[ \t]*\n", re
 def tidy(code: str) -> str:
     """Drop the empty ``LOCK(); UNLOCK();`` pairs Kuna writes for each ``xchg [rsp], reg`` (an exchange with
     memory is atomic): obfuscators that shuffle values through the stack (es3n1n's constant hiding) leave
-    dozens per function. A real locked operation has its statement between the two and stays."""
-    return _LOCK_PAIR.sub("", code)
+    dozens per function. A real locked operation has its statement between the two and stays. Then MBA /
+    opaque expressions are simplified (``mba``), with a first line saying how many."""
+    code = _LOCK_PAIR.sub("", code)
+    try:
+        from . import mba
+        code2, n = mba.simplify_code(code)
+    except Exception:  # noqa: BLE001  (never lose the pseudocode over it)
+        return code
+    if n:
+        code2 = (f"// DocuTraceX: {n} mixed boolean-arithmetic / opaque expression(s) simplified "
+                 "(each checked equal on random and corner values)\n") + code2
+    return code2
 
 
 def decompile(path: Path, addrs: list[int], *, per_fn_s: int, deadline: float) -> dict[int, dict[str, Any]]:
