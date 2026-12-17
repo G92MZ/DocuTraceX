@@ -1,9 +1,10 @@
 ## 1.388.0 — 2026-12-17 (#505)
 
-**Code: Alcatraz's instruction mutation folded back**
+**Code: Alcatraz's obfuscation undone, flattened control flow included**
 
 - Code protected with Alcatraz is cleaned up before the analysis: string addresses hidden behind an extra subtraction, constants built from chains of arithmetic, and import calls hidden behind overlapping instructions are restored to the plain instruction (thousands per program).
-- More of the program's strings and API calls appear again, and the analysis of such programs is several times faster (a 200-second case now takes 40 seconds).
+- Its control-flow flattening is undone too: the decompiled functions read as loops and ifs again instead of a state machine.
+- The program's strings and API calls appear as in the unprotected build, and the analysis of such programs is several times faster (a 200-second case now takes 28 seconds).
 
 ## 1.387.1 — 2026-12-17 (#504)
 
