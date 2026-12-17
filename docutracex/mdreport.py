@@ -90,6 +90,20 @@ def _iocs(cid: str) -> str:
     return f"# IOCs ({len(items)})\n\n" + _table(["Type", "Value", "Count", "Seen in", "Tag"], rows)
 
 
+def _reputation(cid: str) -> str:
+    r = ai_tools.get_reputation(cid, limit=10_000)
+    out = ["# Reputation (VirusTotal, MalwareBazaar, AbuseIPDB)", ""]
+    if r.get("state") == "never":
+        return "\n".join(out + ["_(never looked up: Reputation tab → Look up)_"])
+    c = r.get("counts") or {}
+    out += [f"Looked up {r.get('looked_up_utc') or ''} (nothing uploaded): {c.get('malicious', 0)} malicious, "
+            f"{c.get('suspicious', 0)} suspicious, {c.get('clean', 0)} clean, {c.get('unknown', 0)} not known, "
+            f"{c.get('skipped', 0)} skipped, {c.get('new', 0)} found since.", ""]
+    rows = [[i["kind"], i["value"], i.get("verdict") or ("new" if i.get("new") else ""),
+             "; ".join(i.get("said") or []) or i.get("skipped") or "", i.get("where") or ""] for i in r["items"]]
+    return "\n".join(out) + _table(["Type", "Indicator", "Verdict", "What they say / why skipped", "Where"], rows)
+
+
 def _nested(cid: str) -> str:
     tree = ai_tools.get_nested_tree(cid, 12)["tree"]
     out = ["# Nested: extracted, unpacked, hidden and decrypted stages", ""]
@@ -756,6 +770,7 @@ def _rmm(cid: str) -> str:
 
 SECTIONS: list[tuple[str, str, Callable[[str], str]]] = [
     ("summary", "Summary", _summary), ("findings", "Findings", _findings), ("iocs", "IOCs", _iocs),
+    ("reputation", "Reputation", _reputation),
     ("email", "Email", _email),
     ("nested", "Nested / stages", _nested), ("decrypted", "Decrypted", _decrypted), ("code", "Code", _code),
     ("dotnet", ".NET", _dotnet), ("ml", "Machine Learning", _ml), ("yara", "YARA", _yara), ("c2", "C2", _c2),
