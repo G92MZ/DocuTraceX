@@ -1,3 +1,12 @@
+## 1.391.0 — 2026-12-17 (#509)
+
+**Reputation: what VirusTotal, MalwareBazaar and AbuseIPDB know about a case**
+
+- New **Reputation** tab: the case's hashes (the file and every component), domains, IPs and URLs looked up in VirusTotal, MalwareBazaar and AbuseIPDB, with detections, family, abuse score and links, malicious first. Nothing is uploaded.
+- Pick any case in the tab itself, and tick *Add indicators of my own* to paste hashes, IPs, domains or URLs (defanged is fine): looked up with the case, or alone with no case.
+- Keys in **Settings → Threat intelligence** (MalwareBazaar uses the abuse.ch key you may already have). Every service is queried slowly, below its quota (a free VirusTotal key: 3 a minute, 450 a day), and waits a minute when it says "too many requests"; the tab says how long a case will take. Answers are cached for a day.
+- Private and documentation IPs, reserved names, trusted services, your own domains and the stages DocuTraceX decoded are skipped and listed as such. On demand, or after every analysis if you tick that option.
+
 ## 1.390.0 — 2026-12-17 (#508)
 
 **Code: Kuna's devirtualisation switched on (VMProtect, Themida)**

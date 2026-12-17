@@ -938,6 +938,48 @@ async def netcheck_asset(analysis_id: str, path: str):
         "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"})
 
 
+# --- reputation (VirusTotal / MalwareBazaar / AbuseIPDB, on demand) ----------------
+
+def _rep_root(analysis_id: str):
+    from ..storage import CasePaths
+    try:
+        case_service.get_case(analysis_id)
+    except CaseError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return CasePaths(analysis_id).root
+
+
+@router.get("/{analysis_id}/reputation")
+async def get_reputation(analysis_id: str) -> dict:
+    """The last reputation lookup of the case (filled while it runs) and which keys are set."""
+    from .. import reputation
+    return reputation.state(_rep_root(analysis_id))
+
+
+@router.post("/{analysis_id}/reputation")
+async def start_reputation(analysis_id: str, payload: dict = Body(default={})) -> dict:
+    """Look the case's hashes, domains, IPs and URLs up (``{"force": true}`` skips the day's cache;
+    ``{"extra": ["…"]}`` adds indicators of the analyst's own)."""
+    from .. import reputation
+    payload = payload or {}
+    extra = payload.get("extra") or []
+    if not isinstance(extra, list):
+        raise HTTPException(status_code=400, detail="extra must be a list of indicators")
+    try:
+        return reputation.start(_rep_root(analysis_id), force=bool(payload.get("force")),
+                                extra=[str(x) for x in extra[:500]])
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/{analysis_id}/reputation")
+async def stop_reputation(analysis_id: str) -> dict:
+    from .. import reputation
+    root = _rep_root(analysis_id)
+    reputation.cancel(root)
+    return reputation.state(root)
+
+
 # --- Code analysis (Go tab subtabs / Code tab) -----------------------------------
 
 def _code_ctx(analysis_id: str, sha256: str, mode: str):

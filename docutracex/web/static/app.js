@@ -6619,6 +6619,7 @@ async function loadAllowedCountries() {
 
 async function loadMailintel() {
   loadTenantLookup();
+  loadRepSettings();
   loadYaraRules();
   loadAllowedCountries();
   try { renderMailintel(await (await fetch("/api/settings/mailintel")).json()); } catch (_) { /* optional */ }
@@ -6641,6 +6642,196 @@ document.getElementById("abusech-save").addEventListener("click", async () => {
     if (j.configured) document.getElementById("mailintel-refresh").click();
   } catch (err) { msg.className = "status bad-text"; msg.textContent = String(err.message || err); }
 });
+
+
+// --- Reputation (VirusTotal / MalwareBazaar / AbuseIPDB) ----------------------
+const REP_PROV = { vt: "VirusTotal", mb: "MalwareBazaar", abuseipdb: "AbuseIPDB" };
+const REP_KIND = { file: "File", domain: "Domain", ip: "IP", url: "URL" };
+const REP_VERDICT = { malicious: ["Malicious", "badge-bad"], suspicious: ["Suspicious", "badge-warn"],
+  clean: ["Clean", "badge-ok"], unknown: ["Not known", "badge-muted"] };
+let _repFilter = "all", _repTimer = null;
+
+function repCell(prov, r) {
+  if (!r) return `<span class="hint-line">—</span>`;
+  if (r.error) return `<span class="bad-text" title="${escapeHtml(r.error)}">error</span>`;
+  const link = (t) => r.link ? `<a href="${escapeHtml(r.link)}" target="_blank" rel="noopener noreferrer">${t}</a>` : t;
+  if (!r.found) return link(`<span class="hint-line">not found</span>`);
+  const bits = [];
+  if (prov === "vt") {
+    const cls = r.malicious >= 3 ? "bad-text" : (r.malicious || r.suspicious) ? "warn-text" : "ok-text";
+    bits.push(link(`<b class="${cls}">${r.malicious}/${r.engines}</b>`));
+    if (r.label) bits.push(escapeHtml(r.label));
+    if (r.first_seen) bits.push(`first ${escapeHtml(r.first_seen)}`);
+    if (r.country || r.owner) bits.push(escapeHtml([r.country, r.owner].filter(Boolean).join(" · ")));
+    if (r.created) bits.push(`created ${escapeHtml(r.created)}`);
+  } else if (prov === "mb") {
+    bits.push(link(`<b class="bad-text">${escapeHtml(r.label || "known sample")}</b>`));
+    if ((r.tags || []).length) bits.push(escapeHtml(r.tags.join(", ")));
+    if (r.first_seen) bits.push(`first ${escapeHtml(r.first_seen)}`);
+  } else {
+    const sc = Number(r.score || 0);
+    bits.push(link(`<b class="${sc >= 50 ? "bad-text" : sc >= 15 ? "warn-text" : "ok-text"}">${sc}%</b>`));
+    bits.push(`${r.reports || 0} reports`);
+    const where = [r.country, r.isp].filter(Boolean).join(" · ");
+    if (where) bits.push(escapeHtml(where));
+    if (r.tor) bits.push(`<span class="warn-text">Tor</span>`);
+  }
+  if (r.cached) bits.push(`<span class="hint-line" title="answer from the last day's cache">cached</span>`);
+  return bits.join("<br>");
+}
+
+let _repCase = null;   // the case picked in the Reputation tab ("" = none: only the analyst's indicators)
+
+function repMineLines() {
+  if (!document.getElementById("rep-mine").checked) return [];
+  return document.getElementById("rep-mine-text").value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+}
+
+async function fillRepCases() {
+  const sel = document.getElementById("rep-case-sel");
+  try {
+    const list = await fetch("/api/cases").then((r) => r.json());
+    const cur = _repCase ?? _openCaseId ?? "";
+    sel.innerHTML = `<option value="">— no case: only my own indicators —</option>` + list.map((c) =>
+      `<option value="${escapeHtml(c.analysis_id)}">${escapeHtml(c.filename || "")} · ${escapeHtml(c.analysis_id)}</option>`).join("");
+    sel.value = list.some((c) => c.analysis_id === cur) ? cur : "";
+    _repCase = sel.value;
+  } catch (_) { /* keep what is there */ }
+}
+
+function repUrl() {
+  return _repCase ? `/api/cases/${encodeURIComponent(_repCase)}/reputation` : "/api/reputation/adhoc";
+}
+
+async function openReputation() {
+  if (_repCase === null) _repCase = _openCaseId || "";
+  await fillRepCases();
+  loadReputation();
+}
+
+async function loadReputation() {
+  clearTimeout(_repTimer);
+  const summary = document.getElementById("rep-summary"), caseLine = document.getElementById("rep-case");
+  const filters = document.getElementById("rep-filters"), body = document.getElementById("rep-body");
+  let d;
+  try {
+    d = await fetch(repUrl()).then((r) => r.json());
+  } catch (err) { body.innerHTML = `<p class="bad-text">${escapeHtml(String(err))}</p>`; return; }
+  const st = d.settings || {};
+  const keysSet = ["vt", "mb", "abuseipdb"].filter((k) => (st[k] || {}).configured);
+  const running = d.state === "running";
+  document.getElementById("rep-run").hidden = running;
+  document.getElementById("rep-run").disabled = !keysSet.length;
+  document.getElementById("rep-stop").hidden = !running;
+  const est = d.estimate || {};
+  const lk = Object.entries(est.lookups || {}).filter(([, n]) => n).map(([p, n]) => `${n} in ${REP_PROV[p]}`);
+  const mine = repMineLines().length;
+  caseLine.innerHTML = `Keys: ` + (keysSet.length ? keysSet.map((k) => REP_PROV[k]).join(", ") : `<span class="bad-text">none</span>`)
+    + ` (<a href="#" data-settings-jump="set-intel">Settings</a>)`
+    + (lk.length && !running ? ` · ${_repCase ? "this case" : "last run"}: ${lk.join(", ")}`
+      + (est.minutes >= 1 ? ` — about ${Math.ceil(est.minutes)} min at a gentle pace (below each service's quota)` : "") : "")
+    + (mine ? ` · +${mine} of your own` : "");
+  const items = d.items || [];
+  const pr = d.progress || {};
+  const c = d.counts || {};
+  summary.className = "status " + ((c.malicious || 0) ? "bad-text" : (c.suspicious || 0) ? "warn-text" : "");
+  summary.textContent = d.state === "never" ? (_repCase ? "Not looked up yet" : "")
+    : running ? `Looking up… ${pr.done || 0}/${pr.total || 0}`
+    : `${c.malicious || 0} malicious · ${c.suspicious || 0} suspicious · ${c.clean || 0} clean · ${c.unknown || 0} not known`
+      + (d.finished_utc ? ` · ${d.finished_utc.replace("T", " ").replace("Z", " UTC")}` : "");
+  if (!items.length) {
+    filters.innerHTML = "";
+    body.innerHTML = `<p class="hint-line">${_repCase ? "No indicators in this case." : "Add indicators of your own (tick the box above) and press Look up."}</p>`;
+  } else {
+    const counted = (f) => items.filter(f).length;
+    const chips = [["all", "All", () => true], ["hits", "Malicious / suspicious", (i) => ["malicious", "suspicious"].includes(i.verdict)],
+      ["file", "Files", (i) => i.kind === "file"], ["net", "Network", (i) => i.kind !== "file"],
+      ["mine", "Mine", (i) => !!i.manual], ["skipped", "Skipped", (i) => !!i.skip]];
+    filters.innerHTML = chips.filter(([id, , f]) => id !== "mine" || counted(f)).map(([id, label, f]) =>
+      `<button class="subtab${id === _repFilter ? " is-active" : ""}" data-filter="${id}">${subtabLabel(`${label} (${counted(f)})`)}</button>`).join("");
+    filters.querySelectorAll(".subtab").forEach((b) => b.addEventListener("click", () => {
+      _repFilter = b.dataset.filter; loadReputation(); }));
+    const pick = (chips.find(([id]) => id === _repFilter) || chips[0])[2];
+    const rank = { malicious: 0, suspicious: 1, clean: 3, unknown: 2 };
+    const shown = items.filter(pick).sort((a, b) => (a.skip ? 9 : rank[a.verdict] ?? 5) - (b.skip ? 9 : rank[b.verdict] ?? 5));
+    const provs = d.providers && d.providers.length ? d.providers : keysSet;
+    const notes = Object.entries(d.notes || {}).map(([k, v]) => `<p class="warn-text">${escapeHtml(REP_PROV[k] || k)}: ${escapeHtml(v)}</p>`).join("");
+    body.innerHTML = notes + `<table class="cases rep"><thead><tr><th>Type</th><th>Indicator</th><th>Where</th><th>Verdict</th>`
+      + provs.map((p) => `<th>${REP_PROV[p]}</th>`).join("") + `</tr></thead><tbody>`
+      + shown.map((i) => {
+        const v = i.skip ? `<span class="badge badge-muted" title="${escapeHtml(i.skip)}">Skipped</span><br><span class="hint-line">${escapeHtml(i.skip)}</span>`
+          : i.verdict ? `<span class="badge ${REP_VERDICT[i.verdict][1]}">${REP_VERDICT[i.verdict][0]}</span>`
+          : `<span class="hint-line">${running ? "pending…" : "to look up"}</span>`;
+        const cells = provs.map((p) => `<td class="prov">${i.skip || !PROV_KINDS[p].includes(i.kind) ? `<span class="hint-line">—</span>` : repCell(p, (i.results || {})[p])}</td>`).join("");
+        return `<tr><td>${REP_KIND[i.kind] || escapeHtml(i.kind)}</td><td class="mono">${escapeHtml(i.value)}</td>`
+          + `<td class="where">${escapeHtml(i.where || "")}</td><td>${v}</td>${cells}</tr>`;
+      }).join("") + `</tbody></table>`;
+  }
+  const view = document.querySelector('.view[data-view="reputation"]');
+  if (running && view && !view.hidden) _repTimer = setTimeout(loadReputation, 4000);
+}
+
+document.getElementById("rep-case-sel")?.addEventListener("change", (e) => {
+  _repCase = e.target.value; _repFilter = "all"; loadReputation(); });
+document.getElementById("rep-mine")?.addEventListener("change", (e) => {
+  document.getElementById("rep-mine-box").hidden = !e.target.checked; loadReputation(); });
+document.getElementById("rep-mine-text")?.addEventListener("input", () => {
+  const n = repMineLines().length;
+  document.getElementById("rep-mine-count").textContent = n ? `${n} line(s)` : "";
+});
+document.getElementById("rep-run")?.addEventListener("click", async () => {
+  const summary = document.getElementById("rep-summary");
+  const mine = repMineLines();
+  const force = document.getElementById("rep-force").checked;
+  if (!_repCase && !mine.length) {
+    summary.className = "status bad-text"; summary.textContent = "Pick a case or add indicators of your own."; return;
+  }
+  const body = _repCase ? { force, extra: mine } : { force, indicators: mine };
+  const r = await fetch(repUrl(), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) {
+    const j = await r.json().catch(() => ({}));
+    summary.className = "status bad-text"; summary.textContent = j.detail || r.statusText; return;
+  }
+  loadReputation();
+});
+document.getElementById("rep-stop")?.addEventListener("click", async () => {
+  await fetch(repUrl(), { method: "DELETE" });
+  loadReputation();
+});
+const PROV_KINDS = { vt: ["file", "domain", "ip", "url"], mb: ["file"], abuseipdb: ["ip"] };
+
+async function loadRepSettings() {
+  try {
+    const j = await (await fetch("/api/settings/reputation")).json();
+    document.getElementById("vt-key").placeholder = j.vt.configured ? `set (${j.vt.hint})` : "not set";
+    document.getElementById("abuseipdb-key").placeholder = j.abuseipdb.configured ? `set (${j.abuseipdb.hint})` : "not set";
+    const mb = document.getElementById("mb-key-state");
+    mb.className = "status " + (j.mb.configured ? "ok-text" : "bad-text");
+    mb.textContent = j.mb.configured ? `set (${j.mb.hint})` : "not set";
+    document.getElementById("vt-premium").checked = !!j.vt_premium;
+    document.getElementById("rep-auto").checked = !!j.auto;
+  } catch (_) { /* optional */ }
+}
+
+async function saveRepSettings(body, msgId) {
+  const msg = document.getElementById(msgId);
+  if (msg) { msg.className = "status"; msg.textContent = "Saving…"; }
+  try {
+    const r = await fetch("/api/settings/reputation", { method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.detail || r.statusText);
+    if (msg) { msg.className = "status ok-text"; msg.textContent = "Saved."; }
+    loadRepSettings();
+  } catch (err) { if (msg) { msg.className = "status bad-text"; msg.textContent = String(err.message || err); } }
+}
+[["vt-key-save", "vt-key", "vt_key", "vt-key-msg"], ["abuseipdb-key-save", "abuseipdb-key", "abuseipdb_key", "abuseipdb-key-msg"]]
+  .forEach(([btn, inp, field, msg]) => document.getElementById(btn)?.addEventListener("click", () => {
+    const el = document.getElementById(inp);
+    saveRepSettings({ [field]: el.value.trim() }, msg).then(() => { el.value = ""; });
+  }));
+document.getElementById("vt-premium")?.addEventListener("change", (e) => saveRepSettings({ vt_premium: e.target.checked }, "vt-key-msg"));
+document.getElementById("rep-auto")?.addEventListener("change", (e) => saveRepSettings({ auto: e.target.checked }, "rep-auto-msg"));
 
 const SIM_FIELDS = [["sim-short-len", "short_len"], ["sim-short-dist", "short_dist"], ["sim-long-len", "long_len"],
   ["sim-long-dist", "long_dist"], ["sim-xlong-dist", "xlong_dist"], ["sim-min-len", "min_len"]];
@@ -8713,6 +8904,7 @@ function setupTabs() {
       views.forEach((v) => { v.hidden = v.getAttribute("data-view") !== target; });
       if (target === "diagnostics") loadDiagnostics();
       if (target === "marks") loadMarks(_openCaseId);
+      if (target === "reputation") openReputation();
       if (target === "tasks") loadTasks();
       if (target === "cases") loadCases();
       if (target === "reports") loadReports(_openCaseId);

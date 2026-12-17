@@ -499,6 +499,9 @@ class TaskManager:
                 task.state = _FINAL_FROM_SUMMARY.get(summary.get("state", "completed"), COMPLETED)
         _append_attempt(paths, task)
         log.info("Task %s finished: %s (%.1fs)", tid, task.state, task.duration_s or 0.0)
+        if task.type == "analyze" and task.state == COMPLETED:
+            from . import reputation
+            reputation.auto_after_analysis(paths.root)   # only when the analyst turned it on
 
     def _process_netcheck(self, task: Task, paths: CasePaths) -> None:
         from . import netcheck

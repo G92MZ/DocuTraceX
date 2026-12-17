@@ -34,6 +34,7 @@
       <div class="tab-group-items">
       <button class="tab" type="button" data-view="components"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path class="duo" d="M12 2 3 7l9 5 9-5-9-5z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/></svg><span>Components</span></button>
       <button class="tab" type="button" data-view="marks"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path class="duo" d="M6 3h12v18l-6-4-6 4z"/></svg><span>Marks</span></button>
+      <button class="tab" type="button" data-view="reputation" title="What VirusTotal, MalwareBazaar and AbuseIPDB know about the case's hashes, domains, IPs and URLs (looked up, never uploaded)"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path class="duo" d="M12 2.5 4 5.5v6c0 5 3.4 8.6 8 10 4.6-1.4 8-5 8-10v-6z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg><span>Reputation</span></button>
       <button class="tab" type="button" data-view="reports"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path class="duo" d="M14 2H6v20h12V6z"/><path d="M14 2v4h4M9 13h6M9 17h6M9 9h2"/></svg><span>Reports</span></button>
       </div>
     </div>
@@ -176,6 +177,34 @@
         <div id="marks-filters" class="subtabs"></div>
         <div id="marks-body">
           <p class="hint-line">Select a case in Overview to triage its findings.</p>
+        </div>
+      </section>
+    </div>
+    <div class="view" data-view="reputation" hidden>
+      <section class="panel">
+        <div class="diag-head">
+          <h2>Reputation</h2>
+          <span id="rep-summary" class="status"></span>
+        </div>
+        <div class="rep-controls">
+          <label class="hint-line">Case
+            <select id="rep-case-sel" class="conc-input" style="width:auto"><option value="">— no case: only my own indicators —</option></select></label>
+          <label class="hint-line"><input id="rep-mine" type="checkbox"> Add indicators of my own</label>
+          <div id="rep-mine-box" hidden>
+            <textarea id="rep-mine-text" rows="5" spellcheck="false"
+              placeholder="One per line: hashes (MD5 / SHA-1 / SHA-256), IPs, domains, URLs — defanged is fine (hxxp, [.])"></textarea>
+            <div id="rep-mine-count" class="hint-line"></div>
+          </div>
+          <div class="comp-actions">
+            <button id="rep-run" class="btn btn-primary btn-sm" type="button">Look up</button>
+            <button id="rep-stop" class="btn btn-ghost btn-sm" type="button" hidden>Stop</button>
+            <label class="hint-line"><input id="rep-force" type="checkbox"> ignore the day's cache</label>
+          </div>
+          <div id="rep-case" class="hint-line"></div>
+        </div>
+        <div id="rep-filters" class="subtabs"></div>
+        <div id="rep-body">
+          <p class="hint-line">Pick a case, or add indicators of your own, and press Look up.</p>
         </div>
       </section>
     </div>
@@ -516,7 +545,7 @@
           <h2>Settings</h2>
           <span id="settings-status" class="status"></span>
         </div>
-        <nav class="settings-nav"><a href="#set-network" class="btn btn-ghost btn-sm" data-settings-jump="set-network">Network</a> <a href="#set-org" class="btn btn-ghost btn-sm" data-settings-jump="set-org">Your organisation</a> <a href="#set-email" class="btn btn-ghost btn-sm" data-settings-jump="set-email">Email intelligence</a> <a href="#set-rules" class="btn btn-ghost btn-sm" data-settings-jump="set-rules">Detection rules</a></nav>
+        <nav class="settings-nav"><a href="#set-network" class="btn btn-ghost btn-sm" data-settings-jump="set-network">Network</a> <a href="#set-org" class="btn btn-ghost btn-sm" data-settings-jump="set-org">Your organisation</a> <a href="#set-intel" class="btn btn-ghost btn-sm" data-settings-jump="set-intel">Threat intelligence</a> <a href="#set-email" class="btn btn-ghost btn-sm" data-settings-jump="set-email">Email intelligence</a> <a href="#set-rules" class="btn btn-ghost btn-sm" data-settings-jump="set-rules">Detection rules</a></nav>
         <section class="settings-group" id="set-network">
           <h3 class="settings-group-title">Network</h3>
           <p class="hint-line">How the network checks reach the internet. Nothing goes out unless you press <b>Check</b>.</p>
@@ -613,6 +642,43 @@
         <div class="hint-line"><button id="trusted-save" class="btn btn-ghost btn-sm" type="button">Save</button>
           <button id="trusted-restore" class="btn btn-ghost btn-sm" type="button">Restore defaults</button>
           <span id="trusted-msg" class="status"></span></div>
+          </div>
+        </section>
+        <section class="settings-group" id="set-intel">
+          <h3 class="settings-group-title">Threat intelligence</h3>
+          <p class="hint-line">Keys for the Reputation tab: hashes, domains, IPs and URLs of a case are <b>looked up</b>
+            (never uploaded), through the proxy above when one is set. Indicators that say nothing or should not leave
+            (private / documentation IPs, reserved names, trusted services, your organisation's domains) are skipped.
+            Answers are cached for a day. Keys are stored only in this installation.</p>
+          <div class="settings-card" id="set-vt">
+            <h4 class="settings-card-title">VirusTotal</h4>
+        <div class="hint-line">API key (<a href="https://www.virustotal.com/gui/my-apikey" target="_blank" rel="noopener noreferrer">your
+          API key</a>; files, domains, IPs, URLs):
+          <input id="vt-key" type="password" autocomplete="off" spellcheck="false" placeholder="not set" style="width:26em">
+          <button id="vt-key-save" class="btn btn-ghost btn-sm" type="button">Save</button>
+          <span id="vt-key-msg" class="status"></span></div>
+        <div class="hint-line"><label><input id="vt-premium" type="checkbox"> Premium / enterprise key: no pacing
+          (unticked: 3 lookups a minute and 450 a day, below the free key's 4 / 500). The free public API is for personal,
+          non-commercial use; at work use your organisation's key.</label></div>
+          </div>
+          <div class="settings-card" id="set-mb">
+            <h4 class="settings-card-title">MalwareBazaar</h4>
+        <div class="hint-line">Uses the abuse.ch Auth-Key set under Email intelligence → Reputation lists (the same free key
+          as URLhaus): <span id="mb-key-state" class="status"></span></div>
+          </div>
+          <div class="settings-card" id="set-abuseipdb">
+            <h4 class="settings-card-title">AbuseIPDB</h4>
+        <div class="hint-line">API key (<a href="https://www.abuseipdb.com/account/api" target="_blank" rel="noopener noreferrer">your
+          API key</a>; IPs, 1,000 checks a day on the free plan):
+          <input id="abuseipdb-key" type="password" autocomplete="off" spellcheck="false" placeholder="not set" style="width:26em">
+          <button id="abuseipdb-key-save" class="btn btn-ghost btn-sm" type="button">Save</button>
+          <span id="abuseipdb-key-msg" class="status"></span></div>
+          </div>
+          <div class="settings-card" id="set-rep-auto">
+            <h4 class="settings-card-title">When to look up</h4>
+        <div class="hint-line"><label><input id="rep-auto" type="checkbox"> Look every new case up when its analysis ends
+          (unticked: only when you press "Look up" in the Reputation tab)</label>
+          <span id="rep-auto-msg" class="status"></span></div>
           </div>
         </section>
         <section class="settings-group" id="set-email">
