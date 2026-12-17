@@ -1,4 +1,4 @@
-## 1.391.0 — 2026-12-17 (#PR)
+## 1.391.0 — 2026-12-17 (#509)
 
 **Reputation: what VirusTotal, MalwareBazaar and AbuseIPDB know about a case**
 
