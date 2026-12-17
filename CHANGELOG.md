@@ -1,3 +1,10 @@
+## 1.388.0 — 2026-12-17 (#PR)
+
+**Code: Alcatraz's instruction mutation folded back**
+
+- Code protected with Alcatraz is cleaned up before the analysis: string addresses hidden behind an extra subtraction, constants built from chains of arithmetic, and import calls hidden behind overlapping instructions are restored to the plain instruction (thousands per program).
+- More of the program's strings and API calls appear again, and the analysis of such programs is several times faster (a 200-second case now takes 40 seconds).
+
 ## 1.387.1 — 2026-12-17 (#504)
 
 **Code: the Perses call emulation runs in a process of its own**
