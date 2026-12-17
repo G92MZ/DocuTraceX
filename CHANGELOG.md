@@ -1,3 +1,9 @@
+## 1.387.1 — 2026-12-17 (#504)
+
+**Code: the Perses call emulation runs in a process of its own**
+
+- Working out the calls Perses hides behind `ret` now runs in a separate, resource-limited process, like the Go Garble string recovery: if the emulator crashes or runs out of memory or time on a hostile file, that file is simply analysed as it is and the analysis goes on.
+
 ## 1.387.0 — 2026-12-17 (#503)
 
 **Code: programs protected with Perses, Alcatraz or es3n1n's obfuscator read like the original**

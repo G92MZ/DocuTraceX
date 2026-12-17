@@ -725,3 +725,27 @@ def test_ret_hidden_call_undoing_is_bounded(tmp_path: Path, monkeypatch: pytest.
     gone = tmp_path / "gone.exe"
     monkeypatch.setattr(demutate, "patched", lambda p: (gone, {"call": 1}))
     assert ca._work_copy(src) == (src, {})
+
+
+def test_ret_hidden_call_emulation_runs_in_its_own_process(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Unicorn (GPL-2) is never imported by DocuTraceX itself, and a crash of the emulator ends the child,
+    not the analysis: the file is then analysed as it is."""
+    import subprocess
+    import sys
+
+    from docutracex.codeanalysis import demutate
+    data = ms.perses_style_calls_exe()
+    assert sorted(k for *_, k in demutate.patches(data)) == ["call", "import", "jmp"]
+    sample = tmp_path / "p.exe"
+    sample.write_bytes(data)
+    code = ("import sys; sys.path.insert(0, %r); from pathlib import Path; from docutracex.codeanalysis import "
+            "demutate; n = len(demutate.patches(Path(%r).read_bytes())); print(n, 'unicorn' in sys.modules)"
+            % (str(Path(ca.__file__).parents[2]), str(sample)))
+    assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True).stdout.split() == ["3", "False"]
+    crash = Path(demutate.__file__).with_name("_crash_emu_test.py")
+    crash.write_text("import os\nos.abort()\n")
+    try:
+        monkeypatch.setattr(demutate, "_SCRIPT", crash)
+        assert demutate.patches(data) == []
+    finally:
+        crash.unlink()
