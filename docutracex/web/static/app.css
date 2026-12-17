@@ -1300,3 +1300,6 @@ td.recipe { font-size: 12px; line-height: 1.9; }
 table.cases.rep td.prov { min-width: 11em; font-size: 12px; line-height: 1.45; }
 table.cases.rep td.mono { max-width: 30em; }
 table.cases.rep td.where { max-width: 22em; color: var(--text-dim); }
+.rep-controls { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 12px; }
+.rep-controls select { max-width: 42em; margin-left: 6px; }
+#rep-mine-text { width: min(100%, 60em); font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; }

@@ -6680,63 +6680,77 @@ function repCell(prov, r) {
   return bits.join("<br>");
 }
 
-async function loadReputation(analysisId) {
+let _repCase = null;   // the case picked in the Reputation tab ("" = none: only the analyst's indicators)
+
+function repMineLines() {
+  if (!document.getElementById("rep-mine").checked) return [];
+  return document.getElementById("rep-mine-text").value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+}
+
+async function fillRepCases() {
+  const sel = document.getElementById("rep-case-sel");
+  try {
+    const list = await fetch("/api/cases").then((r) => r.json());
+    const cur = _repCase ?? _openCaseId ?? "";
+    sel.innerHTML = `<option value="">— no case: only my own indicators —</option>` + list.map((c) =>
+      `<option value="${escapeHtml(c.analysis_id)}">${escapeHtml(c.filename || "")} · ${escapeHtml(c.analysis_id)}</option>`).join("");
+    sel.value = list.some((c) => c.analysis_id === cur) ? cur : "";
+    _repCase = sel.value;
+  } catch (_) { /* keep what is there */ }
+}
+
+function repUrl() {
+  return _repCase ? `/api/cases/${encodeURIComponent(_repCase)}/reputation` : "/api/reputation/adhoc";
+}
+
+async function openReputation() {
+  if (_repCase === null) _repCase = _openCaseId || "";
+  await fillRepCases();
+  loadReputation();
+}
+
+async function loadReputation() {
   clearTimeout(_repTimer);
   const summary = document.getElementById("rep-summary"), caseLine = document.getElementById("rep-case");
-  const actions = document.getElementById("rep-actions"), filters = document.getElementById("rep-filters");
-  const body = document.getElementById("rep-body");
-  if (!analysisId) {
-    summary.textContent = ""; caseLine.textContent = ""; actions.innerHTML = ""; filters.innerHTML = "";
-    body.innerHTML = `<p class="hint-line">Select a case in Overview to look its indicators up.</p>`;
-    return;
-  }
+  const filters = document.getElementById("rep-filters"), body = document.getElementById("rep-body");
   let d;
   try {
-    d = await fetch(`/api/cases/${encodeURIComponent(analysisId)}/reputation`).then((r) => r.json());
+    d = await fetch(repUrl()).then((r) => r.json());
   } catch (err) { body.innerHTML = `<p class="bad-text">${escapeHtml(String(err))}</p>`; return; }
   const st = d.settings || {};
   const keysSet = ["vt", "mb", "abuseipdb"].filter((k) => (st[k] || {}).configured);
-  caseLine.innerHTML = `Case <span class="mono">${escapeHtml(analysisId)}</span> · keys: `
-    + (keysSet.length ? keysSet.map((k) => REP_PROV[k]).join(", ")
-      : `<span class="bad-text">none</span>`)
-    + ` · <a href="#" data-settings-jump="set-intel">set the keys in Settings</a>`;
   const running = d.state === "running";
-  actions.innerHTML = running
-    ? `<button id="rep-stop" class="btn btn-ghost btn-sm" type="button">Stop</button>`
-    : `<button id="rep-run" class="btn btn-primary btn-sm" type="button" ${keysSet.length ? "" : "disabled"}>Look up</button>
-       <label class="hint-line"><input id="rep-force" type="checkbox"> ignore the day's cache</label>`;
-  document.getElementById("rep-run")?.addEventListener("click", async () => {
-    const r = await fetch(`/api/cases/${encodeURIComponent(analysisId)}/reputation`, { method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ force: document.getElementById("rep-force").checked }) });
-    if (!r.ok) { const j = await r.json().catch(() => ({})); summary.className = "status bad-text"; summary.textContent = j.detail || r.statusText; return; }
-    loadReputation(analysisId);
-  });
-  document.getElementById("rep-stop")?.addEventListener("click", async () => {
-    await fetch(`/api/cases/${encodeURIComponent(analysisId)}/reputation`, { method: "DELETE" });
-    loadReputation(analysisId);
-  });
+  document.getElementById("rep-run").hidden = running;
+  document.getElementById("rep-run").disabled = !keysSet.length;
+  document.getElementById("rep-stop").hidden = !running;
+  const est = d.estimate || {};
+  const lk = Object.entries(est.lookups || {}).filter(([, n]) => n).map(([p, n]) => `${n} in ${REP_PROV[p]}`);
+  const mine = repMineLines().length;
+  caseLine.innerHTML = `Keys: ` + (keysSet.length ? keysSet.map((k) => REP_PROV[k]).join(", ") : `<span class="bad-text">none</span>`)
+    + ` (<a href="#" data-settings-jump="set-intel">Settings</a>)`
+    + (lk.length && !running ? ` · ${_repCase ? "this case" : "last run"}: ${lk.join(", ")}`
+      + (est.minutes >= 1 ? ` — about ${Math.ceil(est.minutes)} min at a gentle pace (below each service's quota)` : "") : "")
+    + (mine ? ` · +${mine} of your own` : "");
   const items = d.items || [];
   const pr = d.progress || {};
   const c = d.counts || {};
   summary.className = "status " + ((c.malicious || 0) ? "bad-text" : (c.suspicious || 0) ? "warn-text" : "");
-  summary.textContent = d.state === "never" ? "Not looked up yet"
+  summary.textContent = d.state === "never" ? (_repCase ? "Not looked up yet" : "")
     : running ? `Looking up… ${pr.done || 0}/${pr.total || 0}`
     : `${c.malicious || 0} malicious · ${c.suspicious || 0} suspicious · ${c.clean || 0} clean · ${c.unknown || 0} not known`
       + (d.finished_utc ? ` · ${d.finished_utc.replace("T", " ").replace("Z", " UTC")}` : "");
   if (!items.length) {
     filters.innerHTML = "";
-    body.innerHTML = `<p class="hint-line">${d.state === "never" ? "Press Look up to ask the services with a key set about this case's hashes, domains, IPs and URLs. Nothing is uploaded."
-      : "No indicators in this case."}</p>`;
+    body.innerHTML = `<p class="hint-line">${_repCase ? "No indicators in this case." : "Add indicators of your own (tick the box above) and press Look up."}</p>`;
   } else {
     const counted = (f) => items.filter(f).length;
     const chips = [["all", "All", () => true], ["hits", "Malicious / suspicious", (i) => ["malicious", "suspicious"].includes(i.verdict)],
       ["file", "Files", (i) => i.kind === "file"], ["net", "Network", (i) => i.kind !== "file"],
-      ["skipped", "Skipped", (i) => !!i.skip]];
-    filters.innerHTML = chips.map(([id, label, f]) =>
+      ["mine", "Mine", (i) => !!i.manual], ["skipped", "Skipped", (i) => !!i.skip]];
+    filters.innerHTML = chips.filter(([id, , f]) => id !== "mine" || counted(f)).map(([id, label, f]) =>
       `<button class="subtab${id === _repFilter ? " is-active" : ""}" data-filter="${id}">${subtabLabel(`${label} (${counted(f)})`)}</button>`).join("");
     filters.querySelectorAll(".subtab").forEach((b) => b.addEventListener("click", () => {
-      _repFilter = b.dataset.filter; loadReputation(analysisId); }));
+      _repFilter = b.dataset.filter; loadReputation(); }));
     const pick = (chips.find(([id]) => id === _repFilter) || chips[0])[2];
     const rank = { malicious: 0, suspicious: 1, clean: 3, unknown: 2 };
     const shown = items.filter(pick).sort((a, b) => (a.skip ? 9 : rank[a.verdict] ?? 5) - (b.skip ? 9 : rank[b.verdict] ?? 5));
@@ -6747,15 +6761,43 @@ async function loadReputation(analysisId) {
       + shown.map((i) => {
         const v = i.skip ? `<span class="badge badge-muted" title="${escapeHtml(i.skip)}">Skipped</span><br><span class="hint-line">${escapeHtml(i.skip)}</span>`
           : i.verdict ? `<span class="badge ${REP_VERDICT[i.verdict][1]}">${REP_VERDICT[i.verdict][0]}</span>`
-          : `<span class="hint-line">${running ? "pending…" : "—"}</span>`;
+          : `<span class="hint-line">${running ? "pending…" : "to look up"}</span>`;
         const cells = provs.map((p) => `<td class="prov">${i.skip || !PROV_KINDS[p].includes(i.kind) ? `<span class="hint-line">—</span>` : repCell(p, (i.results || {})[p])}</td>`).join("");
         return `<tr><td>${REP_KIND[i.kind] || escapeHtml(i.kind)}</td><td class="mono">${escapeHtml(i.value)}</td>`
           + `<td class="where">${escapeHtml(i.where || "")}</td><td>${v}</td>${cells}</tr>`;
       }).join("") + `</tbody></table>`;
   }
   const view = document.querySelector('.view[data-view="reputation"]');
-  if (running && view && !view.hidden) _repTimer = setTimeout(() => loadReputation(analysisId), 4000);
+  if (running && view && !view.hidden) _repTimer = setTimeout(loadReputation, 4000);
 }
+
+document.getElementById("rep-case-sel")?.addEventListener("change", (e) => {
+  _repCase = e.target.value; _repFilter = "all"; loadReputation(); });
+document.getElementById("rep-mine")?.addEventListener("change", (e) => {
+  document.getElementById("rep-mine-box").hidden = !e.target.checked; loadReputation(); });
+document.getElementById("rep-mine-text")?.addEventListener("input", () => {
+  const n = repMineLines().length;
+  document.getElementById("rep-mine-count").textContent = n ? `${n} line(s)` : "";
+});
+document.getElementById("rep-run")?.addEventListener("click", async () => {
+  const summary = document.getElementById("rep-summary");
+  const mine = repMineLines();
+  const force = document.getElementById("rep-force").checked;
+  if (!_repCase && !mine.length) {
+    summary.className = "status bad-text"; summary.textContent = "Pick a case or add indicators of your own."; return;
+  }
+  const body = _repCase ? { force, extra: mine } : { force, indicators: mine };
+  const r = await fetch(repUrl(), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) {
+    const j = await r.json().catch(() => ({}));
+    summary.className = "status bad-text"; summary.textContent = j.detail || r.statusText; return;
+  }
+  loadReputation();
+});
+document.getElementById("rep-stop")?.addEventListener("click", async () => {
+  await fetch(repUrl(), { method: "DELETE" });
+  loadReputation();
+});
 const PROV_KINDS = { vt: ["file", "domain", "ip", "url"], mb: ["file"], abuseipdb: ["ip"] };
 
 async function loadRepSettings() {
@@ -8862,7 +8904,7 @@ function setupTabs() {
       views.forEach((v) => { v.hidden = v.getAttribute("data-view") !== target; });
       if (target === "diagnostics") loadDiagnostics();
       if (target === "marks") loadMarks(_openCaseId);
-      if (target === "reputation") loadReputation(_openCaseId);
+      if (target === "reputation") openReputation();
       if (target === "tasks") loadTasks();
       if (target === "cases") loadCases();
       if (target === "reports") loadReports(_openCaseId);

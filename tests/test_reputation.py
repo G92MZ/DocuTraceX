@@ -189,3 +189,68 @@ def test_without_keys_nothing_starts(store: dict, tmp_path: Path) -> None:
     store["abusech"] = {}
     with pytest.raises(ValueError):
         reputation.start(_case(tmp_path))
+
+
+def test_indicators_typed_by_the_analyst_are_recognised() -> None:
+    c = reputation.classify
+    assert c("D" * 64) == {"kind": "file", "value": "d" * 64} and c("e" * 32)["kind"] == "file"
+    assert c("8.8.4.4") == {"kind": "ip", "value": "8.8.4.4"} and c("2001:4860:4860::8844")["kind"] == "ip"
+    assert c("hxxp://pago-factura[.]top/f/2026-0187.bin") == {"kind": "url",
+                                                              "value": "http://pago-factura.top/f/2026-0187.bin"}
+    assert c("Pago-Factura[.]Top") == {"kind": "domain", "value": "pago-factura.top"}
+    assert c("factura 2026-0187") is None and c("not_a_domain") is None and c("") is None
+    items, bad = reputation.manual_items(["8.8.4.4", "8.8.4.4", "198.51.100.23", "cdn.factura.example",
+                                          "pago-factura.top", "???"])
+    by = {i["value"]: i for i in items}
+    assert len(items) == 4 and bad == ["???"] and all(i["where"] == "added by you" for i in items)
+    assert by["198.51.100.23"]["skip"] and by["cdn.factura.example"]["skip"] and "skip" not in by["pago-factura.top"]
+
+
+def test_without_a_case_only_the_analysts_indicators_are_looked_up(store: dict, tmp_path: Path,
+                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(reputation._Pacer, "wait", lambda self, stop: None)
+    mine, bad = reputation.manual_items([DLL_SHA, "8.8.4.4", "nonsense here"])
+    s = FakeSession()
+    res = reputation.run(None, session=s, extra_items=mine, rejected=["nonsense here"])
+    assert [i["value"] for i in res["items"]] == [DLL_SHA, "8.8.4.4"] and "1 line(s)" in res["notes"]["input"]
+    assert res["items"][0]["verdict"] == "malicious"
+    assert (settings.tools_dir / "reputation" / "adhoc.json").is_file()
+    assert reputation.state(None)["items"][0]["value"] == DLL_SHA
+    with pytest.raises(ValueError):
+        reputation.start(None, extra=["nonsense"])
+
+
+def test_a_case_run_takes_the_analysts_extra_indicators(store: dict, tmp_path: Path,
+                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(reputation._Pacer, "wait", lambda self, stop: None)
+    root = _case(tmp_path)
+    before = reputation.state(root)
+    assert before["state"] == "never" and any(i["value"] == DLL_SHA for i in before["items"])     # preview
+    assert before["estimate"]["lookups"]["vt"] > 0 and before["estimate"]["minutes"] > 0
+    mine, _bad = reputation.manual_items(["9.9.9.9", DLL_SHA])
+    res = reputation.run(root, session=FakeSession(), extra_items=mine)
+    added = [i for i in res["items"] if i.get("manual")]
+    assert [i["value"] for i in added] == ["9.9.9.9"]              # the DLL is in the case already
+
+
+def test_a_429_waits_and_tries_once_more(store: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(reputation._Pacer, "wait", lambda self, stop: None)
+
+    class Busy(FakeSession):
+        n = 0
+
+        def request(self, method: str, url: str, **kw: Any) -> FakeResp:
+            if "abuseipdb" in url and Busy.n == 0:
+                Busy.n += 1
+                return FakeResp(429, None)
+            return super().request(method, url, **kw)
+    waits: list[float] = []
+    mine, _ = reputation.manual_items(["8.8.4.4"])
+    res = reputation.run(None, session=Busy(), extra_items=mine, sleep=waits.append)
+    assert waits == [reputation.BACKOFF_S] and res["items"][0]["results"]["abuseipdb"]["score"] == 0
+    assert "abuseipdb" not in res["notes"]
+
+
+def test_pacing_stays_under_each_services_quota() -> None:
+    assert reputation.PACE["vt"][0] < 4 and reputation.PACE["vt"][1] < 500
+    assert reputation.PACE["abuseipdb"][1] < 1000

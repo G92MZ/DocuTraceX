@@ -11,8 +11,13 @@ hashes the sample's content carries, are looked up — never uploaded:
 Before anything leaves the machine, indicators that say nothing or that should not be sent are left out and
 listed as skipped: private, reserved and documentation IPs; reserved names (``.example``, ``.test``,
 ``.local``…); the trusted services and the organisation's own domains (Settings). Answers are cached for a
-day for every case (``tools/reputation/cache.json``), VirusTotal is paced to the key's quota (4 a minute and
-500 a day on a free key), and the case result is written after each answer so the tab fills while it runs.
+day for every case (``tools/reputation/cache.json``). Every provider is paced below its quota and shared
+by all runs (a free VirusTotal key: 3 a minute and 450 a day, under its 4 / 500); an HTTP 429 waits a
+minute and tries once more before that provider is left for the run. The result is written after each answer
+so the tab fills while it runs.
+
+The analyst can add indicators of their own (hashes, IPs, domains, URLs, defanged or not) to a case's run, or
+look only those up with no case (``tools/reputation/adhoc.json``).
 
 Keys live in ``config/settings.json`` (``reputation``) and are never shown back in full.
 """
@@ -34,7 +39,6 @@ from .storage import CasePaths, read_json, write_json, write_subresult
 log = get_logger(__name__)
 
 CACHE_TTL_S = 24 * 3600
-VT_FREE_PER_MIN, VT_FREE_PER_DAY = 4, 500
 MAX_CONTENT_HASHES = 20        # hashes found in the sample's text (often keys or ids, not files)
 TIMEOUT_S = 30
 _RESERVED_TLDS = ("example", "test", "invalid", "localhost", "local", "lan", "internal", "home", "corp",
@@ -349,102 +353,222 @@ def _cache_put(prov: str, kind: str, value: str, res: dict[str, Any]) -> None:
 
 
 class _Pacer:
-    """At most ``per_min`` calls in any 60 s and ``per_day`` in this process's day (0 = no limit)."""
+    """At most ``per_min`` calls in any 60 s and ``per_day`` a day (0 = no limit), shared by every run of the
+    process (two cases looked up at once share one quota). Waiting is interruptible."""
 
     def __init__(self, per_min: int, per_day: int, sleep: Callable[[float], None] = time.sleep):
         self.per_min, self.per_day, self.sleep = per_min, per_day, sleep
         self.calls: list[float] = []
-        self.day = 0
+        self.day, self.day_key = 0, time.strftime("%Y-%m-%d")
+        self.lock = threading.Lock()
 
     def wait(self, stop: threading.Event) -> None:
-        if self.per_day and self.day >= self.per_day:
-            raise QuotaExhausted(f"daily quota of {self.per_day} lookups reached")
-        if self.per_min:
-            while True:
+        while True:
+            with self.lock:
+                today = time.strftime("%Y-%m-%d")
+                if today != self.day_key:
+                    self.day, self.day_key = 0, today
+                if self.per_day and self.day >= self.per_day:
+                    raise QuotaExhausted(f"today's budget of {self.per_day} lookups is spent (resumes tomorrow)")
                 now = time.monotonic()
                 self.calls = [t for t in self.calls if now - t < 60]
-                if len(self.calls) < self.per_min or stop.is_set():
-                    break
-                self.sleep(min(60 - (now - self.calls[0]) + 0.2, 5))
-        self.calls.append(time.monotonic())
-        self.day += 1
+                if not self.per_min or len(self.calls) < self.per_min or stop.is_set():
+                    self.calls.append(now)
+                    self.day += 1
+                    return
+                pause = min(60 - (now - self.calls[0]) + 0.5, 5)
+            self.sleep(pause)
 
 
-_VT_PACER: _Pacer | None = None
+# Gentler than each service's limit, so a long case never gets the key throttled or blocked:
+# (per minute, per day) for a free key; VirusTotal's own free quota is 4 / min and 500 / day,
+# AbuseIPDB's 1,000 / day, MalwareBazaar's unpublished (fair use).
+PACE = {"vt": (3, 450), "vt_premium": (30, 0), "mb": (10, 0), "abuseipdb": (10, 900)}
+BACKOFF_S = 70                 # after an HTTP 429: wait this long, try once more, then leave that provider
+_PACERS: dict[str, _Pacer] = {}
+_PACERS_LOCK = threading.Lock()
 
 
-def _vt_pacer() -> _Pacer:
-    global _VT_PACER
-    premium = options()["vt_premium"]
-    want = (0, 0) if premium else (VT_FREE_PER_MIN, VT_FREE_PER_DAY)
-    if _VT_PACER is None or (_VT_PACER.per_min, _VT_PACER.per_day) != want:
-        _VT_PACER = _Pacer(*want)
-    return _VT_PACER
+def _pacer(prov: str) -> _Pacer:
+    name = "vt_premium" if prov == "vt" and options()["vt_premium"] else prov
+    with _PACERS_LOCK:
+        if name not in _PACERS:
+            _PACERS[name] = _Pacer(*PACE[name])
+        return _PACERS[name]
+
+
+def estimate(items: list[dict[str, Any]], providers: list[str]) -> dict[str, Any]:
+    """How many lookups a run asks of each provider, and about how long the pacing makes it take."""
+    n = {p: sum(1 for i in items if not i.get("skip") and i["kind"] in PROVIDERS[p]["kinds"]) for p in providers}
+    mins = 0.0
+    for p, c in n.items():
+        per_min = PACE["vt_premium" if p == "vt" and options()["vt_premium"] else p][0]
+        mins = max(mins, c / per_min if per_min else 0)
+    return {"lookups": n, "minutes": round(mins, 1)}
+
+
+# ------------------------------------------------------------------ indicators the analyst types
+_HEX = set("0123456789abcdef")
+
+
+def classify(raw: str) -> dict[str, Any] | None:
+    """One indicator typed or pasted by the analyst: a hash (MD5 / SHA-1 / SHA-256), an IP, a URL or a domain.
+    Defanged forms are accepted (``hxxp``, ``[.]``). None when it is none of those."""
+    v = (raw or "").strip().strip("\"'<>,;")
+    v = v.replace("[.]", ".").replace("(.)", ".").replace("[:]", ":")
+    if v.lower().startswith(("hxxp://", "hxxps://")):
+        v = "http" + v[4:]
+    if not v or len(v) > 2048 or any(c.isspace() for c in v):
+        return None
+    low = v.lower()
+    if len(low) in (32, 40, 64) and set(low) <= _HEX:
+        return {"kind": "file", "value": low}
+    try:
+        return {"kind": "ip", "value": str(ipaddress.ip_address(v.strip("[]")))}
+    except ValueError:
+        pass
+    if low.startswith(("http://", "https://")) and _url_host(v):
+        return {"kind": "url", "value": v}
+    h = low.rstrip(".")
+    labels = h.split(".")
+    if len(labels) >= 2 and all(0 < len(x) <= 63 and all(c.isalnum() or c == "-" for c in x) for x in labels) \
+            and labels[-1].isalpha():
+        return {"kind": "domain", "value": h}
+    return None
+
+
+def manual_items(lines: list[str]) -> tuple[list[dict[str, Any]], list[str]]:
+    """The analyst's indicators as items (non-public IPs and reserved names still skipped: no service knows
+    them), and the lines that are no indicator."""
+    out, bad, seen = [], [], set()
+    for raw in lines or []:
+        if not str(raw).strip():
+            continue
+        c = classify(str(raw))
+        if c is None:
+            bad.append(str(raw).strip()[:200])
+            continue
+        if (c["kind"], c["value"]) in seen:
+            continue
+        seen.add((c["kind"], c["value"]))
+        skip = _ip_skip(c["value"]) if c["kind"] == "ip" else None
+        if c["kind"] in ("domain", "url"):
+            host = c["value"] if c["kind"] == "domain" else _url_host(c["value"])
+            if host and host.rsplit(".", 1)[-1] in _RESERVED_TLDS:
+                skip = "reserved name (never registered)"
+        out.append({**c, "where": "added by you", "manual": True, **({"skip": skip} if skip else {})})
+    return out[:500], bad
 
 
 # ------------------------------------------------------------------ the run
 _RUNS: dict[str, threading.Event] = {}
 _RUNS_LOCK = threading.Lock()
+ADHOC = "adhoc"                     # the run with no case: the analyst's own indicators
 
 
-def state(root: Path) -> dict[str, Any]:
-    paths = CasePaths(root.name, cases_dir=root.parent)
-    cur = read_json(paths.subresult("reputation")) or {"state": "never", "items": []}
+def _out_path(root: Path | None) -> Path:
+    if root is None:
+        return settings.tools_dir / "reputation" / "adhoc.json"
+    return CasePaths(root.name, cases_dir=root.parent).subresult("reputation")
+
+
+def _run_key(root: Path | None) -> str:
+    return ADHOC if root is None else root.name
+
+
+def _write(root: Path | None, res: dict[str, Any]) -> None:
+    f = _out_path(root)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    write_json(f, res)
+
+
+def state(root: Path | None) -> dict[str, Any]:
+    """The last run (filled while it runs); before any run, a case's indicators as they will be looked up."""
+    cur = read_json(_out_path(root)) or {"state": "never", "items": []}
     with _RUNS_LOCK:
-        if cur.get("state") == "running" and root.name not in _RUNS:
+        if cur.get("state") == "running" and _run_key(root) not in _RUNS:
             cur["state"] = "stopped"                     # the app restarted mid-run
+    k = keys()
+    providers = [p for p in PROVIDERS if k.get(p)]
+    if cur["state"] == "never" and root is not None:
+        cur["items"] = collect(root)
+    if cur["state"] in ("never", "done", "stopped", "failed"):
+        cur["estimate"] = estimate([i for i in cur.get("items") or [] if not i.get("manual")], providers)
     cur["settings"] = public_settings()
     return cur
 
 
-def start(root: Path, *, force: bool = False) -> dict[str, Any]:
-    """Start the lookups for a case in the background (one run per case at a time)."""
+def start(root: Path | None, *, force: bool = False, extra: list[str] | None = None) -> dict[str, Any]:
+    """Look a case up (``root``), with the analyst's ``extra`` indicators added; or, with no case, only those
+    indicators. In the background, one run per case (and one case-less run) at a time."""
     k = keys()
     if not any(k.values()):
         raise ValueError("no reputation key is set (Settings → Threat intelligence)")
+    mine, bad = manual_items(extra or [])
+    if root is None and not mine:
+        raise ValueError("no indicator to look up" + (f" ({len(bad)} line(s) are no hash, IP, domain or URL)"
+                                                         if bad else ""))
     with _RUNS_LOCK:
-        if root.name in _RUNS:
+        if _run_key(root) in _RUNS:
             return state(root)
-        stop = _RUNS[root.name] = threading.Event()
-    threading.Thread(target=_run_safe, args=(root, stop, force), name=f"reputation-{root.name}",
-                     daemon=True).start()
+        stop = _RUNS[_run_key(root)] = threading.Event()
+    threading.Thread(target=_run_safe, args=(root, stop, force, mine, bad), daemon=True,
+                     name=f"reputation-{_run_key(root)}").start()
     return state(root)
 
 
-def cancel(root: Path) -> None:
+def cancel(root: Path | None) -> None:
     with _RUNS_LOCK:
-        ev = _RUNS.get(root.name)
+        ev = _RUNS.get(_run_key(root))
     if ev:
         ev.set()
 
 
-def _run_safe(root: Path, stop: threading.Event, force: bool) -> None:
+def _run_safe(root: Path | None, stop: threading.Event, force: bool, mine: list[dict[str, Any]],
+              bad: list[str]) -> None:
     try:
-        run(root, stop=stop, force=force)
+        run(root, stop=stop, force=force, extra_items=mine, rejected=bad)
     except Exception as exc:  # noqa: BLE001
-        log.warning("reputation run for %s failed: %s", root.name, exc)
-        paths = CasePaths(root.name, cases_dir=root.parent)
-        cur = read_json(paths.subresult("reputation")) or {}
+        log.warning("reputation run for %s failed: %s", _run_key(root), exc)
+        cur = read_json(_out_path(root)) or {}
         cur.update(state="failed", error=str(exc)[:300], finished_utc=_now())
-        write_subresult(paths, "reputation", cur)
+        _write(root, cur)
     finally:
         with _RUNS_LOCK:
-            _RUNS.pop(root.name, None)
+            _RUNS.pop(_run_key(root), None)
 
 
-def run(root: Path, *, stop: threading.Event | None = None, force: bool = False,
-        session: Any = None) -> dict[str, Any]:
+def _ask(prov: str, s: Any, key: str, item: dict[str, Any], stop: threading.Event,
+         sleep: Callable[[float], None]) -> dict[str, Any]:
+    """One lookup, paced; after a 429 it waits ``BACKOFF_S`` and tries once more."""
+    for attempt in (1, 2):
+        _pacer(prov).wait(stop)
+        try:
+            return LOOKUPS[prov](s, key, item["kind"], item["value"])
+        except QuotaExhausted as exc:
+            if "429" not in str(exc) or attempt == 2 or stop.is_set():
+                raise
+            sleep(BACKOFF_S)
+    raise QuotaExhausted("quota reached (HTTP 429)")
+
+
+def run(root: Path | None, *, stop: threading.Event | None = None, force: bool = False, session: Any = None,
+        extra_items: list[dict[str, Any]] | None = None, rejected: list[str] | None = None,
+        sleep: Callable[[float], None] = time.sleep) -> dict[str, Any]:
     """Look every indicator up with every provider that has a key and knows its kind; returns the result."""
     stop = stop or threading.Event()
-    paths = CasePaths(root.name, cases_dir=root.parent)
     k = keys()
-    items = collect(root)
+    items = collect(root) if root is not None else []
+    have = {(i["kind"], i["value"].lower()) for i in items}
+    items += [i for i in extra_items or [] if (i["kind"], i["value"].lower()) not in have]
     providers = [p for p in PROVIDERS if k.get(p)]
     res: dict[str, Any] = {"state": "running", "started_utc": _now(), "providers": providers,
-                           "items": items, "notes": {}}
+                           "items": items, "notes": {}, "estimate": estimate(items, providers)}
+    if rejected:
+        res["notes"]["input"] = f"{len(rejected)} line(s) are no hash, IP, domain or URL: " + ", ".join(rejected[:5])
     todo = [(i, p) for i in items if not i.get("skip") for p in providers if i["kind"] in PROVIDERS[p]["kinds"]]
     res["progress"] = {"done": 0, "total": len(todo)}
-    write_subresult(paths, "reputation", res)
+    _write(root, res)
     s = session or _session()
     dead: dict[str, str] = {}
     for n, (item, prov) in enumerate(todo, 1):
@@ -458,9 +582,7 @@ def run(root: Path, *, stop: threading.Event | None = None, force: bool = False,
             hit = None if force else _cache_get(prov, item["kind"], item["value"])
             if hit is None:
                 try:
-                    if prov == "vt":
-                        _vt_pacer().wait(stop)
-                    hit = LOOKUPS[prov](s, k[prov], item["kind"], item["value"])
+                    hit = _ask(prov, s, k[prov], item, stop, sleep)
                     _cache_put(prov, item["kind"], item["value"], hit)
                 except QuotaExhausted as exc:
                     dead[prov] = str(exc)
@@ -471,15 +593,15 @@ def run(root: Path, *, stop: threading.Event | None = None, force: bool = False,
             out[prov] = hit
         item["verdict"] = verdict(out)
         res["progress"]["done"] = n
-        write_subresult(paths, "reputation", res)
+        _write(root, res)
     for item in items:
-        if not item.get("skip"):
-            item["verdict"] = verdict(item.get("results") or {})
+        if not item.get("skip") and item.get("results"):
+            item["verdict"] = verdict(item["results"])
     res["counts"] = {v: sum(1 for i in items if i.get("verdict") == v)
                      for v in ("malicious", "suspicious", "clean", "unknown")}
     res["counts"]["skipped"] = sum(1 for i in items if i.get("skip"))
     res.update(state="stopped" if stop.is_set() else "done", finished_utc=_now())
-    write_subresult(paths, "reputation", res)
+    _write(root, res)
     return res
 
 
@@ -490,4 +612,3 @@ def auto_after_analysis(root: Path) -> None:
             start(root)
     except Exception as exc:  # noqa: BLE001
         log.debug("reputation auto-run skipped: %s", exc)
-

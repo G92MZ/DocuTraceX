@@ -86,15 +86,17 @@ each component), domains, IPs and URLs. Indicators are only **looked up, never u
 **Settings → Threat intelligence**:
 
 - **VirusTotal**: your API key ([virustotal.com → API key](https://www.virustotal.com/gui/my-apikey)). A free key is
-  paced to its quota (4 lookups a minute, 500 a day) and is for personal, non-commercial use; tick *Premium /
+  paced below its quota (3 lookups a minute, 450 a day) and is for personal, non-commercial use; tick *Premium /
   enterprise key* for your organisation's key.
 - **MalwareBazaar**: uses the free abuse.ch Auth-Key set under **Settings → Email intelligence**
   ([auth.abuse.ch](https://auth.abuse.ch/)), the same one as the URLhaus list.
 - **AbuseIPDB**: your API key ([abuseipdb.com → API](https://www.abuseipdb.com/account/api)); IPs only.
 
-Then open a case, go to **Reputation** and press **Look up** (or tick *Look every new case up when its analysis ends*).
-Private and documentation IPs, reserved names, trusted services and your organisation's domains are skipped; answers
-are cached for a day.
+Then go to **Reputation**, pick a case and press **Look up** (or tick *Look every new case up when its analysis ends*).
+Tick **Add indicators of my own** to paste hashes, IPs, domains or URLs (one per line, defanged is fine): they are
+looked up with the case, or on their own when no case is picked. Private and documentation IPs, reserved names,
+trusted services and your organisation's domains are skipped; answers are cached for a day. Every service is queried
+below its quota (a free VirusTotal key: 3 a minute, 450 a day), so a large case takes a while: the tab says how long.
 
 ## Dynamic analysis (optional, Windows + WSL 2)
 

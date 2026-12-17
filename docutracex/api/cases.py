@@ -958,10 +958,16 @@ async def get_reputation(analysis_id: str) -> dict:
 
 @router.post("/{analysis_id}/reputation")
 async def start_reputation(analysis_id: str, payload: dict = Body(default={})) -> dict:
-    """Look the case's hashes, domains, IPs and URLs up (``{"force": true}`` skips the day's cache)."""
+    """Look the case's hashes, domains, IPs and URLs up (``{"force": true}`` skips the day's cache;
+    ``{"extra": ["…"]}`` adds indicators of the analyst's own)."""
     from .. import reputation
+    payload = payload or {}
+    extra = payload.get("extra") or []
+    if not isinstance(extra, list):
+        raise HTTPException(status_code=400, detail="extra must be a list of indicators")
     try:
-        return reputation.start(_rep_root(analysis_id), force=bool((payload or {}).get("force")))
+        return reputation.start(_rep_root(analysis_id), force=bool(payload.get("force")),
+                                extra=[str(x) for x in extra[:500]])
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

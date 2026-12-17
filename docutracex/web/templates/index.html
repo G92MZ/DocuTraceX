@@ -186,11 +186,25 @@
           <h2>Reputation</h2>
           <span id="rep-summary" class="status"></span>
         </div>
-        <div id="rep-case" class="hint-line"></div>
-        <div id="rep-actions" class="comp-actions"></div>
+        <div class="rep-controls">
+          <label class="hint-line">Case
+            <select id="rep-case-sel" class="conc-input" style="width:auto"><option value="">— no case: only my own indicators —</option></select></label>
+          <label class="hint-line"><input id="rep-mine" type="checkbox"> Add indicators of my own</label>
+          <div id="rep-mine-box" hidden>
+            <textarea id="rep-mine-text" rows="5" spellcheck="false"
+              placeholder="One per line: hashes (MD5 / SHA-1 / SHA-256), IPs, domains, URLs — defanged is fine (hxxp, [.])"></textarea>
+            <div id="rep-mine-count" class="hint-line"></div>
+          </div>
+          <div class="comp-actions">
+            <button id="rep-run" class="btn btn-primary btn-sm" type="button">Look up</button>
+            <button id="rep-stop" class="btn btn-ghost btn-sm" type="button" hidden>Stop</button>
+            <label class="hint-line"><input id="rep-force" type="checkbox"> ignore the day's cache</label>
+          </div>
+          <div id="rep-case" class="hint-line"></div>
+        </div>
         <div id="rep-filters" class="subtabs"></div>
         <div id="rep-body">
-          <p class="hint-line">Select a case in Overview to look its indicators up.</p>
+          <p class="hint-line">Pick a case, or add indicators of your own, and press Look up.</p>
         </div>
       </section>
     </div>
@@ -644,7 +658,7 @@
           <button id="vt-key-save" class="btn btn-ghost btn-sm" type="button">Save</button>
           <span id="vt-key-msg" class="status"></span></div>
         <div class="hint-line"><label><input id="vt-premium" type="checkbox"> Premium / enterprise key: no pacing
-          (unticked: 4 lookups a minute and 500 a day, the free key's quota). The free public API is for personal,
+          (unticked: 3 lookups a minute and 450 a day, below the free key's 4 / 500). The free public API is for personal,
           non-commercial use; at work use your organisation's key.</label></div>
           </div>
           <div class="settings-card" id="set-mb">
