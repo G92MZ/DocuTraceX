@@ -404,6 +404,24 @@ def _pdata_in(pe: Any, sec: Any) -> int:
         return 0
 
 
+# instruction sequences of each Oreans VM's handlers (x64, CodeVirtualizer 4): hundreds in its own VM, a handful
+# at most in the others
+_OREANS_VM = (("TIGER", re.compile(rb"\x4d\x0f\xb7[\x40-\x7f].\x49\x01[\xe0-\xef]\x4d\x8b", re.S)),
+              ("FISH", re.compile(rb"\x48\x83\xec\x01\xc6\x04\x24\xff")),
+              ("DOLPHIN", re.compile(rb"\x48\x83\xc4\x08\x41\x80[\xf8-\xff]\x00\x0f\x84")))
+
+
+def _oreans_vm(sec: Any) -> str:
+    """TIGER / FISH / DOLPHIN, by which VM's handler code fills the section ('' when unclear)."""
+    try:
+        data = sec.get_data()[:16 << 20]
+    except Exception:  # noqa: BLE001
+        return ""
+    counts = sorted(((len(rx.findall(data)), name) for name, rx in _OREANS_VM), reverse=True)
+    (top, name), (second, _n) = counts[0], counts[1]
+    return name if top >= 20 and top >= 5 * max(second, 1) else ""
+
+
 def code_protection(pe: Any | None) -> list[dict[str, Any]]:
     """Code virtualisers and obfuscators that do not pack: the program is all there, its strings usually in
     clear, but the code of some (or all) functions is a virtual machine's bytecode or rewritten. Static
@@ -434,8 +452,12 @@ def code_protection(pe: Any | None) -> list[dict[str, Any]]:
                         "evidence": f"executable section '{raw}' ({s.SizeOfRawData // 1024} KB, not paged, random name)",
                         "functions": k, "whole": bool(own and k >= own)})
         elif exe and n == ".rtcod" and (".rtdat" in names or ".ehx" in names):
-            out.append({"label": "Oreans CodeVirtualizer (TIGER / FISH / DOLPHIN VM)", "kind": "virtualiser",
-                        "section": raw, "evidence": "sections .rtcod / .rtdat / .ehx / .rtreloc",
+            vm = _oreans_vm(s)
+            out.append({"label": f"Oreans CodeVirtualizer ({vm} VM)" if vm else
+                        "Oreans CodeVirtualizer (TIGER / FISH / DOLPHIN VM)", "kind": "virtualiser",
+                        "section": raw, "vm": vm,
+                        "evidence": "sections .rtcod / .rtdat / .ehx / .rtreloc"
+                                    + (f"; {vm} handler code in .rtcod" if vm else ""),
                         "functions": _pdata_in(pe, s), "whole": False})
         else:
             for key, label, how in _OBF_SECTIONS:

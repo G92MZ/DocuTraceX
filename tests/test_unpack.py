@@ -340,7 +340,7 @@ def test_code_protectors_are_named_from_their_layout() -> None:
     _s.path.insert(0, str(_P(__file__).resolve().parents[1] / "scripts"))
     import make_samples as ms
     want = {"sample_vmprotect3_layout.exe": ("VMProtect 3.x", "virtualiser"),
-            "sample_codevirtualizer_layout.exe": ("Oreans CodeVirtualizer", "virtualiser"),
+            "sample_codevirtualizer_layout.exe": ("Oreans CodeVirtualizer (TIGER VM)", "virtualiser"),
             "sample_alcatraz_layout.exe": ("Alcatraz", "obfuscator"),
             "sample_perses_layout.exe": ("Perses", "obfuscator"),
             "sample_es3n1n_layout.exe": ("es3n1n/obfuscator", "obfuscator")}
