@@ -1,4 +1,4 @@
-## 1.394.0 — 2026-12-18 (#PR)
+## 1.394.0 — 2026-12-18 (#515)
 
 **Code: mixed boolean-arithmetic and opaque expressions simplified in the pseudocode**
 
