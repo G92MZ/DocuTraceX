@@ -1,4 +1,4 @@
-## 1.389.0 — 2026-12-17 (#PR)
+## 1.389.0 — 2026-12-17 (#506)
 
 **Code: Alcatraz's flattened control flow undone**
 
