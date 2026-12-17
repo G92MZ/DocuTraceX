@@ -306,3 +306,30 @@ def test_lookups_go_direct_unless_the_proxy_is_asked_for(store: dict, monkeypatc
     reputation.save_settings({"use_proxy": True})
     reputation._session()
     assert got == [None, "http://proxy.example:8080"]
+
+
+def test_the_lookup_reaches_findings_the_report_and_the_ai(store: dict, tmp_path: Path,
+                                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(reputation._Pacer, "wait", lambda self, stop: None)
+    root = _case(tmp_path)
+    assert reputation.findings(root) == []                               # never looked up: nothing
+    reputation.run(root, session=FakeSession())
+    fs = {f["rule"]: f for f in reputation.findings(root)}
+    assert fs["reputation:file"]["severity"] == "high" and "FacturaLoader" in fs["reputation:file"]["detail"]
+    assert fs["reputation:domain"]["severity"] == "medium"
+    assert reputation.findings(root) == list(fs.values())                # stable ids
+    from docutracex import marks
+    from docutracex.storage import CasePaths
+    paths = CasePaths(root.name, cases_dir=root.parent)
+    write_json(paths.subresult("findings"), {"findings": []})
+    assert {f["source"] for f in marks.case_findings(paths)} == {"reputation"}
+    from docutracex import report
+    html = report._reputation_section(paths)
+    assert "known as malicious or suspicious (2 of" in html and "bazaar.abuse.ch/sample/" in html
+    from docutracex import ai_tools
+    monkeypatch.setattr(ai_tools, "_paths", lambda cid: paths)
+    r = ai_tools.get_reputation(root.name, verdict="malicious")
+    assert [i["value"] for i in r["items"]] == [DLL_SHA] and r["items"][0]["said"][0].startswith("VirusTotal: 52/70")
+    from docutracex import mdreport
+    md = mdreport._reputation(root.name)
+    assert "| file | " + DLL_SHA in md and "MalwareBazaar: FacturaLoader" in md

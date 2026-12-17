@@ -129,6 +129,33 @@ def _c2_section(c2: dict[str, Any] | None, findings: list[dict[str, Any]]) -> st
             "<th>Mark</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table>")
 
 
+def _reputation_section(paths: CasePaths) -> str:
+    """What VirusTotal / MalwareBazaar / AbuseIPDB said about the case's indicators (Reputation tab): the ones
+    known as malicious or suspicious, with the date of the lookup; nothing when it was never looked up."""
+    from . import reputation
+    items = reputation.looked_up(paths.root)
+    if not items:
+        return ""
+    hits = [i for i in items if i["verdict"] in ("malicious", "suspicious")]
+    counts = {v: sum(1 for i in items if i["verdict"] == v) for v in ("malicious", "suspicious", "clean", "unknown")}
+    head = (f"<h2>Reputation — known as malicious or suspicious ({len(hits)} of {len(items)} looked up)</h2>"
+            f"<p class='muted'>Looked up (nothing uploaded) in VirusTotal, MalwareBazaar and AbuseIPDB on "
+            f"{_e(reputation.st_date(paths.root))}: {counts['malicious']} malicious, {counts['suspicious']} suspicious, "
+            f"{counts['clean']} clean, {counts['unknown']} not known.</p>")
+    if not hits:
+        return head
+    rows = []
+    for i in hits:
+        res = i.get("results") or {}
+        said = "".join(f"<div>{_e(t)}</div>" for t in (reputation.describe(p, res.get(p)) for p in reputation.PROVIDERS) if t)
+        links = " ".join(f"<a href='{_e(r['link'])}'>{_e(reputation.PROVIDERS[p]['name'])}</a>"
+                         for p, r in res.items() if isinstance(r, dict) and r.get("link") and r.get("found"))
+        rows.append(_row([_e(i["kind"]), f"<code>{_e(i['value'])}</code>", _e(i["verdict"]), said + links,
+                          _e(i.get("where", ""))]))
+    return (head + "<table><thead><tr><th>Type</th><th>Indicator</th><th>Verdict</th><th>What they say</th>"
+            "<th>Where</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table>")
+
+
 def _footer(paths: CasePaths) -> str:
     from .dynamic import queue
     if queue.traces(paths):
@@ -377,6 +404,7 @@ def build_report_html(analysis_id: str, cases_dir=None, all_iocs: bool = False) 
 {ioc_note}
 {_iocs_section(iocs, imarks, all_iocs)}
 {_c2_section(modules.get('c2'), findings)}
+{_reputation_section(paths)}
 {_dynamic_section(paths, analysis_id)}
 {_ml_section(_ml_enriched(paths), marks_service.read_marks(paths))}
 {_nested_section(modules.get('nested'), confirmed)}
