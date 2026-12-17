@@ -1,3 +1,10 @@
+## 1.392.0 — 2026-12-17 (#PR)
+
+**Code: Kuna devirtualises the program's own functions, not the virtual machine's**
+
+- On a program protected with VMProtect or Themida (and Kuna's devirtualisation on), the Code tab now hands Kuna the program's own functions, the entry point first, instead of the virtual machine's internals, which looked "interesting" but are not part of the program.
+- Each gets more time (up to 150 s, 20 min in all): devirtualising is slow. The rest stays on demand from Functions.
+
 ## 1.391.1 — 2026-12-17 (#510)
 
 **Code: the summary says which decompiler wrote the pseudocode**

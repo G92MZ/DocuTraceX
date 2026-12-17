@@ -122,3 +122,19 @@ def test_a_build_that_refuses_the_option_decompiles_without_it(tmp_path: Path,
     assert kuna.deobfuscation() == "devirtualize"          # no example: the first technique there is
     out = kuna.decompile(tmp_path / "x.exe", [0x140001000], per_fn_s=5, deadline=time.monotonic() + 60)
     assert out[0x140001000]["status"] == "ok"
+
+
+def test_a_virtualised_program_gets_its_own_functions_devirtualised_first() -> None:
+    """VMProtect's handlers score high (arithmetic everywhere) but are not functions of the program: with
+    Kuna's devirtualisation on, the program's own entries in its original code section go first, entry first."""
+    own = (0x140001000, 0x140009000)
+    ranked = [{"addr": 0x1402418BB, "score": 26, "user": True},                   # a VM handler
+              {"addr": 0x140001170, "score": 25, "user": True},
+              {"addr": 0x140008900, "score": 1, "user": True, "traits": ["entry"]},
+              {"addr": 0x140001840, "score": 27, "user": True},
+              {"addr": 0x140002000, "score": 30, "user": False}]                  # a library function
+    order = [f["addr"] for f in ca.devirt_order(ranked, own)]
+    assert order == [0x140008900, 0x140001840, 0x140001170]
+    data = ms.code_samples()["code/sample_stripped_x64_pdata.exe"]
+    lo, hi = ca._first_exec_range(data)
+    assert lo & 0xFFF == 0 and hi > lo
