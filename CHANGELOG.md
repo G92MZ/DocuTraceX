@@ -7,6 +7,13 @@
 - Strings and imported APIs that only the decompiler recovers (built from pieces in the obfuscated code) now count as the function's strings and API uses.
 - The code is only worked out in an emulator, never run, and the pass is bounded (file and image size, one minute); past that the file is analysed as it is.
 
+## 1.386.0 — 2026-12-17 (#502)
+
+**AI: the whole program's source from Kuna, and any function on demand**
+
+- New AI / MCP tool `get_program_source`: the whole native program decompiled by Kuna into one C file, with its types and globals followed by every function, read in pages. The LLM can see the program at once instead of function by function.
+- `get_function` now writes the pseudocode of a function the automatic pass left out with Kuna on the spot, instead of answering "not decompiled".
+
 ## 1.385.0 — 2026-12-17 (#501)
 
 **Code: Kuna as the decompiler, with a check for new releases**

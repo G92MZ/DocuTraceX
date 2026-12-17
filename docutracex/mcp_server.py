@@ -18,8 +18,9 @@ clients can reach it by IP or host name.
 It reads the same ``cases/`` folder as the web app (``DOCUTRACEX_CASES_DIR``
 overrides it). Tools (see ``ai_tools``): list_cases, case_summary,
 get_findings, get_iocs, get_module, get_network_checks, search_case,
-list_code_objects, list_functions, get_function, get_decrypted, get_nested_tree, get_ml, query_registry,
-list_modules, get_c2, get_c2_raw, get_yara, list_yara_rules, get_dynamic — none can modify a case or touch the network.
+list_code_objects, list_functions, get_function, get_program_source, get_decrypted, get_nested_tree, get_ml,
+query_registry, list_modules, get_c2, get_c2_raw, get_yara, list_yara_rules, get_dynamic — none can change a case's
+results or touch the network (get_program_source keeps the C file Kuna writes in the case's code folder).
 Nothing is clipped: every answer comes whole, in pages of ~40,000 characters (``offset`` / ``next_offset``).
 """
 
@@ -125,6 +126,12 @@ def build_server():
         disassembly) as text slices (next_offset); for .NET the framework calls, literals, static arrays and
         the strings it decrypts."""
         return call(ai_tools.get_function, case_id, object, function, 12000, offset)
+
+    @server.tool()
+    def get_program_source(case_id: str, object: str, offset: int = 0) -> dict:
+        """The whole native program (PE / ELF) decompiled by Kuna into one C file — its types and globals, then
+        every function — as text slices (next_offset). Made once per binary and kept in the case."""
+        return call(ai_tools.get_program_source, case_id, object, offset)
 
     @server.tool()
     def get_decrypted(case_id: str, offset: int = 0) -> dict:

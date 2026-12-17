@@ -57,9 +57,10 @@ TOOLS_DOC = [
     ("get_module(case_id, module, max_chars?)", "raw result of one module (olevba, pdf, email, rtf…), trimmed"),
     ("get_network_checks(case_id)", "URL/domain/IP checks: redirects, forms, cloaking, WHOIS age, ASN…"),
     ("search_case(case_id, q, limit?)", "text search across findings, IOCs and every module result"),
-    ("list_code_objects(case_id)", "binaries analysed as code: native (Rizin + rz-ghidra), Go, .NET (CIL)"),
+    ("list_code_objects(case_id)", "binaries analysed as code: native (Rizin + Kuna / rz-ghidra), Go, .NET (CIL)"),
     ("list_functions(case_id, object, category?, name?, limit?)", "functions / .NET methods sorted by priority, with behaviour"),
     ("get_function(case_id, object, function, max_chars?)", "one function: pseudocode or IL calls, disassembly, callers, callees, strings"),
+    ("get_program_source(case_id, object, offset?)", "the whole native program decompiled to one C file (Kuna), in pages"),
     ("get_decrypted(case_id, limit?)", "strings / configs / resources / stages decrypted statically, with the routine and method"),
     ("get_nested_tree(case_id, max_depth?)", "extracted, unpacked, hidden and decrypted stages with how each was obtained"),
     ("get_ml(case_id)", "ML scores, unusual-for-the-model flags, similar objects in other cases, highest score of the chain"),
@@ -358,7 +359,8 @@ def list_code_objects(case_id: str) -> dict[str, Any]:
         full = read_json(f) or {}
         sm = full.get("summary") or {}
         fns = full.get("functions") or []
-        objs.append({"object": sha[:16], "engine": "Go" if mode == "go" else "native (Rizin + rz-ghidra)",
+        dec = str(sm.get("decompiler") or "rz-ghidra")
+        objs.append({"object": sha[:16], "engine": "Go" if mode == "go" else f"native (Rizin + {dec})",
                      "label": lab.get(sha, ""), "functions": len(fns),
                      "decompiled": sum(1 for x in fns if x.get("decompiled")),
                      "top": [x.get("name") for x in fns[:5]], "summary": {k: sm.get(k) for k in list(sm)[:8]}})
@@ -454,6 +456,8 @@ def get_function(case_id: str, object: str, function: str, max_chars: int = 1200
         v = code_case.function_view(data, f["addr"]) or {}
         dec = (v.get("decompiled") or {})
         code = dec.get("code") if dec.get("status") == "ok" else None
+        if code is None:
+            code = _kuna_one(paths, object, f["addr"])      # not in the automatic pass: Kuna writes it now
         ops = v.get("ops") or []
         asm = "\n".join(f"{o.get('offset', 0):#x}  {o.get('disasm') or o.get('opcode') or ''}"
                         for o in ops[:_n(400)])
@@ -490,6 +494,56 @@ def get_function(case_id: str, object: str, function: str, max_chars: int = 1200
             "decrypted": [{"plain": _clip(d["output"], 400), "encrypted": _clip(d["input"], 120), "how": d["how"],
                            "decryptor": d["decryptor"], "caller": d["caller"]} for d in dec[:30]],
             "note": "IL is summarised (calls and literals), not decompiled to C#"}
+
+
+def _code_binary(paths: CasePaths, obj: str) -> tuple[str, Path] | None:
+    """(sha256, file on disk) of the native code object ``obj`` (an id prefix or label)."""
+    q = (obj or "").lower().strip()
+    lab = _labels(paths)
+    for sha, mode, _f in _code_files(paths):
+        if mode == "native" and (sha.startswith(q) or (len(q) >= 3 and q in lab.get(sha, "").lower())):
+            for o in (read_json(paths.subresult("code")) or {}).get("objects") or []:
+                if o.get("sha256") == sha and o.get("stored_path"):
+                    p = (paths.root / o["stored_path"]).resolve()
+                    if paths.root.resolve() in p.parents and p.is_file():
+                        return sha, p
+    return None
+
+
+def _kuna_one(paths: CasePaths, obj: str, addr: int) -> str | None:
+    """One function written by Kuna on demand (None without Kuna, or when it cannot)."""
+    import time
+
+    from .codeanalysis import kuna
+    hit = _code_binary(paths, obj)
+    if hit is None or kuna.executable() is None:
+        return None
+    r = kuna.decompile(hit[1], [addr], per_fn_s=60, deadline=time.monotonic() + 120).get(addr) or {}
+    return r.get("code") if r.get("status") == "ok" else None
+
+
+def get_program_source(case_id: str, object: str, offset: int = 0, max_chars: int = MAX_CHARS) -> dict[str, Any]:
+    """The whole native program decompiled by Kuna into one C file (its types and globals first, then every
+    function), in pages: the source to read in one go instead of function by function. Made once per binary
+    and kept in the case."""
+    from .codeanalysis import kuna
+    paths = _paths(case_id)
+    hit = _code_binary(paths, object)
+    if hit is None:
+        raise ValueError(f"no native code object matches {object!r} (see list_code_objects; Go / .NET have none)")
+    sha, binary = hit
+    cached = paths.root / "code" / f"{sha}.kuna.c"
+    if not cached.is_file():
+        if kuna.executable() is None:
+            raise ValueError("Kuna is not installed (Diagnostics → Kuna → Retry): use get_function per function")
+        made = kuna.project(binary, paths.root / "code")
+        if made is None:
+            raise ValueError("Kuna could not decompile this program as a whole: use get_function per function")
+        made.replace(cached)
+    text = cached.read_text(encoding="utf-8", errors="replace")
+    pg = _text_page(text, offset, max_chars)
+    return {"object": sha[:16], "engine": f"Kuna {kuna.version()}".strip(), "source": pg["text"],
+            "size_chars": pg["size_chars"], "offset": pg["offset"], "next_offset": pg["next_offset"]}
 
 
 def get_decrypted(case_id: str, limit: int = 80, offset: int = 0) -> dict[str, Any]:
@@ -795,6 +849,7 @@ TOOLS = {
     "list_cases": list_cases, "case_summary": case_summary, "get_findings": get_findings, "get_iocs": get_iocs,
     "get_module": get_module, "get_network_checks": get_network_checks, "search_case": search_case,
     "list_code_objects": list_code_objects, "list_functions": list_functions, "get_function": get_function,
+    "get_program_source": get_program_source,
     "get_decrypted": get_decrypted, "get_nested_tree": get_nested_tree, "get_ml": get_ml,
     "query_registry": query_registry, "list_modules": list_modules, "get_c2": get_c2, "get_c2_raw": get_c2_raw,
     "get_yara": get_yara, "list_yara_rules": list_yara_rules, "get_dynamic": get_dynamic,
@@ -860,6 +915,11 @@ SCHEMAS = [
                                           **_CASE, "object": {"type": "string"},
                                           "function": {"type": "string", "description": "Name (or part) or address like 0x401000."},
                                           "max_chars": {"type": "integer"}}, "required": ["case_id", "object", "function"]}}},
+    {"type": "function", "function": {"name": "get_program_source",
+                                      "description": "The whole native program (PE / ELF) decompiled by Kuna into one C file: its types and globals, then every function. Read it in pages (offset / next_offset) to see the program at once; get_function gives one function with its disassembly.",
+                                      "parameters": {"type": "object", "properties": {
+                                          **_CASE, "object": {"type": "string"},
+                                          "offset": {"type": "integer"}}, "required": ["case_id", "object"]}}},
     {"type": "function", "function": {"name": "get_decrypted",
                                       "description": "Everything decrypted or decoded statically in the case (.NET strings and resources, Bitmap payloads, Go/native crypto, Garble literals, decrypted stages, C2 configs), with the routine used.",
                                       "parameters": {"type": "object", "properties": {**_CASE, "limit": {"type": "integer"}}, "required": ["case_id"]}}},
