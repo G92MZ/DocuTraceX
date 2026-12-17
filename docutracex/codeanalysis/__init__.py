@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import struct
 import time
 from pathlib import Path
 from typing import Any
@@ -50,6 +51,8 @@ DECOMPILE_N = _env_int("DOCUTRACEX_CODE_DECOMPILE", 100)
 DEC_FN_S = _env_int("DOCUTRACEX_CODE_DECOMPILE_FN_S", 90)    # automatic decompilation, per function
 DEC_TOTAL_S = _env_int("DOCUTRACEX_CODE_DECOMPILE_TOTAL_S", 600)    # the whole automatic decompilation
 DEC_JUNK_S = 120              # … of a program that looks virtualised / protected
+DEC_DEVIRT_FN_S = _env_int("DOCUTRACEX_CODE_DEVIRT_FN_S", 150)   # per function when Kuna devirtualises one
+DEC_DEVIRT_TOTAL_S = _env_int("DOCUTRACEX_CODE_DEVIRT_TOTAL_S", 1200)   # … and for all of them
 INVENTORY_MAX = _env_int("DOCUTRACEX_CODE_FUNCTIONS", 4000)
 DISASM_KEEP = 300                 # functions whose instructions are stored
 OPS_KEEP = 1500                   # instructions kept per function
@@ -171,6 +174,34 @@ def trampoline_target(data: bytes, fo: int | None, rva: int) -> int | None:
             return (rva + 5 + struct.unpack_from("<i", c, 9)[0]) & 0xFFFFFFFF
         if c[5:9] == b"\x48\x83\x04\x24" and c[10] == 0xC3:      # add qword [rsp], imm8; ret
             return (rva + 5 + struct.unpack_from("<b", c, 9)[0]) & 0xFFFFFFFF
+    return None
+
+
+def devirt_order(ranked: list[dict[str, Any]], own: tuple[int, int]) -> list[dict[str, Any]]:
+    """The functions to devirtualise, in order: the program's own (in its original code section), its entry
+    point first, then by score and address; the virtual machine's code (elsewhere) is not among them."""
+    return sorted((f for f in ranked if f.get("user", True) and own[0] <= f["addr"] < own[1]),
+                  key=lambda f: ("entry" not in (f.get("traits") or []), -(f.get("score") or 0), f["addr"]))
+
+
+def _first_exec_range(data: bytes) -> tuple[int, int] | None:
+    """[start, end) virtual addresses of a PE's first executable section: the code the compiler wrote."""
+    try:
+        if data[:2] != b"MZ":
+            return None
+        pe = struct.unpack_from("<I", data, 0x3C)[0]
+        if data[pe:pe + 4] != b"PE\0\0":
+            return None
+        opt = pe + 24
+        magic = struct.unpack_from("<H", data, opt)[0]
+        base = struct.unpack_from("<Q", data, opt + 24)[0] if magic == 0x20B else struct.unpack_from("<I", data, opt + 28)[0]
+        sh = opt + struct.unpack_from("<H", data, pe + 20)[0]
+        for i in range(struct.unpack_from("<H", data, pe + 6)[0]):
+            vsize, va = struct.unpack_from("<II", data, sh + 40 * i + 8)
+            if struct.unpack_from("<I", data, sh + 40 * i + 36)[0] & 0x20000000:
+                return base + va, base + va + max(vsize, 1)
+    except struct.error:
+        return None
     return None
 
 
@@ -537,14 +568,27 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
         # protected (VMProtect, CodeVirtualizer…): its decompilation is the VM's, slow and of no use — a short
         # pass, and the run says so; the rest stays on demand
         junky = huge * 4 > huge + len(fn_list) if mode == "native" else False
-        dec_end = time.monotonic() + (DEC_JUNK_S if junky else DEC_TOTAL_S)
-        if junky:
+        own = _first_exec_range(data) if mode == "native" else None
+        # a VM protector with Kuna's devirtualisation on: the program's own functions are the entries left in
+        # the original code section (each enters the VM); the VM's handlers, which score high, are not functions
+        # of the program — the devirtualiser gets the time, slowly, on the right ones, the program's entry first
+        devirt = bool(junky and own and kuna.executable() is not None and kuna.deobfuscation())
+        if devirt:
+            mine = devirt_order(ranked, own)
+            todo = mine[:DECOMPILE_N]
+            summary["warnings"].append(f"virtualised program: Kuna devirtualises the {len(mine)} function(s) of its "
+                                       "original code section first (slow: up to "
+                                       f"{DEC_DEVIRT_FN_S} s each, {DEC_DEVIRT_TOTAL_S // 60} min in all); the rest "
+                                       "on demand (Functions → Decompile), the virtual machine's own code too")
+        dec_end = time.monotonic() + (DEC_DEVIRT_TOTAL_S if devirt else DEC_JUNK_S if junky else DEC_TOTAL_S)
+        if junky and not devirt:
             summary["warnings"].append(f"{huge} of {huge + len(fn_list)} code regions look like data or a virtual "
                                        "machine walked as code (a protector?): short automatic decompilation; "
                                        "behaviour is better seen in Dynamic")
         # Kuna first when it is installed (native code): the functions it writes are done; rz-ghidra takes the rest
         if mode == "native" and todo and kuna.executable() is not None:
-            kres = kuna.decompile(path, [f["addr"] for f in todo], per_fn_s=DEC_FN_S, deadline=min(dec_end, hard))
+            kres = kuna.decompile(path, [f["addr"] for f in todo], per_fn_s=DEC_DEVIRT_FN_S if devirt else DEC_FN_S,
+                                  deadline=min(dec_end, hard))
             for f in todo:
                 k = kres.get(f["addr"]) or {}
                 if k.get("status") == "ok":
