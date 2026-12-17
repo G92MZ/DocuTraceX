@@ -7802,7 +7802,10 @@ function cxSummaryBox(c, sha, mode) {
       ["Imported APIs", c.apis ? e(c.apis) : ""],
       ["FLOSS tight (priority)", (c.resources || {}).floss_priority_tight != null ? e(`${c.resources.floss_priority_tight} tight string(s) from the priority functions (large file: FLOSS skipped them on the whole binary)`) : ""],
       ["Garble strings", (c.resources || {}).garble_strings ? e(`${c.resources.garble_strings} rebuilt by emulating their decoding closures (Strings tab)`) : ""],
-      ["Time", e(`${c.elapsed_s || 0} s${c.extended ? " (extended past the budget while still producing)" : ""} · budget ${lim.budget_min || "?"}–${lim.max_min || "?"} min · ${lim.mem_mb || "?"} MB`)]])}
+      ["Time", e(`${c.elapsed_s || 0} s${c.extended ? " (extended past the budget while still producing)" : ""} · budget ${lim.budget_min || "?"}–${lim.max_min || "?"} min · ${lim.mem_mb || "?"} MB`)],
+      ["Result file", /^[0-9a-f]{64}$/.test(String(sha)) ? `<span class="mono">code/${e(sha)}.${e(mode)}.json</span>
+        <button class="btn btn-ghost btn-sm" data-download="code/${e(sha)}.${e(mode)}.json" title="Download the whole analysis result (functions, pseudocode, strings, APIs) as JSON">↓ JSON</button>
+        <button class="btn btn-ghost btn-sm" data-reveal="code/${e(sha)}.${e(mode)}.json" title="Open the folder that holds it">📁 Folder</button>` : e("—")]])}
     ${(c.warnings || []).map((w) => `<div class="hint-line">⚠ ${e(w)}</div>`).join("")}
     ${top ? `<h4 class="formats-title">Look here first</h4><table class="cases"><thead><tr><th>Score</th><th>Function</th><th>Behaviour</th></tr></thead><tbody>${top}</tbody></table>` : ""}`;
 }

@@ -177,4 +177,10 @@ def case_findings(paths: CasePaths, include_unreviewed_yara: bool = False) -> li
         findings = [f for f in findings if not is_triage_only(f)
                     or (marks.get(f.get("id", "")) or {}).get("state", DEFAULT_STATE) != DEFAULT_STATE]
     seen = {f.get("id") for f in findings}
-    return list(findings) + [f for f in read_manual(paths) if f.get("id") not in seen]
+    try:                                   # what VirusTotal / MalwareBazaar / AbuseIPDB know (Reputation tab)
+        from . import reputation
+        rep = [f for f in reputation.findings(paths.root) if f["id"] not in seen]
+    except Exception:  # noqa: BLE001  (never lose the case's findings over it)
+        rep = []
+    seen |= {f["id"] for f in rep}
+    return list(findings) + rep + [f for f in read_manual(paths) if f.get("id") not in seen]

@@ -17,7 +17,7 @@ clients can reach it by IP or host name.
 
 It reads the same ``cases/`` folder as the web app (``DOCUTRACEX_CASES_DIR``
 overrides it). Tools (see ``ai_tools``): list_cases, case_summary,
-get_findings, get_iocs, get_module, get_network_checks, search_case,
+get_findings, get_iocs, get_module, get_reputation, get_network_checks, search_case,
 list_code_objects, list_functions, get_function, get_program_source, get_decrypted, get_nested_tree, get_ml,
 query_registry, list_modules, get_c2, get_c2_raw, get_yara, list_yara_rules, get_dynamic — none can change a case's
 results or touch the network (get_program_source keeps the C file Kuna writes in the case's code folder).
@@ -82,6 +82,12 @@ def build_server():
         """Consolidated findings (severity, source tool, rule, detail, location, evidence, ATT&CK) with the
         analyst's mark. Sorted high → info. Paged: call again with offset=next_offset until it is null."""
         return call(ai_tools.get_findings, case_id, severity, source, mark, contains, None, offset)
+
+    @server.tool()
+    def get_reputation(case_id: str, verdict: Optional[str] = None, offset: int = 0) -> dict:
+        """What VirusTotal, MalwareBazaar and AbuseIPDB said about the case's hashes, domains, IPs and URLs (the
+        analyst's last lookup in the Reputation tab): verdict, detections, family, abuse score; malicious first."""
+        return call(ai_tools.get_reputation, case_id, verdict, None, offset)
 
     @server.tool()
     def get_iocs(case_id: str, type: Optional[str] = None, contains: Optional[str] = None, offset: int = 0) -> dict:
