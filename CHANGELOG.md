@@ -1,4 +1,4 @@
-## 1.390.0 — 2026-12-17 (#PR)
+## 1.390.0 — 2026-12-17 (#508)
 
 **Code: Kuna's devirtualisation switched on (VMProtect, Themida)**
 
