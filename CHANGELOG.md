@@ -1,3 +1,11 @@
+## 1.392.2 — 2026-12-17 (#513)
+
+**Reputation: a failed lookup says why; lookups go out directly**
+
+- When a lookup fails, the Reputation tab shows the reason under "error" (proxy, untrusted certificate, no connection, time-out, or the service's answer) instead of hiding it.
+- Lookups identify themselves to the services (some refuse requests with no client name).
+- Lookups now go out directly from this machine instead of through the Network proxy: they only reach the services' APIs, never the sample's servers. A new option in Settings → Threat intelligence sends them through the proxy, for networks that need one.
+
 ## 1.392.1 — 2026-12-17 (#512)
 
 **Reputation: indicators found after the last lookup show up**

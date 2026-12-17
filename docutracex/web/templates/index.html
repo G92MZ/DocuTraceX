@@ -647,7 +647,7 @@
         <section class="settings-group" id="set-intel">
           <h3 class="settings-group-title">Threat intelligence</h3>
           <p class="hint-line">Keys for the Reputation tab: hashes, domains, IPs and URLs of a case are <b>looked up</b>
-            (never uploaded), through the proxy above when one is set. Indicators that say nothing or should not leave
+            (never uploaded) in the services' APIs, directly from this machine (the sample's servers are never contacted). Indicators that say nothing or should not leave
             (private / documentation IPs, reserved names, trusted services, your organisation's domains) are skipped.
             Answers are cached for a day. Keys are stored only in this installation.</p>
           <div class="settings-card" id="set-vt">
@@ -675,10 +675,13 @@
           <span id="abuseipdb-key-msg" class="status"></span></div>
           </div>
           <div class="settings-card" id="set-rep-auto">
-            <h4 class="settings-card-title">When to look up</h4>
+            <h4 class="settings-card-title">When and how to look up</h4>
         <div class="hint-line"><label><input id="rep-auto" type="checkbox"> Look every new case up when its analysis ends
           (unticked: only when you press "Look up" in the Reputation tab)</label>
           <span id="rep-auto-msg" class="status"></span></div>
+        <div class="hint-line"><label><input id="rep-proxy" type="checkbox"> Send the lookups through the proxy set under
+          Network (unticked: directly from this machine — only if your network reaches the Internet through a proxy)</label>
+          <span id="rep-proxy-msg" class="status"></span></div>
           </div>
         </section>
         <section class="settings-group" id="set-email">

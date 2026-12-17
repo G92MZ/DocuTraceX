@@ -17,7 +17,8 @@ minute and tries once more before that provider is left for the run. The result 
 so the tab fills while it runs.
 
 The analyst can add indicators of their own (hashes, IPs, domains, URLs, defanged or not) to a case's run, or
-look only those up with no case (``tools/reputation/adhoc.json``).
+look only those up with no case (``tools/reputation/adhoc.json``). Lookups go out directly from this machine
+(the APIs, never the sample's servers), or through the Settings proxy when the analyst ticks that.
 
 Keys live in ``config/settings.json`` (``reputation``) and are never shown back in full.
 """
@@ -67,7 +68,8 @@ def keys() -> dict[str, str]:
 def options() -> dict[str, Any]:
     from . import appsettings
     r = appsettings.load().get("reputation") or {}
-    return {"vt_premium": bool(r.get("vt_premium")), "auto": bool(r.get("auto"))}
+    return {"vt_premium": bool(r.get("vt_premium")), "auto": bool(r.get("auto")),
+            "use_proxy": bool(r.get("use_proxy"))}
 
 
 def public_settings() -> dict[str, Any]:
@@ -81,7 +83,8 @@ def public_settings() -> dict[str, Any]:
 
 
 def save_settings(body: dict[str, Any]) -> dict[str, Any]:
-    """Store what ``body`` carries: ``vt_key`` / ``abuseipdb_key`` ("" removes one), ``vt_premium``, ``auto``."""
+    """Store what ``body`` carries: ``vt_key`` / ``abuseipdb_key`` ("" removes one), ``vt_premium``, ``auto``,
+    ``use_proxy``."""
     from . import appsettings
     data = appsettings.load()
     r = dict(data.get("reputation") or {})
@@ -91,7 +94,7 @@ def save_settings(body: dict[str, Any]) -> dict[str, Any]:
             if v and (len(v) > 200 or not all(c.isalnum() or c in "-_" for c in v)):
                 raise ValueError(f"{name}: letters, digits, '-' and '_' only")
             r[name] = v
-    for name in ("vt_premium", "auto"):
+    for name in ("vt_premium", "auto", "use_proxy"):
         if name in body:
             r[name] = bool(body.get(name))
     data["reputation"] = r
@@ -243,12 +246,17 @@ class QuotaExhausted(Exception):
 
 
 def _session():
+    """Direct from this machine by default: the lookups go to the services' APIs, never to the sample's
+    infrastructure, so the Settings proxy (meant to hide this machine from it) is not needed, and a free
+    proxy would see the keys' traffic and slow it. ``use_proxy`` sends them through it (a network that only
+    reaches the Internet through a proxy)."""
     from . import appsettings
     from .netcheck import http
-    return http.session(appsettings.proxy_url())
+    return http.session(appsettings.proxy_url() if options()["use_proxy"] else None)
 
 
 def _get_json(s: Any, method: str, url: str, **kw: Any) -> tuple[int, Any]:
+    kw["headers"] = {"User-Agent": "DocuTraceX", **(kw.get("headers") or {})}   # the session sends none of its own
     r = s.request(method, url, timeout=TIMEOUT_S, **kw)
     if r.status_code == 429:
         raise QuotaExhausted("quota reached (HTTP 429)")
@@ -263,6 +271,20 @@ def _ts(v: Any) -> str | None:
         return datetime.fromtimestamp(int(v), timezone.utc).strftime("%Y-%m-%d")
     except (TypeError, ValueError, OSError):
         return None
+
+
+def _why(exc: Exception) -> str:
+    """A network failure in a few words the analyst can act on (no key, no URL with a key in it)."""
+    name = type(exc).__name__
+    text = str(exc)
+    for k in keys().values():
+        if k:
+            text = text.replace(k, "…")
+    hint = ("the proxy refused or failed" if "Proxy" in name else
+            "TLS certificate not trusted (a TLS-inspecting proxy? set DOCUTRACEX_CA_BUNDLE)" if "SSL" in name else
+            "no answer in time" if "Timeout" in name else
+            "could not connect (network / firewall / DNS)" if "Connection" in name else "")
+    return f"{name}: {hint}" if hint else f"{name}: {text}"[:160]
 
 
 def vt_lookup(s: Any, key: str, kind: str, value: str) -> dict[str, Any]:
@@ -640,7 +662,7 @@ def run(root: Path | None, *, stop: threading.Event | None = None, force: bool =
                     res["notes"][prov] = str(exc)
                     hit = {"error": str(exc)}
                 except Exception as exc:  # noqa: BLE001  (network: this answer only)
-                    hit = {"error": type(exc).__name__ + (f": {exc}"[:150] if str(exc) else "")}
+                    hit = {"error": _why(exc)}
             out[prov] = hit
         item["verdict"] = verdict(out)
         res["progress"]["done"] = n

@@ -82,7 +82,8 @@ checks, your own domains and brands, and, under **Detection rules**, your
 ## Reputation lookups (optional: VirusTotal, MalwareBazaar, AbuseIPDB)
 
 The **Reputation** tab asks VirusTotal, MalwareBazaar and AbuseIPDB what they know about a case's hashes (the file and
-each component), domains, IPs and URLs. Indicators are only **looked up, never uploaded**. Set the keys once in
+each component), domains, IPs and URLs. Indicators are only **looked up, never uploaded**, directly from this machine to the services' APIs (tick the option
+in Settings to go through the proxy instead). Set the keys once in
 **Settings → Threat intelligence**:
 
 - **VirusTotal**: your API key ([virustotal.com → API key](https://www.virustotal.com/gui/my-apikey)). A free key is

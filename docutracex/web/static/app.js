@@ -6653,7 +6653,7 @@ let _repFilter = "all", _repTimer = null;
 
 function repCell(prov, r) {
   if (!r) return `<span class="hint-line">—</span>`;
-  if (r.error) return `<span class="bad-text" title="${escapeHtml(r.error)}">error</span>`;
+  if (r.error) return `<span class="bad-text">error</span><br><span class="hint-line">${escapeHtml(r.error)}</span>`;
   const link = (t) => r.link ? `<a href="${escapeHtml(r.link)}" target="_blank" rel="noopener noreferrer">${t}</a>` : t;
   if (!r.found) return link(`<span class="hint-line">not found</span>`);
   const bits = [];
@@ -6813,6 +6813,7 @@ async function loadRepSettings() {
     mb.textContent = j.mb.configured ? `set (${j.mb.hint})` : "not set";
     document.getElementById("vt-premium").checked = !!j.vt_premium;
     document.getElementById("rep-auto").checked = !!j.auto;
+    document.getElementById("rep-proxy").checked = !!j.use_proxy;
   } catch (_) { /* optional */ }
 }
 
@@ -6835,6 +6836,7 @@ async function saveRepSettings(body, msgId) {
   }));
 document.getElementById("vt-premium")?.addEventListener("change", (e) => saveRepSettings({ vt_premium: e.target.checked }, "vt-key-msg"));
 document.getElementById("rep-auto")?.addEventListener("change", (e) => saveRepSettings({ auto: e.target.checked }, "rep-auto-msg"));
+document.getElementById("rep-proxy")?.addEventListener("change", (e) => saveRepSettings({ use_proxy: e.target.checked }, "rep-proxy-msg"));
 
 const SIM_FIELDS = [["sim-short-len", "short_len"], ["sim-short-dist", "short_dist"], ["sim-long-len", "long_len"],
   ["sim-long-dist", "long_dist"], ["sim-xlong-dist", "xlong_dist"], ["sim-min-len", "min_len"]];
