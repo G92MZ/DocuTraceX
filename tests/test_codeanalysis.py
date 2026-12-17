@@ -644,3 +644,84 @@ def test_native_engine_finds_functions_reached_through_pointers(tmp_path: Path) 
     seen = {st["value"] for st in full["strings"]}
     assert {"http://cdn-update.example.net/factura-2026-0187.bin", "%TEMP%\\factura_2026-0187.exe",
             "Factura 2026-0187"} <= seen
+
+
+def test_calls_hidden_behind_ret_are_undone(tmp_path: Path) -> None:
+    """Perses-style mutation: every call / import call / jump of the moved code is a 'ret' into an address
+    built from constants and the PEB's image base. The emulated stubs are rewritten as plain call /
+    call [slot] / jmp in a copy, same addresses, so the code reads as it was written."""
+    import struct
+
+    from docutracex.codeanalysis import demutate
+    data = ms.perses_style_calls_exe()
+    ps = demutate.patches(data)
+    assert sorted(k for *_, k in ps) == ["call", "import", "jmp"]
+    for _off, new, kind in ps:
+        if kind == "call":
+            assert new[-5] == 0xE8 and set(new[:-5]) <= {0x90}     # a call last: same return address
+        if kind == "import":
+            assert new[-6:-4] == b"\xff\x15"
+        if kind == "jmp":
+            assert new[0] == 0xE9
+    entry = next(new for off, new, k in ps if k == "jmp")                 # the entry point, into .perses
+    assert struct.unpack_from("<i", entry, 1)[0] > 0
+    # nothing to undo in an ordinary program
+    assert demutate.patches(ms.code_obfuscation_exes()["sample_rewritten_after_link.exe"]) == []
+    src = tmp_path / "p.exe"
+    src.write_bytes(data)
+    alt, counts = demutate.patched(src)
+    assert alt is not None and counts == {"call": 1, "import": 1, "jmp": 1}
+    assert alt.read_bytes() != data and len(alt.read_bytes()) == len(data)
+
+
+@needs_rizin
+def test_ret_hidden_calls_analysed_through(tmp_path: Path) -> None:
+    src = tmp_path / "p.exe"
+    src.write_bytes(ms.perses_style_calls_exe())
+    out = tmp_path / "n.json"
+    s = ca.analyze(src, mode="native", names=None, out_file=out, lock_path=tmp_path / "l")
+    assert s.get("demutated") == {"call": 1, "import": 1, "jmp": 1}
+    d = json.loads(out.read_text())
+    assert any("cdn-update.example.net" in x["value"] for x in d["strings"])
+    assert any(a["name"] == "ExitProcess" and a["used_by"] for a in d["apis"])
+
+
+def test_decompiled_literals_and_peb_import_slots() -> None:
+    """Kuna folds what the disassembly hides: its string literals join the function's strings and an import
+    reached through the PEB's image base is named and counted as a use."""
+    import struct
+    data = bytearray(ms.perses_style_calls_exe())
+    reader = ca._Reader(bytes(data))
+    base = struct.unpack_from("<Q", data, struct.unpack_from("<I", data, 0x3C)[0] + 24 + 24)[0]
+    f = {"addr": 0x1000, "name": "fcn.1000", "strings": []}
+    dec = {"4096": {"engine": "kuna", "code": 'x = (**(void (**)(char *))(teb->ProcessEnvironmentBlock->'
+                                              'ImageBaseAddress + 0x2020))("cdn-update.example.net\\x41\\n");'}}
+    apis = [{"name": "WinExec", "plt": base + 0x2020, "used_by": []}]
+    ca._from_decompiled([f], dec, apis, reader)
+    assert f["strings"][0]["value"] == "cdn-update.example.netA\n"           # C escapes read back
+    assert "/* WinExec */" in dec["4096"]["code"] and apis[0]["used_by"] == ["fcn.1000"]
+
+
+def test_ret_hidden_call_undoing_is_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The emulation pass cannot be made to cost much: a forged SizeOfImage, an oversize file or the time
+    limit leave the file as it is, and a copy taken away (an antivirus) falls back to the original."""
+    import struct
+
+    from docutracex.codeanalysis import demutate
+    data = ms.perses_style_calls_exe()
+    opt = struct.unpack_from("<I", data, 0x3C)[0] + 24
+    forged = bytearray(data)
+    struct.pack_into("<I", forged, opt + 56, 0xFFFFF000)                   # SizeOfImage: 4 GB
+    assert demutate.patches(bytes(forged)) == []
+    assert demutate.patches(data[:0x100]) == []                            # truncated
+    monkeypatch.setattr(demutate, "TIME_S", -1.0)
+    assert demutate.patches(data) == []
+    monkeypatch.setattr(demutate, "TIME_S", 60.0)
+    src = tmp_path / "p.exe"
+    src.write_bytes(data)
+    monkeypatch.setattr(demutate, "MAX_FILE", 100)
+    assert demutate.patched(src) == (None, {})
+    monkeypatch.setattr(demutate, "MAX_FILE", 64 << 20)
+    gone = tmp_path / "gone.exe"
+    monkeypatch.setattr(demutate, "patched", lambda p: (gone, {"call": 1}))
+    assert ca._work_copy(src) == (src, {})

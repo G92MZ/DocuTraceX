@@ -1,3 +1,12 @@
+## 1.387.0 — 2026-12-17 (#503)
+
+**Code: programs protected with Perses, Alcatraz or es3n1n's obfuscator read like the original**
+
+- Calls, imported-API calls and jumps that Perses hides behind `ret` are worked out by emulating them and restored before the analysis: the program's own functions, their strings and their API calls show up again (the code reads like the unprotected build).
+- Functions these obfuscators move to a section of their own are followed from the jump left in their place, the entry point included.
+- Strings and imported APIs that only the decompiler recovers (built from pieces in the obfuscated code) now count as the function's strings and API uses.
+- The code is only worked out in an emulator, never run, and the pass is bounded (file and image size, one minute); past that the file is analysed as it is.
+
 ## 1.386.0 — 2026-12-17 (#502)
 
 **AI: the whole program's source from Kuna, and any function on demand**
