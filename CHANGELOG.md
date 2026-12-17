@@ -1,4 +1,4 @@
-## 1.392.0 — 2026-12-17 (#PR)
+## 1.392.0 — 2026-12-17 (#511)
 
 **Code: Kuna devirtualises the program's own functions, not the virtual machine's**
 
