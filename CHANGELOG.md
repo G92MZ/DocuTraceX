@@ -1,4 +1,4 @@
-## 1.391.1 — 2026-12-17 (#PR)
+## 1.391.1 — 2026-12-17 (#510)
 
 **Code: the summary says which decompiler wrote the pseudocode**
 
