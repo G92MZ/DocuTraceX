@@ -1,4 +1,4 @@
-## 1.393.0 — 2026-12-18 (#PR)
+## 1.393.0 — 2026-12-18 (#514)
 
 **Reputation in findings, reports and the AI; the code result can be downloaded**
 
