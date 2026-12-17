@@ -1,4 +1,4 @@
-## 1.389.1 — 2026-12-17 (#PR)
+## 1.389.1 — 2026-12-17 (#507)
 
 **Code / AI: cleaner pseudocode for es3n1n-protected code, deobfuscated code for the AI too**
 
