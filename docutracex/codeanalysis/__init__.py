@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from ..logging_config import get_logger
-from . import kuna, priority, rz
+from . import demutate, kuna, priority, rz
 
 log = get_logger(__name__)
 
@@ -155,6 +155,25 @@ _IMM = re.compile(r"mov\s+\w+,\s*(0x[0-9a-f]+|\d+)$")
 _XOR_IMM = re.compile(r"xor\s+(?:byte |word |dword |qword )?[^,]+,\s*(0x[0-9a-f]+|\d+)$")
 
 
+def trampoline_target(data: bytes, fo: int | None, rva: int) -> int | None:
+    """Where the stub at ``rva`` (file offset ``fo``) jumps: ``jmp rel32`` / ``jmp rel8``, or Perses' jump through
+    a return (``call $+5; add qword [rsp], imm; ret``). None when it is not such a stub."""
+    import struct
+    if fo is None or fo + 16 > len(data):
+        return None
+    c = data[fo:fo + 16]
+    if c[0] == 0xE9:
+        return (rva + 5 + struct.unpack_from("<i", c, 1)[0]) & 0xFFFFFFFF
+    if c[0] == 0xEB:
+        return (rva + 2 + struct.unpack_from("<b", c, 1)[0]) & 0xFFFFFFFF
+    if c[:5] == b"\xe8\x00\x00\x00\x00":                  # call $+5: the return address is rva + 5
+        if c[5:9] == b"\x48\x81\x04\x24" and c[13] == 0xC3:      # add qword [rsp], imm32; ret
+            return (rva + 5 + struct.unpack_from("<i", c, 9)[0]) & 0xFFFFFFFF
+        if c[5:9] == b"\x48\x83\x04\x24" and c[10] == 0xC3:      # add qword [rsp], imm8; ret
+            return (rva + 5 + struct.unpack_from("<b", c, 9)[0]) & 0xFFFFFFFF
+    return None
+
+
 def pe_function_starts(data: bytes, limit: int = INVENTORY_MAX) -> list[int]:
     """Where the functions of an x64 PE start, from its exception directory (.pdata): every function
     that has a stack frame has a RUNTIME_FUNCTION entry, chained ones (a function's later parts) skipped.
@@ -175,11 +194,17 @@ def pe_function_starts(data: bytes, limit: int = INVENTORY_MAX) -> list[int]:
         exc_rva, exc_size = struct.unpack_from("<II", data, opt + 112 + 3 * 8)
         sh = opt + struct.unpack_from("<H", data, pe + 20)[0]
         secs = []
+        vm_secs: set[int] = set()
         for i in range(nsec):
             o = sh + 40 * i
             vsize, va, rsize, raw = struct.unpack_from("<IIII", data, o + 8)
             chars = struct.unpack_from("<I", data, o + 36)[0]
             secs.append((va, max(vsize, rsize), raw, rsize, bool(chars & 0x20000000)))
+            name = data[o:o + 8].rstrip(b"\0")
+            # a virtual machine's own section (VMProtect: not paged; Oreans: .rtcod): a jump into it is a
+            # virtualised function's entry, its bytecode interpreter, not a moved body to read
+            if chars & 0x08000000 or name == b".rtcod":
+                vm_secs.add(i)
 
         def off(rva: int) -> int | None:
             for va, size, raw, rsize, _x in secs:
@@ -221,7 +246,19 @@ def pe_function_starts(data: bytes, limit: int = INVENTORY_MAX) -> list[int]:
             by[sec_of(b)] = by.get(sec_of(b), 0) + 1
         first = min((i for i in by if i >= 0), default=-1)
         keep = first if by.get(first, 0) * 10 >= len(out) else max(by, key=by.get)
-        return [base + b for b in out if sec_of(b) == keep][:limit]
+        own = [b for b in out if sec_of(b) == keep][:limit]
+        # code obfuscators that move each function's body into a section of their own (Alcatraz, Perses,
+        # es3n1n/obfuscator) leave at the old address only a jump to it: the body is the function to read
+        moved = []
+        entry = struct.unpack_from("<I", data, opt + 16)[0]
+        for b in ([entry] if entry and entry not in seen else []) + own:      # the entry point too
+            t = trampoline_target(data, off(b), b)
+            if t is not None and sec_of(t) not in (keep, -1) and sec_of(t) not in vm_secs and t not in seen:
+                seen.add(t)
+                moved.append(t)
+        # the moved bodies first: they jump back into the old section, and a body Rizin reaches before the
+        # function that holds that spot is cut there (the function would end at the jump's target)
+        return [base + b for b in moved[:max(0, limit - len(own))] + own]
     except (struct.error, IndexError):
         return []
 
@@ -313,6 +350,13 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
     data = path.read_bytes()
     reader = _Reader(data)
     deadline, hard = t0 + BUDGET_S, t0 + MAX_S
+    if mode == "native":
+        path, undone = _work_copy(path)
+        if undone:
+            summary["demutated"] = undone
+            summary["warnings"].append(
+                "calls hidden behind 'ret' (Perses-style mutation) undone before the analysis: "
+                + ", ".join(f"{n} {k}" for k, n in sorted(undone.items())))
 
     def left() -> float:
         return max(30.0, hard - time.monotonic())
@@ -382,6 +426,11 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
                 names_by_addr[f["offset"]] = nm
                 fn_list.append({"name": nm, "start": f["offset"], "end": f["offset"] + (f.get("size") or 0),
                                 "user": not nm.startswith(("flirt.", "sym.std")), "named": not nm.startswith("fcn.")})
+            # a jump target Rizin made a function of inside a function it already holds (code moved out by
+            # an obfuscator jumping back in): part of that function, not one of its own
+            spans = sorted((n["start"], n["end"]) for n in fn_list if n["end"] - n["start"] > 1)
+            fn_list = [n for n in fn_list if n["end"] - n["start"] > 1
+                       or not any(s < n["start"] < e for s, e in spans)]
             fn_list = sorted(fn_list, key=lambda n: (not n["user"], n["start"]))[:INVENTORY_MAX]
             if huge:
                 summary["warnings"].append(f"{huge} 'function(s)' larger than {MAX_FN_BYTES // 1024} KB skipped "
@@ -555,6 +604,8 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
 
         # 5. imported APIs (PE / ELF / Mach-O import tables) and who calls them
         apis = _imports(path, ranked)
+        if mode == "native":
+            _from_decompiled(ranked, decompiled, apis, reader)
 
     keep = {f["addr"] for f in ranked[:DISASM_KEEP]}
     strings = [dict(s, function=f["name"]) for f in ranked for s in f["strings"]]
@@ -575,6 +626,59 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
     out_file.parent.mkdir(parents=True, exist_ok=True)
     out_file.write_text(json.dumps(full), encoding="utf-8")
     return summary
+
+
+_C_LIT = re.compile(r'(?<![\w\'])L?"((?:[^"\\\n]|\\.)*)"')
+_IAT_REF = re.compile(r"(ImageBaseAddress \+ (0x[0-9a-f]+))(\))")
+_ESC = {"n": "\n", "t": "\t", "r": "\r", "0": "\0", "\\": "\\", '"': '"', "'": "'", "a": "\a", "b": "\b",
+        "f": "\f", "v": "\v"}
+
+
+def _c_unescape(s: str) -> str:
+    return re.sub(r"\\(x[0-9a-fA-F]{1,4}|.)",
+                  lambda m: chr(int(m.group(1)[1:], 16)) if m.group(1)[0] == "x" else _ESC.get(m.group(1), m.group(1)), s)
+
+
+def _from_decompiled(ranked: list[dict[str, Any]], decompiled: dict[str, Any], apis: list[dict[str, Any]],
+                     reader: "_Reader") -> None:
+    """What the decompiler recovered that the disassembly hid. Code obfuscators (Perses, Alcatraz…) build
+    the address of a string or of an import from pieces; Kuna folds them back: its string literals join the
+    function's strings, and an import reached through the PEB's image base (``ImageBaseAddress + 0x2020``,
+    the import table slot) is named in the code and counted as a use of that API."""
+    import struct
+    by_slot = {}
+    base = None
+    try:
+        d0 = reader.data
+        if d0[:2] == b"MZ":
+            opt = struct.unpack_from("<I", d0, 0x3C)[0] + 24
+            magic = struct.unpack_from("<H", d0, opt)[0]
+            base = struct.unpack_from("<Q", d0, opt + 24)[0] if magic == 0x20B else struct.unpack_from("<I", d0, opt + 28)[0]
+    except struct.error:
+        pass
+    for a in apis:
+        if isinstance(a.get("plt"), int):
+            by_slot[a["plt"]] = a
+    for f in ranked:
+        d = decompiled.get(str(f["addr"]))
+        if not d or d.get("engine") != "kuna" or not d.get("code"):
+            continue
+        code = d["code"]
+        have = {x["value"] for x in f["strings"]}
+        for m in _C_LIT.finditer(code):
+            v = _c_unescape(m.group(1))
+            if len(v) >= 4 and v not in have and len(f["strings"]) < 100:
+                have.add(v)
+                f["strings"].append({"value": v[:500], "addr": None, "at": None, "source": "decompiled"})
+        if by_slot and base is not None:
+            def name(m: re.Match) -> str:
+                a = by_slot.get(base + int(m.group(2), 16))
+                if not a:
+                    return m.group(0)
+                if f["name"] not in a["used_by"]:
+                    a["used_by"].append(f["name"])
+                return f"{m.group(1)} /* {a['name']} */{m.group(3)}"
+            d["code"] = _IAT_REF.sub(name, code)
 
 
 def _imports(path: Path, ranked: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -607,11 +711,23 @@ def _hex(s: str) -> int:
         return -1
 
 
+def _work_copy(path: Path) -> tuple[Path, dict[str, int]]:
+    """The file to analyse: a copy with its ret-hidden calls / jumps rewritten when it has them."""
+    try:
+        alt, counts = demutate.patched(path)
+    except Exception as exc:  # noqa: BLE001 - never stop the analysis over it
+        log.debug("demutate failed: %s", exc)
+        return path, {}
+    return (alt, counts) if alt else (path, {})
+
+
 def decompile_one(path: Path, addr: int, *, mode: str, names: list[dict[str, Any]] | None,
                   lock_path: Path) -> dict[str, Any]:
     """Decompile a single function on demand (Code view)."""
     if not available():
         return {"status": "unavailable"}
+    if mode == "native":
+        path = _work_copy(path)[0]
     prelude = ["f- reloc.*"] if mode == "go" else ["aa"]
     names_by_addr = {}
     for n in names or []:
@@ -641,6 +757,8 @@ def decompile_many(path: Path, addrs: list[int], *, mode: str, names: list[dict[
     all of them): {addr: decompile_one-like result}."""
     if not available():
         return {a: {"status": "unavailable"} for a in addrs}
+    if mode == "native":
+        path = _work_copy(path)[0]
     prelude = ["f- reloc.*"] if mode == "go" else ["aa"]
     names_by_addr = {}
     for n in names or []:
@@ -679,6 +797,8 @@ def cfg_one(path: Path, addr: int, *, mode: str, names: list[dict[str, Any]] | N
     instructions) and the jump / fall-through edges between them."""
     if not available():
         return {"status": "unavailable"}
+    if mode == "native":
+        path = _work_copy(path)[0]
     prelude = ["f- reloc.*"] if mode == "go" else ["aa"]
     for n in names or []:
         prelude.append(f"f {_flag(n['name'], 'go.')} {max(1, n['end'] - n['start'])} @ {n['start']:#x}")
