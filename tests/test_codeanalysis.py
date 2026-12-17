@@ -778,4 +778,10 @@ def test_alcatraz_style_instruction_mutation_is_folded(tmp_path: Path) -> None:
     src = tmp_path / "a.exe"
     src.write_bytes(data)
     alt, counts = demutate.patched(src)
-    assert counts == {"lea": 1, "constant": 1, "overlap": 1}
+    assert counts == {"lea": 1, "constant": 1, "overlap": 1, "flattening": 2}
+    # the dispatcher is bypassed: entry -> block A -> block B, each a direct jmp now
+    flat = demutate._unflatten(data)
+    assert len(flat) == 2 and all(b[0] == 0xE9 and set(b[5:]) <= {0xCC} for _o, b, _k in flat)
+    # a block that jumps to a dispatcher without the state it sets is left alone
+    assert peephole.flattening(b"\x50\x66\x9c\xb8\x07\0\0\0\xe9\0\0\0\0" + b"\x3d\x01\0\0\0\x75\x08\x66\x9d\x58"
+                               b"\xe9\0\0\0\0" + b"\x3d\x02\0\0\0\x75\x08\x66\x9d\x58\xe9\0\0\0\0" + b"\xcc" * 20, 0) == []

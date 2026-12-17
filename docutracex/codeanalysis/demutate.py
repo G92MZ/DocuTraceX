@@ -82,6 +82,20 @@ def _folds(data: bytes) -> list[tuple[int, bytes, str]]:
     return out
 
 
+def _unflatten(data: bytes) -> list[tuple[int, bytes, str]]:
+    """``peephole.flattening`` in the sections an obfuscator added."""
+    from . import peephole
+    from .demutate_emu import _pe
+    info = _pe(data)
+    if not info:
+        return []
+    out: list[tuple[int, bytes, str]] = []
+    for s in [s for s in info["secs"] if s["exec"]][1:]:
+        if not (s["vm"] or s["name"] == b".rtcod"):
+            out += peephole.flattening(data[s["raw"]:s["raw"] + s["rsize"]], s["raw"])
+    return out
+
+
 _CACHE: dict[str, tuple[Path | None, dict[str, int]]] = {}
 _DIR: tempfile.TemporaryDirectory | None = None
 
@@ -111,6 +125,9 @@ def patched(path: Path) -> tuple[Path | None, dict[str, int]]:
     buf = bytearray(data)
     for o, b, _k in ps:
         buf[o:o + len(b)] = b
+    for o, b, k in _unflatten(bytes(buf)):                # on the folded bytes: the dispatcher's states read
+        buf[o:o + len(b)] = b
+        counts[k] = counts.get(k, 0) + 1
     if _DIR is None:
         _DIR = tempfile.TemporaryDirectory(prefix="dtx-demut-")
     out = Path(_DIR.name) / f"{key[:16]}{Path(path).suffix or '.exe'}"
