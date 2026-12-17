@@ -553,7 +553,8 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
             done_k = sum(1 for f in todo if f.get("decompiled"))
             summary["decompiler"] = f"Kuna {kuna.version()}" + (" + rz-ghidra" if done_k < len(todo) else "")
             if kuna.deobfuscation():
-                summary["decompiler"] += " (deobfuscation on: VMProtect / Themida devirtualisation)"
+                summary["decompiler"] += (f" (deobfuscation on: {kuna.deobfuscation()} — VMProtect / Themida "
+                                          "devirtualisation)")
             todo = [f for f in todo if not f.get("decompiled")]
         for i in range(0, len(todo), DEC_BATCH):
             now = time.monotonic()

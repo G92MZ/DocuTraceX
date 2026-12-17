@@ -6,8 +6,9 @@ Kuna cannot write (an error, its time limit) is left to rz-ghidra, so having Kun
 
 Its releases are checked for a newer one (GitHub's latest release, at most once a day): Diagnostics says so,
 and Update there installs it, verified against the SHA-256 GitHub publishes for the asset. Releases that bring
-a deobfuscation plane (``kuna catalog`` lists a ``deobfuscate`` option: VMProtect / Themida devirtualisation)
-are used with it on; the code analysis says which.
+a deobfuscation plane (``kuna catalog`` lists a ``deobfuscate`` option: ``devirtualize`` recovers functions
+protected by a VM — VMProtect, Themida, Tigress) are run with ``--deobfuscate <techniques>``; the code analysis
+says which. A build that refuses the option decompiles without it.
 """
 
 from __future__ import annotations
@@ -66,17 +67,52 @@ def version() -> str:
     return out.split()[-1] if out else ""
 
 
-def deobfuscation() -> bool:
-    """Does this Kuna have the deobfuscation plane (an option named ``deobfuscate``)?"""
+def _find_option(node: Any, name: str) -> dict[str, Any] | None:
+    """The catalog entry for option ``name``, wherever the catalog's JSON keeps it (key ``option`` or ``name``)."""
+    if isinstance(node, dict):
+        if node.get("option") == name or node.get("name") == name:
+            return node
+        node = list(node.values())
+    if isinstance(node, list):
+        for x in node:
+            hit = _find_option(x, name)
+            if hit:
+                return hit
+    return None
+
+
+_DEOBF: dict[str, str] = {}
+
+
+def deobfuscation() -> str:
+    """The deobfuscation techniques this Kuna runs, as ``--deobfuscate`` takes them ("devirtualize" in the
+    first releases that have it: VMProtect / Themida / Tigress devirtualisation), or "" when it has none.
+    Read from ``kuna catalog --json`` once per installed binary."""
+    exe = executable()
+    if exe is None:
+        return ""
+    key = f"{exe}:{exe.stat().st_mtime_ns}"
+    if key in _DEOBF:
+        return _DEOBF[key]
     r = _run(["catalog", "--json"], 60)
-    if r is None or r.returncode != 0:
-        return False
-    try:
-        data = json.loads(r.stdout)
-    except ValueError:
-        return False
-    items = data if isinstance(data, list) else next((v for v in data.values() if isinstance(v, list)), [])
-    return any(isinstance(x, dict) and x.get("name") == "deobfuscate" for x in items)
+    found = ""
+    if r is not None and r.returncode == 0:
+        try:
+            entry = _find_option(json.loads(r.stdout), "deobfuscate")
+        except ValueError:
+            entry = None
+        if entry is not None:
+            ex = str(entry.get("example") or "").split()      # "option deobfuscate devirtualize"
+            tail = ex[ex.index("deobfuscate") + 1:] if "deobfuscate" in ex else []
+            found = ",".join(t for t in tail if re.fullmatch(r"[a-z][a-z0-9_-]*", t)) or "devirtualize"
+    _DEOBF[key] = found
+    return found
+
+
+def _rejected(r: subprocess.CompletedProcess) -> bool:
+    """Kuna refused the command line itself (an option this build does not know), not a function."""
+    err = (r.stderr or "").lower()
+    return r.returncode != 0 and "{" not in (r.stdout or "") and ("deobfuscate" in err or "argument" in err)
 
 
 _LOCK_PAIR = re.compile(r"^[ \t]*LOCK\(\);[ \t]*\n[ \t]*UNLOCK\(\);[ \t]*\n", re.M)
@@ -102,9 +138,10 @@ def decompile(path: Path, addrs: list[int], *, per_fn_s: int, deadline: float) -
                 "--max-fn-seconds", str(per_fn_s)]
         for a in chunk:
             args += ["--addr", hex(a)]
-        if deobf:
-            args += ["--option", "deobfuscate", "auto"]
-        r = _run(args, min(left, per_fn_s * len(chunk) + 60))
+        r = _run(args + (["--deobfuscate", deobf] if deobf else []), min(left, per_fn_s * len(chunk) + 60))
+        if deobf and r is not None and _rejected(r):         # this build spells it otherwise: decompile without
+            deobf = ""
+            r = _run(args, min(deadline - time.monotonic(), per_fn_s * len(chunk) + 60))
         if r is None:
             for a in chunk:
                 out[a] = {"status": "failed", "detail": "kuna did not finish (time limit)"}
@@ -130,7 +167,11 @@ def project(path: Path, out_dir: Path, *, per_fn_s: int = 30, timeout: float = 1
     types and globals): the source an LLM reads in one go. Returns the .c (the .h inlined at its top)."""
     import tempfile
     with tempfile.TemporaryDirectory(prefix="dtx-kuna-") as d:
-        r = _run(["decompile-project", str(path), "-o", d, "--max-fn-seconds", str(per_fn_s)], timeout)
+        args = ["decompile-project", str(path), "-o", d, "--max-fn-seconds", str(per_fn_s)]
+        deobf = deobfuscation()
+        r = _run(args + (["--deobfuscate", deobf] if deobf else []), timeout)
+        if deobf and r is not None and _rejected(r):
+            r = _run(args, timeout)
         if r is None or r.returncode != 0:
             return None
         c = next(iter(sorted(Path(d).glob("*.c"))), None)

@@ -24,10 +24,11 @@ a = sys.argv[1:]
 if a == ["--version"]:
     print("kuna 9.1"); sys.exit(0)
 if a[:2] == ["catalog", "--json"]:
-    print(json.dumps({{"options": [{{"name": "deobfuscate"}}]}})); sys.exit(0)
+    print(json.dumps({{"options": [{{"option": "deobfuscate", "issue": "deobfuscate-devirtualize",
+                                      "example": "option deobfuscate devirtualize"}}]}})); sys.exit(0)
 if a and a[0] == "decompile-all":
     addrs = [int(a[i + 1], 16) for i, x in enumerate(a) if x == "--addr"]
-    assert "--option" in a and "deobfuscate" in a
+    assert a[a.index("--deobfuscate") + 1] == "devirtualize"
     fns = [{{"address": x, "name": "sub_%x" % x, "code": "int sub_%x(void)\\n{{\\n  return 0x187;\\n}}" % x,
              "error": None, "unstructured_gotos": 0}} for x in addrs[:1]]
     fns += [{{"address": x, "code": None, "error": "time limit"}} for x in addrs[1:]]
@@ -48,7 +49,7 @@ def fake_kuna(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 @pytest.mark.skipif(sys.platform.startswith("win"), reason="the stand-in is a script with a shebang")
 def test_decompile_batches_and_reports_failures(fake_kuna: Path, tmp_path: Path) -> None:
     import time
-    assert kuna.version() == "9.1" and kuna.deobfuscation()
+    assert kuna.version() == "9.1" and kuna.deobfuscation() == "devirtualize"
     out = kuna.decompile(tmp_path / "x.exe", [0x140001000, 0x140001050], per_fn_s=5, deadline=time.monotonic() + 60)
     assert out[0x140001000]["status"] == "ok" and "0x187" in out[0x140001000]["code"]
     assert out[0x140001050]["status"] == "failed" and "time limit" in out[0x140001050]["detail"]
@@ -96,3 +97,28 @@ def test_empty_lock_pairs_are_dropped() -> None:
     code = ("bool f(int a0)\n{\n  LOCK();\n  UNLOCK();\n  LOCK();\n  UNLOCK();\n  LOCK();\n  n += 1;\n"
             "  UNLOCK();\n  return a0 == -0x21524111;\n}\n")
     assert kuna.tidy(code) == "bool f(int a0)\n{\n  LOCK();\n  n += 1;\n  UNLOCK();\n  return a0 == -0x21524111;\n}\n"
+
+
+OLD_BUILD = '''#!{py}
+import json, sys
+a = sys.argv[1:]
+if a[:2] == ["catalog", "--json"]:
+    print(json.dumps([{{"option": "deobfuscate"}}])); sys.exit(0)
+if "--deobfuscate" in a:
+    sys.stderr.write("error: unexpected argument '--deobfuscate' found"); sys.exit(2)
+addrs = [int(a[i + 1], 16) for i, x in enumerate(a) if x == "--addr"]
+print(json.dumps({{"functions": [{{"address": x, "code": "int f(void)\\n{{\\n  return 1;\\n}}"}} for x in addrs]}}))
+'''
+
+
+@pytest.mark.skipif(sys.platform.startswith("win"), reason="the stand-in is a script with a shebang")
+def test_a_build_that_refuses_the_option_decompiles_without_it(tmp_path: Path,
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+    exe = tmp_path / "kuna"
+    exe.write_text(OLD_BUILD.format(py=sys.executable))
+    exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setenv("DOCUTRACEX_KUNA", str(exe))
+    assert kuna.deobfuscation() == "devirtualize"          # no example: the first technique there is
+    out = kuna.decompile(tmp_path / "x.exe", [0x140001000], per_fn_s=5, deadline=time.monotonic() + 60)
+    assert out[0x140001000]["status"] == "ok"
