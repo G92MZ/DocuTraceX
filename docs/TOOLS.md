@@ -23,6 +23,7 @@ nothing the own code misses.
 | .NET | dnfile and dncil (MIT) — CLR metadata, CIL and the readable IL listing; ILSpy CLI `ilspycmd` (MIT) on a portable .NET 8 runtime (MIT) — C# of the prioritised methods, on demand; de4dot-cex (GPL-3.0) — renaming + control-flow clean-up of obfuscated assemblies before ILSpy, only as `-p un --strtyp none --preserve-tokens` (never decrypts strings, so it never invokes or emulates the sample's methods) |
 | Go | GoReSym (Mandiant, MIT) — contrast for the own Go parser; Unicorn (GPL-2) — emulates only Garble's string-decoding closures, in a separate process |
 | Code analysis | Rizin (LGPL-3.0) with rz-ghidra (LGPL-3.0, embedding the Ghidra decompiler, Apache-2.0), taken from the Cutter release bundle (GPL-3.0) — functions, pseudocode and disassembly of Go and native binaries. On Windows the Microsoft Visual C++ runtime DLLs that ship inside that same bundle (`vc_redist.x64.exe`) are unpacked next to `rizin.exe` (app-local, as Microsoft's redistribution terms allow), so nothing is installed system-wide |
+| Decompiler | Kuna (Noelo Lab, Apache-2.0; a Rust port of Ghidra's decompiler) — preferred for the pseudocode of native PE / ELF functions when it is in `tools/kuna/`; rz-ghidra writes the ones it cannot. The pinned release is SHA-256-checked; Diagnostics says when a newer one is out, and Retry there installs it, checked against the SHA-256 GitHub publishes for the asset. Releases with its deobfuscation plane (VMProtect / Themida devirtualisation) are used with it on |
 | Binaries | pefile, LIEF, debloat, FLOSS, capa, UPX, AutoIt-Ripper, own Inno Setup reader (`inno_read`), innoextract, innounp, 7-Zip, own Nuitka onefile reader (`nuitka_read`), nuitka-extractor, own Enigma Virtual Box reader (`evb_read`, with an aPLib decompressor), evbunpack, Detect It Easy |
 | Python / Java | own bytecode reader (`pyc_disasm`, CPython 2.7, 3.0 and 3.2–3.14), pycdc, own class-file reader (`class_disasm`, JVM bytecode → pseudo-code), CFR |
 | Scripts | own Script Encoder decoder (`script_encoder`, `.vbe` / `.jse`), STPyV8 (JavaScript sandbox), webcrack (on a portable Node), box-ps (on portable PowerShell Core) |
@@ -99,6 +100,7 @@ when possible, skipped cleanly when absent.
 | `DOCUTRACEX_EMBER_FAMILY` | `1` downloads the optional ML family model at install |
 | `DOCUTRACEX_AUTO_MODULES` | YARA, Machine Learning and C2 run on demand (their tabs); list any of `yara,ml,c2` to run them in every full analysis too |
 | `DOCUTRACEX_RIZIN` | an existing `rizin` (with the rz-ghidra plugin) for the code analysis |
+| `DOCUTRACEX_KUNA` | an existing `kuna` for the code analysis, or `off` to decompile with rz-ghidra only |
 | `DOCUTRACEX_DOTNET`, `DOCUTRACEX_ILSPYCMD`, `DOCUTRACEX_DE4DOT` | an existing `dotnet` host, `ilspycmd.dll` and `de4dot.exe` for the .NET decompilation |
 | `DOCUTRACEX_CODE_AUTO` | `0` turns the automatic code analysis off (default on) |
 | `DOCUTRACEX_CODE_BUDGET_MIN`, `DOCUTRACEX_CODE_MAX_MIN`, `DOCUTRACEX_CODE_MEM_MB` | code analysis limits per binary: budget (30 min), hard limit while still producing (40 min), memory (3072 MB) |

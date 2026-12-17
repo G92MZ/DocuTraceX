@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from ..logging_config import get_logger
-from . import priority, rz
+from . import kuna, priority, rz
 
 log = get_logger(__name__)
 
@@ -492,6 +492,19 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
             summary["warnings"].append(f"{huge} of {huge + len(fn_list)} code regions look like data or a virtual "
                                        "machine walked as code (a protector?): short automatic decompilation; "
                                        "behaviour is better seen in Dynamic")
+        # Kuna first when it is installed (native code): the functions it writes are done; rz-ghidra takes the rest
+        if mode == "native" and todo and kuna.executable() is not None:
+            kres = kuna.decompile(path, [f["addr"] for f in todo], per_fn_s=DEC_FN_S, deadline=min(dec_end, hard))
+            for f in todo:
+                k = kres.get(f["addr"]) or {}
+                if k.get("status") == "ok":
+                    decompiled[str(f["addr"])] = {"code": k["code"], "status": "ok", "engine": "kuna"}
+                    f["decompiled"] = True
+            done_k = sum(1 for f in todo if f.get("decompiled"))
+            summary["decompiler"] = f"Kuna {kuna.version()}" + (" + rz-ghidra" if done_k < len(todo) else "")
+            if kuna.deobfuscation():
+                summary["decompiler"] += " (deobfuscation on: VMProtect / Themida devirtualisation)"
+            todo = [f for f in todo if not f.get("decompiled")]
         for i in range(0, len(todo), DEC_BATCH):
             now = time.monotonic()
             if now > dec_end:
@@ -530,7 +543,7 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
                 g = rz.as_json(outs.get(f"g:{f['addr']}"))
                 if isinstance(g, dict) and g.get("code"):
                     decompiled[str(f["addr"])] = {"code": _pretty(g["code"], g.get("annotations") or [], names_by_addr),
-                                                  "status": "ok"}
+                                                  "status": "ok", "engine": "rz-ghidra"}
                     f["decompiled"] = True
                 else:
                     decompiled[str(f["addr"])] = {"status": "failed",
@@ -604,13 +617,17 @@ def decompile_one(path: Path, addr: int, *, mode: str, names: list[dict[str, Any
     for n in names or []:
         names_by_addr[n["start"]] = n["name"]
         prelude.append(f"f {_flag(n['name'], 'go.')} {max(1, n['end'] - n['start'])} @ {n['start']:#x}")
+    k = (kuna.decompile(path, [addr], per_fn_s=300, deadline=time.monotonic() + 600).get(addr) or {}) \
+        if mode == "native" and kuna.executable() is not None else {}
     # af: the function may be one found only through .pdata (not by aa)
-    cmds = [("af", f"af @ {addr:#x}")] + [("d", f"pdfj @ {addr:#x}"),
-                                                                    ("g", f"pdgj @ {addr:#x}")]
+    cmds = [("af", f"af @ {addr:#x}")] + [("d", f"pdfj @ {addr:#x}")] + (
+        [] if k.get("status") == "ok" else [("g", f"pdgj @ {addr:#x}")])
     with rz.exclusive(lock_path, wait_s=600):
         r = rz.run(path, cmds, timeout=600, mem_mb=MEM_MB, prelude=prelude)
     pdf = rz.as_json(r["outputs"].get("d")) or {}
     ops = _trim_ops(pdf.get("ops") or []) if isinstance(pdf, dict) else []
+    if k.get("status") == "ok":
+        return {"status": "ok", "code": k["code"], "ops": ops, "engine": "kuna"}
     g = rz.as_json(r["outputs"].get("g"))
     if isinstance(g, dict) and g.get("code"):
         return {"status": "ok", "code": _pretty(g["code"], g.get("annotations") or [], names_by_addr), "ops": ops}
@@ -629,16 +646,23 @@ def decompile_many(path: Path, addrs: list[int], *, mode: str, names: list[dict[
     for n in names or []:
         names_by_addr[n["start"]] = n["name"]
         prelude.append(f"f {_flag(n['name'], 'go.')} {max(1, n['end'] - n['start'])} @ {n['start']:#x}")
+    ks = kuna.decompile(path, list(addrs), per_fn_s=240, deadline=time.monotonic() + 300 + 240 * len(addrs)) \
+        if mode == "native" and kuna.executable() is not None else {}
     cmds: list[tuple[str, str]] = []
     for i, addr in enumerate(addrs):
         cmds.append((f"af{i}", f"af @ {addr:#x}"))     # Go names, or a function found only through .pdata
-        cmds += [(f"d{i}", f"pdfj @ {addr:#x}"), (f"g{i}", f"pdgj @ {addr:#x}")]
+        cmds.append((f"d{i}", f"pdfj @ {addr:#x}"))
+        if (ks.get(addr) or {}).get("status") != "ok":
+            cmds.append((f"g{i}", f"pdgj @ {addr:#x}"))
     with rz.exclusive(lock_path, wait_s=1800):
         r = rz.run(path, cmds, timeout=300 + 240 * len(addrs), mem_mb=MEM_MB, prelude=prelude)
     out: dict[int, dict[str, Any]] = {}
     for i, addr in enumerate(addrs):
         pdf = rz.as_json(r["outputs"].get(f"d{i}")) or {}
         ops = _trim_ops(pdf.get("ops") or []) if isinstance(pdf, dict) else []
+        if (ks.get(addr) or {}).get("status") == "ok":
+            out[addr] = {"status": "ok", "code": ks[addr]["code"], "ops": ops, "engine": "kuna"}
+            continue
         g = rz.as_json(r["outputs"].get(f"g{i}"))
         if isinstance(g, dict) and g.get("code"):
             out[addr] = {"status": "ok", "code": _pretty(g["code"], g.get("annotations") or [], names_by_addr), "ops": ops}

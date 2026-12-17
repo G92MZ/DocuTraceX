@@ -923,6 +923,30 @@ def run_checks() -> dict[str, Any]:
     except Exception:  # noqa: BLE001
         pass
 
+    # Kuna (decompiler preferred by the code analysis; rz-ghidra stays the fallback) and a newer release of it.
+    try:
+        from .codeanalysis import kuna as _kuna
+        kexe = _kuna.executable()
+        kver = _kuna.version() if kexe else ""
+        latest = _kuna.latest_release() if kver else ""
+        newer = _kuna.newer(kver, latest)
+        checks.append(Check(
+            category="External tools",
+            name="Kuna (decompiler)",
+            status="ok" if kver and not newer else "warn",
+            detail=(f"Kuna {kver} at {kexe}" + (f" — Kuna {latest} is out: press Retry to update" if newer else "")
+                    if kver else (f"kuna at {kexe} does not start" if kexe else
+                                  "not provisioned (optional; the code analysis decompiles with rz-ghidra)")),
+            remedy=("press Retry: downloads Kuna " + latest + ", checked against the SHA-256 GitHub publishes "
+                    "for it (newer releases bring VMProtect / Themida devirtualisation)") if newer else
+                   "" if kver else "press Retry (downloads the pinned, SHA-256-verified Kuna release into tools/kuna/)",
+            purpose="Pseudocode of native PE / ELF functions, cleaner than rz-ghidra's (fewer gotos, more strings); "
+                    "rz-ghidra writes the ones it cannot",
+            retry="kuna-latest" if newer else "kuna",
+        ))
+    except Exception:  # noqa: BLE001
+        pass
+
     # PE unpackers (parsers/unpack.py) — optional; a packed PE is otherwise analysed as its stub.
     checks.extend(_unpacker_checks())
 
