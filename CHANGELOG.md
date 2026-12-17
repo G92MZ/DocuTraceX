@@ -1,3 +1,9 @@
+## 1.391.1 — 2026-12-17 (#510)
+
+**Code: the summary says which decompiler wrote the pseudocode**
+
+- Code → Summary has a "Decompiler" line: the Kuna version (or rz-ghidra), and a green "deobfuscation on: devirtualize" badge when Kuna's devirtualisation is on.
+
 ## 1.391.0 — 2026-12-17 (#509)
 
 **Reputation: what VirusTotal, MalwareBazaar and AbuseIPDB know about a case**
