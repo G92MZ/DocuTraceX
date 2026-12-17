@@ -361,3 +361,26 @@ def test_code_protectors_are_named_from_their_layout() -> None:
     pe = pefile.PE(data=plain, fast_load=True)
     pe.sections[-1].Name = b".text2\0\0"                     # a second code section of any other name: nothing
     assert unpack.code_protection(pefile.PE(data=pe.write(), fast_load=True)) == []
+
+
+def test_compiler_level_obfuscation_from_the_code_shape() -> None:
+    """No section of their own: flattening + opaque predicates (OLLVM), a bytecode interpreter in the program
+    (xVMP) and a binary rewritten after linking (binprotect) are told by the code; clean code shows nothing."""
+    import sys as _s
+    from pathlib import Path as _P
+
+    import pefile
+    _s.path.insert(0, str(_P(__file__).resolve().parents[1] / "scripts"))
+    import make_samples as ms
+
+    from docutracex.parsers import codeobf
+    want = {"sample_ollvm_style_flattening.exe": {"flattening", "opaque_predicates"},
+            "sample_virtualised_interpreter.exe": {"interpreter"},
+            "sample_rewritten_after_link.exe": {"rewritten"}}
+    for name, data in ms.code_obfuscation_exes().items():
+        assert {t["id"] for t in codeobf.scan(data)["techniques"]} == want[name], name
+        rec = unpack.process(_P(name), data, pefile.PE(data=data, fast_load=True), None, use_die=False)
+        rule = "pe_code_virtualised" if name == "sample_virtualised_interpreter.exe" else "pe_code_obfuscated"
+        assert any(f["rule"] == rule for f in rec["findings"]) and rec["status"] == "none", rec
+    clean = ms.stripped_pdata_exe()                 # plain clang output with .pdata: nothing
+    assert codeobf.scan(clean)["techniques"] == [] and codeobf.scan(b"MZ")["techniques"] == []
