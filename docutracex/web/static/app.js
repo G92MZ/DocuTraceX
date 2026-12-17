@@ -7788,7 +7788,11 @@ function cxSummaryBox(c, sha, mode) {
       <td>${cxCats(f.categories)}</td></tr>`).join("");
   return `${goKv([["Code analysis", `<span class="badge badge-${c.status === "ok" ? "ok" : "warn"}">${e(c.status)}</span> ${e(c.engine || "")} ${c.rizin ? "· " + e(c.rizin) : ""}${c.cached ? ' <span class="badge badge-muted" title="the same binary was analysed in another case: its result was reused">cached</span>' : ""}`],
       ["Functions", e(`${c.functions_analyzed || 0} analysed${c.functions_total ? ` of ${c.functions_total}` : ""}`)],
-      ["Decompiled", e(`${c.decompiled || 0} (priority order)`)], ["Strings", e(c.strings || 0)],
+      ["Decompiled", e(`${c.decompiled || 0} (priority order)`)],
+      ["Decompiler", c.decompiler ? (/deobfuscation on/.test(c.decompiler)
+        ? `${e(c.decompiler.replace(/ \(deobfuscation on.*$/, ""))} <span class="badge badge-ok" title="${e(c.decompiler)}">deobfuscation on: ${e((/deobfuscation on: ([^ —)]+)/.exec(c.decompiler) || [])[1] || "")}</span>`
+        : e(c.decompiler)) : e("rz-ghidra")],
+      ["Strings", e(c.strings || 0)],
       ["Rust code", c.rust ? e(`author ${c.rust.author} · standard library ${c.rust.std}${Object.keys(c.rust.crates || {}).length ? " · crates " + Object.entries(c.rust.crates).map(([k, v]) => `${k} ${v}`).join(", ") : ""} · unknown ${c.rust.unknown} (from the source paths of their panic locations; library code is not decompiled automatically)`) : ""],
       ["Imported APIs", c.apis ? e(c.apis) : ""],
       ["FLOSS tight (priority)", (c.resources || {}).floss_priority_tight != null ? e(`${c.resources.floss_priority_tight} tight string(s) from the priority functions (large file: FLOSS skipped them on the whole binary)`) : ""],
