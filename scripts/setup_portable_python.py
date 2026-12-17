@@ -1183,6 +1183,102 @@ def install_goresym() -> bool:
     return True
 
 
+# --- Kuna (decompiler, Apache-2.0; Noelo Lab, a Rust port of Ghidra's) -------------
+# One self-contained binary (its SLEIGH specs built in). The pinned release is checked against its SHA-256;
+# "kuna-latest" (Diagnostics → Update) takes the newest release and checks it against the SHA-256 GitHub
+# publishes for the asset.
+KUNA_DIR = TOOLS / "kuna"
+KUNA_VERSION = "1.999"
+KUNA_REPO = "Noelo-Lab/kuna"
+KUNA_ASSETS = {      # (platform name in the asset, archive, SHA-256 of the pinned release)
+    ("windows", "x86_64"): ("windows-x86_64", "zip", "24c04c333e5c6c36450f4e737da2459c7eaae15dab196c1ec8e2603d4f348f36"),
+    ("linux", "x86_64"): ("linux-x86_64", "tar.gz", "0338191719a97664835e4dd739ba29a6ffecba223b1b4d6162d52c384c75454c"),
+    ("linux", "aarch64"): ("linux-arm64", "tar.gz", ""),
+    ("darwin", "aarch64"): ("macos-arm64", "tar.gz", ""),
+    ("darwin", "x86_64"): ("macos-x86_64", "tar.gz", ""),
+}
+
+
+def _kuna_exe() -> Path:
+    return KUNA_DIR / ("kuna.exe" if sys.platform.startswith("win") else "kuna")
+
+
+def install_kuna(latest: bool = False) -> bool:
+    """Kuna into tools/kuna/ — optional; the code analysis decompiles with rz-ghidra without it. ``latest``:
+    the newest release instead of the pinned one, verified against GitHub's own digest of the asset."""
+    import hashlib
+    import io
+    import os
+    import tarfile
+
+    if _kuna_exe().is_file() and not latest:
+        return True
+    plat = "windows" if sys.platform.startswith("win") else ("darwin" if sys.platform == "darwin" else "linux")
+    key = (plat, _arch())
+    if key not in KUNA_ASSETS:
+        print(f"[=] Kuna: no build for {plat}/{_arch()}; skipped.")
+        return False
+    name, ext, sha = KUNA_ASSETS[key]
+    version = KUNA_VERSION
+    if latest:
+        try:
+            rel = json.loads(_get(f"https://api.github.com/repos/{KUNA_REPO}/releases/latest"))
+        except Exception as exc:  # noqa: BLE001
+            print(f"[!] Kuna: could not read the latest release ({exc}).")
+            return False
+        version = str(rel.get("tag_name") or "").lstrip("v")
+        asset = next((a for a in rel.get("assets") or [] if a.get("name") == f"kuna-v{version}-{name}.{ext}"), None)
+        digest = str((asset or {}).get("digest") or "")
+        if asset is None or not digest.startswith("sha256:"):
+            print(f"[!] Kuna {version}: no {name} asset with a published SHA-256; not installed.")
+            return False
+        sha = digest.split(":", 1)[1]
+    elif not sha:
+        print(f"[=] Kuna: the pinned release has no checked SHA-256 for {name}; use Update in Diagnostics.")
+        return False
+    url = f"https://github.com/{KUNA_REPO}/releases/download/v{version}/kuna-v{version}-{name}.{ext}"
+    print(f"[>] Downloading Kuna {version} into tools/kuna/")
+    try:
+        data = _get(url)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[!] Could not download Kuna ({exc}); the code analysis keeps rz-ghidra.")
+        return False
+    got = hashlib.sha256(data).hexdigest()
+    if got != sha:
+        print(f"[!] Kuna: SHA-256 mismatch (got {got}, expected {sha}) — NOT installed.")
+        return False
+    exe_name = _kuna_exe().name
+    try:
+        if ext == "zip":
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                member = next((m for m in z.namelist() if Path(m).name == exe_name), None)
+                blob = z.read(member) if member else None
+                extra = {Path(m).name: z.read(m) for m in z.namelist() if Path(m).name in ("LICENSE", "NOTICE")}
+        else:
+            with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t:
+                member = next((m for m in t.getmembers() if m.isfile() and Path(m.name).name == exe_name), None)
+                blob = t.extractfile(member).read() if member else None
+                extra = {Path(m.name).name: t.extractfile(m).read() for m in t.getmembers()
+                         if m.isfile() and Path(m.name).name in ("LICENSE", "NOTICE")}
+        if blob is None:
+            print(f"[!] Kuna: {exe_name} not found in the release archive.")
+            return False
+        KUNA_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = KUNA_DIR / (exe_name + ".new")
+        tmp.write_bytes(blob)
+        if plat != "windows":
+            os.chmod(tmp, 0o755)
+        tmp.replace(_kuna_exe())
+        for n, b in extra.items():
+            (KUNA_DIR / n).write_bytes(b)
+        (KUNA_DIR / "VERSION").write_text(version)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[!] Kuna: could not extract ({exc}).")
+        return False
+    print(f"[+] Kuna {version} at {KUNA_DIR}")
+    return True
+
+
 # --- Rizin + rz-ghidra (code analysis engine: disassembly + decompilation) --------
 # The Rizin releases ship no rz-ghidra; the official Cutter bundle does (rizin
 # 0.9.1 + core_ghidra + the SLEIGH processor specs), so only the command-line part
@@ -2173,6 +2269,7 @@ def provision(version: str = DEFAULT_VERSION, force: bool = False) -> None:
     install_floss()      # Mandiant FLOSS, Python library (PE obfuscated strings)
     install_capa()       # Mandiant capa, Python library + rules (PE capabilities / ATT&CK)
     install_goresym()    # Mandiant GoReSym (Go metadata recovery; Go Malware Intelligence)
+    install_kuna()       # Kuna decompiler (code analysis; rz-ghidra stays the fallback)
     install_rizin()      # Rizin + rz-ghidra (code analysis: functions, disassembly, pseudocode)
     install_ilspy()      # ILSpy CLI + portable .NET runtime (.NET decompilation, on demand)
     install_de4dot()     # de4dot-cex, --strtyp none only (Windows / Mono)
@@ -2577,6 +2674,8 @@ COMPONENTS: dict = {
     "floss": lambda: bool(install_floss()) and _floss_ok(),
     "capa": lambda: bool(install_capa()) and _capa_ok(),
     "goresym": lambda: bool(install_goresym()) and _goresym_ok(),
+    "kuna": lambda: bool(install_kuna()) and _kuna_exe().is_file(),
+    "kuna-latest": lambda: bool(install_kuna(latest=True)) and _kuna_exe().is_file(),
     "rizin": lambda: bool(install_rizin()) and _rizin_ok(),
     "upx": lambda: bool(install_upx()) and _upx_ok(),
     "7zip": lambda: bool(install_7zip()) and _sevenzip_ok(),

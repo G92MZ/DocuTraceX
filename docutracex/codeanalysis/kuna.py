@@ -1,0 +1,156 @@
+"""Kuna (Noelo Lab, Apache-2.0): the decompiler the code analysis prefers when it is in tools/kuna/.
+
+Rizin still finds the functions, the calls, the strings and the APIs; Kuna only writes the pseudocode of the
+functions the analysis picks (``kuna decompile-all --json --addr …``), in one process per batch. A function
+Kuna cannot write (an error, its time limit) is left to rz-ghidra, so having Kuna never costs a function.
+
+Its releases are checked for a newer one (GitHub's latest release, at most once a day): Diagnostics says so,
+and Update there installs it, verified against the SHA-256 GitHub publishes for the asset. Releases that bring
+a deobfuscation plane (``kuna catalog`` lists a ``deobfuscate`` option: VMProtect / Themida devirtualisation)
+are used with it on; the code analysis says which.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+from ..logging_config import get_logger
+
+log = get_logger(__name__)
+
+REPO = "Noelo-Lab/kuna"
+BATCH = 10
+CHECK_EVERY_S = 24 * 3600
+
+
+def _dir() -> Path:
+    from ..config import settings
+    return settings.tools_dir / "kuna"
+
+
+def executable() -> Path | None:
+    """tools/kuna/kuna(.exe), or DOCUTRACEX_KUNA; None when absent. DOCUTRACEX_KUNA=off disables it."""
+    env = os.environ.get("DOCUTRACEX_KUNA", "")
+    if env.lower() in ("off", "0", "no"):
+        return None
+    if env and Path(env).is_file():
+        return Path(env)
+    exe = _dir() / ("kuna.exe" if sys.platform.startswith("win") else "kuna")
+    return exe if exe.is_file() else None
+
+
+def _run(args: list[str], timeout: float) -> subprocess.CompletedProcess | None:
+    exe = executable()
+    if exe is None:
+        return None
+    try:
+        # its own cache for the SLEIGH tree it unpacks once, inside tools/kuna (portable: nothing in the profile)
+        env = dict(os.environ, XDG_CACHE_HOME=str(_dir() / "cache"), LOCALAPPDATA=str(_dir() / "cache"))
+        return subprocess.run([str(exe), *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              timeout=timeout, stdin=subprocess.DEVNULL, env=env, cwd=str(_dir()), check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.warning("kuna %s failed: %s", args[:1], exc)
+        return None
+
+
+def version() -> str:
+    r = _run(["--version"], 30)
+    out = (r.stdout or "").strip() if r is not None and r.returncode == 0 else ""
+    return out.split()[-1] if out else ""
+
+
+def deobfuscation() -> bool:
+    """Does this Kuna have the deobfuscation plane (an option named ``deobfuscate``)?"""
+    r = _run(["catalog", "--json"], 60)
+    if r is None or r.returncode != 0:
+        return False
+    try:
+        data = json.loads(r.stdout)
+    except ValueError:
+        return False
+    items = data if isinstance(data, list) else next((v for v in data.values() if isinstance(v, list)), [])
+    return any(isinstance(x, dict) and x.get("name") == "deobfuscate" for x in items)
+
+
+def decompile(path: Path, addrs: list[int], *, per_fn_s: int, deadline: float) -> dict[int, dict[str, Any]]:
+    """{addr: {status ok, code, gotos} | {status failed, detail}} for ``addrs``, in batches until ``deadline``."""
+    out: dict[int, dict[str, Any]] = {}
+    deobf = deobfuscation()
+    for i in range(0, len(addrs), BATCH):
+        left = deadline - time.monotonic()
+        if left < 10:
+            break
+        chunk = addrs[i:i + BATCH]
+        args = ["decompile-all", str(path), "--json", "--omit", "line_mappings,variables,types",
+                "--max-fn-seconds", str(per_fn_s)]
+        for a in chunk:
+            args += ["--addr", hex(a)]
+        if deobf:
+            args += ["--option", "deobfuscate", "auto"]
+        r = _run(args, min(left, per_fn_s * len(chunk) + 60))
+        if r is None:
+            for a in chunk:
+                out[a] = {"status": "failed", "detail": "kuna did not finish (time limit)"}
+            continue
+        try:
+            data = json.loads(r.stdout[r.stdout.find("{"):]) if "{" in r.stdout else {}
+        except ValueError:
+            data = {}
+        got = {int(f.get("address") or 0): f for f in data.get("functions") or [] if isinstance(f, dict)}
+        for a in chunk:
+            f = got.get(a)
+            if f and f.get("code") and not f.get("error"):
+                out[a] = {"status": "ok", "code": f["code"], "gotos": f.get("unstructured_gotos") or 0,
+                          "name": f.get("name") or ""}
+            else:
+                out[a] = {"status": "failed", "detail": str((f or {}).get("error") or data.get("error")
+                                                             or (r.stderr or "")[-300:] or "no output")[:300]}
+    return out
+
+
+# ---------------------------------------------------------------- newer release
+
+def _state() -> Path:
+    return _dir() / "latest.json"
+
+
+def latest_release(force: bool = False) -> str:
+    """The newest release's version ('' when unknown), from GitHub at most once a day (cached in tools/kuna)."""
+    st = _state()
+    try:
+        cached = json.loads(st.read_text())
+        if not force and time.time() - float(cached.get("checked", 0)) < CHECK_EVERY_S:
+            return str(cached.get("version") or "")
+    except (OSError, ValueError):
+        cached = {}
+    import urllib.request
+    try:
+        req = urllib.request.Request(f"https://api.github.com/repos/{REPO}/releases/latest",
+                                     headers={"User-Agent": "DocuTraceX", "Accept": "application/vnd.github+json"})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            ver = str(json.loads(resp.read()).get("tag_name") or "").lstrip("v")
+    except Exception:  # noqa: BLE001 - offline: say nothing new
+        return str(cached.get("version") or "")
+    try:
+        st.parent.mkdir(parents=True, exist_ok=True)
+        st.write_text(json.dumps({"version": ver, "checked": time.time()}))
+    except OSError:
+        pass
+    return ver
+
+
+def _key(v: str) -> tuple[int, ...]:
+    try:
+        return tuple(int(x) for x in v.split("."))
+    except ValueError:
+        return ()
+
+
+def newer(installed: str, latest: str) -> bool:
+    return bool(installed and latest and _key(latest) > _key(installed))

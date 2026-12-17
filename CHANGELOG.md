@@ -1,3 +1,11 @@
+## 1.385.0 — 2026-12-17 (#501)
+
+**Code: Kuna as the decompiler, with a check for new releases**
+
+- The Code tab now writes pseudocode with Kuna, an open-source decompiler. Its output is cleaner than rz-ghidra's: fewer gotos and more strings, and it handles code rz-ghidra gives up on. rz-ghidra still writes whatever Kuna cannot.
+- Setup downloads Kuna 1.999 and checks its SHA-256. Diagnostics says when a newer release is out, and Retry installs it, checked against the SHA-256 GitHub publishes.
+- When a Kuna release with deobfuscation comes out (VMProtect / Themida devirtualisation), it is used automatically.
+
 ## 1.384.0 — 2026-12-17 (#500)
 
 **PE: compiler-level obfuscation recognised by the shape of the code (OLLVM, xVMP, binprotect)**
