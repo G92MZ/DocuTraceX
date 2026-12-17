@@ -1,4 +1,4 @@
-## 1.392.1 — 2026-12-17 (#PR)
+## 1.392.1 — 2026-12-17 (#512)
 
 **Reputation: indicators found after the last lookup show up**
 
