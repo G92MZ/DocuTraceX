@@ -1,3 +1,10 @@
+## 1.390.0 — 2026-12-17 (#PR)
+
+**Code: Kuna's devirtualisation switched on (VMProtect, Themida)**
+
+- Kuna 1.1022 and later can recover functions protected by a VM-based obfuscator (VMProtect, Themida, Tigress). DocuTraceX now detects it in the installed Kuna and turns it on for the Code tab and the AI tab's program source; the Code tab says "deobfuscation on: devirtualize".
+- Update Kuna from Diagnostics (Kuna → Retry) to get it. A Kuna without it, or one that spells the option differently, keeps decompiling as before.
+
 ## 1.389.1 — 2026-12-17 (#507)
 
 **Code / AI: cleaner pseudocode for es3n1n-protected code, deobfuscated code for the AI too**
