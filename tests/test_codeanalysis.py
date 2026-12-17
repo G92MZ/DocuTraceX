@@ -785,3 +785,24 @@ def test_alcatraz_style_instruction_mutation_is_folded(tmp_path: Path) -> None:
     # a block that jumps to a dispatcher without the state it sets is left alone
     assert peephole.flattening(b"\x50\x66\x9c\xb8\x07\0\0\0\xe9\0\0\0\0" + b"\x3d\x01\0\0\0\x75\x08\x66\x9d\x58"
                                b"\xe9\0\0\0\0" + b"\x3d\x02\0\0\0\x75\x08\x66\x9d\x58\xe9\0\0\0\0" + b"\xcc" * 20, 0) == []
+
+
+def test_a_packed_program_has_its_original_functions_found_by_their_prologues(tmp_path: Path) -> None:
+    """Enigma-style: the entry point is the loader's and jumps to an address it decodes from its own data, and
+    .pdata is gone — the original code section's prologues give the program's functions back. An unpacked
+    build (entry in its code section) and a protector that keeps .pdata are left alone."""
+    data = ms.enigma_style_packed_exe()
+    assert ca.prologue_starts(data) == [0x140001000, 0x140001020]
+    assert ca.prologue_starts(ms.code_obfuscation_exes()["sample_rewritten_after_link.exe"]) == []
+    assert ca.prologue_starts(ms.perses_style_calls_exe()) == []          # its entry is in its code section
+    assert ca.prologue_starts(b"MZ" + b"\0" * 200) == []
+    if not ca.available():
+        return
+    src = tmp_path / "e.exe"
+    src.write_bytes(data)
+    out = tmp_path / "n.json"
+    ca.analyze(src, mode="native", names=None, out_file=out, lock_path=out.with_suffix(".lock"))
+    d = json.loads(out.read_text())
+    assert any("loader's" in w for w in d["summary"]["warnings"])
+    assert 0x140001000 in {f["addr"] for f in d["functions"]}
+    assert "http://cdn-update.example.net/factura-2026-0187.bin" in {s.get("value") for s in d["strings"]}

@@ -1,3 +1,11 @@
+## 1.395.0 — 2026-12-18 (#PR)
+
+**Code: packed programs (Enigma Protector) show their own functions**
+
+- When a protector's loader runs first and the program's own code is still in clear (Enigma Protector), Code now finds the program's functions by their prologues, so they are decompiled and their strings and URLs show up.
+- The summary says when this happened ("the entry point is a loader's (packed?)").
+- New sample `sample_enigma_style_packed.exe` to try it.
+
 ## 1.392.2 — 2026-12-17 (#513)
 
 **Reputation: a failed lookup says why; lookups go out directly**

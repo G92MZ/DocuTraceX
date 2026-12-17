@@ -177,6 +177,51 @@ def trampoline_target(data: bytes, fo: int | None, rva: int) -> int | None:
     return None
 
 
+_PROLOGUES = (b"\x48\x83\xec", b"\x48\x81\xec", b"\x40\x53", b"\x40\x55", b"\x40\x56", b"\x40\x57",
+              b"\x48\x89\x5c\x24", b"\x48\x89\x4c\x24", b"\x48\x89\x54\x24", b"\x48\x8b\xc4",
+              b"\x4c\x8b\xdc", b"\x55\x48\x8b\xec", b"\x55\x48\x89\xe5", b"\x41\x54", b"\x41\x56",
+              b"\x41\x57", b"\x48\x89\x6c\x24", b"\x48\x89\x74\x24", b"\x89\x54\x24", b"\x89\x4c\x24")
+
+
+_PAD = (0xCC, 0xC3, 0x90)
+
+
+def prologue_starts(data: bytes, limit: int = 4000) -> list[int]:
+    """Function starts in a packed x64 PE's original code section, by their prologues: only when the entry
+    point lies outside that section (a loader runs first) and the section's code is in clear. A start is a
+    known prologue at a 16-byte boundary, or right after the int3 / ret / nop padding of the function before."""
+    try:
+        if data[:2] != b"MZ":
+            return []
+        pe = struct.unpack_from("<I", data, 0x3C)[0]
+        opt = pe + 24
+        if struct.unpack_from("<H", data, opt)[0] != 0x20B:
+            return []
+        entry = struct.unpack_from("<I", data, opt + 16)[0]
+        base = struct.unpack_from("<Q", data, opt + 24)[0]
+        sh = opt + struct.unpack_from("<H", data, pe + 20)[0]
+        for i in range(struct.unpack_from("<H", data, pe + 6)[0]):
+            vsize, va, rsize, raw = struct.unpack_from("<IIII", data, sh + 40 * i + 8)
+            if struct.unpack_from("<I", data, sh + 40 * i + 36)[0] & 0x20000000:
+                break
+        else:
+            return []
+    except struct.error:
+        return []
+    if va <= entry < va + max(vsize, rsize) or not rsize:
+        return []                                         # the entry is the program's: nothing to guess
+    code = data[raw:raw + min(rsize, vsize or rsize)]
+    out = []
+    for p in range(len(code) - 4):
+        prev = code[p - 1] if p else 0xCC
+        if prev in _PAD or (p % 16 == 0 and prev == 0):
+            if any(code.startswith(x, p) for x in _PROLOGUES):
+                out.append(base + va + p)
+                if len(out) >= limit:
+                    break
+    return out
+
+
 def devirt_order(ranked: list[dict[str, Any]], own: tuple[int, int]) -> list[dict[str, Any]]:
     """The functions to devirtualise, in order: the program's own (in its original code section), its entry
     point first, then by score and address; the virtual machine's code (elsewhere) is not among them."""
@@ -404,6 +449,15 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
                 prelude += [f"af @ {a:#x}" for a in starts]
             elif len(data) <= AAC_MAX_BYTES:
                 prelude.append("aac")      # no .pdata (x86, ELF…): the functions the calls reach
+            if not starts:
+                # a packer's loader runs first (Enigma…): the entry point is its, the program's own entry is
+                # reached by a computed jump no call follows, and its .pdata is gone — the code section's
+                # function prologues are the program's functions
+                seeds = prologue_starts(data)
+                if seeds:
+                    prelude += [f"af @ {a:#x}" for a in seeds]
+                    summary["warnings"].append(f"the entry point is a loader's (packed?): {len(seeds)} function(s) "
+                                               "of the original code section found by their prologues")
         names_by_addr: dict[int, str] = {}
         fn_list: list[dict[str, Any]] = []
         project: Path | None = None
