@@ -87,3 +87,12 @@ def test_latest_release_is_cached_a_day(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: (_ for _ in ()).throw(OSError("offline")))
     assert kuna.latest_release(force=True) == "2.3"                                 # offline: the last known one
 
+
+
+def test_empty_lock_pairs_are_dropped() -> None:
+    """es3n1n shuffles each hidden constant through xchg [rsp], reg: Kuna writes an empty LOCK(); UNLOCK();
+    pair for every one. They go; a real locked operation (a statement between the two) stays."""
+    from docutracex.codeanalysis import kuna
+    code = ("bool f(int a0)\n{\n  LOCK();\n  UNLOCK();\n  LOCK();\n  UNLOCK();\n  LOCK();\n  n += 1;\n"
+            "  UNLOCK();\n  return a0 == -0x21524111;\n}\n")
+    assert kuna.tidy(code) == "bool f(int a0)\n{\n  LOCK();\n  n += 1;\n  UNLOCK();\n  return a0 == -0x21524111;\n}\n"

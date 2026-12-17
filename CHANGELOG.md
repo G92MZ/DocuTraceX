@@ -1,3 +1,10 @@
+## 1.389.1 — 2026-12-17 (#507)
+
+**Code / AI: cleaner pseudocode for es3n1n-protected code, deobfuscated code for the AI too**
+
+- The pseudocode of code protected with es3n1n's obfuscator no longer carries dozens of empty `LOCK(); UNLOCK();` lines per function (left by the way it hides constants); the constants themselves were already shown in clear.
+- The AI tab's whole-program source and on-demand functions now come from the same deobfuscated copy the Code tab analyses (Perses, Alcatraz), not from the protected original.
+
 ## 1.389.0 — 2026-12-17 (#506)
 
 **Code: Alcatraz's flattened control flow undone**
