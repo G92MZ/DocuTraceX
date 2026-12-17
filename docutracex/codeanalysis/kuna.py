@@ -114,6 +114,30 @@ def decompile(path: Path, addrs: list[int], *, per_fn_s: int, deadline: float) -
     return out
 
 
+def project(path: Path, out_dir: Path, *, per_fn_s: int = 30, timeout: float = 1800) -> Path | None:
+    """The whole program as one C file (``kuna decompile-project``: every function, with its header of
+    types and globals): the source an LLM reads in one go. Returns the .c (the .h inlined at its top)."""
+    import shutil
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="dtx-kuna-") as d:
+        r = _run(["decompile-project", str(path), "-o", d, "--max-fn-seconds", str(per_fn_s)], timeout)
+        if r is None or r.returncode != 0:
+            return None
+        c = next(iter(sorted(Path(d).glob("*.c"))), None)
+        if c is None:
+            return None
+        h = next(iter(sorted(Path(d).glob("*.h"))), None)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        dest = out_dir / (path.name + ".kuna.c")
+        with dest.open("w", encoding="utf-8") as fh:
+            if h is not None:
+                fh.write(f"/* ---- {h.name} ---- */\n" + h.read_text(encoding="utf-8", errors="replace") + "\n")
+            fh.write(f"/* ---- {c.name} ---- */\n")
+            with c.open(encoding="utf-8", errors="replace") as src:
+                shutil.copyfileobj(src, fh)
+        return dest
+
+
 # ---------------------------------------------------------------- newer release
 
 def _state() -> Path:

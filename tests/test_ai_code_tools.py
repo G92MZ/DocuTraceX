@@ -66,3 +66,22 @@ def test_errors_are_returned_to_the_model(cases) -> None:
     assert "error" in ai_tools.run_tool("get_function", {"case_id": cid, "object": "nope", "function": "x"})
     assert "error" in ai_tools.run_tool("list_functions", {"case_id": "../etc", "object": "x"})
     assert {s["function"]["name"] for s in ai_tools.SCHEMAS} == set(ai_tools.TOOLS)
+
+
+def test_whole_program_source_from_kuna(cases) -> None:
+    """get_program_source: the native program as one C file written by Kuna, in pages, kept in the case."""
+    from docutracex import codeanalysis
+    from docutracex.codeanalysis import kuna
+    if not codeanalysis.available() or kuna.executable() is None:
+        pytest.skip("Rizin / Kuna not provisioned")
+    cid = cases["loader.exe"]
+    nat = next(o for o in ai_tools.run_tool("list_code_objects", {"case_id": cid})["objects"]
+               if o["engine"].startswith("native"))
+    assert "Kuna" in nat["engine"]
+    src = ai_tools.run_tool("get_program_source", {"case_id": cid, "object": nat["object"]})
+    assert src["engine"].startswith("Kuna") and src["size_chars"] > 0, src
+    assert "InternetOpenUrlA" in src["source"] or src["next_offset"]
+    again = ai_tools.run_tool("get_program_source", {"case_id": cid, "object": nat["object"], "offset": 0})
+    assert again["source"] == src["source"]                                    # cached in the case
+    bad = ai_tools.run_tool("get_program_source", {"case_id": cid, "object": "nope"})
+    assert "error" in bad
