@@ -518,7 +518,9 @@ def _kuna_one(paths: CasePaths, obj: str, addr: int) -> str | None:
     hit = _code_binary(paths, obj)
     if hit is None or kuna.executable() is None:
         return None
-    r = kuna.decompile(hit[1], [addr], per_fn_s=60, deadline=time.monotonic() + 120).get(addr) or {}
+    from .codeanalysis import _work_copy
+    binary = _work_copy(hit[1])[0]                       # the same deobfuscated copy the Code tab analysed
+    r = kuna.decompile(binary, [addr], per_fn_s=60, deadline=time.monotonic() + 120).get(addr) or {}
     return r.get("code") if r.get("status") == "ok" else None
 
 
@@ -536,7 +538,8 @@ def get_program_source(case_id: str, object: str, offset: int = 0, max_chars: in
     if not cached.is_file():
         if kuna.executable() is None:
             raise ValueError("Kuna is not installed (Diagnostics → Kuna → Retry): use get_function per function")
-        made = kuna.project(binary, paths.root / "code")
+        from .codeanalysis import _work_copy
+        made = kuna.project(_work_copy(binary)[0], paths.root / "code")   # deobfuscated as in the Code tab
         if made is None:
             raise ValueError("Kuna could not decompile this program as a whole: use get_function per function")
         made.replace(cached)

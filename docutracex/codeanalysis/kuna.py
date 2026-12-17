@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -78,6 +79,16 @@ def deobfuscation() -> bool:
     return any(isinstance(x, dict) and x.get("name") == "deobfuscate" for x in items)
 
 
+_LOCK_PAIR = re.compile(r"^[ \t]*LOCK\(\);[ \t]*\n[ \t]*UNLOCK\(\);[ \t]*\n", re.M)
+
+
+def tidy(code: str) -> str:
+    """Drop the empty ``LOCK(); UNLOCK();`` pairs Kuna writes for each ``xchg [rsp], reg`` (an exchange with
+    memory is atomic): obfuscators that shuffle values through the stack (es3n1n's constant hiding) leave
+    dozens per function. A real locked operation has its statement between the two and stays."""
+    return _LOCK_PAIR.sub("", code)
+
+
 def decompile(path: Path, addrs: list[int], *, per_fn_s: int, deadline: float) -> dict[int, dict[str, Any]]:
     """{addr: {status ok, code, gotos} | {status failed, detail}} for ``addrs``, in batches until ``deadline``."""
     out: dict[int, dict[str, Any]] = {}
@@ -106,7 +117,7 @@ def decompile(path: Path, addrs: list[int], *, per_fn_s: int, deadline: float) -
         for a in chunk:
             f = got.get(a)
             if f and f.get("code") and not f.get("error"):
-                out[a] = {"status": "ok", "code": f["code"], "gotos": f.get("unstructured_gotos") or 0,
+                out[a] = {"status": "ok", "code": tidy(f["code"]), "gotos": f.get("unstructured_gotos") or 0,
                           "name": f.get("name") or ""}
             else:
                 out[a] = {"status": "failed", "detail": str((f or {}).get("error") or data.get("error")
@@ -117,7 +128,6 @@ def decompile(path: Path, addrs: list[int], *, per_fn_s: int, deadline: float) -
 def project(path: Path, out_dir: Path, *, per_fn_s: int = 30, timeout: float = 1800) -> Path | None:
     """The whole program as one C file (``kuna decompile-project``: every function, with its header of
     types and globals): the source an LLM reads in one go. Returns the .c (the .h inlined at its top)."""
-    import shutil
     import tempfile
     with tempfile.TemporaryDirectory(prefix="dtx-kuna-") as d:
         r = _run(["decompile-project", str(path), "-o", d, "--max-fn-seconds", str(per_fn_s)], timeout)
@@ -133,8 +143,7 @@ def project(path: Path, out_dir: Path, *, per_fn_s: int = 30, timeout: float = 1
             if h is not None:
                 fh.write(f"/* ---- {h.name} ---- */\n" + h.read_text(encoding="utf-8", errors="replace") + "\n")
             fh.write(f"/* ---- {c.name} ---- */\n")
-            with c.open(encoding="utf-8", errors="replace") as src:
-                shutil.copyfileobj(src, fh)
+            fh.write(tidy(c.read_text(encoding="utf-8", errors="replace")))
         return dest
 
 
