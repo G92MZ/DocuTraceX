@@ -390,6 +390,9 @@ _OBF_SECTIONS = ((".0dev", "Alcatraz", "control-flow flattening, mov / lea / add
                  (".s_code", "es3n1n/obfuscator", "substitution, encrypted constants, bogus control flow"))
 
 
+MAX_ENTRIES = 2000             # function addresses kept per protection (a full build can virtualise thousands)
+
+
 def _pdata_in(pe: Any, sec: Any) -> int:
     """How many functions the exception directory (.pdata) places inside ``sec``."""
     try:
@@ -402,6 +405,33 @@ def _pdata_in(pe: Any, sec: Any) -> int:
                    if lo <= int.from_bytes(raw[i:i + 4], "little") < hi)
     except Exception:  # noqa: BLE001
         return 0
+
+
+def _oreans_entries(pe: Any, vm: Any) -> list[int]:
+    """RVAs of the program's functions that Code Virtualizer virtualised: it overwrites the start of each with a
+    5-byte ``jmp rel32`` into its VM section (``vm``, .rtcod) and leaves the rest of the body behind. Found among
+    the functions the exception directory (.pdata) places in the program's own code, not in the VM section."""
+    try:
+        d = pe.OPTIONAL_HEADER.DATA_DIRECTORY[3]
+        if not (d.VirtualAddress and d.Size):
+            return []
+        raw = pe.get_data(d.VirtualAddress, min(d.Size, 12 << 20))
+        lo, hi = vm.VirtualAddress, vm.VirtualAddress + max(vm.Misc_VirtualSize, vm.SizeOfRawData)
+        own = [(s.VirtualAddress, s.VirtualAddress + max(s.Misc_VirtualSize, s.SizeOfRawData)) for s in pe.sections
+               if s.Characteristics & 0x20000000 and s is not vm]
+        out: list[int] = []
+        for i in range(0, len(raw) - 11, 12):
+            b = int.from_bytes(raw[i:i + 4], "little")
+            if not any(a <= b < z for a, z in own):
+                continue
+            head = pe.get_data(b, 5)
+            if len(head) == 5 and head[0] == 0xE9:
+                t = b + 5 + int.from_bytes(head[1:], "little", signed=True)
+                if lo <= t < hi:
+                    out.append(b)
+        return sorted(set(out))[:MAX_ENTRIES]
+    except Exception:  # noqa: BLE001
+        return []
 
 
 # instruction sequences of each Oreans VM's handlers (x64, CodeVirtualizer 4): hundreds in its own VM, a handful
@@ -453,12 +483,13 @@ def code_protection(pe: Any | None) -> list[dict[str, Any]]:
                         "functions": k, "whole": bool(own and k >= own)})
         elif exe and n == ".rtcod" and (".rtdat" in names or ".ehx" in names):
             vm = _oreans_vm(s)
+            entries = _oreans_entries(pe, s)
             out.append({"label": f"Oreans CodeVirtualizer ({vm} VM)" if vm else
                         "Oreans CodeVirtualizer (TIGER / FISH / DOLPHIN VM)", "kind": "virtualiser",
                         "section": raw, "vm": vm,
                         "evidence": "sections .rtcod / .rtdat / .ehx / .rtreloc"
                                     + (f"; {vm} handler code in .rtcod" if vm else ""),
-                        "functions": _pdata_in(pe, s), "whole": False})
+                        "functions": len(entries), "entries": entries, "whole": False})
         else:
             for key, label, how in _OBF_SECTIONS:
                 if n == key and exe:
@@ -1033,7 +1064,7 @@ def process(path: Path, blob: bytes, pe: Any | None, out_dir: Path | None,
         for t in codeobf.scan(blob)["techniques"]:
             prot.append({"label": t["label"], "kind": "virtualiser" if t["id"] == "interpreter" else "obfuscator",
                          "section": "", "evidence": t["detail"], "functions": t["functions"], "whole": False,
-                         "technique": t["id"]})
+                         "technique": t["id"], "entries": t.get("entries", [])})
     if prot:
         rec["code_protection"] = prot
         for x in prot:
@@ -1043,6 +1074,8 @@ def process(path: Path, blob: bytes, pe: Any | None, out_dir: Path | None,
                     "to follow; strings and imports are usually intact")
             fn = (" — the whole program, entry point and C runtime included" if x.get("whole") else
                   f" — {x['functions']} function(s) inside it" if x.get("functions") else "")
+            if x.get("entries") and not x.get("whole"):
+                fn += " (at " + ", ".join(f"{a:#x}" for a in x["entries"][:5]) + (", …" if len(x["entries"]) > 5 else "") + ")"
             rec["findings"].append({
                 "tool": "unpack", "rule": "pe_code_virtualised" if x["kind"] == "virtualiser" else "pe_code_obfuscated",
                 "severity": "medium",

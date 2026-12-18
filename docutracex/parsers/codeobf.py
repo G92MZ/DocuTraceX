@@ -26,6 +26,7 @@ from typing import Any
 
 MAX_CODE = 16 << 20            # bytes of code looked at
 MAX_FUNCS = 50000
+MAX_ENTRIES = 2000             # function addresses reported per technique
 FLAT_CMP = 12                  # random cmp imm32 in one function: flattening dispatcher …
 FLAT_PER_KB = 10               # … packed tight (a big switch of compiled code spreads them out: 3–6 per KB)
 OPAQUE_AND1 = 10               # and reg, 1 in one function, next to a dispatcher
@@ -48,8 +49,8 @@ def _random32(b: bytes) -> int | None:
     return v if len({(v >> (4 * i)) & 0xF for i in range(8)}) >= 5 else None
 
 
-def _functions(data: bytes) -> tuple[list[tuple[int, int]], list[tuple[int, int, int, int, bool]]]:
-    """(.pdata function ranges as file offsets, sections) of a PE32+; ([], []) when none."""
+def _functions(data: bytes) -> tuple[list[tuple[int, int, int]], list[tuple[int, int, int, int, bool]]]:
+    """(.pdata function ranges as (file offset start, end, RVA), sections) of a PE32+; ([], []) when none."""
     try:
         if data[:2] != b"MZ":
             return [], []
@@ -81,7 +82,7 @@ def _functions(data: bytes) -> tuple[list[tuple[int, int]], list[tuple[int, int,
             if code and code[0] <= b < e <= code[0] + code[1]:
                 fo = off(b)
                 if fo is not None:
-                    out.append((fo, fo + (e - b)))
+                    out.append((fo, fo + (e - b), b))
         return out, secs
     except (struct.error, IndexError):
         return [], []
@@ -111,9 +112,10 @@ def scan(data: bytes) -> dict[str, Any]:
     """{techniques: [{id, label, functions, detail}], functions}: what the program's own code shows."""
     funcs, _secs = _functions(data)
     stats = {"flat": 0, "opaque": 0, "vm": 0}
+    where: dict[str, list[int]] = {"flat": [], "opaque": [], "vm": []}      # RVAs of the functions counted
     peak = {"flat": 0, "opaque": 0, "vm": 0}
     seen = 0
-    for start, end in funcs:
+    for start, end, rva in funcs:
         if seen > MAX_CODE:
             break
         body = data[start:end]
@@ -125,26 +127,29 @@ def scan(data: bytes) -> dict[str, Any]:
         flat = cmps >= FLAT_CMP and cmps * 1024 >= FLAT_PER_KB * len(body)
         if flat:
             stats["flat"] += 1
+            where["flat"].append(rva)
             peak["flat"] = max(peak["flat"], cmps)
             bits = len(_BIT1.findall(body))
             if bits >= OPAQUE_AND1:
                 stats["opaque"] += 1
+                where["opaque"].append(rva)
                 peak["opaque"] = max(peak["opaque"], bits)
         elif len(body) >= VM_SIZE and and1 >= VM_AND1 and len(_JMPREG.findall(body)) >= VM_JMPREG:
             stats["vm"] += 1
+            where["vm"].append(rva)
     tech = []
     if stats["flat"]:
-        tech.append({"id": "flattening", "label": "control-flow flattening", "functions": stats["flat"],
+        tech.append({"id": "flattening", "label": "control-flow flattening", "functions": stats["flat"], "entries": where["flat"][:MAX_ENTRIES],
                      "detail": f"{stats['flat']} function(s) dispatch on a state variable compared with many random "
                                f"32-bit constants (up to {peak['flat']} in one), as OLLVM's -fla and its kin do"})
     if stats["opaque"]:
         tech.append({"id": "opaque_predicates", "label": "opaque predicates (bogus control flow)",
-                     "functions": stats["opaque"],
+                     "functions": stats["opaque"], "entries": where["opaque"][:MAX_ENTRIES],
                      "detail": f"{stats['opaque']} flattened function(s) full of always-true / always-false tests "
                                f"(up to {peak['opaque']} 'x & 1' parity tests), as OLLVM's -bcf does"})
     if stats["vm"]:
         tech.append({"id": "interpreter", "label": "embedded bytecode interpreter (code virtualised into the program)",
-                     "functions": stats["vm"],
+                     "functions": stats["vm"], "entries": where["vm"][:MAX_ENTRIES],
                      "detail": f"{stats['vm']} function(s) are each a bytecode interpreter (register-jump dispatch, "
                                "opcode-bit tests) — functions virtualised into the program, as xVMP does: what they "
                                "do is seen in Dynamic"})
