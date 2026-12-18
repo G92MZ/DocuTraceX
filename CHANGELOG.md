@@ -1,3 +1,10 @@
+## 1.399.0 — 2026-12-18 (#521)
+
+**C2 tab: VMProtect, CodeVirtualizer and xVMP programs are now said to be protected**
+
+- A program virtualised with VMProtect 3.x, CodeVirtualizer or an embedded interpreter (xVMP) is now reported in the C2 tab as protected, with how many functions are virtualised, instead of as a "probable final payload".
+- The note says that the rest of the program (strings, imports) is readable and that what the virtualised functions do needs a dynamic analysis.
+
 ## 1.398.0 — 2026-12-18 (#520)
 
 **VMProtect: virtualised functions, VM generation and redirected imports**

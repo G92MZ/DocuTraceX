@@ -45,6 +45,32 @@ SAYS = {"virtualizer": "its code runs inside a virtual machine of the protector"
         "packer": "it is compressed by a packer that only unpacks itself when it runs (no static unpacker here)"}
 
 
+def _structural(data: bytes) -> list[dict[str, str]]:
+    """Native code virtualisers found by the layout and code of the PE, not by a name (VMProtect 3.x gives its
+    section a random one): the PE analysis's protection check, so both tabs say the same. A virtualised PE is
+    ``partial`` when only some of its functions are: its strings and imports are still readable."""
+    if data[:2] != b"MZ":
+        return []
+    try:
+        import pefile
+
+        from ..parsers import codeobf, unpack
+        pe = pefile.PE(data=data, fast_load=True)
+        found = [x for x in unpack.code_protection(pe) if x["kind"] == "virtualiser"]
+        if not found:
+            found = [{"label": t["label"], "evidence": t["detail"], "functions": t["functions"], "whole": False}
+                     for t in codeobf.scan(data)["techniques"] if t["id"] == "interpreter"]
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    for x in found:
+        n = x.get("functions") or 0
+        out.append({"name": x["label"], "kind": "virtualizer", "partial": "" if x.get("whole") else "1",
+                    "evidence": x["evidence"] + (f"; {'at least ' if x.get('lower_bound') else ''}{n} function(s) virtualised"
+                                                 if n and not x.get("whole") else "")})
+    return out
+
+
 def detect(data: bytes, die_detects: list[dict[str, Any]] | None = None) -> list[dict[str, str]]:
     """[{name, kind, evidence}] — the protectors found in one object."""
     out: list[dict[str, str]] = []
@@ -61,6 +87,9 @@ def detect(data: bytes, die_detects: list[dict[str, Any]] | None = None) -> list
     if _THEMIDA3 in head[:4096] and not any(p["name"].startswith("Themida") for p in out):
         out.append({"name": "Themida / WinLicense", "kind": "protector",
                     "evidence": "section .taggant (Themida 3.x renames the others)"})
+    for p in _structural(data):
+        if not any(p["name"].lower().split()[0] in q["name"].lower() for q in out):
+            out.append(p)
     for d in die_detects or []:
         if str(d.get("type", "")).lower() not in ("protector", "virtualizer", "cryptor"):
             continue
@@ -79,6 +108,10 @@ def note_decrypted(found: list[dict[str, str]], n: int) -> str:
 
 def note(found: list[dict[str, str]]) -> str:
     names = ", ".join(p["name"] for p in found)
+    if found and all(p.get("partial") for p in found):
+        return (f"protected with {names}: some of its functions run inside a virtual machine of the protector. "
+                "The rest of the program, its strings and imports included, is readable statically, but what the "
+                "virtualised functions do — any configuration they decrypt among it — is seen in a dynamic analysis.")
     why = SAYS.get(found[0]["kind"], SAYS["protector"]) if found else ""
     return (f"protected with {names}: {why}, so the configuration cannot be read statically — "
             "only the family's traces, if any. Unpacking it needs the program to run (a sandbox).")
