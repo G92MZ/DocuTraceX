@@ -21,7 +21,7 @@ to a login page. DocuTraceX reads every object without rendering or running anyt
 ??? abstract "PDF tools — revisions, signatures and the tools' view"
 
     Incremental **revisions** (what each update added), signatures, QR codes, and the output of
-    pdfid, pdf-parser and peepdf for a second opinion.
+    peepdf for a second opinion.
 
 ??? abstract "Metadata — properties and origin fingerprints"
 

@@ -93,11 +93,6 @@ TOOL_DEPS: list[Dependency] = [
         install_hint="run scripts/setup_portable_python.py (installed into the portable)",
     ),
     Dependency(
-        "LnkParse3", "LnkParse3", "Windows shortcut (.lnk) parsing — compared with the own reader",
-        required=False,
-        install_hint="run scripts/setup_portable_python.py (installed into the portable)",
-    ),
-    Dependency(
         "pycdlib", "pycdlib", "Optical/disk image (ISO/UDF) extraction",
         required=False,
         install_hint="run scripts/setup_portable_python.py (installed into the portable)",
@@ -611,7 +606,7 @@ def run_checks() -> dict[str, Any]:
             detail=f"{present}/{total} scripts in tools/didier/"
                    + ("" if present == total else " (missing ones are skipped)"),
             remedy="" if present == total else "run scripts/setup_portable_python.py to download them",
-            purpose="oledump/zipdump (Office/OLE), pdfid/pdf-parser (PDF), emldump (email)",
+            purpose="oledump/zipdump (Office/OLE), emldump (email), rtfdump, decode-vbe, 1768.py (Cobalt Strike)",
             retry="didier",
         ))
     except Exception:  # noqa: BLE001

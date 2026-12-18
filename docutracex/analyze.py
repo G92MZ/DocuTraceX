@@ -734,9 +734,8 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
                 ran.append("nested")
                 findings_total += nested_res.get("counts", {}).get("findings", 0)
     elif family == "pdf":
-        # PDF family: our raw-scan parser + Didier pdfid/pdf-parser + recursion.
+        # PDF family: our raw-scan parser + the own object parser (pdftools) + recursion.
         from . import nested
-        from .parsers import didier
         from .parsers import pdf as pdf_parser
 
         pdf_res = run("pdf: raw token scan · JS/objects · pypdf · pdfminer",
@@ -749,17 +748,11 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
             state = "error"
 
         from .parsers import pdf_tools
-        pt_res = run("pdftools: peepdf · pdf-parser (targeted) · pdfid -e · signatures · QR · own rules",
+        pt_res = run("pdftools: objects · peepdf · signatures · QR · own rules",
                      lambda: pdf_tools.analyze(original, pdf_res))
         write_subresult(paths, "pdftools", pt_res)
         ran.append("pdftools")
         findings_total += pt_res.get("counts", {}).get("findings", 0)
-
-        didier_res = run("didier: pdfid · pdf-parser",
-                         lambda: didier.analyze(original, "pdf"), note="not provisioned")
-        if didier_res.get("available"):
-            write_subresult(paths, "didier", didier_res)
-            ran.append("didier")
 
         items = [{"path": str(paths.root / e["stored_path"]), "filename": e.get("filename")}
                  for e in pdf_res.get("embedded", []) or [] if e.get("stored_path")]
