@@ -199,7 +199,7 @@ def set_email_settings(own_domains: list[str], brands: list[str],
     data["email"] = {"own_domains": list(dict.fromkeys(own_domains or [])),
                      "brands": list(dict.fromkeys(brands or []))}
     if similarity_values is not None:
-        data["similarity"] = similarity.clean(similarity_values)
+        data["similarity"] = {**similarity.clean({**similarity_values, "rev": similarity.REV}), "rev": similarity.REV}
     save(data)
     return email_settings()
 

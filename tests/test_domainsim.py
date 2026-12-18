@@ -91,3 +91,23 @@ def test_sample_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     assert "outlook.office.com" not in {m["candidate"] for m in ds["matches"]}     # a generic legitimate service
     rules = {f["rule"] for f in res["findings"] if f.get("source") == "domainsim"}
     assert {"domain_lookalike_brand", "domain_similar_in_case"} <= rules
+
+
+def test_short_brand_names_allow_one_edit_not_two() -> None:
+    """Five-letter names allow one edit: words two edits away (done / probe → adobe, tuple → apple) are not
+    look-alikes; the usual typos, swaps and look-alike characters still are, and longer names keep two."""
+    from docutracex import domainsim, similarity
+    th = similarity.clean(None)
+    hit = lambda c, r: domainsim.compare(c, r, "brand", th)  # noqa: E731
+    for c, r in (("done.fr", "adobe"), ("probe.tf", "adobe"), ("tuple.nr", "apple")):
+        assert hit(c, r) is None, c
+    for c, r in (("adobbe.example", "adobe"), ("aple.example", "apple"), ("appel.example", "apple"),
+                 ("ad0be.example", "adobe"), ("adidass.example", "adidas.com"), ("abidaz.example", "adidas.com")):
+        assert hit(c, r), c
+
+
+def test_old_saved_default_moves_to_the_new_one() -> None:
+    from docutracex import similarity
+    assert similarity.clean({"short_len": 4, "short_dist": 1})["short_len"] == 5          # saved before
+    assert similarity.clean({"short_len": 4, "rev": similarity.REV})["short_len"] == 4   # chosen now
+    assert similarity.clean({"short_len": 6})["short_len"] == 6                           # a custom value stays
