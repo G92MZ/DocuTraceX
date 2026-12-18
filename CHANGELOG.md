@@ -1,4 +1,4 @@
-## 1.396.0 — 2026-12-18 (#PR)
+## 1.396.0 — 2026-12-18 (#517)
 
 **Fewer third-party tools: LnkParse3, pdfid and pdf-parser retired**
 
