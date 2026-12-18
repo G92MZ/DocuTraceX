@@ -1,7 +1,7 @@
 # Parity report: before retiring a third-party tool
 
 DocuTraceX is replacing several third-party tools with its own code (ViperMonkey,
-XLMMacroDeobfuscator, webcrack, peepdf / pdfid / pdf-parser, pycdc, innounp, de4dot,
+XLMMacroDeobfuscator, webcrack, peepdf, pycdc, innounp, de4dot,
 box-js…). Until a replacement is proven, **both run side by side** and every
 analysis keeps what each one found. `scripts/parity_report.py` gathers those
 comparisons over a whole set of samples and says, tool by tool, whether the
@@ -9,6 +9,10 @@ original still finds anything the own code misses.
 
 No tool is removed because of the inert samples alone: they only prove the
 report works. The decision is taken on **your real corpus**.
+
+Retired so far (the real corpus found nothing the own code missed): **LnkParse3**
+(own MS-SHLLINK reader) and **pdfid / pdf-parser** (own PDF object parser). Their
+pairs stay in the report so analyses made before the retirement can still be read.
 
 ## Running it
 

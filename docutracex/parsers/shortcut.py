@@ -7,8 +7,7 @@ arguments, or a ``.url`` whose ``URL=`` points to a remote payload (WebDAV/SMB)
 or whose ``IconFile=`` sits on a UNC path to steal NTLM hashes.
 
 We parse the structure (DocuTraceX's own MS-SHLLINK reader, ``lnk_read``, for
-``.lnk`` — compared with LnkParse3 when it is installed, which is used instead only
-when the own reader cannot read the file; an INI read for ``.url``),
+``.lnk``; an INI read for ``.url``),
 surface the target/arguments/metadata (including the ``.lnk`` tracker block —
 the creating host's machine id, useful for attribution) and, crucially, run the
 **command line through the scripting engine**: the PowerShell/batch it launches
@@ -19,7 +18,6 @@ a standalone script. Nothing is executed.
 from __future__ import annotations
 
 import configparser
-import io
 import re
 from pathlib import Path
 from typing import Any
@@ -84,28 +82,12 @@ def _scan_command(command: str, loc: str) -> list[dict[str, Any]]:
 
 
 def _read_lnk(path: Path) -> tuple[dict[str, Any] | None, dict[str, Any]]:
-    """(LnkParse3-shaped dict or None, reader info): the own reader first, LnkParse3 next to it."""
+    """(parsed shortcut or None, reader info), read by the own MS-SHLLINK reader."""
     from . import lnk_read
-    blob = path.read_bytes()
-    own = lnk_read.parse(blob)
+    own = lnk_read.parse(path.read_bytes())
     info: dict[str, Any] = {"reader": "DocuTraceX"}
-    lp = None
-    try:
-        import warnings
-
-        import LnkParse3
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            lp = LnkParse3.lnk_file(io.BytesIO(blob)).get_json()
-    except Exception as exc:  # noqa: BLE001  (not installed, or it cannot read this one)
-        info["lnkparse3_error"] = str(exc)[:200]
-    readable = bool(own["header"])
-    if lp is not None:
-        info["lnkparse3_compare"] = lnk_read.compare(own if readable else {}, lp)
-    if not readable:
-        if lp is None:
-            return None, {**info, "error": "; ".join(own["errors"])}
-        return lp, {**info, "reader": "LnkParse3", "own_errors": own["errors"]}
+    if not own["header"]:
+        return None, {**info, "error": "; ".join(own["errors"])}
     for k in ("errors", "anomalies", "appended"):
         if own.get(k):
             info[k] = own[k]

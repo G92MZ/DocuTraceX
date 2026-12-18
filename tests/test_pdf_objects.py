@@ -34,16 +34,13 @@ def test_objstm_hidden_sample() -> None:
     assert {"/OpenAction", "/Launch", "/JS"} <= set(r["dumps"])
 
 
-def test_pdf_tools_findings_and_comparison(tmp_path: Path) -> None:
+def test_pdf_tools_findings(tmp_path: Path) -> None:
     f = tmp_path / "f.pdf"
     f.write_bytes(_ms().pdf_objstm_doc())
     res: dict = {"findings": [], "tools": {}}
     pdf_tools._structure(f.read_bytes(), res)
     rules = {x["rule"] for x in res["findings"]}
     assert {"pdf_known_cve", "data_after_eof", "active_content_in_object_stream"} <= rules
-    pdf_tools._compare_pdfid(" /JS                    0\n /Launch                0\n /Page                  2\n", res)
-    diff = res["compare"]["pdfid"]["differences"]
-    assert diff == {"/JS": {"pdfid": 0, "docutracex": 1}, "/Launch": {"pdfid": 0, "docutracex": 1}}
 
 
 def test_filters_and_predictor() -> None:

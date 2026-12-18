@@ -6,6 +6,14 @@
 - Typos, swapped letters and look-alike characters are still caught (`adobbe`, `appel`, `ad0be`); longer names keep two edits.
 - If you never changed the look-alike distance in Settings, the new default applies on its own; a value you chose stays.
 
+## 1.396.0 — 2026-12-18 (#517)
+
+**Fewer third-party tools: LnkParse3, pdfid and pdf-parser retired**
+
+- Shortcuts (.lnk) are read only by DocuTraceX's own reader, and PDFs by its own object parser: on the real-sample corpus both found everything those tools did.
+- PDF analyses are a little faster (no more pdfid / pdf-parser runs) and the PDF tools view no longer lists their raw output.
+- Nothing to do on your side; existing analyses still open as before.
+
 ## 1.395.0 — 2026-12-18 (#516)
 
 **Code: packed programs (Enigma Protector) show their own functions**

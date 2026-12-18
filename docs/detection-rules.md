@@ -101,7 +101,7 @@ Beyond the static rules above, the scripting engine uses real analysis tools (pr
 
 Two families carry executable intent in structure rather than in a script body; they are parsed for that structure and **their embedded command line is fed to the scripting engine above** (deobfuscated and matched against the full catalogue), so a shortcut or MSI that launches PowerShell lights up the same `ps_*` rules as a standalone script.
 
-**Shortcuts** (`.lnk` via LnkParse3; `.url`/`.website` as INI text), module `shortcut`:
+**Shortcuts** (`.lnk` via the own MS-SHLLINK reader; `.url`/`.website` as INI text), module `shortcut`:
 
 | Rule | Severity | ATT&CK | Behaviour |
 |---|---|---|---|

@@ -3,17 +3,14 @@
 Own object parser (``pdf_objects``): objects, streams and filters, object
 streams, versions, pdfid-style counts, peepdf-style triggers / actions /
 elements / CVEs, pdf-parser-style dumps, JavaScript, URIs, /Launch, embedded
-files. The tools below still run beside it and are compared with it
-(``compare``) until it is validated on real samples.
+files. It replaced pdfid and pdf-parser (retired after the real-sample corpus);
+peepdf still runs beside it and is compared with it (``compare``).
 
 Tools (separate processes, time limits, raw output kept):
 - peepdf-3 (GPL-3.0, run as a tool): per-version objects, triggers
   (/OpenAction, /AA, /Names), actions (/JS, /Launch...), suspicious elements
   and the CVEs it associates with them. Run with -m (no automatic JavaScript
   execution) on a copy in a temp folder, so it writes nothing next to the case.
-- pdf-parser (Didier Stevens): targeted dumps of the objects carrying each
-  dangerous keyword (/JS, /OpenAction, /Launch, /EmbeddedFile, /URI, ...).
-- pdfid -e (extended): counts incl. obfuscated names and "after %%EOF" data.
 - pyhanko: digital signatures (signer, time, coverage of the file).
 - QR codes: pages rendered by pdfium and decoded with zxing-cpp (pdf_qr.py).
 
@@ -35,13 +32,10 @@ from typing import Any
 
 from .. import quiet, toolrun
 from ..logging_config import get_logger
-from .didier import didier_dir
 from ..config import tmo
 
 log = get_logger(__name__)
 
-_TARGETED = ("/JS", "/JavaScript", "/OpenAction", "/AA", "/Launch", "/EmbeddedFile",
-             "/URI", "/SubmitForm", "/GoToR", "/GoToE", "/RichMedia", "/XFA")
 _ACTIVE = (b"/JS", b"/JavaScript", b"/OpenAction", b"/AA", b"/Launch", b"/EmbeddedFile",
            b"/SubmitForm", b"/GoToR", b"/RichMedia", b"/XFA")
 _OBJ_RE = re.compile(rb"(\d+)\s+(\d+)\s+obj\b(.*?)\bendobj", re.DOTALL)
@@ -109,48 +103,7 @@ def _peepdf(path: Path, res: dict[str, Any]) -> None:
                                         "\n".join(sorted({f"{c}: {n}" for n, c in cves}))[:1500]))
 
 
-def _pdfparser_targeted(path: Path, res: dict[str, Any]) -> None:
-    script = didier_dir() / "pdf-parser.py"
-    if not script.is_file():
-        return
-    dumps: dict[str, Any] = {}
-    for key in _TARGETED:
-        rec = _py(str(script), ["--search", key, "--filter", "--raw", str(path)],
-                  f"pdf-parser.py --search {key} --filter --raw {path.name}", script=True,
-                  timeout=tmo(120))
-        if re.search(r"^obj \d+ \d+", rec.get("output") or "", re.MULTILINE):
-            dumps[key] = rec
-    res["tools"].update({f"pdf-parser {k}": v for k, v in dumps.items()})
-
-
 # iOA1JtNL0m
-def _pdfid_extended(path: Path, res: dict[str, Any]) -> None:
-    script = didier_dir() / "pdfid.py"
-    if not script.is_file():
-        return
-    rec = _py(str(script), ["-e", str(path)], f"pdfid.py -e {path.name}", script=True, timeout=tmo(120))
-    res["tools"]["pdfid -e"] = rec
-    out = rec.get("output") or ""
-    _compare_pdfid(out, res)
-    m = re.search(r"After last %%EOF\s+(\d+)", out)
-    if m and int(m.group(1)) > 0 and not any(f["rule"] == "data_after_eof" for f in res["findings"]):
-        res["findings"].append(_finding("data_after_eof", "medium",
-                                        f"{m.group(1)} byte(s) after the last %%EOF (appended data)",
-                                        "pdfid", m.group(0)))
-
-
-def _compare_pdfid(out: str, res: dict[str, Any]) -> None:
-    """pdfid's keyword counts vs the own parser's (which also sees inside
-    object streams, so it may count more)."""
-    own = ((res.get("structure") or {}).get("counts") or {}).get("keywords") or {}
-    diff = {}
-    for m in re.finditer(r"^\s*(/[A-Za-z0-9]+(?: > 2\^24)?)\s+(\d+)(?:\((\d+)\))?\s*$", out, re.MULTILINE):
-        k, n = m.group(1), int(m.group(2))
-        if k in own and own[k]["count"] != n:
-            diff[k] = {"pdfid": n, "docutracex": own[k]["count"]}
-    res.setdefault("compare", {})["pdfid"] = {"differences": diff}
-
-
 def _structure(data: bytes, res: dict[str, Any]) -> None:
     """Own object parser (peepdf / pdfid / pdf-parser in DocuTraceX code)."""
     from . import pdf_objects
@@ -308,8 +261,6 @@ def analyze(original_path: Path, pdf_res: dict[str, Any] | None = None) -> dict[
         return res
     _structure(data, res)
     _peepdf(original_path, res)
-    _pdfparser_targeted(original_path, res)
-    _pdfid_extended(original_path, res)
     _signatures(original_path, res)
     _qr(original_path, res)
     _rules(data, {**(pdf_res or {}), "_path": str(original_path)}, res)

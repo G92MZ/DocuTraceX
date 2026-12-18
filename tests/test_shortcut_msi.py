@@ -11,7 +11,6 @@ from pathlib import Path
 import pytest
 
 pylnk3 = pytest.importorskip("pylnk3")
-pytest.importorskip("LnkParse3")
 pytest.importorskip("olefile")
 
 from fastapi.testclient import TestClient  # noqa: E402
