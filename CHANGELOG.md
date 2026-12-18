@@ -1,4 +1,4 @@
-## 1.396.1 — 2026-12-18 (#PR)
+## 1.396.1 — 2026-12-18 (#518)
 
 **Fewer false look-alike domains for short names**
 
