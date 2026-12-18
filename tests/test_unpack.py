@@ -352,6 +352,13 @@ def test_code_protectors_are_named_from_their_layout() -> None:
             (hit,) = rec["code_protection"]
             assert hit["label"].startswith(label) and hit["kind"] == kind, (name, hit)
             assert rec["status"] == "none" and not rec["no_static"], name       # not packed: FLOSS / capa run
+            if name == "sample_vmprotect3_layout.exe":
+                # three functions start with mutated code that enters the VM section; the VM's handler code is the
+                # 3.12 generation's; three imports are redirected into the VM section
+                assert hit["functions"] == 3 and hit["entries"] == [0x1000, 0x1010, 0x1020], hit
+                assert hit["version"] == "3.12" and hit["imports"] == {"slots": 3, "dlls": ["kernel32.dll"]}, hit
+                assert any("at least 3 function(s) inside it, VM code of the 3.12.x generation, 3 import(s) redirected"
+                           in f["detail"] for f in rec["findings"]), rec["findings"]
             if name == "sample_codevirtualizer_layout.exe":
                 # the program's functions that start with a jump into .rtcod are the virtualised ones: 3 of the 4
                 assert hit["functions"] == 3 and hit["entries"] == [0x1000, 0x1010, 0x1020], hit

@@ -390,6 +390,7 @@ _OBF_SECTIONS = ((".0dev", "Alcatraz", "control-flow flattening, mov / lea / add
                  (".s_code", "es3n1n/obfuscator", "substitution, encrypted constants, bogus control flow"))
 
 
+_IMM64 = re.compile(rb"[\x48-\x49][\xb8-\xbf]")      # mov r64, imm64
 MAX_ENTRIES = 2000             # function addresses kept per protection (a full build can virtualise thousands)
 
 
@@ -407,10 +408,12 @@ def _pdata_in(pe: Any, sec: Any) -> int:
         return 0
 
 
-def _oreans_entries(pe: Any, vm: Any) -> list[int]:
-    """RVAs of the program's functions that Code Virtualizer virtualised: it overwrites the start of each with a
-    5-byte ``jmp rel32`` into its VM section (``vm``, .rtcod) and leaves the rest of the body behind. Found among
-    the functions the exception directory (.pdata) places in the program's own code, not in the VM section."""
+def _vm_entries(pe: Any, vm: Any, span: int = 5, mutated: bool = False) -> list[int]:
+    """RVAs of the program's functions that a code virtualiser (Code Virtualizer, VMProtect) virtualised: each
+    puts a ``jmp`` / ``call rel32`` into its VM section (``vm``) in the function: Code Virtualizer over the first
+    5 bytes (``span`` 5), VMProtect after mutated code, anywhere in the first ``span`` bytes. Chained unwind
+    entries (the rest of a function already listed) are left out. Found among the functions the exception directory (.pdata) places in the program's own
+    code, not in the VM section."""
     try:
         d = pe.OPTIONAL_HEADER.DATA_DIRECTORY[3]
         if not (d.VirtualAddress and d.Size):
@@ -424,14 +427,80 @@ def _oreans_entries(pe: Any, vm: Any) -> list[int]:
             b = int.from_bytes(raw[i:i + 4], "little")
             if not any(a <= b < z for a, z in own):
                 continue
-            head = pe.get_data(b, 5)
-            if len(head) == 5 and head[0] == 0xE9:
-                t = b + 5 + int.from_bytes(head[1:], "little", signed=True)
-                if lo <= t < hi:
+            e, unwind = int.from_bytes(raw[i + 4:i + 8], "little"), int.from_bytes(raw[i + 8:i + 12], "little")
+            if unwind & 1 or (pe.get_data(unwind, 1)[0] >> 3) & 0x4:
+                continue                                    # chained: the rest of a function already listed
+            head = pe.get_data(b, min(span, max(e - b, 0)))
+            if mutated and not (b"\x9c" in head[:24] or head[:1] in (b"\xe8", b"\xe9") or _IMM64.search(head[:24])):
+                continue
+            for k in range(len(head) - 4):                  # a call / jmp into the VM within the first bytes
+                if head[k] in (0xE8, 0xE9) and lo <= b + k + 5 + int.from_bytes(head[k + 1:k + 5], "little", signed=True) < hi:
                     out.append(b)
+                    break
         return sorted(set(out))[:MAX_ENTRIES]
     except Exception:  # noqa: BLE001
         return []
+
+
+# VM handler code of the two VMProtect 3.x generations measured (3.7.2 and 3.12.0, Ultra, every build of each):
+# byte strings in the VM section that every build of one generation holds and no build of the other does
+_VMP_GEN = (("3.7", tuple(bytes.fromhex(h) for h in ("488982f0000000e9", "0400000066410fbd", "040000006641f7c1",
+                                                      "04000000664181fb", "0400000066400fbe"))),
+            ("3.12", tuple(bytes.fromhex(h) for h in ("488da42488000000", "488da42480000000", "488da42498000000",
+                                                       "488b5c24084881c3", "488b7c24084881c7"))))
+
+
+def _vmp_version(sec: Any) -> str:
+    """'3.7' or '3.12' when the VM's handler code is that generation's (at least 3 of 5 markers of one and at most
+    1 of the other); '' when unclear. Measured on 3.7.2 and 3.12.0 builds only: a release in between may show
+    either."""
+    try:
+        data = sec.get_data()[:16 << 20]
+    except Exception:  # noqa: BLE001
+        return ""
+    hits = [(name, sum(1 for m in marks if m in data)) for name, marks in _VMP_GEN]
+    (n1, h1), (n2, h2) = hits
+    if h1 >= 3 and h2 <= 1:
+        return n1
+    if h2 >= 3 and h1 <= 1:
+        return n2
+    return ""
+
+
+def _vmp_imports(pe: Any, vm: Any) -> dict[str, Any] | None:
+    """Imports VMProtect's import protection redirected: slots of the import address table whose on-disk value is
+    an address inside the VM section instead of the hint / name of the imported function. {slots, dlls} or None.
+    Not validated on real samples (the reference builds have the option off): inert-sample tested only."""
+    try:
+        d = pe.OPTIONAL_HEADER.DATA_DIRECTORY[1]
+        if not (d.VirtualAddress and d.Size) or pe.OPTIONAL_HEADER.Magic != 0x20B:
+            return None
+        lo, hi = vm.VirtualAddress, vm.VirtualAddress + max(vm.Misc_VirtualSize, vm.SizeOfRawData)
+        raw = pe.get_data(d.VirtualAddress, min(d.Size, 1 << 20))
+        slots, dlls = 0, []
+        for i in range(0, len(raw) - 19, 20):
+            _oft, _ts, _fc, name, first = (int.from_bytes(raw[i + j:i + j + 4], "little") for j in range(0, 20, 4))
+            if not (name or first):
+                break
+            if not first:
+                continue
+            iat = pe.get_data(first, 8 * 4096)
+            n = 0
+            for k in range(0, len(iat) - 7, 8):
+                v = int.from_bytes(iat[k:k + 8], "little")
+                if not v:
+                    break
+                if not v >> 63 and lo <= v < hi:
+                    n += 1
+            if n:
+                slots += n
+                try:
+                    dlls.append(pe.get_string_at_rva(name, 64).decode("latin-1").lower())
+                except Exception:  # noqa: BLE001
+                    dlls.append("?")
+        return {"slots": slots, "dlls": dlls[:16]} if slots >= 3 else None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 # instruction sequences of each Oreans VM's handlers (x64, CodeVirtualizer 4): hundreds in its own VM, a handful
@@ -474,16 +543,25 @@ def code_protection(pe: Any | None) -> list[dict[str, Any]]:
         ch = s.Characteristics
         exe = bool(ch & 0x20000000)
         # VMProtect 3.x: one big executable section with a random 3-character name, marked not paged (a flag
-        # only kernel drivers use); its .pdata entries are the virtualised functions
+        # only kernel drivers use); the virtualised functions are the program's own that jump into it (some start
+        # with mutated code that hides the jump: the count is a minimum)
         if (exe and ch & 0x08000000 and not driver and n not in _STD_SECTIONS and not n.startswith(".vmp")
                 and s.SizeOfRawData >= 0x10000 and len(raw) <= 8):
-            k = _pdata_in(pe, s)
+            entries = _vm_entries(pe, s, 2048, mutated=True)
+            k = len(entries)
+            ver = _vmp_version(s)
+            imp = _vmp_imports(pe, s)
             out.append({"label": "VMProtect 3.x", "kind": "virtualiser", "section": raw,
-                        "evidence": f"executable section '{raw}' ({s.SizeOfRawData // 1024} KB, not paged, random name)",
-                        "functions": k, "whole": bool(own and k >= own)})
+                        "evidence": f"executable section '{raw}' ({s.SizeOfRawData // 1024} KB, not paged, random name)"
+                                    + (f"; VM code as in VMProtect {ver}.x builds" if ver else "")
+                                    + (f"; {imp['slots']} import(s) redirected into the VM section "
+                                       f"({', '.join(imp['dlls'])})" if imp else ""),
+                        "functions": k, "entries": entries, "version": ver, "imports": imp,
+                        "lower_bound": True,
+                        "whole": bool(own and _pdata_in(pe, s) >= own)})   # the VM holds as many unwind entries as the program had
         elif exe and n == ".rtcod" and (".rtdat" in names or ".ehx" in names):
             vm = _oreans_vm(s)
-            entries = _oreans_entries(pe, s)
+            entries = _vm_entries(pe, s)
             out.append({"label": f"Oreans CodeVirtualizer ({vm} VM)" if vm else
                         "Oreans CodeVirtualizer (TIGER / FISH / DOLPHIN VM)", "kind": "virtualiser",
                         "section": raw, "vm": vm,
@@ -1073,7 +1151,12 @@ def process(path: Path, blob: bytes, pe: Any | None, out_dir: Path | None,
                     "its code is rewritten (moved, mutated or flattened): readable to a disassembler but hard "
                     "to follow; strings and imports are usually intact")
             fn = (" — the whole program, entry point and C runtime included" if x.get("whole") else
-                  f" — {x['functions']} function(s) inside it" if x.get("functions") else "")
+                  f" — {'at least ' if x.get('lower_bound') else ''}{x['functions']} function(s) inside it"
+                  if x.get("functions") else "")
+            if x.get("version"):
+                fn += f", VM code of the {x['version']}.x generation"
+            if x.get("imports"):
+                fn += f", {x['imports']['slots']} import(s) redirected into the VM section"
             if x.get("entries") and not x.get("whole"):
                 fn += " (at " + ", ".join(f"{a:#x}" for a in x["entries"][:5]) + (", …" if len(x["entries"]) > 5 else "") + ")"
             rec["findings"].append({

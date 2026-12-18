@@ -1,3 +1,11 @@
+## 1.398.0 — 2026-12-18 (#520)
+
+**VMProtect: virtualised functions, VM generation and redirected imports**
+
+- VMProtect 3.x programs now list which of their functions were virtualised (at least that many: VMProtect mutates the start of some, so a few are missed). Before, the count was several times too high.
+- The report says which generation of VMProtect's virtual machine it is (3.7 or 3.12), told from the VM's own code.
+- Imports that VMProtect's import protection redirected into its VM are reported. Not yet checked against a real protected sample.
+
 ## 1.397.0 — 2026-12-18 (#519)
 
 **Protectors: the virtualised functions are located, not only counted**
