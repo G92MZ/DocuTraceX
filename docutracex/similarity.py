@@ -13,7 +13,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Any
 
-DEFAULTS: dict[str, int] = {"short_len": 4, "short_dist": 1, "long_len": 9, "long_dist": 2, "xlong_dist": 3,
+DEFAULTS: dict[str, int] = {"short_len": 5, "short_dist": 1, "long_len": 9, "long_dist": 2, "xlong_dist": 3,
                             "min_len": 4}
 LIMITS: dict[str, tuple[int, int]] = {"short_len": (1, 30), "short_dist": (0, 5), "long_len": (1, 60),
                                       "long_dist": (0, 5), "xlong_dist": (0, 6), "min_len": (1, 30)}
@@ -24,9 +24,15 @@ FUZZY_INSIDE_LEN = 7     # brands this long also match with EMBED_DIST edits glu
                          # shorter ones would hit words (amazing → amazon)
 
 
+REV = 2                  # saved thresholds carry it; an older save still on the old default short_len (4)
+                         # moves to the new one: 2 edits on a 5-letter name let words in (done / probe → adobe)
+
+
 def clean(values: dict[str, Any] | None) -> dict[str, int]:
     out = dict(DEFAULTS)
     values = dict(values or {})
+    if values and values.get("rev") != REV and str(values.get("short_len")) == "4":
+        values["short_len"] = DEFAULTS["short_len"]
     if "long_dist" in values and "xlong_dist" not in values and str(values["long_dist"]) != "2":
         values["xlong_dist"] = values["long_dist"]     # saved before the third tier with a custom distance: keep it
     for k, (lo, hi) in LIMITS.items():

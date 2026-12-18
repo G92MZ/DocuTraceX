@@ -1,3 +1,11 @@
+## 1.396.1 — 2026-12-18 (#518)
+
+**Fewer false look-alike domains for short names**
+
+- Names of 5 letters (Adobe, Apple, FedEx, Gmail, or your own) now count as look-alikes only one edit away: ordinary words such as `done`, `probe` or `tuple` in code are no longer reported as look-alikes of Adobe or Apple.
+- Typos, swapped letters and look-alike characters are still caught (`adobbe`, `appel`, `ad0be`); longer names keep two edits.
+- If you never changed the look-alike distance in Settings, the new default applies on its own; a value you chose stays.
+
 ## 1.396.0 — 2026-12-18 (#517)
 
 **Fewer third-party tools: LnkParse3, pdfid and pdf-parser retired**

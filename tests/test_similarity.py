@@ -18,12 +18,13 @@ def _cfg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_defaults() -> None:
     th = similarity.thresholds()
-    assert th == {"short_len": 4, "short_dist": 1, "long_len": 9, "long_dist": 2, "xlong_dist": 3, "min_len": 4}
+    assert th == {"short_len": 5, "short_dist": 1, "long_len": 9, "long_dist": 2, "xlong_dist": 3, "min_len": 4}
     assert similarity.max_distance("tova") == 1 and similarity.max_distance("nortexa") == 2
     assert similarity.max_distance("microsoft") == 2 and similarity.max_distance("santanderbank") == 3
     assert similarity.max_distance("ups") == 0                      # below min_len: not compared
     assert similarity.lookalike_distance("tiva", "tova") == 1
     assert similarity.lookalike_distance("tivu", "tova") == 0       # 2 edits on a short name
+    assert similarity.max_distance("adobe") == 1                    # 5 letters: 1 edit (done is 2 from adobe)
     assert similarity.lookalike_distance("pelizaroti", "pellizzaroti") == 2
     assert similarity.lookalike_distance("pelizarti", "pellizzaroti") == 3      # 12 letters: up to 3
     assert similarity.lookalike_distance("tova", "tova") == 0
@@ -73,3 +74,9 @@ def test_sample_brand_lookalike() -> None:
     r = mail_rules.analyze(p, ".eml", e, d)
     assert any(f["rule"] == "lookalike_domain" and "2 edits away from 'microsoft'" in f.get("evidence", f.get("detail", "")) + str(f)
                for f in r["findings"])
+
+
+def test_a_short_len_of_4_chosen_now_is_kept() -> None:
+    appsettings.set_email_settings([], [], {"short_len": 4})
+    assert appsettings.email_settings()["similarity"]["short_len"] == 4
+    assert similarity.thresholds()["short_len"] == 4

@@ -56,7 +56,7 @@ case is compared with them ([look-alike domains](file-types/email.md)).
   their country and group variants. There is no limit; thousands stay fast.
 - **Brands** — names to protect besides the built-in ones (Microsoft, DocuSign, banks, couriers…):
   your trade names, product names, the names of key suppliers.
-- **Look-alike distance**: how many edits count as a look-alike, by name length (defaults: up to 4
+- **Look-alike distance**: how many edits count as a look-alike, by name length (defaults: up to 5
   letters → 1 edit, up to 9 → 2, longer → 3; names under 4 letters are not compared). Raise it to
   catch more, lower it if short names produce noise.
 - Your own **email rules** go in `config/rules/email/*.yml`: they add rules or override a built-in
