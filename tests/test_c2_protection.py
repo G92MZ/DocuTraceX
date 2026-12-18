@@ -49,3 +49,16 @@ def test_packers_without_static_unpacker() -> None:
     assert "compressed by a packer" in protection.note(got)
     # a section name deep in the data (not in the header) is not a packer
     assert protection.detect(b"MZ" + b"\x00" * 8000 + b".MPRESS1") == []
+
+
+def test_virtualisers_found_by_layout_not_by_name() -> None:
+    """VMProtect 3.x / CodeVirtualizer name no section the C2 markers know: the layout of the PE decides, and
+    the note says the rest of the program is readable (only the virtualised functions need Dynamic)."""
+    exes = ms.protector_layout_exes()
+    vmp = protection.detect(exes["sample_vmprotect3_layout.exe"])
+    assert [p["name"] for p in vmp] == ["VMProtect 3.x"] and vmp[0]["kind"] == "virtualizer"
+    assert "at least 3 function(s) virtualised" in vmp[0]["evidence"]
+    assert "readable statically" in protection.note(vmp) and "dynamic analysis" in protection.note(vmp)
+    cv = protection.detect(exes["sample_codevirtualizer_layout.exe"])
+    assert cv and cv[0]["name"].startswith("Oreans CodeVirtualizer")
+    assert protection.detect(exes["sample_enigma_protector_layout.exe"]) == []   # not a virtualiser: untouched
