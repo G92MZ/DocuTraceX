@@ -50,7 +50,7 @@ OMS_DIR = TOOLS / "officemalscanner"
 
 DIDIER_BASE = "https://raw.githubusercontent.com/DidierStevens/DidierStevensSuite/master/"
 DIDIER_FILES = [
-    "oledump.py", "zipdump.py", "pdfid.py", "pdf-parser.py", "emldump.py", "rtfdump.py",
+    "oledump.py", "zipdump.py", "emldump.py", "rtfdump.py",
     "decode-vbe.py",  # decodes Script Encoder (.jse/.vbe) payloads
     "1768.py",        # Cobalt Strike beacon / stager configuration (C2 / Beacons tab)
     # oledump plugins (loaded with -p): BIFF/XLM records, VBA summary/DCO/routines,

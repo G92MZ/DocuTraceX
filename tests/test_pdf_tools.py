@@ -1,4 +1,4 @@
-"""PDF block: peepdf, targeted pdf-parser, signatures, QR codes and the own PDF rules."""
+"""PDF block: peepdf, signatures, QR codes and the own PDF rules."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from docutracex.config import settings
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
@@ -49,13 +48,10 @@ def test_lure_rules_and_tools(lure: Path) -> None:
     launch = next(f for f in res["findings"] if f["rule"] == "launch_command")
     assert "powershell" in launch["evidence"]
     assert [r["active"] for r in res["revisions"]][1] == ["/JS", "/JavaScript", "/OpenAction"]
-    # Tools ran and kept their output; pdf-parser only for keywords present.
+    # pdfid / pdf-parser are retired: the own object parser covers them
+    assert not any(k.startswith(("pdf-parser", "pdfid")) for k in res["tools"])
     pytest.importorskip("peepdf", reason="peepdf-3 not installed")
-    if not (settings.tools_dir / "didier" / "pdf-parser.py").is_file():
-        pytest.skip("Didier Stevens pdf-parser/pdfid not provisioned")
     assert res["peepdf"]["versions"] and res["tools"]["peepdf"]["returncode"] == 0
-    assert "pdf-parser /Launch" in res["tools"] and "pdf-parser /GoToR" not in res["tools"]
-    assert "pdfid -e" in res["tools"]
 
 
 def test_peepdf_writes_nothing_next_to_the_file(lure: Path) -> None:

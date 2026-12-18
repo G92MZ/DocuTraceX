@@ -15,7 +15,7 @@ checks, FLOSS, tool outputs, code files and every result file of the case — ea
 what a tool showed and no rule detected:
 
 - **Tool outputs**: every external tool run on the case *and on each nested child* (olevba,
-  oledump, pdf-parser, peepdf, rtfobj, emldump…), with its command, exit code, time, stderr and its
+  oledump, peepdf, rtfobj, emldump…), with its command, exit code, time, stderr and its
   **whole** output — the tabs show the first 60,000 characters; the rest is kept in the case.
 - **FLOSS**: every decoded, stack and tight string with the function that builds it, and of the
   static strings those worth reading (URLs, domains, IPs, paths, registry keys, commands, APIs of

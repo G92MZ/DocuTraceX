@@ -2078,7 +2078,6 @@ function panePdfTools(pt) {
     const cmp = pt.compare || {};
     const notes = [];
     if (cmp.peepdf) notes.push(`peepdf CVEs — both: ${cmp.peepdf.both.length}, only peepdf: ${cmp.peepdf.only_peepdf.join(", ") || "none"}, only here: ${cmp.peepdf.only_docutracex.join(", ") || "none"}`);
-    if (cmp.pdfid) { const d = Object.entries(cmp.pdfid.differences || {}); notes.push(d.length ? `pdfid counts differ: ${d.map(([k, v]) => `${k} ${v.pdfid}→${v.docutracex}`).join(", ")}` : "pdfid counts match"); }
     if (notes.length) html += `<p class="hint-line">Compared with the tools: ${escapeHtml(notes.join(" · "))}</p>`;
   }
   const pp = pt.peepdf || {};

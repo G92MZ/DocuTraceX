@@ -6,7 +6,6 @@ raw output — the way an analyst reads them — rather than parsing it fragilel
 
 Mapping by file family:
 - Office / OLE : ``oledump.py`` (OLE streams, VBA), ``zipdump.py`` (OOXML ZIP)
-- PDF          : ``pdfid.py``, ``pdf-parser.py``   (used by the PDF parser later)
 - Email        : ``emldump.py``                    (used by the email parser later)
 
 If a script is not provisioned, it is skipped gracefully.
@@ -29,8 +28,6 @@ log = get_logger(__name__)
 SCRIPTS = {
     "oledump": "oledump.py",
     "zipdump": "zipdump.py",
-    "pdfid": "pdfid.py",
-    "pdf-parser": "pdf-parser.py",
     "emldump": "emldump.py",
     "rtfdump": "rtfdump.py",
     "decode-vbe": "decode-vbe.py",
@@ -45,7 +42,6 @@ PLUGINS = ["plugin_biff.py", "plugin_vba_summary.py", "plugin_vba_dco.py",
 FAMILY_SCRIPTS = {
     "ooxml": ["zipdump", "oledump"],
     "ole": ["oledump"],
-    "pdf": ["pdfid", "pdf-parser"],
     "email": ["emldump"],
     "rtf": ["rtfdump"],
 }
