@@ -1,3 +1,11 @@
+## 1.397.0 — 2026-12-18 (#519)
+
+**Protectors: the virtualised functions are located, not only counted**
+
+- CodeVirtualizer: the report now lists which functions of the program were virtualised (the ones whose start was replaced by a jump into the VM) and counts exactly those; before it also counted the VM's own internal entries and overstated them several times over.
+- xVMP and other embedded-interpreter builds: each virtualised function is now listed with its address too.
+- The finding in the triage shows the first addresses, so you know where to look in Code or Dynamic.
+
 ## 1.396.1 — 2026-12-18 (#518)
 
 **Fewer false look-alike domains for short names**

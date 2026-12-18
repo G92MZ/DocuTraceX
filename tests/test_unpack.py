@@ -352,6 +352,10 @@ def test_code_protectors_are_named_from_their_layout() -> None:
             (hit,) = rec["code_protection"]
             assert hit["label"].startswith(label) and hit["kind"] == kind, (name, hit)
             assert rec["status"] == "none" and not rec["no_static"], name       # not packed: FLOSS / capa run
+            if name == "sample_codevirtualizer_layout.exe":
+                # the program's functions that start with a jump into .rtcod are the virtualised ones: 3 of the 4
+                assert hit["functions"] == 3 and hit["entries"] == [0x1000, 0x1010, 0x1020], hit
+                assert any("3 function(s) inside it (at 0x1000, 0x1010, 0x1020)" in f["detail"] for f in rec["findings"])
             rule = "pe_code_virtualised" if kind == "virtualiser" else "pe_code_obfuscated"
             assert any(f["rule"] == rule and label in f["detail"] for f in rec["findings"]), rec["findings"]
         else:
@@ -379,6 +383,9 @@ def test_compiler_level_obfuscation_from_the_code_shape() -> None:
             "sample_rewritten_after_link.exe": {"rewritten"}}
     for name, data in ms.code_obfuscation_exes().items():
         assert {t["id"] for t in codeobf.scan(data)["techniques"]} == want[name], name
+        if name == "sample_virtualised_interpreter.exe":              # where the interpreter is, not only that it is
+            (t,) = codeobf.scan(data)["techniques"]
+            assert t["functions"] == len(t["entries"]) == 1 and t["entries"][0] >= 0x1000, t
         rec = unpack.process(_P(name), data, pefile.PE(data=data, fast_load=True), None, use_die=False)
         rule = "pe_code_virtualised" if name == "sample_virtualised_interpreter.exe" else "pe_code_obfuscated"
         assert any(f["rule"] == rule for f in rec["findings"]) and rec["status"] == "none", rec
