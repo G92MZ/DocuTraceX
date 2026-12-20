@@ -333,11 +333,14 @@ def compile_stream():
         yield {"i": i, "total": len(files), "file": f.name,
                "ok": len(ok_files), "errors": len(errors)}
     rules: list[dict[str, Any]] = []
-    _compiled_path().unlink(missing_ok=True)
-    if ok_files:
+    if not ok_files:
+        _compiled_path().unlink(missing_ok=True)
+    else:
         try:
             compiled = yara.compile(filepaths=ok_files)
-            compiled.save(str(_compiled_path()))
+            tmp = _compiled_path().with_suffix(".yarc.tmp")      # swapped in whole: a scan running now keeps a valid file
+            compiled.save(str(tmp))
+            tmp.replace(_compiled_path())
             for r in compiled:
                 meta = dict(getattr(r, "meta", {}) or {})
                 rules.append({"name": r.identifier, "namespace": getattr(r, "namespace", ""),
@@ -352,6 +355,30 @@ def compile_stream():
     }
     _report_path().write_text(json.dumps(report), encoding="utf-8")
     yield {"done": True, "rule_count": len(rules), "file_count": len(files), "errors": errors}
+
+
+def recompile_in_background() -> None:
+    """Recompile every rule of the configured paths (and the uploaded ones) in a daemon thread. Called at
+    startup so rules edited on disk since the last run are always in force."""
+    import logging
+    import threading
+    log = logging.getLogger(__name__)
+
+    def run() -> None:
+        try:
+            done: dict[str, Any] = {}
+            for ev in compile_stream():
+                if ev.get("fatal"):
+                    log.warning("YARA rules not recompiled at startup: %s", ev["fatal"])
+                    return
+                if ev.get("done"):
+                    done = ev
+            if done:
+                log.info("YARA rules recompiled at startup: %d rule(s) from %d file(s), %d error(s)",
+                         done["rule_count"], done["file_count"], len(done["errors"]))
+        except Exception:
+            log.exception("YARA rules not recompiled at startup")
+    threading.Thread(target=run, name="yara-recompile", daemon=True).start()
 
 
 def list_rules() -> dict[str, Any]:
