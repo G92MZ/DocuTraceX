@@ -1,3 +1,11 @@
+## 1.400.0 — 2026-12-20 (#522)
+
+**YARA rules are recompiled every time the app starts**
+
+- On startup the app recompiles all the rules from the configured paths and uploads in the background, so rules you edited on disk are in force without pressing Recompile.
+- A scan running during the recompile keeps using the previous rules until the new ones are ready.
+- To turn it off, set `DOCUTRACEX_YARA_RECOMPILE=0`.
+
 ## 1.399.0 — 2026-12-18 (#521)
 
 **C2 tab: VMProtect, CodeVirtualizer and xVMP programs are now said to be protected**

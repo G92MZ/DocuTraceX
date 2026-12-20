@@ -65,6 +65,14 @@ def create_app() -> FastAPI:
                 except Exception:
                     log.exception("Dynamic analysis: could not clean leftover sandbox copies")
             threading.Thread(target=_orphans, name="dtx-orphans", daemon=True).start()
+    # YARA rules: recompiled from the configured paths on every start, in the background.
+    if "pytest" not in sys.modules and not os.environ.get("PYTEST_CURRENT_TEST") \
+            and os.environ.get("DOCUTRACEX_YARA_RECOMPILE", "1") != "0":
+        try:
+            from . import yara_engine
+            yara_engine.recompile_in_background()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("YARA rules not recompiled: %s", exc)
     # Email reputation lists: refreshed in the background when older than a day.
     if "pytest" not in sys.modules and not os.environ.get("PYTEST_CURRENT_TEST") and os.environ.get("DOCUTRACEX_MAILINTEL_REFRESH", "1") != "0":
         try:

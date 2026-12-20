@@ -173,3 +173,27 @@ def test_yara_store_reset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     lr = yara_engine.list_rules()
     assert not lr["sources_config"]["uploaded"] and not lr["sources_config"]["external_paths"]
     assert yara_engine.enabled_rules() == set() and (ext / "a.yar").is_file()     # nothing on disk deleted
+
+
+def test_yara_recompiled_in_background_picks_up_edited_rules(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Startup recompile: a rule changed on disk since the last compile is in the cache afterwards."""
+    import time
+
+    from docutracex import yara_engine
+    from docutracex.config import settings
+    monkeypatch.setattr(settings, "yara_dir", tmp_path / "yara")
+    rules = tmp_path / "ext"
+    rules.mkdir()
+    (rules / "a.yar").write_text('rule one_x { strings: $a = "AAAA" condition: $a }')
+    yara_engine.register_path(str(rules))
+    for _ in yara_engine.compile_stream():
+        pass
+    assert yara_engine.list_rules()["rule_count"] == 1
+    (rules / "b.yar").write_text('rule two_x { strings: $a = "BBBB" condition: $a }')
+    yara_engine.recompile_in_background()
+    for _ in range(100):
+        if yara_engine.list_rules()["rule_count"] == 2:
+            break
+        time.sleep(0.1)
+    assert yara_engine.list_rules()["rule_count"] == 2
+    assert yara_engine.compile_rules()[0] is not None
