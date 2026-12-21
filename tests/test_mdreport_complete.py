@@ -43,7 +43,9 @@ def test_long_macro_output_is_whole_in_the_report(client) -> None:  # noqa: ANN0
     ole = json.loads((res / "oletools.json").read_text())
     olevba = ole["tools"]["olevba"]
     assert olevba["output_truncated"] and "late_stage.ps1" not in olevba["output"]
-    md = client.get(f"/api/cases/{cid}/mdreport.md").text
+    light = client.get(f"/api/cases/{cid}/mdreport.md").text
+    assert "# Tool outputs (complete)" not in light and "# Findings" in light      # raw outputs are opt-in
+    md = client.get(f"/api/cases/{cid}/mdreport.md?all=true").text
     tools = md.split("# Tool outputs (complete)", 1)[1].split("\n# ", 1)[0]
     assert "billing-portal.example/long/late_stage.ps1" in tools          # past the 60,000-char cut
     z = zipfile.ZipFile(io.BytesIO(client.get(f"/api/cases/{cid}/mdreport.zip").content))

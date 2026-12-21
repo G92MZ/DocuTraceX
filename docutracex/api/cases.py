@@ -352,8 +352,9 @@ def md_report_section(analysis_id: str, section: str, refresh: bool = False):
 
 
 @router.get("/{analysis_id}/mdreport.md")
-def md_report_file(analysis_id: str, section: str | None = None):
-    """The whole Markdown export (or one ``section``) as a .md download."""
+def md_report_file(analysis_id: str, section: str | None = None, all: bool = False):  # noqa: A002
+    """The Markdown export (or one ``section``) as a .md download. Without ``all`` the raw-output sections
+    (FLOSS, tool outputs, complete content, code files, raw modules) are left out; the .zip has everything."""
     from fastapi.responses import Response
 
     from .. import mdreport
@@ -367,7 +368,7 @@ def md_report_file(analysis_id: str, section: str | None = None):
             raise HTTPException(status_code=404, detail="no such section")
         md = rec["markdown"]
     else:
-        md = mdreport.full(analysis_id, cached=True)
+        md = mdreport.full(analysis_id, cached=True, heavy=all)
     from pathlib import Path as _P
     stem = _P(manifest["original"]["filename"]).stem or analysis_id
     name = f"{analysis_id}_{stem}{'_' + section if section else ''}.md"
