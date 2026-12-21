@@ -1,3 +1,11 @@
+## 1.402.0 — 2026-12-21 (#524)
+
+**Reports → Markdown shows each section as soon as it is ready**
+
+- The tab opens at once and fills in section by section instead of waiting for the whole export; a slow section no longer blocks the others, and its time is shown on its tab when it takes 10 s or more.
+- Sections are cached until the case changes, so reopening the tab is instant; "Regenerate" rebuilds them.
+- A section that fails shows its error with a Retry button and the rest keep working.
+
 ## 1.401.0 — 2026-12-21 (#523)
 
 **Enigma Protector (64-bit) programs are now unpacked by emulation**

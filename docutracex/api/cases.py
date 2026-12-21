@@ -326,6 +326,31 @@ def md_report(analysis_id: str) -> dict:
     return {"sections": mdreport.build(analysis_id)}
 
 
+@router.get("/{analysis_id}/mdreport/sections")
+def md_report_sections(analysis_id: str):
+    """Just the list of sections (instant) — the page then asks for each one on its own."""
+    from .. import mdreport
+    try:
+        case_service.get_case(analysis_id)
+    except CaseError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"sections": mdreport.sections()}
+
+
+@router.get("/{analysis_id}/mdreport/section/{section}")
+def md_report_section(analysis_id: str, section: str, refresh: bool = False):
+    """One section of the export, cached until the case changes (``refresh`` rebuilds it)."""
+    from .. import mdreport
+    try:
+        case_service.get_case(analysis_id)
+    except CaseError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    rec = mdreport.build_one(analysis_id, section, refresh=refresh)
+    if rec is None:
+        raise HTTPException(status_code=404, detail="no such section")
+    return rec
+
+
 @router.get("/{analysis_id}/mdreport.md")
 def md_report_file(analysis_id: str, section: str | None = None):
     """The whole Markdown export (or one ``section``) as a .md download."""
@@ -337,11 +362,12 @@ def md_report_file(analysis_id: str, section: str | None = None):
     except CaseError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     if section:
-        md = next((x["markdown"] for x in mdreport.build(analysis_id) if x["id"] == section), None)
-        if md is None:
+        rec = mdreport.build_one(analysis_id, section)
+        if rec is None:
             raise HTTPException(status_code=404, detail="no such section")
+        md = rec["markdown"]
     else:
-        md = mdreport.full(analysis_id)
+        md = mdreport.full(analysis_id, cached=True)
     from pathlib import Path as _P
     stem = _P(manifest["original"]["filename"]).stem or analysis_id
     name = f"{analysis_id}_{stem}{'_' + section if section else ''}.md"
@@ -369,7 +395,7 @@ def md_report_zip(analysis_id: str):
     stem = _P(manifest["original"]["filename"]).stem or analysis_id
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr(f"{analysis_id}_{stem}.md", mdreport.full(analysis_id))
+        z.writestr(f"{analysis_id}_{stem}.md", mdreport.full(analysis_id, cached=True))
         for sub, arc in ((paths.results_dir / "tool_output", "tool_output"), (paths.extracted_dir / "code", "code")):
             if sub.is_dir():
                 for f in sorted(p for p in sub.rglob("*") if p.is_file()):

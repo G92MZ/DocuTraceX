@@ -11,6 +11,9 @@ bounded so a huge case still opens in the browser.
 from __future__ import annotations
 
 import json
+import os
+import threading
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -783,25 +786,75 @@ SECTIONS: list[tuple[str, str, Callable[[str], str]]] = [
 ]
 
 
-def build(case_id: str) -> list[dict[str, Any]]:
+def _one(case_id: str, sid: str, title: str, fn: Callable[[str], str]) -> dict[str, Any]:
+    t0 = time.monotonic()
+    try:
+        with ai_tools.no_limits():           # the chat's caps do not apply to the export
+            md = fn(case_id)
+    except Exception as exc:  # noqa: BLE001
+        md = f"# {title}\n\n_(could not build this section: {exc})_\n"
+    return {"id": sid, "title": title, "markdown": md, "chars": len(md), "seconds": round(time.monotonic() - t0, 2)}
+
+
+def sections() -> list[dict[str, str]]:
+    """[{id, title}] — the list of sections, without building any of them."""
+    return [{"id": sid, "title": title} for sid, title, _ in SECTIONS]
+
+
+# Per-section cache for the progressive view: a section is rebuilt only when something under the case
+# changed (the stamp below), or when the analyst asks for it (Regenerate → refresh).
+_CACHE: dict[tuple[str, str], tuple[tuple[int, int], dict[str, Any]]] = {}
+_LOCKS: dict[tuple[str, str], threading.Lock] = {}
+_GUARD = threading.Lock()
+
+
+def _stamp(case_id: str) -> tuple[int, int]:
+    """(newest mtime, file count) under the case folder — cheap stats only, no reads."""
+    root = ai_tools._paths(case_id).root
+    newest = n = 0
+    for dp, _dn, fn in os.walk(root):
+        for f in fn:
+            try:
+                m = os.stat(os.path.join(dp, f)).st_mtime_ns
+            except OSError:
+                continue
+            n += 1
+            newest = max(newest, m)
+    return newest, n
+
+
+def build_one(case_id: str, sid: str, *, refresh: bool = False) -> dict[str, Any] | None:
+    """One section ({id, title, markdown, chars, seconds, cached}); None if ``sid`` does not exist."""
+    spec = next((x for x in SECTIONS if x[0] == sid), None)
+    if spec is None:
+        return None
+    ai_tools._paths(case_id)
+    key = (case_id, sid)
+    with _GUARD:
+        lock = _LOCKS.setdefault(key, threading.Lock())
+    with lock:                                # two requests for the same section build it once
+        stamp = _stamp(case_id)
+        hit = _CACHE.get(key)
+        if hit and not refresh and hit[0] == stamp:
+            return {**hit[1], "cached": True}
+        rec = _one(case_id, *spec)
+        _CACHE[key] = (stamp, rec)
+        return {**rec, "cached": False}
+
+
+def build(case_id: str, *, cached: bool = False) -> list[dict[str, Any]]:
     """[{id, title, markdown, chars}] — a failing section says so instead of breaking the rest."""
     ai_tools._paths(case_id)
-    out = []
-    for sid, title, fn in SECTIONS:
-        try:
-            with ai_tools.no_limits():       # the chat's caps do not apply to the export
-                md = fn(case_id)
-        except Exception as exc:  # noqa: BLE001
-            md = f"# {title}\n\n_(could not build this section: {exc})_\n"
-        out.append({"id": sid, "title": title, "markdown": md, "chars": len(md)})
-    return out
+    if cached:
+        return [build_one(case_id, sid) for sid, _t, _f in SECTIONS]  # type: ignore[misc]
+    return [_one(case_id, sid, title, fn) for sid, title, fn in SECTIONS]
 
 
-def full(case_id: str) -> str:
+def full(case_id: str, *, cached: bool = False) -> str:
     from .dynamic import queue as _dynq
     dyn = bool(_dynq.traces(ai_tools._paths(case_id)))
     head = ("<!-- DocuTraceX case export (Markdown). "
             + ("Static analysis results plus dynamic runs (emulated in a disposable WSL sandbox, section Dynamic "
                "analysis)" if dyn else "Static analysis results")
             + "; findings are not verdicts until marked by the analyst. -->\n\n")
-    return head + "\n\n---\n\n".join(s["markdown"] for s in build(case_id))
+    return head + "\n\n---\n\n".join(s["markdown"] for s in build(case_id, cached=cached))

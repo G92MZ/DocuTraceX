@@ -65,3 +65,34 @@ def test_markdown_export_is_never_truncated(tmp_path, monkeypatch) -> None:
     with ai_tools.no_limits():
         assert ai_tools._clip(s, 100) == s
     _ = CasePaths
+
+
+def test_sections_are_served_one_by_one_and_cached(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tab lists the sections at once and asks for each on its own; a section is cached until the case changes."""
+    from fastapi.testclient import TestClient
+
+    from docutracex import analyze, cases, mdreport
+    from docutracex.app import create_app
+    from docutracex.config import settings
+    monkeypatch.setattr(settings, "cases_dir", tmp_path)
+    m = cases.create_case(io.BytesIO(ms.dotnet_bitmap_loader_exe(ms.dotnet_stealer_exe())), "gallery.exe",
+                          cases_dir=tmp_path)
+    analyze.analyze_case(tmp_path / m["analysis_id"])
+    cid = m["analysis_id"]
+    c = TestClient(create_app())
+    lst = c.get(f"/api/cases/{cid}/mdreport/sections").json()["sections"]
+    assert [x["id"] for x in lst] == [x[0] for x in mdreport.SECTIONS] and all("markdown" not in x for x in lst)
+    a = c.get(f"/api/cases/{cid}/mdreport/section/iocs").json()
+    assert a["markdown"].startswith("# IOCs") and a["cached"] is False and a["seconds"] >= 0
+    assert c.get(f"/api/cases/{cid}/mdreport/section/iocs").json()["cached"] is True
+    assert c.get(f"/api/cases/{cid}/mdreport/section/iocs?refresh=true").json()["cached"] is False
+    # something under the case changed -> rebuilt
+    (tmp_path / cid / "touch.txt").write_text("x")
+    assert c.get(f"/api/cases/{cid}/mdreport/section/iocs").json()["cached"] is False
+    assert c.get(f"/api/cases/{cid}/mdreport/section/nope").status_code == 404
+    assert c.get("/api/cases/nope/mdreport/sections").status_code == 404
+    # a section that fails is reported in place and does not stop the rest
+    monkeypatch.setattr(mdreport, "SECTIONS", [("boom", "Boom", lambda _c: 1 / 0), *mdreport.SECTIONS[:1]])
+    boom = c.get(f"/api/cases/{cid}/mdreport/section/boom").json()
+    assert "could not build this section" in boom["markdown"]
+    assert c.get(f"/api/cases/{cid}/mdreport/section/{mdreport.SECTIONS[1][0]}").json()["markdown"].startswith("# ")
