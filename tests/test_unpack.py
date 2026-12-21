@@ -398,3 +398,24 @@ def test_compiler_level_obfuscation_from_the_code_shape() -> None:
         assert any(f["rule"] == rule for f in rec["findings"]) and rec["status"] == "none", rec
     clean = ms.stripped_pdata_exe()                 # plain clang output with .pdata: nothing
     assert codeobf.scan(clean)["techniques"] == [] and codeobf.scan(b"MZ")["techniques"] == []
+
+
+def test_enigma_loader_is_emulated_and_the_program_rebuilt(tmp_path: Path) -> None:
+    """Enigma Protector (x64) has no static unpacker; its loader runs in speakeasy until the program's first
+    instruction, and the image comes back as a PE with the entry point there and a rebuilt import table."""
+    pytest.importorskip("speakeasy")
+    data = ms.enigma_loader_emulable_exe()
+    path = tmp_path / "sample_enigma_loader_emulable.exe"
+    path.write_bytes(data)
+    pe = pefile.PE(data=data, fast_load=True)
+    rec = unpack.process(path, data, pe, None, use_die=False)
+    assert rec["status"] == "no_static" and rec["no_static"] == ["Enigma Protector"]     # without an output folder: as before
+    rec = unpack.process(path, data, pe, tmp_path / "out", use_die=False)
+    assert rec["status"] == "unpacked" and rec["family"] == "enigma" and rec["tool"] == "speakeasy", rec
+    assert rec["emulated"]["oep"] == 0x1000 and rec["emulated"]["imports"] == 5
+    assert any(f["rule"] == "pe_unpacked" and "by emulation" in f["detail"] for f in rec["findings"])
+    assert not any(f["rule"] == "pe_protector" for f in rec["findings"])
+    out = pefile.PE(rec["_files"][0][0])
+    assert out.OPTIONAL_HEADER.AddressOfEntryPoint == 0x1000
+    names = {i.name.decode() for d in out.DIRECTORY_ENTRY_IMPORT for i in d.imports}
+    assert {"GetStdHandle", "WriteFile", "ExitProcess"} <= names           # the three the loader resolved

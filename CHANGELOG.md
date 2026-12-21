@@ -1,3 +1,11 @@
+## 1.401.0 — 2026-12-21 (#523)
+
+**Enigma Protector (64-bit) programs are now unpacked by emulation**
+
+- A program protected with Enigma Protector 8.x is no longer left as "no static unpacker": its loader runs in an emulator (about 17 s) until the program starts, and the program comes back as an analysable file in the Nested tab, with its real entry point and its imports.
+- Needs speakeasy in the portable Python; without it the file is reported as before.
+- Known limit: when the protector moves the first bytes of the program into its own code, those bytes are not recovered.
+
 ## 1.400.0 — 2026-12-20 (#522)
 
 **YARA rules are recompiled every time the app starts**
