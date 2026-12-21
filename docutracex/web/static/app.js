@@ -5077,12 +5077,16 @@ async function loadMdReport(analysisId, refresh = false) {
   }
   const base = `/api/cases/${encodeURIComponent(analysisId)}/mdreport.md`;
   const kb = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
-  const tabs = list.map((x) => ({ id: x.id, label: `${x.title} …`, html:
-    `<p class="hint-line md-wait" data-sec="${escapeHtml(x.id)}"><span class="spin">●</span> Generating ${escapeHtml(x.title)}…</p>` }));
+  const waitHtml = (x) => `<p class="hint-line md-wait"><span class="spin">●</span> Generating ${escapeHtml(x.title)}…</p>`;
+  const askHtml = (x) => `<p class="hint-line">${escapeHtml(x.title)} holds the raw outputs: it can be very large and is built only when you ask.
+      <button class="btn btn-ghost btn-sm md-gen" type="button">Generate</button></p>`;
+  const tabs = list.map((x) => ({ id: x.id, label: x.heavy ? `${x.title} (on demand)` : `${x.title} …`, html: x.heavy ? askHtml(x) : waitHtml(x) }));
   pane.innerHTML = `<p class="hint-line">The whole analysis as Markdown, one section per tab, to paste or attach into any LLM
-      (or a ticket) — the same content the AI tab's tools read. Each section appears as soon as it is ready.
+      (or a ticket) — the same content the AI tab's tools read. Each section appears as soon as it is ready; the raw-output ones
+      are generated when you ask.
       <span id="md-progress"></span>
-      <a class="btn btn-ghost btn-sm" href="${base}">Download everything (.md)</a>
+      <a class="btn btn-ghost btn-sm" href="${base}">Download .md</a>
+      <a class="btn btn-ghost btn-sm" href="${base}?all=true" title="Also the raw outputs: FLOSS, tool outputs, complete content, code files, raw modules (can be very large)">with raw outputs</a>
       <a class="btn btn-ghost btn-sm" href="${base.replace(/\.md$/, ".zip")}" title="The .md plus every tool's complete output (FLOSS's every string included) and every raw module result">Download .zip</a>
       <button class="btn btn-ghost btn-sm" type="button" id="md-regen">Regenerate</button></p>${innerTabs("mdrep", tabs)}`;
   wireInnerTabs(pane);
@@ -5090,8 +5094,9 @@ async function loadMdReport(analysisId, refresh = false) {
   const prog = document.getElementById("md-progress");
   let done = 0, total = 0;
   const showProg = () => {
-    if (run === _mdRun && prog) prog.textContent = done < list.length
-      ? `${done}/${list.length} sections ready…` : `${list.length} sections · ${kb(total)} in all.`;
+    const n = list.filter((x) => !x.heavy).length;
+    if (run === _mdRun && prog) prog.textContent = done < n
+      ? `${done}/${n} sections ready…` : `${n} sections · ${kb(total)} so far.`;
   };
   showProg();
   const fill = (x, rec, err) => {
@@ -5103,7 +5108,7 @@ async function loadMdReport(analysisId, refresh = false) {
       btn.textContent = `${x.title} ⚠`;
       box.innerHTML = `<p class="bad-text">Could not build ${escapeHtml(x.title)}: ${escapeHtml(err)}</p>
         <button class="btn btn-ghost btn-sm md-retry" type="button">Retry</button>`;
-      box.querySelector(".md-retry").addEventListener("click", () => { box.innerHTML = `<p class="hint-line"><span class="spin">●</span> Generating ${escapeHtml(x.title)}…</p>`; one(x, true); });
+      box.querySelector(".md-retry").addEventListener("click", () => { box.innerHTML = waitHtml(x); one(x, true); });
       return;
     }
     total += rec.chars; done += 1;
@@ -5130,12 +5135,19 @@ async function loadMdReport(analysisId, refresh = false) {
       fill(x, d);
     } catch (err) { fill(x, null, String(err.message || err)); }
   };
-  // The quick sections three at a time; the heavy ones (they read and join whole tool outputs and raw
-  // modules) one at a time, so a big case never builds several huge strings at once.
-  const HEAVY = new Set(["floss", "tools", "content", "codefiles", "modules"]);
-  const light = list.filter((x) => !HEAVY.has(x.id)), heavy = list.filter((x) => HEAVY.has(x.id));
-  const worker = (queue) => async () => { while (queue.length && run === _mdRun) await one(queue.shift()); };
-  await Promise.all([worker(light), worker(light), worker(light), worker(heavy)].map((w) => w()));
+  // The quick sections three at a time. The raw-output ones (whole tool outputs, FLOSS, raw modules) wait for a
+  // click and are built one at a time, so a big case never builds several huge strings at once.
+  let heavyChain = Promise.resolve();
+  const light = list.filter((x) => !x.heavy);
+  list.filter((x) => x.heavy).forEach((x) => {          // on demand, and one at a time
+    const box = pane.querySelector(`.ipane[data-ipane="${CSS.escape(x.id)}"]`);
+    box.querySelector(".md-gen").addEventListener("click", () => {
+      box.innerHTML = waitHtml(x);
+      heavyChain = heavyChain.then(() => (run === _mdRun ? one(x, false) : null));
+    });
+  });
+  const worker = async () => { while (light.length && run === _mdRun) await one(light.shift()); };
+  await Promise.all([worker(), worker(), worker()]);
 }
 
 function setupReportTabs(analysisId) {

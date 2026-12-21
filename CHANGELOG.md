@@ -1,3 +1,10 @@
+## 1.404.0 — 2026-12-21 (#526)
+
+**Reports → Markdown: raw outputs are generated only when you ask**
+
+- FLOSS strings, Tool outputs, Complete content, Code files and Raw modules are no longer built when the tab opens: each shows a Generate button, so big cases stop stalling the app.
+- "Download .md" now leaves those raw outputs out; "with raw outputs" and the .zip still include everything.
+
 ## 1.403.0 — 2026-12-21 (#525)
 
 **Reports → Markdown: heavy sections are built one at a time**

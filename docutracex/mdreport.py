@@ -802,9 +802,14 @@ def _one(case_id: str, sid: str, title: str, fn: Callable[[str], str]) -> dict[s
     return {"id": sid, "title": title, "markdown": md, "chars": len(md), "seconds": secs}
 
 
-def sections() -> list[dict[str, str]]:
-    """[{id, title}] — the list of sections, without building any of them."""
-    return [{"id": sid, "title": title} for sid, title, _ in SECTIONS]
+# Raw outputs: huge on big cases and rarely what an LLM needs first. The browser builds them only on request,
+# and the plain .md download leaves them out (``?all=true`` or the .zip bring them).
+HEAVY = frozenset({"floss", "tools", "content", "codefiles", "modules"})
+
+
+def sections() -> list[dict[str, Any]]:
+    """[{id, title, heavy}] — the list of sections, without building any of them."""
+    return [{"id": sid, "title": title, "heavy": sid in HEAVY} for sid, title, _ in SECTIONS]
 
 
 # Per-section cache for the progressive view: a section is rebuilt only when something under the case
@@ -856,11 +861,11 @@ def build(case_id: str, *, cached: bool = False) -> list[dict[str, Any]]:
     return [_one(case_id, sid, title, fn) for sid, title, fn in SECTIONS]
 
 
-def full(case_id: str, *, cached: bool = False) -> str:
+def full(case_id: str, *, cached: bool = False, heavy: bool = True) -> str:
     from .dynamic import queue as _dynq
     dyn = bool(_dynq.traces(ai_tools._paths(case_id)))
     head = ("<!-- DocuTraceX case export (Markdown). "
             + ("Static analysis results plus dynamic runs (emulated in a disposable WSL sandbox, section Dynamic "
                "analysis)" if dyn else "Static analysis results")
             + "; findings are not verdicts until marked by the analyst. -->\n\n")
-    return head + "\n\n---\n\n".join(s["markdown"] for s in build(case_id, cached=cached))
+    return head + "\n\n---\n\n".join(s["markdown"] for s in build(case_id, cached=cached) if heavy or s["id"] not in HEAVY)
