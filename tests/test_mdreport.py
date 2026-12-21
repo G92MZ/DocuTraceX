@@ -92,13 +92,13 @@ def test_sections_are_served_one_by_one_and_cached(tmp_path: Path, monkeypatch: 
     assert c.get(f"/api/cases/{cid}/mdreport/section/iocs").json()["cached"] is False
     assert c.get(f"/api/cases/{cid}/mdreport/section/nope").status_code == 404
     assert c.get("/api/cases/nope/mdreport/sections").status_code == 404
+    # the plain .md leaves the raw-output sections out; ?all=true brings them
+    light = c.get(f"/api/cases/{cid}/mdreport.md").text
+    assert "# Raw module results" not in light and "# Findings" in light
+    assert "# Raw module results" in c.get(f"/api/cases/{cid}/mdreport.md?all=true").text
     # a section that fails is reported in place and does not stop the rest
     monkeypatch.setattr(mdreport, "SECTIONS", [("boom", "Boom", lambda _c: 1 / 0), *mdreport.SECTIONS[:1]])
     boom = c.get(f"/api/cases/{cid}/mdreport/section/boom").json()
     assert "could not build this section" in boom["markdown"]
     assert c.get(f"/api/cases/{cid}/mdreport/section/{mdreport.SECTIONS[1][0]}").json()["markdown"].startswith("# ")
 
-    # the plain .md leaves the raw-output sections out; ?all=true brings them
-    light = c.get(f"/api/cases/{cid}/mdreport.md").text
-    assert "# Raw module results" not in light and "# Findings" in light
-    assert "# Raw module results" in c.get(f"/api/cases/{cid}/mdreport.md?all=true").text
