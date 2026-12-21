@@ -1,3 +1,10 @@
+## 1.403.0 — 2026-12-21 (#525)
+
+**Reports → Markdown: heavy sections are built one at a time**
+
+- On big cases the five heaviest sections (FLOSS strings, Tool outputs, Complete content, Code files, Raw modules) are now requested one after another instead of together, so the app no longer chokes while building them.
+- The server console logs when each section starts and finishes, to spot a slow one.
+
 ## 1.402.0 — 2026-12-21 (#524)
 
 **Reports → Markdown shows each section as soon as it is ready**
