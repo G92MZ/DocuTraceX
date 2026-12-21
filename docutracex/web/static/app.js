@@ -5056,43 +5056,84 @@ async function loadMarks(analysisId) {
 // Reports → "Markdown (raw, for an LLM)": every part of the analysis as Markdown,
 // one sub-tab per section, with Copy / Download, plus the whole export in one file.
 let _mdCase = null;
-async function loadMdReport(analysisId) {
+let _mdRun = 0;
+async function loadMdReport(analysisId, refresh = false) {
   const pane = document.getElementById("reports-pane-md");
   if (!pane) return;
   if (!analysisId) { pane.innerHTML = '<p class="hint-line">Select a case first.</p>'; return; }
-  if (_mdCase === analysisId && pane.innerHTML) return;
+  if (_mdCase === analysisId && pane.innerHTML && !refresh) return;
   _mdCase = analysisId;
-  pane.innerHTML = '<p class="hint-line"><span class="spin">●</span> Building the Markdown export…</p>';
-  let d;
+  const run = ++_mdRun;                      // a newer load (other case / Regenerate) drops this one's late answers
+  pane.innerHTML = '<p class="hint-line"><span class="spin">●</span> Loading the sections…</p>';
+  let list;
   try {
-    const r = await fetch(`/api/cases/${encodeURIComponent(analysisId)}/mdreport`);
-    d = await r.json();
+    const r = await fetch(`/api/cases/${encodeURIComponent(analysisId)}/mdreport/sections`);
+    const d = await r.json();
     if (!r.ok) throw new Error(d.detail || r.status);
+    list = d.sections || [];
   } catch (err) {
     pane.innerHTML = `<p class="bad-text">Could not build the export: ${escapeHtml(String(err.message || err))}</p>`;
     return;
   }
-  const secs = d.sections || [];
   const base = `/api/cases/${encodeURIComponent(analysisId)}/mdreport.md`;
-  const total = secs.reduce((n, x) => n + x.chars, 0);
   const kb = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
-  const tabs = secs.map((x) => ({ id: x.id, label: `${x.title} · ${kb(x.chars)}`, html:
-    `<div class="comp-actions"><button class="btn btn-ghost btn-sm md-copy" type="button" data-sec="${escapeHtml(x.id)}">Copy</button>
-       <a class="btn btn-ghost btn-sm" href="${base}?section=${encodeURIComponent(x.id)}">Download .md</a></div>
-     <textarea class="md-raw mono" readonly spellcheck="false" data-sec="${escapeHtml(x.id)}">${escapeHtml(x.markdown)}</textarea>` }));
+  const tabs = list.map((x) => ({ id: x.id, label: `${x.title} …`, html:
+    `<p class="hint-line md-wait" data-sec="${escapeHtml(x.id)}"><span class="spin">●</span> Generating ${escapeHtml(x.title)}…</p>` }));
   pane.innerHTML = `<p class="hint-line">The whole analysis as Markdown, one section per tab, to paste or attach into any LLM
-      (or a ticket) — the same content the AI tab's tools read. ${secs.length} sections · ${kb(total)} in all.
+      (or a ticket) — the same content the AI tab's tools read. Each section appears as soon as it is ready.
+      <span id="md-progress"></span>
       <a class="btn btn-ghost btn-sm" href="${base}">Download everything (.md)</a>
-      <a class="btn btn-ghost btn-sm" href="${base.replace(/\.md$/, ".zip")}" title="The .md plus every tool's complete output (FLOSS's every string included) and every recovered script, each in its own file">Download with every output (.zip)</a>
+      <a class="btn btn-ghost btn-sm" href="${base.replace(/\.md$/, ".zip")}" title="The .md plus every tool's complete output (FLOSS's every string included) and every raw module result">Download .zip</a>
       <button class="btn btn-ghost btn-sm" type="button" id="md-regen">Regenerate</button></p>${innerTabs("mdrep", tabs)}`;
   wireInnerTabs(pane);
-  pane.querySelectorAll(".md-copy").forEach((b) => b.addEventListener("click", async () => {
-    const ta = pane.querySelector(`textarea[data-sec="${b.getAttribute("data-sec")}"]`);
-    try { await navigator.clipboard.writeText(ta.value); b.textContent = "Copied ✓"; }
-    catch (_) { ta.select(); document.execCommand("copy"); b.textContent = "Copied ✓"; }
-    setTimeout(() => { b.textContent = "Copy"; }, 1500);
-  }));
-  document.getElementById("md-regen").addEventListener("click", () => { _mdCase = null; loadMdReport(analysisId); });
+  document.getElementById("md-regen").addEventListener("click", () => { loadMdReport(analysisId, true); });
+  const prog = document.getElementById("md-progress");
+  let done = 0, total = 0;
+  const showProg = () => {
+    if (run === _mdRun && prog) prog.textContent = done < list.length
+      ? `${done}/${list.length} sections ready…` : `${list.length} sections · ${kb(total)} in all.`;
+  };
+  showProg();
+  const fill = (x, rec, err) => {
+    if (run !== _mdRun) return;
+    const btn = pane.querySelector(`.itab[data-itab="${CSS.escape(x.id)}"]`);
+    const box = pane.querySelector(`.ipane[data-ipane="${CSS.escape(x.id)}"]`);
+    if (!btn || !box) return;
+    if (err) {
+      btn.textContent = `${x.title} ⚠`;
+      box.innerHTML = `<p class="bad-text">Could not build ${escapeHtml(x.title)}: ${escapeHtml(err)}</p>
+        <button class="btn btn-ghost btn-sm md-retry" type="button">Retry</button>`;
+      box.querySelector(".md-retry").addEventListener("click", () => { box.innerHTML = `<p class="hint-line"><span class="spin">●</span> Generating ${escapeHtml(x.title)}…</p>`; one(x, true); });
+      return;
+    }
+    total += rec.chars; done += 1;
+    const slow = rec.seconds >= 10 ? ` · ${Math.round(rec.seconds)} s` : "";
+    btn.textContent = `${x.title} · ${kb(rec.chars)}${slow}`;
+    box.innerHTML = `<div class="comp-actions"><button class="btn btn-ghost btn-sm md-copy" type="button">Copy</button>
+       <a class="btn btn-ghost btn-sm" href="${base}?section=${encodeURIComponent(x.id)}">Download .md</a></div>
+     <textarea class="md-raw mono" readonly spellcheck="false"></textarea>`;
+    const ta = box.querySelector("textarea");
+    ta.value = rec.markdown;
+    box.querySelector(".md-copy").addEventListener("click", async (ev) => {
+      const b = ev.currentTarget;
+      try { await navigator.clipboard.writeText(ta.value); b.textContent = "Copied ✓"; }
+      catch (_) { ta.select(); document.execCommand("copy"); b.textContent = "Copied ✓"; }
+      setTimeout(() => { b.textContent = "Copy"; }, 1500);
+    });
+    showProg();
+  };
+  const one = async (x, force) => {
+    try {
+      const r = await fetch(`/api/cases/${encodeURIComponent(analysisId)}/mdreport/section/${encodeURIComponent(x.id)}${(refresh || force) ? "?refresh=true" : ""}`);
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || r.status);
+      fill(x, d);
+    } catch (err) { fill(x, null, String(err.message || err)); }
+  };
+  // three at a time: the quick sections show up at once and one slow section does not hold the others back
+  const queue = list.slice();
+  const worker = async () => { while (queue.length && run === _mdRun) await one(queue.shift()); };
+  await Promise.all([worker(), worker(), worker()]);
 }
 
 function setupReportTabs(analysisId) {
