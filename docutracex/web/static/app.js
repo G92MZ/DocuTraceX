@@ -5130,10 +5130,12 @@ async function loadMdReport(analysisId, refresh = false) {
       fill(x, d);
     } catch (err) { fill(x, null, String(err.message || err)); }
   };
-  // three at a time: the quick sections show up at once and one slow section does not hold the others back
-  const queue = list.slice();
-  const worker = async () => { while (queue.length && run === _mdRun) await one(queue.shift()); };
-  await Promise.all([worker(), worker(), worker()]);
+  // The quick sections three at a time; the heavy ones (they read and join whole tool outputs and raw
+  // modules) one at a time, so a big case never builds several huge strings at once.
+  const HEAVY = new Set(["floss", "tools", "content", "codefiles", "modules"]);
+  const light = list.filter((x) => !HEAVY.has(x.id)), heavy = list.filter((x) => HEAVY.has(x.id));
+  const worker = (queue) => async () => { while (queue.length && run === _mdRun) await one(queue.shift()); };
+  await Promise.all([worker(light), worker(light), worker(light), worker(heavy)].map((w) => w()));
 }
 
 function setupReportTabs(analysisId) {
