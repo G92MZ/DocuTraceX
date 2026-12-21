@@ -58,6 +58,7 @@ FAMILIES: dict[str, str] = {
     "upx": "UPX",
     "nuitka": "Nuitka onefile",
     "evb": "Enigma Virtual Box",
+    "enigma": "Enigma Protector",
     "autoit": "AutoIt (compiled script)",
     "ahk": "AutoHotkey (compiled script, Ahk2Exe)",
     "inno": "Inno Setup",
@@ -1095,6 +1096,31 @@ def _unpack_ahk(path: Path, out: Path) -> dict[str, Any]:
     return {**rec, "status": "error", "detail": "no AutoHotkey script resource found"}
 
 
+def _unpack_enigma(path: Path, out: Path) -> dict[str, Any]:
+    """Enigma Protector (x64): the loader is emulated in speakeasy until the program's first instruction and the image
+    is written back as a PE (vendor/run_enigma_unpack.py), always in a child process of the portable interpreter
+    (the one with speakeasy)."""
+    if not _has_module("speakeasy"):
+        return {"tool": "speakeasy", "status": "not_provisioned",
+                "detail": "emulating the Enigma Protector loader needs speakeasy in the portable Python"}
+    out.mkdir(parents=True, exist_ok=True)
+    runner = Path(__file__).resolve().parent.parent / "vendor" / "run_enigma_unpack.py"
+    dst = out / f"{path.stem}.unpacked.exe"
+    r = _run([str(_portable()), "-I", str(runner), str(path), str(dst)], UNPACK_TIMEOUT)
+    rec = {"tool": "speakeasy", "duration_s": r["duration_s"]}
+    try:
+        info = json.loads((r.get("out") or "").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        info = {}
+    if info.get("status") == "ok" and dst.exists():
+        return {**rec, "status": "ok", "emulated": info,
+                "detail": f"loader emulated in {info.get('seconds')}s: program image written with its entry point at "
+                          f"{info.get('oep'):#x} and {info.get('imports')} import(s) rebuilt"}
+    if r.get("timed_out"):
+        return {**rec, "status": "timeout", "detail": f"emulation timed out after {UNPACK_TIMEOUT}s"}
+    return {**rec, "status": "error", "detail": info.get("detail") or "the emulation produced no result"}
+
+
 _UNPACKERS = {
     "upx": _unpack_upx,
     "nuitka": _unpack_nuitka,
@@ -1119,6 +1145,31 @@ _AU3_RISKY = ("Run", "RunWait", "ShellExecute", "ShellExecuteWait", "InetGet", "
 
 
 # ------------------------------------------------------------------------- driver
+
+def _emulate_enigma(path: Path, pe: Any, out_dir: Path, rec: dict[str, Any]) -> None:
+    """Enigma Protector has no static unpacker; its 64-bit loader can be run in an emulator. The result joins the
+    record as an unpacked file (analysed as a nested child); a failure only adds a note: the file stays no_static."""
+    if pe is None or getattr(pe.OPTIONAL_HEADER, "Magic", 0) != 0x20B:
+        return
+    res = _unpack_enigma(path, out_dir / "enigma")
+    res["family"] = "enigma"
+    rec["attempts"] = [res]
+    if res.get("status") != "ok":
+        if res.get("status") != "not_provisioned":
+            rec["detail"] += f" · emulating the loader failed: {res.get('detail', '')}"
+        return
+    sub = out_dir / "enigma"
+    files = _list_files(sub)
+    rec.update(status="unpacked", family="enigma", tool="speakeasy", emulated=res["emulated"],
+               detail=f"Enigma Protector: {res['detail']}", duration_s=res.get("duration_s"),
+               detected=[{"family": "enigma", "label": "Enigma Protector", "by": "layout",
+                          "evidence": "unnamed RWX sections + the protector's taggant"}])
+    rec["files"] = [{"name": p.relative_to(sub).as_posix(), "size": p.stat().st_size} for p in files[:_MAX_LISTED]]
+    rec["files_total"] = len(files)
+    rec["_files"] = [(str(p), p.name) for p in files]
+    rec["findings"] = [f for f in rec["findings"] if f["rule"] != "pe_protector"]
+    _add_findings(rec)
+
 
 def process(path: Path, blob: bytes, pe: Any | None, out_dir: Path | None,
             use_die: bool = True) -> dict[str, Any]:
@@ -1205,6 +1256,8 @@ def process(path: Path, blob: bytes, pe: Any | None, out_dir: Path | None,
                 "detail": rec["detail"] + " (FLOSS/capa skipped: they would only see the stub)"
                           " · T1027.002",
                 "location": "unpack", "evidence": ", ".join(rec["no_static"])})
+            if out_dir is not None and "Enigma Protector" in rec["no_static"]:
+                _emulate_enigma(path, pe, out_dir, rec)
         return rec
     rec["status"] = "detected"
     rec["detail"] = f"detected: {labels}"
@@ -1274,7 +1327,7 @@ def _add_findings(rec: dict[str, Any]) -> None:
     if rec["status"] == "unpacked":
         n = rec.get("files_total", len(rec["files"]))
         add("pe_unpacked", "info" if installer_only else "medium",
-            f"{labels}: unpacked statically with {rec.get('tool')} → {n} file(s) "
+            f"{labels}: unpacked {'by emulation' if rec.get('emulated') else 'statically'} with {rec.get('tool')} → {n} file(s) "
             f"(analysed in the Nested tab)", ", ".join(x["name"] for x in rec["files"][:20]),
             "" if installer_only else "T1027.002")
         for s in rec["scripts"]:
