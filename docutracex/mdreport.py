@@ -11,6 +11,7 @@ bounded so a huge case still opens in the browser.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import threading
 import time
@@ -771,6 +772,8 @@ def _rmm(cid: str) -> str:
     return "\n".join(out)
 
 
+log = logging.getLogger(__name__)
+
 SECTIONS: list[tuple[str, str, Callable[[str], str]]] = [
     ("summary", "Summary", _summary), ("findings", "Findings", _findings), ("iocs", "IOCs", _iocs),
     ("reputation", "Reputation", _reputation),
@@ -788,12 +791,15 @@ SECTIONS: list[tuple[str, str, Callable[[str], str]]] = [
 
 def _one(case_id: str, sid: str, title: str, fn: Callable[[str], str]) -> dict[str, Any]:
     t0 = time.monotonic()
+    log.info("markdown export %s: building section %s", case_id, sid)
     try:
         with ai_tools.no_limits():           # the chat's caps do not apply to the export
             md = fn(case_id)
     except Exception as exc:  # noqa: BLE001
         md = f"# {title}\n\n_(could not build this section: {exc})_\n"
-    return {"id": sid, "title": title, "markdown": md, "chars": len(md), "seconds": round(time.monotonic() - t0, 2)}
+    secs = round(time.monotonic() - t0, 2)
+    log.info("markdown export %s: section %s ready (%d chars, %s s)", case_id, sid, len(md), secs)
+    return {"id": sid, "title": title, "markdown": md, "chars": len(md), "seconds": secs}
 
 
 def sections() -> list[dict[str, str]]:
