@@ -102,3 +102,16 @@ def test_sections_are_served_one_by_one_and_cached(tmp_path: Path, monkeypatch: 
     assert "could not build this section" in boom["markdown"]
     assert c.get(f"/api/cases/{cid}/mdreport/section/{mdreport.SECTIONS[1][0]}").json()["markdown"].startswith("# ")
 
+
+
+def test_floss_relevance_filter_is_linear_on_long_runs() -> None:
+    """A long string of dashes, dots or base64-like characters must not freeze the export (it was quadratic)."""
+    import time
+
+    from docutracex import mdreport
+    t0 = time.monotonic()
+    for x in ("a-" * 200_000 + "!", "a1." * 200_000 + "!", "A" * 400_000 + "!"):
+        mdreport._relevant(x)
+    assert time.monotonic() - t0 < 2
+    assert mdreport._relevant("http://c2.example/gate.php") and not mdreport._relevant("hello world")
+    assert mdreport._relevant("QUJD" * 1000)                       # a long base64 line still counts

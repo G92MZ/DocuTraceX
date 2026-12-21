@@ -268,7 +268,16 @@ _RELEVANT = __import__("re").compile(
     r"|InternetOpen|URLDownloadToFile|WinHttp|HttpSendRequest|CryptDecrypt|CryptEncrypt|BCrypt|IsDebuggerPresent|ShellExecute|CreateProcess"
     r"|LoadLibrary|GetProcAddress|RegSetValue|RegCreateKey|AdjustTokenPrivileges|OpenProcess|MiniDumpWriteDump)"
     r"|mozilla/|user-agent|password|passwd|token|wallet|bitcoin|telegram|discord|webhook|mutex|\.onion|base64|-enc|iex\b"
-    r"|[A-Za-z0-9+/]{40,}={0,2}$)")
+    r"|(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{40,}={0,2}$)")   # (lookbehind: one try per run, not one per start)
+
+
+_B64LINE = __import__("re").compile(r"[A-Za-z0-9+/]{40,}={0,2}")
+
+
+def _relevant(x: str) -> bool:
+    """_RELEVANT on a string, in linear time: only the first 2,000 characters are searched (the patterns can
+    backtrack badly on a long run of dashes or dots), and a longer string counts when it is all base64."""
+    return bool(_RELEVANT.search(x[:2000])) or (len(x) > 2000 and bool(_B64LINE.fullmatch(x)))
 
 
 def _floss(cid: str) -> str:
@@ -301,7 +310,7 @@ def _floss(cid: str) -> str:
                 for kind in ("decoded", "stack", "tight"):
                     xs = [x.get("string") for x in loc if str(x.get("kind", "")).startswith(kind)]
                     out += [f"## {kind} strings ({len(xs)})", "", _fence("\n".join(map(str, xs))) if xs else "_(none)_\n"]
-            rel = [x for x in allstr if _RELEVANT.search(x)]
+            rel = [x for x in allstr if _relevant(x)]
             out += [f"### Relevant strings ({len(rel)} of {len(allstr)})", "", _fence("\n".join(rel)) if rel else "_(none)_\n"]
     if not n:
         out.append("_(FLOSS did not run on this case)_")

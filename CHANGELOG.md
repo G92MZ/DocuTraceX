@@ -1,3 +1,9 @@
+## 1.405.0 — 2026-12-21 (#527)
+
+**Reports → Markdown: FLOSS strings no longer freeze the app**
+
+- Building the FLOSS section on a binary with very long strings could take minutes and block the whole app; it now takes a fraction of a second.
+
 ## 1.404.0 — 2026-12-21 (#526)
 
 **Reports → Markdown: raw outputs are generated only when you ask**
