@@ -50,6 +50,7 @@ MAX_BRUTE = 8 * 1024 * 1024
 
 API = [b"LoadLibraryA", b"LoadLibraryW", b"GetProcAddress", b"URLDownloadToFileA", b"URLDownloadToFileW",
        b"WinExec", b"CreateProcessA", b"ShellExecuteA", b"VirtualAlloc", b"VirtualProtect", b"GetTempPathA",
+       b"GetSystemDirectoryA",
        b"CreateFileA", b"WriteFile", b"ExitProcess", b"GetModuleHandleA", b"InternetOpenA",
        b"InternetReadFile", b"WSAStartup"]
 API_RE = re.compile(b"|".join(re.escape(a) for a in API))
@@ -182,34 +183,56 @@ def labels(res: dict[str, Any]) -> set[str]:
         elif h["kind"] == "code":
             out.add("code: " + h["what"].split(" (")[0])
         else:
-            out.add("api: " + h["what"])
+            out.add(api_label(h["what"]))
     return out
 
 
-# OfficeMalScanner / RTFScan output, read loosely into the same labels
-_OMS_CODE = [(re.compile(r"(?i)GetEIP"), "code: GetEIP"), (re.compile(r"(?i)FS:\[30h\]|\bPEB\b"), "code: PEB access"),
-             (re.compile(r"(?i)API[- ]?Hashing"), "code: API hashing"), (re.compile(r"(?i)NOP slide"), "code: NOP slide")]
+# OfficeMalScanner / RTFScan output (v0.62), read into the same labels:
+#   FS:[30h] signature found at offset: 0x1b70
+#   API-Name LoadLibrary string found at offset: 0x1d00
+#   unencrypted MZ/PE signature found at offset: 0x1de0
+#   ADD encrypted MZ/PE signature found at offset: 0x2e60 - encryption KEY: 0xed
+#   XOR encrypted embedded OLE signature found at offset: 0x4920 - encryption KEY: 0x7b
+# With "brute" the progress ("Bruting XOR Key: 0x01…") is on the same line, before the hit.
+_OMS_CODE = [(re.compile(r"(?i)GetEIP|CALL next/POP|FSTENV"), "code: GetEIP"),
+             (re.compile(r"(?i)FS:\[30h\]|\bPEB\b"), "code: PEB access"),
+             (re.compile(r"(?i)API[- ]?Hashing"), "code: API hashing"), (re.compile(r"(?i)NOP slide"), "code: NOP slide"),
+             (re.compile(r"(?i)PUSH DWORD\[\]/CALL\[\]"), "code: PUSH / CALL"),
+             (re.compile(r"(?i)Function prolog"), "code: function prolog")]
+_OMS_PROGRESS = re.compile(r"Bruting (?:XOR|ADD|ROL) Key: 0x[0-9a-fA-F]{2}")
+_OMS_FILE = re.compile(r"(?i)(MZ/PE|PE-?File|OLE)[- ]signature")
+_OMS_API = re.compile(r"(?i)API-?Name\s+(\w+)\s+string found")
+
+
+def api_label(name: str) -> str:
+    """``LoadLibraryA`` / ``LoadLibraryW`` / the tool's ``LoadLibrary`` → one label."""
+    base = re.sub(r"(?<=[a-z])[AW]$", "", name)
+    return "api: " + {"GetProcAddr": "GetProcAddress", "UrlDownloadToFile": "URLDownloadToFile"}.get(base, base)
 
 
 def tool_labels(output: str) -> set[str]:
     out = set()
-    for line in (output or "").splitlines():
+    for line in _OMS_PROGRESS.sub("", output or "").splitlines():
+        if "found" not in line.lower():
+            continue
         for rx, label in _OMS_CODE:
             if rx.search(line):
                 out.add(label)
-        sig = re.search(r"(?i)(PE-?File|OLE)[- ]signature", line)
+        sig = _OMS_FILE.search(line)
         if sig:
-            kind = "executable" if sig.group(1).lower().startswith("pe") else "ole"
-            meth = re.search(r"(?i)\b(XOR|ADD|ROL)\b", line)
+            kind = "ole" if sig.group(1).upper() == "OLE" else "executable"
+            meth = re.search(r"(?i)\b(XOR|ADD|ROL)\s+encrypted", line)
             key = re.search(r"(?i)KEY\s*:?\s*(0x[0-9a-f]{1,2}|\d{1,3})\b", line)
             if meth and key:
-                k = int(key.group(1), 0)
-                out.add(f"{kind}: {meth.group(1).lower()} 0x{k:02x}")
+                m, k = meth.group(1).lower(), int(key.group(1), 0)
+                # the tool gives the key that decodes; ours is the one that encoded it
+                k = (256 - k) & 0xFF if m == "add" else (8 - k) % 8 if m == "rol" else k
+                out.add(f"{kind}: {m} 0x{k:02x}" if k else f"{kind}: plain")   # ROL 8: the file in clear, found again
             elif not meth:
                 out.add(f"{kind}: plain")
-        m = re.search(r"(?i)API-?Name string[^\"']*[\"']?([A-Za-z]+)", line)
-        if m and m.group(1).encode() in API:
-            out.add("api: " + m.group(1))
+        api = _OMS_API.search(line)
+        if api:
+            out.add(api_label(api.group(1)))
     return out
 
 

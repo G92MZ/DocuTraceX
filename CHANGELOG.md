@@ -1,3 +1,11 @@
+## 1.413.0 — 2026-12-22 (#535)
+
+**OfficeMalScanner's results are read properly**
+
+- With OfficeMalScanner installed, the comparison with DocuTraceX's own scan now recognises what the tool really prints: embedded and encrypted executables, API names, and all its shellcode patterns. Before, most of its hits were left out and looked as if only DocuTraceX had found them.
+- ADD and ROL keys are matched too (the tool gives the key that decodes, DocuTraceX the one that encoded).
+- `GetSystemDirectory` is added to the API names the own scan looks for.
+
 ## 1.412.0 — 2026-12-22 (#534)
 
 **Dynamic: PowerShell runs read properly, and a slow start of the sandbox no longer fails the run**
