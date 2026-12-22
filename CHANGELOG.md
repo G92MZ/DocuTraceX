@@ -1,3 +1,11 @@
+## 1.416.1 — 2026-12-22 (#539)
+
+**Dynamic: Stop keeps what was seen**
+
+- Pressing Stop could leave the run with an empty trace: the signal also ended the process above the emulator, and the connection closed before the result arrived. Now it only reaches the emulator, and the trace, the dumps and the memory dump are kept.
+- The same applies when a run reaches its time limit without ending by itself.
+- No new sandbox image is needed.
+
 ## 1.416.0 — 2026-12-22 (#538)
 
 **Dynamic: files the sample reads from its set, and cleaner PowerShell commands**
