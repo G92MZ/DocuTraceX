@@ -1090,7 +1090,9 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
         proc = popen(command(exe, distro, kind))
         _talk(proc, payload(sample, cfg, companions, responses if kind in ("pe", "shellcode") else None), out,
               timeout, cancel, on_progress,
-              lambda: run([exe, "-d", distro, "-u", "root", "--exec", "pkill", "-USR1", "-f", "dtxboot"]),
+              # only the runner (the sandbox's user): its parent, unshare, is root's and has the same words in its command
+              # line. The signal would end it, and wsl.exe with it, before the result is sent
+              lambda: run([exe, "-d", distro, "-u", "root", "--exec", "pkill", "-USR1", "-u", sandbox.WORKER, "-f", "dtxboot"]),
               lambda: run([exe, "--terminate", distro]))
         from .trace import watch_split
         w = watch_split(out["result"].get("watch") or {})[0] if isinstance(out.get("result"), dict) else {}

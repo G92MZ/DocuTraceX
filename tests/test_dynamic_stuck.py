@@ -5,6 +5,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -15,7 +18,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent))
 from test_dynamic_runs import Wsl
 
-from docutracex.dynamic import images, queue, runs, trace
+from docutracex.dynamic import images, queue, runs, sandbox, trace
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="the runner prefix installs seccomp (Linux)")
 
@@ -102,3 +105,42 @@ def test_a_hung_emulator_still_reports_what_it_saw(env, monkeypatch) -> None:
     assert res["report"]["runs"][0]["events"][0]["api_name"] == "kernel32.VirtualAlloc"
     assert any(w.startswith("Partial result") for w in r["warnings"])
     assert "did not stop" in trace.build(res, env / "t")["partial"]
+
+
+def _can_isolate() -> bool:
+    return (sys.platform == "linux" and os.geteuid() == 0 and all(map(shutil.which, ("unshare", "setpriv", "prlimit", "pkill")))
+            and subprocess.run(["unshare", "--net", "--mount", "--pid", "--ipc", "--uts", "--fork", "--mount-proc", "true"],
+                               capture_output=True, check=False).returncode == 0)
+
+
+@pytest.mark.skipif(not _can_isolate(), reason="needs root and namespaces")
+def test_stop_does_not_end_the_parent_of_the_runner(env, monkeypatch) -> None:
+    """The whole chain of a run (unshare … setpriv … python), not only the runner: Stop used to end unshare too,
+    and wsl.exe with it, so the run was left without a result."""
+    monkeypatch.setattr(sandbox, "WORKER", "daemon")
+    stub = Path("/var/tmp") / f"dtx-stub-{os.getpid()}"       # not in /tmp: each run gets its own
+    shutil.copytree(env / "stub", stub)
+    (stub / "speakeasy" / "mode").write_text("native")
+    subprocess.run(["chmod", "-R", "a+rX", str(stub)], check=True)
+    w, cancel, ended = Wsl(), threading.Event(), []
+
+    def run(args):
+        if "pkill" in args:                                   # the real one, with the arguments of the app
+            return subprocess.run(args[args.index("--exec") + 1:], check=False).returncode, b""
+        return w.run(args)
+
+    def popen(args):
+        argv = args[args.index("--exec") + 1:]
+        argv[-3] = sys.executable
+        at = argv.index("env") + 2
+        argv[at:at] = [f"PYTHONPATH={stub}"]
+        ended.append(subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE))
+        return ended[0]
+
+    try:
+        threading.Timer(4, cancel.set).start()
+        r = runs.execute(b"\x31\xc0\xc3", "factura.bin", run=run, popen=popen, exe="wsl.exe", cancel=cancel)
+    finally:
+        shutil.rmtree(stub, ignore_errors=True)
+    assert ended[0].returncode == 0
+    assert r["state"] == "stopped" and r["result"]["stopped"], (r["error"], r["stderr"][-800:])
