@@ -50,11 +50,20 @@ sys.path.insert(0, str(ROOT))
 MAX_FILE = 200 * 1024 * 1024
 
 
+def _open_zip(path: Path) -> Any:
+    """MalwareBazaar encrypts its zips with WinZip AES, which only pyzipper reads."""
+    try:
+        import pyzipper
+    except ImportError:
+        return zipfile.ZipFile(path)
+    return pyzipper.AESZipFile(path)
+
+
 def _iter_samples(src: Path, password: bytes) -> list[tuple[str, bytes]]:
     out: list[tuple[str, bytes]] = []
 
     def from_zip(z: Path) -> None:
-        with zipfile.ZipFile(z) as zf:
+        with _open_zip(z) as zf:
             for info in zf.infolist():
                 if info.is_dir() or info.file_size > MAX_FILE:
                     continue
