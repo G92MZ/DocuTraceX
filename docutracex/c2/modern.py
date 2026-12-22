@@ -168,7 +168,23 @@ def brute_ratel(data: bytes) -> dict[str, Any] | None:
 
 
 # --- Havoc (Demon) ------------------------------------------------------------------------------
-_WEXE = re.compile(rb"((?:[\x20-\x7e]\x00){4,260}?\.\x00e\x00x\x00e\x00\x00\x00)", re.I)
+# the spawn-to programs that open the string part of the buffer end in this
+_EXE = re.compile(rb"\.\x00e\x00x\x00e\x00(?:\x00\x00)?|\.exe\x00?", re.I)
+
+
+def _spawn_at(data: bytes, m: re.Match) -> int | None:
+    """Where the length of the string ending at ``m`` is, when it has one right in front: UTF-16 (the current
+    builder) or ASCII (the first ones), with or without its NUL."""
+    wide = m.group(0)[1:2] == b"\x00"
+    ends = {m.end(), m.end() - (2 if wide else 1)} if m.group(0).endswith(b"\x00\x00" if wide else b"\x00") else {m.end()}
+    for end in ends:
+        for n in range(12 if wide else 8, 522, 2 if wide else 1):
+            at = end - n - 4
+            if at < 16:
+                break
+            if data[at:at + 4] == n.to_bytes(4, "little"):
+                return at
+    return None
 
 
 class _Buf:
@@ -189,11 +205,17 @@ class _Buf:
         self.p += 8
         return v
 
-    def wstr(self) -> str:
+    def wstr(self, ascii_too: bool = False) -> str:
         n = self.u32()
-        if n > 4096 or n % 2 or self.p + n > len(self.d):
+        if n > 4096 or self.p + n > len(self.d):
             raise ValueError("string")
-        s = self.d[self.p:self.p + n].decode("utf-16-le", "strict").rstrip("\x00")
+        raw = self.d[self.p:self.p + n]
+        if ascii_too and n and raw.rstrip(b"\x00").isascii() and b"\x00" not in raw.rstrip(b"\x00"):
+            s = raw.rstrip(b"\x00").decode("ascii")
+        elif n % 2:
+            raise ValueError("string")
+        else:
+            s = raw.decode("utf-16-le", "strict").rstrip("\x00")
         self.p += n
         if not _printable(s) and s:
             raise ValueError("text")
@@ -202,65 +224,195 @@ class _Buf:
 
 _ALLOC = {0: "default", 1: "VirtualAllocEx", 2: "NtAllocateVirtualMemory (syscall)"}
 _EXEC = {0: "default", 1: "CreateRemoteThread", 2: "NtCreateThreadEx (syscall)", 3: "NtQueueApcThread"}
+_SLEEPOBF = {0: "none (WaitForSingleObjectEx)", 1: "Ekko", 2: "Zilean", 3: "Foliage"}
+_SLEEPJMP = {0: "", 1: " with a jmp rax gadget", 2: " with a jmp rbx gadget"}
+_PROXYLOAD = {0: "none (LdrLoadDll)", 1: "RtlRegisterWait", 2: "RtlCreateTimer", 3: "RtlQueueWorkItem"}
+
+
+def _demon_http(b: _Buf, dated: bool) -> dict[str, Any]:
+    """The HTTP(S) listener's part of the buffer; ``dated``: kill date, working hours and method come first."""
+    out: dict[str, Any] = {"kill": 0, "hours": 0, "method": ""}
+    if dated:
+        out["kill"], out["hours"], out["method"] = b.u64(), b.u32(), b.wstr()
+        if out["method"].upper() not in ("POST", "GET"):
+            raise ValueError("method")
+        out["rotation"] = b.u32()
+    count = b.u32()
+    if not 1 <= count <= 32:
+        raise ValueError("hosts")
+    out["hosts"] = []
+    for _ in range(count):
+        h, port = b.wstr(), b.u32()
+        if not _is_host(h) or not 0 < port < 65536:
+            raise ValueError("host")
+        out["hosts"].append((h, port))
+    out["secure"], out["ua"] = b.u32(), b.wstr()
+    if out["secure"] > 1:
+        raise ValueError("flag")
+    n = b.u32()
+    if n > 64:
+        raise ValueError("headers")
+    out["headers"] = [b.wstr() for _ in range(n)]
+    n = b.u32()
+    if n > 256:
+        raise ValueError("uris")
+    out["uris"] = [b.wstr() for _ in range(n)]
+    out["proxy"] = ""
+    if b.p + 4 <= len(b.d) and b.u32() == 1:
+        try:
+            out["proxy"] = b.wstr()
+        except ValueError:
+            pass
+    return out
+
+
+def _demon_smb(b: _Buf) -> dict[str, Any]:
+    pipe = b.wstr()
+    if not re.match(r"\\\\\.\\pipe\\.+", pipe):
+        raise ValueError("pipe")
+    return {"pipe": pipe, "kill": b.u64(), "hours": b.u32()}
+
+
+def _demon_tail(data: bytes, pos: int) -> tuple[list[int], dict[str, Any]] | None:
+    """What follows the spawn-to programs: the options of this version of the Demon (the current builder writes
+    six: sleep technique, its gadget, stack spoofing, proxy loading, indirect syscalls, AMSI / ETW patch; the first
+    ones fewer or none), then the listener. The number of options is the one that makes the rest read in full."""
+    for n in (6, 0, 1, 2, 3, 4, 5, 7, 8):
+        b = _Buf(data, pos)
+        try:
+            extras = [b.u32() for _ in range(n)]
+        except ValueError:
+            return None
+        if any(x > 16 for x in extras):
+            continue
+        for read in (lambda x: _demon_http(x, True), lambda x: _demon_http(x, False), _demon_smb):
+            try:
+                return extras, read(_Buf(data, b.p))
+            except (ValueError, UnicodeDecodeError, struct.error):
+                continue
+    return None
 
 
 def havoc(data: bytes) -> dict[str, Any] | None:
-    for m in _WEXE.finditer(data):
-        start = m.start() - 4
-        if start < 16 or struct.unpack_from("<I", data, start)[0] != len(m.group(1)):
+    for m in _EXE.finditer(data):
+        at = _spawn_at(data, m)
+        if at is None:
             continue
+        old = m.group(0)[1:2] != b"\x00"                   # the first builds: ASCII, and no jitter yet
         try:
-            b = _Buf(data, start - 16)
-            sleep, jitter, alloc, execute = b.u32(), b.u32(), b.u32(), b.u32()
+            b = _Buf(data, at - (12 if old else 16))
+            sleep, jitter, alloc, execute = b.u32(), 0 if old else b.u32(), b.u32(), b.u32()
             if sleep > 86400 or jitter > 100 or alloc > 5 or execute > 5:
                 continue
-            spawn64, spawn32 = b.wstr(), b.wstr()
+            spawn64, spawn32 = b.wstr(True), b.wstr(True)
             if not spawn32.lower().endswith(".exe"):
                 continue
-            kill, hours = b.u64(), b.u32()
-            method = b.wstr()
-            if method.upper() not in ("POST", "GET"):
-                continue
-            rotation, count = b.u32(), b.u32()
-            if not 1 <= count <= 32:
-                continue
+        except (ValueError, UnicodeDecodeError, struct.error):
+            continue
+        tail = _demon_tail(data, b.p)
+        if not tail:
+            continue
+        extras, x = tail
+        hosts = x.get("hosts") or []
+        scheme = "https" if x.get("secure") else "http"
+        summary: dict[str, Any] = {}
+        if hosts:
+            summary.update({"C2": [f"{scheme}://{h}:{p}" for h, p in hosts], **({"Method": x["method"]} if x["method"] else {}),
+                            "URIs": [u for u in x["uris"] if u] or ["/"], "User agent": x["ua"]})
+        else:
+            summary.update({"Pipe": x["pipe"], "Note": "an SMB Demon: it has no internet C2 of its own, another Demon "
+                                                       "reaches it through this pipe"})
+        summary.update({"Sleep": f"{sleep} s" + ("" if old else f", jitter {jitter} %"), "Spawn to (x64)": spawn64, "Spawn to (x86)": spawn32,
+                        "Memory allocation": _ALLOC.get(alloc, str(alloc)), "Execution": _EXEC.get(execute, str(execute))})
+        if len(extras) == 6:
+            tech, jmp, spoof, proxyload, syscall, amsi = extras
+            summary["Sleep obfuscation"] = _SLEEPOBF.get(tech, str(tech)) + (_SLEEPJMP.get(jmp, "") if tech else "")
+            summary["Stack spoofing"] = "yes" if spoof else "no"
+            summary["Proxy loading"] = _PROXYLOAD.get(proxyload, str(proxyload))
+            summary["Indirect syscalls"] = "yes" if syscall else "no"
+            summary["AMSI / ETW patch"] = "hardware breakpoints" if amsi else "no"
+        if "rotation" in x:
+            summary["Host rotation"] = {0: "round robin", 1: "random"}.get(x["rotation"], str(x["rotation"]))
+        if x.get("headers"):
+            summary["Headers"] = x["headers"]
+        if x["kill"]:
+            summary["Kill date (epoch)"] = x["kill"]
+        if x["hours"]:
+            summary["Working hours (packed)"] = f"0x{x['hours']:08x}"
+        if x.get("proxy"):
+            summary["Proxy"] = x["proxy"]
+        named = re.search(rb"(?i)demon|d\x00e\x00m\x00o\x00n", data) is not None
+        fields: dict[str, Any] = {"sleep": sleep, "jitter": jitter, "spawn64": spawn64, "spawn32": spawn32}
+        if hosts:
+            fields.update({"method": x["method"], **{f"host {i + 1}": f"{h}:{p}" for i, (h, p) in enumerate(hosts)},
+                           "secure": x["secure"], "user_agent": x["ua"],
+                           **{f"uri {i + 1}": u for i, u in enumerate(x["uris"])}})
+        else:
+            fields["pipe"] = x["pipe"]
+        return {"family": "Havoc (Demon)", "kind": "RAT", "method": "the Demon's configuration buffer (unencrypted build)",
+                "confidence": "high" if (named or x.get("uris") or len(extras) == 6) else "medium",
+                "summary": summary, "c2": list(dict.fromkeys(h for h, _ in hosts)), "fields": fields}
+    return None
+
+
+# --- Kharon (AdaptixC2 agent) ---------------------------------------------------------------------
+# the agent's own messages: none of them is in the servers it talks to
+_KHARON_TRACES = ((b"Upload completed ID: %s (%d bytes total)", "its upload message"),
+                  (b"MAX_DOWNLOADS_REACHED", "its download limit message"),
+                  (b"Unable To Initialize Winsock Library", "its tunnel message"),
+                  (b"Maximum concurrent Tunnels (30) reached", "its tunnel limit message"))
+_GUID = re.compile(rb"(?<![0-9a-f-])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![0-9a-f-])", re.I)
+
+
+def kharon(data: bytes) -> dict[str, Any] | None:
+    """Kharon, the position-independent agent of AdaptixC2 / Mythic: its web profile is compiled in as
+    length-prefixed UTF-16 — number of hosts, each host with its port, user agent, then the end points."""
+    traces = [what for needle, what in _KHARON_TRACES if needle in data]
+    named = re.search(rb"(?i)kharon|k\x00h\x00a\x00r\x00o\x00n", data) is not None
+    if not named and len(traces) < 2:
+        return None
+    for m in re.finditer(rb"(?=([\x01-\x10])\x00\x00\x00([\x08-\xff])[\x00\x01]\x00\x00[\x21-\x7e]\x00)", data):
+        b = _Buf(data, m.start())
+        try:
             hosts = []
-            for _ in range(count):
-                h = b.wstr()
-                port = b.u32()
+            for _ in range(b.u32()):
+                h, port = b.wstr(), b.u32()
                 if not _is_host(h) or not 0 < port < 65536:
                     raise ValueError("host")
                 hosts.append((h, port))
-            secure, ua = b.u32(), b.wstr()
-            headers = [b.wstr() for _ in range(min(b.u32(), 32))]
-            uris = [b.wstr() for _ in range(min(b.u32(), 32))]
-            proxy = ""
-            if b.u32() == 1:
-                proxy = b.wstr()
+            ua = b.wstr()
+            if len(ua) < 8:
+                raise ValueError("user agent")
         except (ValueError, UnicodeDecodeError, struct.error):
             continue
-        scheme = "https" if secure else "http"
-        summary: dict[str, Any] = {
-            "C2": [f"{scheme}://{h}:{p}" for h, p in hosts], "Method": method, "URIs": uris or ["/"],
-            "User agent": ua, "Sleep": f"{sleep} s, jitter {jitter} %", "Spawn to (x64)": spawn64,
-            "Spawn to (x86)": spawn32, "Memory allocation": _ALLOC.get(alloc, str(alloc)),
-            "Execution": _EXEC.get(execute, str(execute)),
-            "Host rotation": {0: "round robin", 1: "random"}.get(rotation, str(rotation))}
-        if headers:
-            summary["Headers"] = headers
-        if kill:
-            summary["Kill date (epoch)"] = kill
-        if hours:
-            summary["Working hours (packed)"] = f"0x{hours:08x}"
-        if proxy:
-            summary["Proxy"] = proxy
-        return {"family": "Havoc (Demon)", "kind": "RAT", "method": "the Demon's configuration buffer (unencrypted build)",
-                "confidence": "high" if (b"Demon" in data or b"D\x00e\x00m\x00o\x00n" in data or uris) else "medium",
-                "summary": summary, "c2": list(dict.fromkeys(h for h, _ in hosts)),
-                "fields": {"sleep": sleep, "jitter": jitter, "spawn64": spawn64, "spawn32": spawn32, "method": method,
-                           **{f"host {i + 1}": f"{h}:{p}" for i, (h, p) in enumerate(hosts)}, "secure": secure,
-                           "user_agent": ua, **{f"uri {i + 1}": u for i, u in enumerate(uris)}}}
-    return None
+        uris = []
+        for u in re.finditer(rb"(?=([\x04-\xff])[\x00\x01]\x00\x00/\x00)", data[b.p:b.p + 4096]):
+            try:
+                uris.append(_Buf(data, b.p + u.start()).wstr())
+            except (ValueError, UnicodeDecodeError):
+                continue
+        uris = list(dict.fromkeys(u for u in uris if u.startswith("/")))
+        summary: dict[str, Any] = {"C2": [f"{h}:{p}" for h, p in hosts], "URIs": uris or ["/"], "User agent": ua}
+        head = data[max(0, m.start() - 512):m.start()]
+        g = list(_GUID.finditer(head))
+        if g:
+            summary["Agent ID"] = g[-1].group(0).decode()
+        pipe = re.search(rb"\\\\\.\\pipe\\[\x21-\x7e]{2,80}", data)
+        if pipe:
+            summary["Pipe"] = pipe.group(0).decode()
+        spawn = re.search(rb"((?:[\x20-\x7e]\x00){6,200}?\.\x00e\x00x\x00e\x00)", head)
+        if spawn:
+            summary["Spawn to"] = spawn.group(1).decode("utf-16-le")
+        if traces:
+            summary["Traces"] = traces
+        return {"family": "Kharon (AdaptixC2)", "kind": "RAT", "method": "the agent's compiled-in web profile",
+                "confidence": "high" if named or len(traces) >= 2 else "medium", "summary": summary,
+                "c2": list(dict.fromkeys(h for h, _ in hosts)),
+                "fields": {**{f"host {i + 1}": f"{h}:{p}" for i, (h, p) in enumerate(hosts)}, "user_agent": ua,
+                           **{f"uri {i + 1}": u for i, u in enumerate(uris)}}}
+    return {"family": "Kharon (AdaptixC2)", "kind": "indicators", "method": "traces of the family", "confidence": "low",
+            "summary": {"Traces": traces + (["its name"] if named else [])}, "c2": [], "fields": {}} \
+        if len(traces) >= 2 else None
 
 
 # --- Pure family (.NET, protobuf settings) ------------------------------------------------------
@@ -357,7 +509,7 @@ def pure(data: bytes, strings: list[str] | None = None) -> dict[str, Any] | None
 
 def extract_all(data: bytes) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
-    for fn in (havoc, brute_ratel, lumma, pure):
+    for fn in (havoc, kharon, brute_ratel, lumma, pure):
         try:
             r = fn(data)
         except Exception:  # noqa: BLE001  (one family never breaks the others)

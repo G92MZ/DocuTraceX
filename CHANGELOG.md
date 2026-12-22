@@ -1,3 +1,12 @@
+## 1.420.0 — 2026-12-23 (#543)
+
+**C2: current Havoc builds, Kharon and Sliver under Garble; no more false Cobalt Strike on Windows DLLs**
+
+- Havoc (Demon): the configuration of current builds is read, with its evasion options (sleep obfuscation, stack spoofing, syscalls…), and so are the first builds and the SMB ones. Until now only one layout in between was.
+- New family: **Kharon** (AdaptixC2), often labelled as Brute Ratel: hosts, ports, end points, agent ID and pipe. Sliver is named even when built with Garble, and the Havoc teamserver is told apart from an implant.
+- Fixed: Microsoft's own `api-ms-win-*.dll` and similar files could show as a Cobalt Strike beacon with high confidence and no C2.
+- Disk images that are UDF only are opened (Windows mounts them like an ISO, and Bumblebee came in them).
+
 ## 1.419.0 — 2026-12-23 (#542)
 
 **Script loaders that waste time are followed to their download**

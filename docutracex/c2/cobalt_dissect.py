@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -176,24 +177,28 @@ _HOST_OK = __import__("re").compile(r"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9]
                                     r"|^\d{1,3}(?:\.\d{1,3}){3}$")
 
 
+_RSA_PEM = re.compile(r"-----\s*MI[GI]\w")           # base64 of a DER SubjectPublicKeyInfo
 MIN_SETTINGS = 10            # a real beacon config carries ~30-70 settings
 
 
 def _false_find(raw: dict[str, Any]) -> str:
     """dissect tries every XOR key, and a wrong key can still "parse" a few settings by chance:
-    a found config with no C2, public key, watermark or version and only a handful of
-    recognised settings is noise, not a beacon (seen with XOR 0x00 on packed AgentTesla,
-    NanoCore and Raccoon samples). Returns why it is rejected, or ""."""
+    a found config with no C2 and no public key and only a handful of recognised settings is
+    noise, not a beacon (seen with XOR 0x00 on packed AgentTesla, NanoCore and Raccoon samples, and
+    on Microsoft's own api-ms-win-*.dll). The version proves nothing: dissect works it out from the
+    PE's dates. Nor does a watermark on its own: in a real block it comes after some thirty other
+    settings. Returns why it is rejected, or ""."""
     s = raw.get("settings") or {}
     known = sum(1 for k in s if k.startswith("SETTING_"))
     hosts = [h for h in raw.get("domains") or [] if h and _HOST_OK.match(str(h).strip())]
     uris = [u for u in raw.get("uris") or [] if u]
-    strong = (hosts or uris or raw.get("submit_uri") or raw.get("pubkey_sha256") or raw.get("pubkey_pem")
-              or raw.get("watermark") is not None or (raw.get("version") or "Unknown") != "Unknown")
+    pem = str(raw.get("pubkey_pem") or "")
+    key = raw.get("pubkey_sha256") and (not pem or _RSA_PEM.search(pem))      # a real one is an RSA key
+    strong = hosts or uris or raw.get("submit_uri") or key
     if strong or known >= MIN_SETTINGS:
         return ""
     return (f"a decode with XOR 0x{raw.get('xorkey') or '?'} parsed {len(s)} setting(s) ({known} recognised) "
-            "with no C2, public key, watermark or version — a real beacon carries dozens: discarded as a "
+            "with no C2 and no RSA public key — a real beacon carries dozens: discarded as a "
             "false find, not a beacon")
 
 

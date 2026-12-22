@@ -75,7 +75,7 @@ EXTRACTORS: dict[str, dict[str, Any]] = {
                   "(typed by the victim, downloaded later) is not in the file",
     },
     "go": {
-        "name": "Go implants", "families": ["Sliver", "Merlin", "Mythic (Go agent)", "Go implant"], "version": "1.0",
+        "name": "Go implants", "families": ["Sliver", "Merlin", "Mythic (Go agent)", "Go implant"], "version": "1.1",
         "formats": ["Go PE / ELF / Mach-O"],
         "engines": ["own Go parser (BuildInfo, pclntab)", "Go module: code strings per function, go:embed, crypto, Garble"],
         "dependencies": ["the Go module's results when it ran (optional)"],
@@ -84,10 +84,10 @@ EXTRACTORS: dict[str, dict[str, Any]] = {
         "limits": "a bare literal is never taken as the C2 on its own; endpoints built at run time are not seen",
     },
     "modern": {
-        "name": "Lumma / Brute Ratel / Havoc / Pure family", "version": "1.0",
-        "families": ["Lumma Stealer", "Brute Ratel C4 (badger)", "Havoc (Demon)", "Pure family"],
+        "name": "Lumma / Brute Ratel / Havoc / Kharon / Pure family", "version": "1.1",
+        "families": ["Lumma Stealer", "Brute Ratel C4 (badger)", "Havoc (Demon)", "Kharon (AdaptixC2)", "Pure family"],
         "formats": ["PE", "shellcode / raw badger", ".NET assembly"],
-        "engines": ["base64 + 32-byte XOR (Lumma)", "base64 + RC4 (Brute Ratel)", "Demon configuration buffer (Havoc)",
+        "engines": ["base64 + 32-byte XOR (Lumma)", "base64 + RC4 (Brute Ratel)", "Demon configuration buffer (Havoc)", "web profile (Kharon)",
                     "base64 + GZip + protobuf (Pure)"],
         "dependencies": [], "fields": ["C2", "dead drop", "URIs", "user agent", "sleep / jitter", "spawn-to",
                                        "injection", "protobuf settings"],

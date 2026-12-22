@@ -182,8 +182,13 @@ def detect(path: Path) -> dict[str, Any]:
     try:
         with path.open("rb") as fh:
             fh.seek(0x8001)
-            if fh.read(5) == b"CD001":
+            vol = fh.read(5)
+            if vol == b"CD001":
                 return {"encrypted": False, "kind": "iso", "detail": "ISO9660 image"}
+            if vol == b"BEA01":                          # UDF with no ISO9660 beside it: Windows mounts it all the same
+                fh.seek(0x8801)
+                if fh.read(4) == b"NSR0":
+                    return {"encrypted": False, "kind": "7zip:udf", "detail": "UDF disk image"}
     except OSError:
         pass
     return {"encrypted": False, "kind": None, "detail": ""}
@@ -967,7 +972,8 @@ def extract_msi(path: Path, out_dir: Path, location: str = "document",
 
 _ARCHIVE_EXTRACTORS.update(zip=_zip_extract, **{"7z": _7z_extract}, rar=_rar_extract,
                            tar=_tar_extract, cab=_cab_extract, iso=_iso_extract)
-_ARCHIVE_EXTRACTORS.update({"7zip:xar": _sevenzip_generic_extract, "7zip:cpio": _sevenzip_generic_extract})
+_ARCHIVE_EXTRACTORS.update({"7zip:xar": _sevenzip_generic_extract, "7zip:cpio": _sevenzip_generic_extract,
+                            "7zip:udf": _sevenzip_generic_extract})
 
 
 def extract_archive(path: Path, out_dir: Path, tries: list[dict[str, str]],

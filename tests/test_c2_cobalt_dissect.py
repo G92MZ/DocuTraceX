@@ -225,9 +225,12 @@ def test_false_find_is_discarded() -> None:
     assert v["status"] == "nothing" and "false find" in v["note"] and "4 setting(s)" in v["note"]
     only_unknown = {**noise, "domains": [], "uris": [], "settings": {"BeaconSetting_64933": "00d8", "BeaconSetting_1": "a"}}
     assert cd.view(only_unknown)["status"] == "nothing"
-    # any strong evidence keeps it: a real host, a public key, a watermark…
+    # any strong evidence keeps it: a real host, a public key
     assert cd.view({**noise, "domains": ["cdn-update.example.net"]})["status"] == "found"
-    assert cd.view({**noise, "watermark": 0})["status"] == "found"
+    # not a watermark or a version on their own (seen on Microsoft's api-ms-win-*.dll: the version comes from the PE dates)
+    assert cd.view({**noise, "watermark": 0})["status"] == "nothing"
+    assert cd.view({**noise, "version": "Cobalt Strike 3.14 (May 04, 2019)"})["status"] == "nothing"
+    assert cd.view({**noise, "pubkey_sha256": "ab" * 32, "pubkey_pem": "-----BEGIN PUBLIC KEY-----\nAAECAwQ=\n"})["status"] == "nothing"
     assert cd.view({**noise, "pubkey_sha256": "ab" * 32})["status"] == "found"
     many = {**noise, "settings": {f"SETTING_X{i}": i for i in range(cd.MIN_SETTINGS)}}
     assert cd.view(many)["status"] == "found"
