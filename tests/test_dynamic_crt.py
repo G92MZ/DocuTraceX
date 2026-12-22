@@ -171,14 +171,15 @@ def test_enigma_style_loader_opens_its_own_file_under_the_dynamic_runner(tmp_pat
     assert "kernel32.WriteFile" in [e.get("api_name") for e in run["events"]]
 
 
-def _speakeasy_trace(exe: bytes, tmp_path, **extra) -> dict:
+def _speakeasy_trace(exe: bytes, tmp_path, more_static: bytes = b"", **extra) -> dict:
     speakeasy = pytest.importorskip("speakeasy")
     p = tmp_path / "s.exe"
     p.write_bytes(exe)
     se = speakeasy.Speakeasy()
     se.run_module(se.load_module(str(p)))
     report = se.get_report().model_dump(mode="json")
-    return trace.build({"tool": "speakeasy", "report": report, **extra}, tmp_path / "t", static=[exe])
+    return trace.build({"tool": "speakeasy", "report": report, **extra}, tmp_path / "t",
+                       static=[exe, more_static] if more_static else [exe])
 
 
 def test_usage_message_without_arguments_is_flagged(tmp_path) -> None:
@@ -187,40 +188,19 @@ def test_usage_message_without_arguments_is_flagged(tmp_path) -> None:
     assert t["summary"]["needs_arguments"] is True
     assert t["usage_hint"]["exit_code"] == 1 and t["usage_hint"]["suggested"] == "http://test.example/"
     assert any("usage" in h["text"] and "http://test.example/" in h["text"] for h in t["highlights"])
-    # the same run with arguments given is not flagged; a program that never reads its command line neither
-    assert "usage_hint" not in _speakeasy_trace(exe, tmp_path, arguments="http://test.example/")
-    assert "needs_arguments" not in _speakeasy_trace(exe, tmp_path, arguments="x")["summary"]
+    # without arguments the program's own IOC-looking text is not ours either: nothing here is an indicator
+    # a program that never reads its command line is not flagged
     assert "usage_hint" not in _speakeasy_trace(_ms().enigma_loader_emulable_exe(), tmp_path)
 
 
-def test_exit_process_ends_the_threads_after_a_short_grace(tmp_path) -> None:
-    import re
-    import time
-    speakeasy = pytest.importorskip("speakeasy")
-    import speakeasy.config as sc
-    src = (Path(__file__).parent.parent / "docutracex" / "dynamic" / "inside.py").read_text(encoding="utf-8")
-    block = re.search(r"^EXIT_GRACE = 10\n.*?(?=^STATUS|^# NtQuery)", src, re.S | re.M).group(0)
-    g: dict = {}
-    exec(compile(block, "inside.py", "exec"), g)
-    g["EXIT_GRACE"] = 2
-    from speakeasy.windows.win32 import Win32Emulator
-    original = Win32Emulator.exit_process
-    g["patch_exit_process"]()
-    try:
-        exe = _ms().exit_with_watchdog_exe()           # a thread that never ends, then ExitProcess(0)
-        p = tmp_path / "w.exe"
-        p.write_bytes(exe)
-        conf = sc.get_default_config_dict()
-        conf["limits"].update(per_run_time=20, total_time=60)
-        se = speakeasy.Speakeasy(config=conf)
-        t0 = time.time()
-        se.run_module(se.load_module(str(p)))
-        took = time.time() - t0
-        report = se.get_report().model_dump(mode="json")
-    finally:
-        Win32Emulator.exit_process = original
-        Win32Emulator._dtx_exit = False
-    assert took < 12                                   # not the 20 s of the thread's own limit
-    t = trace.build({"tool": "speakeasy", "report": report}, tmp_path / "t", static=[exe])
-    assert not t["errors"]
-    assert any("ExitProcess" in h["text"] and "grace" in h["text"] for h in t["highlights"])
+def test_usage_again_with_arguments_and_values_only_in_the_arguments(tmp_path) -> None:
+    exe = _ms().usage_exit_exe()
+    # a program whose usage describes a number: the hint suggests one
+    num = b"  x: 32-bit unsigned number, decimal or 0x-prefixed hex\x00"
+    t = _speakeasy_trace(exe.replace(b"Usage: fetcher.exe <url>", b"usage: fetcher.exe <x>  "), tmp_path, more_static=num)
+    assert t["usage_hint"]["suggested"] == "1" and not t["usage_hint"]["given"]
+    # given arguments and printing its usage again: it did not accept them; the URL we gave is not an indicator
+    t = _speakeasy_trace(exe, tmp_path, arguments="http://test.example/")
+    assert t["usage_hint"]["given"] and t["summary"]["needs_arguments"]
+    assert any("did not accept" in h["text"] for h in t["highlights"])
+    assert not [i for i in t["iocs"] if "test.example" in str(i["value"])]

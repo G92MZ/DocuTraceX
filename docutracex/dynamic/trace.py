@@ -472,6 +472,14 @@ def _iocs(t: dict) -> None:
         found = {"iocs": []}
     # the emulator's own image path and hex renderings of buffers are not indicators
     own = {str(p.get("path") or "").lower() for p in t["processes"] if p.get("path")}
+    # a value only in the arguments we gave (the command line) is ours, not the sample's: kept only if the sample used it
+    # in a network, file, registry or process call
+    arg = str(t.get("arguments") or "").lower()
+    used = " ".join([str(v) for n in t["network"] for v in n.values()]
+                    + [" ".join(map(str, c["args"])) for c in t["calls"]
+                       if c["cat"] in ("network", "file", "registry", "process")]).lower()
+    found["iocs"] = [i for i in found.get("iocs") or []
+                     if not (arg and str(i.get("value", "")).lower() in arg and str(i.get("value", "")).lower() not in used)]
     t["iocs"] = [dict(i, seen_in_emulation=True) for i in found.get("iocs") or []
                  if i.get("type") != "hash_like" and str(i.get("value", "")).lower() not in own
                  and not (i.get("type") == "ipv4" and str(i.get("value")) in EMULATOR_IPS)]
@@ -533,15 +541,18 @@ _ARG_KIND = ((re.compile(r"(?i)<\s*url\b|\burl\b|https?://"), "http://test.examp
              (re.compile(r"(?i)<\s*(?:ip|addr\w*)\b"), "192.0.2.1"),
              (re.compile(r"(?i)<\s*(?:host|domain|server)\b"), "test.example"),
              (re.compile(r"(?i)<\s*port\b"), "8080"),
-             (re.compile(r"(?i)<\s*(?:file|path|input|dir\w*)\b"), "sample.bin"))
+             (re.compile(r"(?i)<\s*(?:file|path|input|dir\w*)\b"), "sample.bin"),
+             (re.compile(r"(?i)\b(?:number|integer|unsigned|decimal|hex\w*)\b"), "1"))
 
 
 def _usage_hint(t: dict, result: dict) -> None:
     """A program that reads its command line, writes to the console and ends in a few calls with a non-zero
-    ExitProcess ran its usage message: what it does with arguments is not in this run. The hint says so, with the
-    argument its own usage line (a string of the sample) points to when it names one."""
-    if result.get("arguments") or t["errors"]:
+    ExitProcess ran its usage message: what it does with arguments is not in this run (given no arguments), or it
+    did not accept the ones it got (given some). The hint says so, with the argument its own usage text (strings of
+    the sample: the ``usage`` line and the lines that describe each argument) points to when it names one."""
+    if t["errors"]:
         return
+    given = str(result.get("arguments") or "")
     calls = t["calls"]
     names = [str(c["api"]).rsplit(".", 1)[-1] for c in calls]
     if not 0 < len(calls) <= 40 or not any(_ARGV_API.search(n) for n in names):
@@ -556,15 +567,22 @@ def _usage_hint(t: dict, result: dict) -> None:
     if not code or (t["summary"].get("instructions") or 0) > 200000:
         return
     usage = next((x for x in t["_static"] if re.match(r"(?i)\s*usage\b", x)), "")
-    sug = next((v for rx, v in _ARG_KIND if rx.search(usage)), "")
-    t["usage_hint"] = {"exit_code": code, "calls": len(calls), "usage": usage[:200], "suggested": sug}
+    # "  x: 32-bit unsigned number": the lines that describe the arguments
+    ctx = usage + " " + " ".join(x for x in t["_static"] if re.match(r"\s{1,6}[\w<-]+:\s", x))
+    sug = next((v for rx, v in _ARG_KIND if rx.search(ctx) and v != given), "")
+    t["usage_hint"] = {"exit_code": code, "calls": len(calls), "usage": usage[:200], "suggested": sug,
+                       "given": bool(given)}
     t["summary"]["needs_arguments"] = True                  # the runs list shows a chip with it
+    first = ("the program read its command line, wrote to the console and ended with exit code "
+             f"{code} after only {len(calls)} API calls: ")
+    first += (f"it printed its usage although it was given arguments ({given[:80]!r}): it did not accept them, so what "
+              "it really does is not in this run. Run it again with others" if given else
+              "it probably printed its usage because it got no arguments, so what it really does is not in this run. "
+              "Run it again with arguments")
     t["highlights"].append({"cat": "emulator", "i": None,
-                            "text": f"the program read its command line, wrote to the console and ended with exit code "
-                                    f"{code} after only {len(calls)} API calls: it probably printed its usage because it "
-                                    "got no arguments, so what it really does is not in this run. Run it again with "
-                                    "arguments" + (f" (its own usage line: {usage[:120]!r}; try {sug})" if sug else
-                                                   (f" (its own usage line: {usage[:120]!r})" if usage else ""))})
+                            "text": first + (f" (its own usage line: {usage[:120]!r}; try {sug})" if sug and usage else
+                                             f" (try {sug})" if sug else
+                                             f" (its own usage line: {usage[:120]!r})" if usage else "")})
 
 
 def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_zip: bytes = b"",

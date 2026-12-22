@@ -1,3 +1,11 @@
+## 1.410.0 — 2026-12-22 (#532)
+
+**Dynamic notices when a program rejects the arguments, and stops listing your own arguments as indicators**
+
+- If a program prints its usage message again even though you gave it arguments, the run says it did not accept them and shows its own usage line.
+- When the usage text describes a number, the suggested argument is a number instead of nothing.
+- A URL or host that only appears in the arguments you supplied is no longer listed as an indicator; it stays if the program actually used it (a network call, for example).
+
 ## 1.409.0 — 2026-12-22 (#531)
 
 **Dynamic stops shortly after the program exits**
