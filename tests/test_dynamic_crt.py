@@ -142,3 +142,30 @@ def test_math_handlers_unit() -> None:
     assert set(g["MATH"]) <= set(msvcrt.Msvcrt._dtx_added) | {
         n for a in dir(msvcrt.Msvcrt) if not a.startswith("__")
         for n in [getattr(getattr(msvcrt.Msvcrt, a, None), "__apihook__", (None,))[0]] if n}
+
+
+def test_enigma_style_loader_opens_its_own_file_under_the_dynamic_runner(tmp_path) -> None:
+    """The loader asks RtlDosPathNameToNtPathName_U for its own NT path; speakeasy has no such API and a blind
+    success left the name empty, so ZwCreateFile failed and the run died. The runner's ntdll patch now fills it in."""
+    pytest.importorskip("speakeasy")
+    import speakeasy
+    from speakeasy.winenv.api.usermode import ntdll as _n
+
+    import re
+    import struct
+
+    from docutracex.dynamic import runs
+    src = Path(runs.__file__).with_name("inside.py").read_text()      # the runner is a script run in the sandbox
+    block = re.search(r"^def patch_ntdll\(\):.*?(?=^\S)", src, re.S | re.M).group(0)
+    g: dict = {"struct": struct, "STATUS": {}}
+    exec(compile(block, "inside-ntdll", "exec"), g)  # noqa: S102
+    g["patch_ntdll"]()
+    names = {getattr(getattr(_n.Ntdll, a), "__apihook__", (None,))[0] for a in dir(_n.Ntdll) if not a.startswith("__")}
+    assert "RtlDosPathNameToNtPathName_U" in names
+    p = tmp_path / "loader.exe"
+    p.write_bytes(_ms().enigma_loader_emulable_exe())
+    se = speakeasy.Speakeasy()
+    se.run_module(se.load_module(str(p)))
+    run = se.get_report().runs[0].model_dump()
+    assert not run["error"] and run["api_call_count"] >= 4
+    assert "kernel32.WriteFile" in [e.get("api_name") for e in run["events"]]

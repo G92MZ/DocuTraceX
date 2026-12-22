@@ -1,3 +1,10 @@
+## 1.406.0 — 2026-12-22 (#528)
+
+**Dynamic can now run Enigma Protector programs past their loader**
+
+- An Enigma-protected program no longer crashes in the emulator after four minutes at the point where the loader opens its own file: Dynamic reaches the program itself (and its own output) instead of the protector's noise.
+- The sample for the Enigma loader now exercises that step too.
+
 ## 1.405.0 — 2026-12-21 (#527)
 
 **Reports → Markdown: FLOSS strings no longer freeze the app**
