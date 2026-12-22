@@ -84,6 +84,7 @@ def _hx(v: Any) -> str:
 
 
 def _speakeasy(report: dict, t: dict) -> None:
+    cut = False
     for e in report.get("errors") or []:
         t["errors"].append({"type": e.get("type"), "message": e.get("message") or e.get("context_summary"),
                             "pc": _hx(e.get("pc")), "api": e.get("api_name") or e.get("last_api")})
@@ -92,7 +93,17 @@ def _speakeasy(report: dict, t: dict) -> None:
         t["runs"].append({"type": run.get("type"), "name": run.get("name"), "start": _hx(run.get("start_address")),
                           "instructions": run.get("instruction_count"), "api_calls": run.get("api_call_count"),
                           "return": _hx(run.get("return_value")), "error": (run.get("error") or {}).get("message")})
-        if run.get("error"):
+        e = run.get("error") or {}
+        if e.get("type") == "per_run_time_limit" and run.get("type") == "thread" and any(
+                str(c["api"]).endswith("ExitProcess") for c in t["calls"]):
+            # the runner gives the threads left after ExitProcess a short grace, as the process ends with it
+            cut = True
+            t["highlights"].append({"cat": "emulator", "i": None,
+                                    "text": f"the program called ExitProcess; a thread still running ({_hx(run.get('start_address'))}, "
+                                            f"{run.get('api_call_count') or 0} API calls, {run.get('instruction_count') or 0} "
+                                            "instructions) was cut after a short grace period, as Windows ends the threads "
+                                            "with the process"})
+        elif run.get("error"):
             e = run["error"]
             t["errors"].append({"type": e.get("type"), "message": e.get("message") or e.get("context_summary"),
                                 "pc": _hx(e.get("pc")), "api": e.get("api_name") or e.get("last_api")})
@@ -147,6 +158,8 @@ def _speakeasy(report: dict, t: dict) -> None:
         for f in run.get("dropped_files") or []:
             _dump(t, _data(report, f.get("data_ref")), Path(str(f.get("path", "dropped")).replace("\\", "/")).name,
                   f"file written by the sample: {f.get('path')}")
+    if cut:                                     # that limit is the grace running out, not a failure of the run
+        t["errors"] = [e for e in t["errors"] if e.get("type") != "per_run_time_limit"]
     s = report.get("strings") or {}
     mem = s.get("in_memory") or {}
     t["strings"] = {"ansi": [x for x in mem.get("ansi") or [] if not _emulator_string(x)][:MAX_STRINGS],
