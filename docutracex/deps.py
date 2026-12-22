@@ -612,22 +612,20 @@ def run_checks() -> dict[str, Any]:
     except Exception:  # noqa: BLE001
         pass
 
-    # External binary: OfficeMalScanner (optional, Windows; checked by presence).
+    # External binary: RTFScan (optional, Windows; checked by presence).
     try:
-        from .parsers.officemalscanner import EXE_NAME, exe_path, oms_dir
-        present = exe_path() is not None
+        exe = settings.tools_dir / "officemalscanner" / "RTFScan.exe"
+        present = exe.is_file()
         checks.append(Check(
             category="External scripts",
-            name="OfficeMalScanner",
+            name="RTFScan",
             status="ok" if present else "warn",
-            detail=f"{EXE_NAME} present in tools/officemalscanner/" if present
+            detail="RTFScan.exe present in tools/officemalscanner/" if present
                    else "not provisioned (optional; skipped until present)",
             remedy="" if present
-                   else f"run scripts/setup_portable_python.py, or drop {EXE_NAME} into {oms_dir()}",
-            purpose="Shellcode/embedded-object scan + VBA/OLE info (legacy OLE and OOXML); "
-                    "RTFScan.exe for RTF"
-                    + ("" if (oms_dir() / "RTFScan.exe").is_file() or not present else " (RTFScan.exe missing)"),
-            retry="officemalscanner",
+                   else f"run scripts/setup_portable_python.py, or drop RTFScan.exe into {exe.parent}",
+            purpose="Second opinion on the shellcode / embedded-object scan of RTF files",
+            retry="rtfscan",
         ))
     except Exception:  # noqa: BLE001
         pass

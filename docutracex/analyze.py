@@ -500,7 +500,7 @@ def _next_stage(paths: CasePaths, original: Path, run, ran: list[str]) -> list[d
 # registry, memory dumps) are left alone: they come from their own tasks.
 _FULL_RUN_RESULTS = {
     "archive", "autoit", "batch", "code", "content", "didier", "dotnet", "email", "file", "golang", "html",
-    "java", "javascript", "mailrules", "msi", "nested", "officemalscanner", "ole", "oletools", "onenote", "ooxml",
+    "java", "javascript", "mailrules", "msi", "nested", "embedscan", "officemalscanner", "ole", "oletools", "onenote", "ooxml",
     "pdf", "pdftools", "polyglot", "powershell", "pyinstaller", "python", "qr", "rtf", "script", "shortcut",
     "unlock", "vbscript", "xlmdeobf",
 }
@@ -663,18 +663,14 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
             write_subresult(paths, "didier", didier_res)
             ran.append("didier")
 
-        # External binary: OfficeMalScanner (optional, Windows) — inflate+scan/info.
-        from .parsers import officemalscanner
+        # Shellcode patterns and embedded (encoded) executables in the binary parts.
+        from .parsers import embedscan
 
-        oms_res = run("officemalscanner: inflate · scan · info",
-                      lambda: officemalscanner.analyze(original, "ooxml", paths.extracted_dir),
-                      note="not provisioned")
-        if oms_res.get("available"):
-            write_subresult(paths, "officemalscanner", oms_res)
-            ran.append("officemalscanner")
-            findings_total += oms_res.get("counts", {}).get("findings", 0)
-            if oms_res.get("findings") and state == "completed":
-                state = "completed"
+        emb_res = run("embedscan: shellcode · embedded files",
+                      lambda: embedscan.analyze(original, "ooxml", paths.extracted_dir))
+        write_subresult(paths, "embedscan", emb_res)
+        ran.append("embedscan")
+        findings_total += emb_res.get("counts", {}).get("findings", 0)
 
         for extra in _office_extras(run, original, paths, "ooxml", declared_ext, ole_res):
             write_subresult(paths, extra["module"], extra)
@@ -689,7 +685,7 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
                  for o in ole_res.get("tools", {}).get("oleobj", {}).get("objects", []) or []
                  if o.get("stored_path")]
         items += [{"path": str(paths.extracted_dir.parent / c["stored_path"]), "filename": c["filename"]}
-                  for c in oms_res.get("carved") or [] if c.get("stored_path")]   # decoded executables
+                  for c in emb_res.get("carved") or [] if c.get("stored_path")]   # decoded executables
         if items:
             nested_res = run("nested: recursive scan of embedded OLE objects",
                              lambda: nested.scan_children(items, paths, unlock_ctx={"user": user_pw}))
@@ -829,7 +825,7 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
         # Legacy OLE / BIFF: .doc / .xls / .ppt (Compound File). (.msg already
         # handled by the email branch above.)
         from . import nested
-        from .parsers import didier, officemalscanner, ole_legacy, oletools_suite, xlm
+        from .parsers import didier, embedscan, ole_legacy, oletools_suite, xlm
 
         declared_ext = manifest["original"].get("declared_extension", "")
         res = run("ole: CFB structure (streams, metadata, VBA)",
@@ -855,13 +851,11 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
             ran.append("xlmdeobf")
             findings_total += xlm_res.get("counts", {}).get("findings", 0)
 
-        oms_res = run("officemalscanner: scan · info",
-                      lambda: officemalscanner.analyze(original, "ole", paths.extracted_dir),
-                      note="not provisioned")
-        if oms_res.get("available"):
-            write_subresult(paths, "officemalscanner", oms_res)
-            ran.append("officemalscanner")
-            findings_total += oms_res.get("counts", {}).get("findings", 0)
+        emb_res = run("embedscan: shellcode · embedded files",
+                      lambda: embedscan.analyze(original, "ole", paths.extracted_dir))
+        write_subresult(paths, "embedscan", emb_res)
+        ran.append("embedscan")
+        findings_total += emb_res.get("counts", {}).get("findings", 0)
 
         didier_res = run("didier: oledump",
                          lambda: didier.analyze(original, "ole"), note="not provisioned")
@@ -879,7 +873,7 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
                  for o in ole_res.get("tools", {}).get("oleobj", {}).get("objects", []) or []
                  if o.get("stored_path")]
         items += [{"path": str(paths.extracted_dir.parent / c["stored_path"]), "filename": c["filename"]}
-                  for c in oms_res.get("carved") or [] if c.get("stored_path")]   # decoded executables
+                  for c in emb_res.get("carved") or [] if c.get("stored_path")]   # decoded executables
         if items:
             nested_res = run("nested: recursive scan of embedded OLE objects",
                              lambda: nested.scan_children(items, paths, unlock_ctx={"user": user_pw}))
@@ -1753,12 +1747,13 @@ def auto_modules() -> set[str]:
 
 # Modules that can be re-run in isolation over an existing case.
 _RERUNNABLE = ("ooxml", "word", "excel", "powerpoint", "oletools", "msoffcrypto",
-               "xlmdeobf", "officemalscanner", "didier", "email", "pdf", "yara", "ole",
+               "xlmdeobf", "embedscan", "didier", "email", "pdf", "yara", "ole",
                "officerules", "vbatools", "vipermonkey", "pdftools", "mailrules", "javascript", "rtf",
                "powershell", "vbscript", "batch", "shortcut", "msi", "python", "java", "onenote", "ml", "c2", "golang", "code", "dotnet")
 # Modules whose findings feed the consolidated view (includes derived ones).
 _COLLECTABLE = _RERUNNABLE + ("nested", "netcheck", "unlock", "archive", "file", "pyinstaller", "domainsim", "rmm",
-                               "memdump", "registry", "qr", "html")
+                               "memdump", "registry", "qr", "html",
+                               "officemalscanner")          # retired: analyses made before 1.414.0
 
 
 def _registry_sources(paths: CasePaths, found: list[tuple[Path, str, str]]) -> list[tuple]:
@@ -2056,9 +2051,9 @@ def _run_module(case_root: Path, module: str) -> dict[str, Any]:
     elif module == "xlmdeobf":
         from .parsers import xlm
         res = xlm.analyze(original)
-    elif module == "officemalscanner":
-        from .parsers import officemalscanner
-        res = officemalscanner.analyze(original, "ooxml", ed)
+    elif module == "embedscan":
+        from .parsers import embedscan
+        res = embedscan.analyze(original, "ole" if family == "ole" else "ooxml", ed)
     elif module == "didier":
         from .parsers import didier
         fam = "ole" if declared_ext.lower() == ".msg" else (family or "ooxml")

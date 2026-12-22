@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import zipfile
 import random
 import sys
 from pathlib import Path
@@ -13,7 +14,7 @@ import binkit as bk
 import zipcrypto
 
 from docutracex.parsers import embedscan as E
-from docutracex.parsers import officemalscanner, rtf
+from docutracex.parsers import rtf
 
 PE = bk.pe(bits=32, strings=["Factura 2026-0187 inert"])
 CODE = (b"\x90" * 64 + b"\xe8\x00\x00\x00\x00\x5d\x64\xa1\x30\x00\x00\x00\xc1\xcf\x0d\x01"
@@ -69,7 +70,7 @@ def test_compare_with_officemalscanner_output() -> None:
     cmp = E.compare(r, out)
     assert "executable: xor 0x5a" in cmp["both"] and "code: GetEIP" in cmp["both"]
     assert "code: PEB access" in cmp["both"] and "api: LoadLibrary" in cmp["both"]
-    assert not cmp["only_officemalscanner"]
+    assert not cmp["only_rtfscan"]
 
 
 def test_ole_family_runs_without_the_tool(tmp_path: Path) -> None:
@@ -79,7 +80,7 @@ def test_ole_family_runs_without_the_tool(tmp_path: Path) -> None:
     p.write_bytes(doc)
     ex = tmp_path / "case" / "extracted"
     ex.mkdir(parents=True)
-    res = officemalscanner.analyze(p, "ole", ex)
+    res = E.analyze(p, "ole", ex)
     assert res["available"] and "embedded_pe_encoded" in {f["rule"] for f in res["findings"]}
     c = res["carved"][0]
     assert c["key"] == 0x37 and (ex.parent / c["stored_path"]).read_bytes() == PE
@@ -141,7 +142,7 @@ def test_real_officemalscanner_output_against_the_own_scan() -> None:
     assert {"executable: plain", "executable: add 0x13", "executable: rol 0x03", "ole: plain", "ole: xor 0x7b",
             "code: GetEIP", "code: PEB access", "code: API hashing", "api: LoadLibrary", "api: URLDownloadToFile",
             "api: GetProcAddress", "api: GetSystemDirectory"} <= set(cmp["both"])
-    assert cmp["only_officemalscanner"] == ["code: PUSH / CALL"]
+    assert cmp["only_rtfscan"] == ["code: PUSH / CALL"]
     # the tool misses the XOR-encoded executable, the NOP slide and ExitProcess
     assert cmp["only_docutracex"] == ["api: ExitProcess", "code: NOP slide", "executable: xor 0x5a"]
     # a clean file: only progress, no hits
@@ -149,10 +150,29 @@ def test_real_officemalscanner_output_against_the_own_scan() -> None:
                          "No malicious traces found in this file!\n") == set()
 
 
-def test_real_output_becomes_findings() -> None:
-    res = {"tools": {"scan": {"output": OMS_REAL}}, "findings": []}
-    officemalscanner._promote_findings(res)
-    assert {f["rule"] for f in res["findings"]} == {"malicious_index", "shellcode_signature"}
-    res = {"tools": {"scan": {"output": "CALL next/POP signature found at offset: 0x1a80\n"}}, "findings": []}
-    officemalscanner._promote_findings(res)
-    assert [f["rule"] for f in res["findings"]] == ["shellcode_signature"]
+def test_nothing_to_scan_or_not_a_package(tmp_path: Path) -> None:
+    pkg = tmp_path / "m.docm"
+    with zipfile.ZipFile(pkg, "w") as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+    plain = tmp_path / "x.docx"
+    plain.write_bytes(b"not a zip")
+    for p in (pkg, plain):
+        res = E.analyze(p, "ooxml", tmp_path / "case" / "extracted")
+        assert res["module"] == "embedscan" and res["error"] is None and res["findings"] == [] and res["targets"] == {}
+
+
+def test_a_macro_container_of_a_package_is_scanned(tmp_path: Path) -> None:
+    pkg = tmp_path / "m.docm"
+    with zipfile.ZipFile(pkg, "w") as z:
+        z.writestr("word/vbaProject.bin", b"\x00" * 600 + bytes(b ^ 0x21 for b in PE))
+    ex = tmp_path / "case" / "extracted"
+    ex.mkdir(parents=True)
+    res = E.analyze(pkg, "ooxml", ex)
+    assert [f["rule"] for f in res["findings"]] == ["embedded_pe_encoded"] and res["carved"][0]["key"] == 0x21
+    assert res["counts"] == {"findings": 1} and res["status"] == "ok_with_findings"
+
+
+def test_old_analyses_with_officemalscanner_are_still_read() -> None:
+    from docutracex import analyze
+    assert "embedscan" in analyze._RERUNNABLE and "officemalscanner" not in analyze._RERUNNABLE
+    assert "officemalscanner" in analyze._COLLECTABLE and "officemalscanner" in analyze._FULL_RUN_RESULTS

@@ -1,3 +1,11 @@
+## 1.414.0 — 2026-12-22 (#536)
+
+**OfficeMalScanner retired: DocuTraceX's own scan covers it**
+
+- OfficeMalScanner is no longer downloaded or run. On a document with every signature it knows, the own scan found all it did except one weak pattern, and an XOR-encoded executable the tool missed.
+- New tab **Shellcode / embedded** in Office files: each hit with its offset and key. Before, these only showed as findings.
+- RTFScan stays as an optional second opinion for RTF files. Older analyses still show their findings.
+
 ## 1.413.0 — 2026-12-22 (#535)
 
 **OfficeMalScanner's results are read properly**

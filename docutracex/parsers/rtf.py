@@ -16,7 +16,7 @@ This module never renders or executes anything. It runs:
   Word's own quirks; objects are extracted to ``extracted/rtfobj`` so the
   recursive scan analyses them with their own tools;
 - Didier Stevens' ``rtfdump.py`` (groups list and object overview) and
-  OfficeMalScanner's ``RTFScan.exe`` when provisioned (raw output);
+  ``RTFScan.exe`` (OfficeMalScanner's suite) when provisioned (raw output);
 
 and turns the results into findings (Equation Editor, OLE2Link, Package,
 ActiveX/MSCOMCTL, remote template/fields, font table overflow, pFragments,
@@ -650,13 +650,13 @@ def analyze(path: Path, declared_ext: str = ".rtf", extracted_dir: Path | None =
     res["tools"]["rtfobj"] = _rtfobj_cli(path)
     res["tools"]["rtfdump"] = _rtfdump(path)
     # Own shellcode / embedded-file scan (embedscan) on every object's data; RTFScan compared.
-    from . import embedscan, officemalscanner
+    from . import embedscan
     targets = [(f"object#{o['index']}", o["_blob"]) for o in res["objects"] if o.get("_blob")]
     own = None
     if targets:
         try:
-            own = officemalscanner.own_scan(targets, (extracted_dir / "embedscan") if extracted_dir else None,
-                                            extracted_dir.parent if extracted_dir else None)
+            own = embedscan.scan_all(targets, (extracted_dir / "embedscan") if extracted_dir else None,
+                                     extracted_dir.parent if extracted_dir else None)
             res["embedscan"] = {"index": own["index"], "targets": own["targets"]}
             res["carved"] = own["carved"]
             for x in own["findings"]:
@@ -664,7 +664,7 @@ def analyze(path: Path, declared_ext: str = ".rtf", extracted_dir: Path | None =
                 res["findings"].append(x)
         except Exception as exc:  # noqa: BLE001
             res["tools"]["embedscan_error"] = str(exc)[:300]
-    scan = _rtfscan(path, (extracted_dir / "officemalscanner") if extracted_dir else None)
+    scan = _rtfscan(path, (extracted_dir / "rtfscan") if extracted_dir else None)
     if scan is not None:
         res["tools"]["rtfscan"] = scan
         if re.search(r"Malicious Index\s*=\s*([1-9]\d*)", scan.get("output") or "", re.I):
