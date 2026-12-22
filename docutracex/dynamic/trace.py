@@ -515,6 +515,44 @@ def watch_split(watch: dict) -> tuple[dict, list]:
     return {k: v for k, v in rest.items() if v}, own + [dict(p, proto="process") for p in pings]
 
 
+_ARGV_API = re.compile(r"(?i)(?:GetCommandLine[AW]|CommandLineToArgvW|__w?getmainargs|__p___w?argv|_[aw]cmdln)$")
+_ARG_KIND = ((re.compile(r"(?i)<\s*url\b|\burl\b|https?://"), "http://test.example/"),
+             (re.compile(r"(?i)<\s*(?:ip|addr\w*)\b"), "192.0.2.1"),
+             (re.compile(r"(?i)<\s*(?:host|domain|server)\b"), "test.example"),
+             (re.compile(r"(?i)<\s*port\b"), "8080"),
+             (re.compile(r"(?i)<\s*(?:file|path|input|dir\w*)\b"), "sample.bin"))
+
+
+def _usage_hint(t: dict, result: dict) -> None:
+    """A program that reads its command line, writes to the console and ends in a few calls with a non-zero
+    ExitProcess ran its usage message: what it does with arguments is not in this run. The hint says so, with the
+    argument its own usage line (a string of the sample) points to when it names one."""
+    if result.get("arguments") or t["errors"]:
+        return
+    calls = t["calls"]
+    names = [str(c["api"]).rsplit(".", 1)[-1] for c in calls]
+    if not 0 < len(calls) <= 40 or not any(_ARGV_API.search(n) for n in names):
+        return
+    if not any(n in ("WriteFile", "WriteConsoleA", "WriteConsoleW") for n in names):
+        return
+    ends = [c for c, n in zip(calls, names) if n in ("ExitProcess", "exit", "_exit")]
+    try:
+        code = int(str(ends[-1]["args"][0]), 0) if ends and ends[-1]["args"] else 0
+    except ValueError:
+        code = 0
+    if not code or (t["summary"].get("instructions") or 0) > 200000:
+        return
+    usage = next((x for x in t["_static"] if re.match(r"(?i)\s*usage\b", x)), "")
+    sug = next((v for rx, v in _ARG_KIND if rx.search(usage)), "")
+    t["usage_hint"] = {"exit_code": code, "calls": len(calls), "usage": usage[:200], "suggested": sug}
+    t["highlights"].append({"cat": "emulator", "i": None,
+                            "text": f"the program read its command line, wrote to the console and ended with exit code "
+                                    f"{code} after only {len(calls)} API calls: it probably printed its usage because it "
+                                    "got no arguments, so what it really does is not in this run. Run it again with "
+                                    "arguments" + (f" (its own usage line: {usage[:120]!r}; try {sug})" if sug else
+                                                   (f" (its own usage line: {usage[:120]!r})" if usage else ""))})
+
+
 def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_zip: bytes = b"",
           static: list[bytes] | None = None, files: list[tuple[str, bytes]] | None = None,
           state: str = "") -> dict:
@@ -599,6 +637,8 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
         t["highlights"].append({"cat": "loading", "i": None, "text": f"{len(set(t['resolved']))} APIs resolved with GetProcAddress"})
     t["highlights"].sort(key=lambda h: (h["i"] is None, h["i"] or 0))
     t["resolved"] = sorted(set(t["resolved"]))
+    if result.get("tool") == "speakeasy":
+        _usage_hint(t, result)
     from . import fallback
     fallback.run(t, result, files, state, _dump)
     _scan_dumps(t, run_dir / "dumps")
