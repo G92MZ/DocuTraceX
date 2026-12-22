@@ -392,6 +392,12 @@ def inno_comparisons(case: Case) -> list[Cmp]:
             elif cc in (f"only_{tool}", "different"):
                 c.only_original.append(f"compiled [Code] ({cc})")
             out.append(c)
+            f = d.get("files")
+            if isinstance(f, dict):                    # compared by content (SHA-256)
+                c = Cmp(tool, "extracted files", both_count=int(f.get("both") or 0))
+                c.only_original += list(f.get(f"only_{tool}") or [])
+                c.only_own += list(f.get("only_docutracex") or [])
+                out.append(c)
     return out
 
 

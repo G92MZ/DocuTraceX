@@ -14,9 +14,10 @@ family              tool                                        license
 ==================  ==========================================  ==============
 UPX                 ``upx -d`` (+ section-name repair retry)    GPL-2.0+
 AutoIt (compiled)   AutoIt-Ripper (portable Python)             MIT
-Inno Setup          own reader (header, [Code]), then           zlib / GPL
-                    innoextract, then innounp (Inno Setup 6.2+
-                    up to 7.1, which innoextract 1.9 cannot read)
+Inno Setup          own reader (inno_read, inno_extract:        zlib / GPL
+                    script, [Code], files with their hashes);
+                    innoextract / innounp compared, and used
+                    when it cannot
 NSIS, 7z/RAR/ZIP    7-Zip (``7z x``)                            LGPL-2.1
 SFX
 Nuitka onefile      own reader (nuitka_read), then              MIT
@@ -32,6 +33,7 @@ Protectors with no static unpacker (Themida, VMProtect, ...) are only reported.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -39,6 +41,8 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
+import time
 import zlib
 from pathlib import Path
 from typing import Any
@@ -817,12 +821,24 @@ def _inno_own(path: Path) -> dict[str, Any] | None:
 
 
 def _inno_summary(own: dict[str, Any]) -> dict[str, Any]:
+    from . import inno_extract
     code = own.get("compiled_code") or b""
-    return {"version": own.get("version"), "setup_id": own.get("setup_id"), "encryption": own.get("encryption"),
-            "compression": own.get("compression"), "header": own.get("header") or {},
-            "compiled_code_size": len(code), "paths": (own.get("paths") or [])[:100],
-            "executables": (own.get("executables") or [])[:100], "urls": (own.get("urls") or [])[:100],
-            "strings": len(own.get("strings") or []), "errors": own.get("errors") or []}
+    out = {"version": own.get("version"), "setup_id": own.get("setup_id"), "encryption": own.get("encryption"),
+           "compression": own.get("compression"), "header": own.get("header") or {},
+           "compiled_code_size": len(code), "paths": (own.get("paths") or [])[:100],
+           "executables": (own.get("executables") or [])[:100], "urls": (own.get("urls") or [])[:100],
+           "strings": len(own.get("strings") or []), "errors": list(own.get("errors") or [])}
+    ents = own.get("entries")
+    if ents:
+        out["counts"] = {k: len(v) for k, v in ents.items() if isinstance(v, list) and v}
+        out["files_compression"] = str(ents["Header"].get("CompressMethod", ""))[2:].lower()
+        out["privileges"] = str(ents["Header"].get("PrivilegesRequired", ""))[2:].lower()
+        lines = dict(inno_extract.sections(ents))
+        out["sections"] = {k: lines[k][:200] for k in ("Run", "UninstallRun", "Registry", "Icons", "INI", "InstallDelete")
+                           if lines.get(k)}
+    elif own.get("entries_error"):
+        out["errors"].append(f"entries not decoded: {own['entries_error']}")
+    return out
 
 
 def _inno_compare(own: dict[str, Any], out: Path, tool: str) -> dict[str, Any]:
@@ -866,28 +882,84 @@ def _inno_write_own(own: dict[str, Any], out: Path) -> list[str]:
     return written
 
 
+def _inno_extract_own(path: Path, own: dict[str, Any], out: Path) -> dict[str, Any] | None:
+    """The files, with DocuTraceX's own code. None when the entries could not be decoded."""
+    from . import inno_extract
+    if not own.get("entries"):
+        return None
+    try:
+        return inno_extract.extract(path.read_bytes(), own.get("offset1") or 0, own["entries"], out,
+                                    timeout=UNPACK_TIMEOUT)
+    except Exception as exc:  # noqa: BLE001  (never let it break the unpack)
+        log.warning("own Inno Setup extraction failed on %s: %s", path.name, exc)
+        return {"files": [], "skipped": [], "errors": [str(exc)[:300]], "encrypted": 0, "stored": 1}
+
+
+def _inno_compare_files(mine: dict[str, Any], theirs: Path, tool: str) -> dict[str, Any]:
+    """The files of both, by content: the names differ (``{app}`` / ``app``, ``name,1.exe``)."""
+    ours = {f["sha256"]: f["name"] for f in mine["files"]}
+    other: dict[str, str] = {}
+    for p in theirs.rglob("*"):
+        rel = p.relative_to(theirs).as_posix()
+        if p.is_file() and rel != "install_script.iss" and not rel.startswith("embedded/"):
+            h = hashlib.sha256()
+            with p.open("rb") as fh:
+                while piece := fh.read(1 << 20):
+                    h.update(piece)
+            other[h.hexdigest()] = rel
+    return {"both": len(ours.keys() & other.keys()),
+            f"only_{tool}": sorted(other[k] for k in other.keys() - ours.keys())[:100],
+            "only_docutracex": sorted(ours[k] for k in ours.keys() - other.keys())[:100]}
+
+
 def _unpack_inno(path: Path, out: Path) -> dict[str, Any]:
-    """DocuTraceX's own reader first (setup header, [Code]); then innoextract, and innounp
-    when innoextract is missing or cannot read the setup (Inno Setup 6.2+: "unexpected
-    setup loader revision", checksum mismatch…). When neither extracts, the own reader's
-    [Setup] view and compiled [Code] are what Nested gets."""
+    """DocuTraceX's own reader first: setup header, [Code], every entry and the files, checked against their
+    hashes. innoextract / innounp (when innoextract is missing or cannot read that version) are compared with it,
+    and give the files when it cannot. When nobody extracts, its script and compiled [Code] are what Nested gets."""
     own = _inno_own(path)
-    res = _unpack_inno_tools(path, out)
+    mine = _inno_extract_own(path, own, out) if own else None
+    whole = bool(mine) and not mine["errors"] and not mine["encrypted"]
+    if not whole:
+        if out.is_dir():
+            shutil.rmtree(out, ignore_errors=True)
+        res = _unpack_inno_tools(path, out)
+    else:
+        with tempfile.TemporaryDirectory(prefix="dtx-inno-", ignore_cleanup_errors=True) as tmp:
+            t0 = time.monotonic()
+            tool = _unpack_inno_tools(path, Path(tmp) / "t")
+            _inno_write_own(own, out)
+            n = len(mine["files"])
+            res = {"status": "ok", "tool": "DocuTraceX Inno Setup reader", "tried": tool.get("tried") or [tool],
+                   "detail": f"Inno Setup {own.get('version')} read by DocuTraceX: {n} file(s), every hash checked"
+                             f"{_inno_script_note(out)}"}
+            if tool["status"] == "ok":
+                name = tool.get("tool", "innounp").split()[0]
+                res["compare"] = _inno_compare(own, Path(tmp) / "t", name)
+                res["compare"]["files"] = _inno_compare_files(mine, Path(tmp) / "t", name)
+                res["compare"]["seconds"] = round(time.monotonic() - t0, 1)
     if own is None:
         return res
     res["own"] = _inno_summary(own)
+    if mine:
+        res["own"].update(files=len(mine["files"]), files_stored=mine["stored"], encrypted=mine["encrypted"])
+        res["own"]["errors"] += mine["errors"][:20] + mine["skipped"]
+    if whole:
+        return res
     if res["status"] == "ok":
         res["compare"] = _inno_compare(own, out, res.get("tool", "innounp").split()[0])
         return res
     if own.get("header") or own.get("compiled_code"):
         if out.is_dir():
             shutil.rmtree(out, ignore_errors=True)
+        got = _inno_extract_own(path, own, out) if mine and mine["files"] else None      # what could be read
         written = _inno_write_own(own, out)
         app = (own.get("header") or {}).get("AppName") or "?"
-        why = res.get("detail", "")
+        why = ("; ".join(mine["skipped"] + mine["errors"][:3]) + "; " if mine else "") + res.get("detail", "")
         return {**res, "status": "ok", "tool": "DocuTraceX Inno Setup reader",
                 "detail": f"Inno Setup {own.get('version')} setup header read by DocuTraceX (AppName {app}; "
-                          f"{', '.join(written)}); files not extracted — {why}",
+                          f"{', '.join(written)}); "
+                          + (f"{len(got['files'])} of {got['stored']} file(s) extracted" if got else "files not extracted")
+                          + f" — {why}",
                 "tried": res.get("tried") or [res]}
     return res
 

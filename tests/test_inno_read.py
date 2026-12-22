@@ -21,8 +21,8 @@ import zipcrypto
 SAMPLE = "windows-pe/sample_inno_header.exe"
 
 
-def _sample() -> bytes:
-    return zipcrypto.read(ROOT / "samples" / "samples.zip", SAMPLE)
+def _sample(name: str = SAMPLE) -> bytes:
+    return zipcrypto.read(ROOT / "samples" / "samples.zip", name)
 
 
 def _crc(b: bytes) -> int:
