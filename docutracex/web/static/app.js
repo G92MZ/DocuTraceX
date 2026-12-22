@@ -9539,9 +9539,10 @@ async function dynTrace(id, rid) {
   const base = `/api/cases/${encodeURIComponent(id)}/file?path=`;
   box.innerHTML = `<h3>Trace of ${escapeHtml(rid)} <span class="badge badge-muted">seen in emulation</span></h3>
     <p class="hint-line">${escapeHtml(t.tool || "")} · ${s.elapsed ?? "?"}s · ${(s.calls || 0).toLocaleString()} API calls (${s.unique_apis || 0} distinct) · ${(s.instructions || 0).toLocaleString()} instructions${s.stopped ? " · stopped" : ""}</p>
-    ${t.usage_hint ? `<p class="hint-line"><span class="badge badge-warn">needs arguments</span> It read its command line and ended with exit code ${escapeHtml(String(t.usage_hint.exit_code))} after ${t.usage_hint.calls} API calls: this run is its usage message, not what it does.${
+    ${t.usage_hint ? `<p class="hint-line"><span class="badge badge-warn">needs arguments</span> It read its command line and ended with exit code ${escapeHtml(String(t.usage_hint.exit_code))} after ${t.usage_hint.calls} API calls: ${
+      t.usage_hint.given ? `it printed its usage although it was given arguments${t.arguments ? ` (<code>${escapeHtml(t.arguments)}</code>)` : ""}, so it did not accept them.` : "this run is its usage message, not what it does."}${
       t.usage_hint.usage ? ` Its own line: <code>${escapeHtml(t.usage_hint.usage)}</code>.` : ""}${
-      t.usage_hint.suggested ? ` Run it again with the arguments <code>${escapeHtml(t.usage_hint.suggested)}</code>.` : " Run it again with arguments."}</p>` : ""}
+      t.usage_hint.suggested ? ` Run it again with the arguments <code>${escapeHtml(t.usage_hint.suggested)}</code>.` : " Run it again with other arguments."}</p>` : ""}
     <div class="dyn-cats">${cats.map(([c, n]) => `<button class="btn btn-ghost btn-sm" type="button" data-dyn-cat="${escapeHtml(c)}">${escapeHtml(c)} ${n}</button>`).join("")}
       <button class="btn btn-ghost btn-sm" type="button" data-dyn-cat="">all</button></div>
     ${sec("Highlights", (t.highlights || []).length, tbl(["#", "Category", "What"], (t.highlights || []).map((h) => [h.i, h.cat, h.text])), true)}
