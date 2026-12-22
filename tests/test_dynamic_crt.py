@@ -184,8 +184,10 @@ def _speakeasy_trace(exe: bytes, tmp_path, **extra) -> dict:
 def test_usage_message_without_arguments_is_flagged(tmp_path) -> None:
     exe = _ms().usage_exit_exe()
     t = _speakeasy_trace(exe, tmp_path)
+    assert t["summary"]["needs_arguments"] is True
     assert t["usage_hint"]["exit_code"] == 1 and t["usage_hint"]["suggested"] == "http://test.example/"
     assert any("usage" in h["text"] and "http://test.example/" in h["text"] for h in t["highlights"])
     # the same run with arguments given is not flagged; a program that never reads its command line neither
     assert "usage_hint" not in _speakeasy_trace(exe, tmp_path, arguments="http://test.example/")
+    assert "needs_arguments" not in _speakeasy_trace(exe, tmp_path, arguments="x")["summary"]
     assert "usage_hint" not in _speakeasy_trace(_ms().enigma_loader_emulable_exe(), tmp_path)

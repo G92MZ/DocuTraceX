@@ -1,3 +1,9 @@
+## 1.408.0 — 2026-12-22 (#530)
+
+**A "needs arguments" chip on Dynamic runs that only ran a usage message**
+
+- The runs list now shows a "needs arguments" badge next to the state, and the trace opens with a notice (the program's own usage line and a harmless value to try), instead of one more line among the highlights.
+
 ## 1.407.0 — 2026-12-22 (#529)
 
 **Dynamic warns when a program only ran its usage message**

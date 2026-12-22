@@ -545,6 +545,7 @@ def _usage_hint(t: dict, result: dict) -> None:
     usage = next((x for x in t["_static"] if re.match(r"(?i)\s*usage\b", x)), "")
     sug = next((v for rx, v in _ARG_KIND if rx.search(usage)), "")
     t["usage_hint"] = {"exit_code": code, "calls": len(calls), "usage": usage[:200], "suggested": sug}
+    t["summary"]["needs_arguments"] = True                  # the runs list shows a chip with it
     t["highlights"].append({"cat": "emulator", "i": None,
                             "text": f"the program read its command line, wrote to the console and ended with exit code "
                                     f"{code} after only {len(calls)} API calls: it probably printed its usage because it "
