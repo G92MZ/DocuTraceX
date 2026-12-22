@@ -1886,7 +1886,7 @@ def _file_trials(blob: bytes, material: list[bytes]) -> tuple[bytes, list[str]] 
     keys = [k for k in material if len(k) in (16, 24, 32)][:8]
     ivs = [k for k in material if len(k) in (8, 16)][:8]
     for k in keys:
-        algos = ([("3des", TripleDES, 8)] if len(k) in (16, 24) else []) + [("aes", algorithms.AES, 16)]
+        algos = ([("3des", lambda x: TripleDES(x + x[:8] if len(x) == 16 else x), 8)] if len(k) in (16, 24) else []) + [("aes", algorithms.AES, 16)]
         for nm, algo, block in algos:
             if nm == "aes" and len(k) not in (16, 24, 32):
                 continue
@@ -1964,6 +1964,78 @@ def packed_array(pe: Any) -> int:
         if -sum(c / n * math.log2(c / n) for c in counts if c) >= 7.2:
             best = len(raw)
     return best
+
+
+_CRYPTO_CALLS = re.compile(r"CreateDecryptor|TransformFinalBlock|CryptoStream|SymmetricAlgorithm|ComputeHash|Rijndael|Aes|DES")
+MAX_UNPACKED = 64 * 1024 * 1024
+
+
+def _gunzip(raw: bytes) -> bytes | None:
+    import zlib
+    try:
+        d = zlib.decompressobj(31)
+        out = d.decompress(raw, MAX_UNPACKED)
+        return out if out and not d.unconsumed_tail else None
+    except zlib.error:
+        return None
+
+
+def keyed_arrays(pe: Any, methods: list[dict[str, Any]]) -> list[tuple[bytes, list[str]]]:
+    """The payload a loader keeps as an encrypted static array, opened with the key it keeps beside it: base64 keys
+    and IVs, or a password it hashes (MD5 / SHA), among the strings of the methods that decrypt — AES, 3DES or RC4,
+    then GZip. Only the ciphers are computed: none of the assembly's code runs. ``[(bytes, recipe)]``."""
+    import base64 as _b64
+    import math
+
+    from .. import decrypted as dec
+    from .cil import static_fields
+    fields = static_fields(pe)
+    big = []
+    for raw in fields.values():
+        if len(raw) >= MIN_PACKED_ARRAY:
+            head = raw[:1 << 18]
+            n = len(head)
+            if -sum(c / n * math.log2(c / n) for c in (head.count(bytes([b])) for b in range(256)) if c) >= 7.2:
+                big.append(raw)
+    if not big:
+        return []
+    crypto = [m for m in methods if _CRYPTO_CALLS.search(" ".join(m.get("calls") or []))]
+    types = {str(m.get("method") or "").split("::")[0] for m in crypto}
+    near = [m for m in methods if m not in crypto and str(m.get("method") or "").split("::")[0] in types]
+    strings = list(dict.fromkeys(s for m in crypto + near for s in m.get("_all_strings") or [] if 4 <= len(s) <= 128))
+    keys: dict[str, list[bytes]] = {"arrays": [], "strings": []}
+    for s in strings:
+        raw = b""
+        if len(s) % 4 == 0 and re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", s):
+            try:
+                raw = _b64.b64decode(s)
+            except ValueError:
+                raw = b""
+        if len(raw) in (8, 16, 24, 32):
+            keys["arrays"].append(raw)
+        else:
+            keys["strings"].append(s.encode())
+    keys["arrays"] += [raw for raw in fields.values() if len(raw) in (8, 16, 24, 32)]
+    keys["arrays"] += [bytes(a) for m in crypto + near for a in m.get("_arrays") or [] if len(a) in (8, 16, 24, 32)]
+    keys = {k: list(dict.fromkeys(v))[:12] for k, v in keys.items()}
+    if not keys["arrays"] and not keys["strings"]:
+        return []
+    out: list[tuple[bytes, list[str]]] = []
+    for raw in sorted(big, key=len, reverse=True)[:4]:
+        got = _file_trials(raw, keys["arrays"]) or dec._blind_ciphers(raw, keys)
+        if not got:
+            continue
+        plain, steps = got
+        steps = ["static array", *steps]
+        if dec.sized_gzip(plain):
+            plain, steps = plain[4:], [*steps, "size prefix"]
+        if plain[:3] == b"\x1f\x8b\x08":
+            inner = _gunzip(plain)
+            if inner:
+                plain, steps = inner, [*steps, "gzip"]
+        if plain[:2] == b"MZ" or dec._strong_magic(plain[:4096]):
+            out.append((plain, steps))
+    return out
 
 
 def _unpacker_candidates(emu: Emu) -> list[int]:

@@ -89,31 +89,111 @@ def _rc4(key: bytes, data: bytes) -> bytes:
     return rc4(data, key)
 
 
-def decrypt_pool(strings: list[str]) -> tuple[list[str], int]:
-    """Hex constants decrypted with RC4 and an alphabetic key next to them (± 3 places); the keys
-    that opened one are taken out, so the pool keeps the order of the plain constants."""
+_PLAIN_SHORT = re.compile(r"^[\w .:/\\@=$%+-]+$")
+MAX_FAR_PAIRS = 400_000        # ciphertext x key trials away from each other
+
+
+def _decrypt(strings: list[str]) -> tuple[list[str | None], set[int], int, dict[int, list[tuple[int, str]]]]:
+    """(the pool with what decrypted in place, the keys used, how many, {key: what it opened}).
+
+    The key is usually the constant after its ciphertext, but the compiler keeps one copy of each constant: a
+    ciphertext or a key used in two places is far from its other half. The neighbours are tried first, then every key
+    of the pool; far from each other, a short ciphertext must also read like a word. The builder writes the settings of
+    a channel with one key for all of them, so what a key opened belongs together."""
     out: list[str | None] = list(strings)
-    used: set[int] = set()
-    n = 0
+    keys = [j for j, k in enumerate(strings) if _KEY.match(k)]
+    streams: dict[int, bytes] = {}
+    groups: dict[int, list[tuple[int, str]]] = {}
+    longest = max((len(s) // 2 for s in strings if _HEX.match(s)), default=0)
+    budget = MAX_FAR_PAIRS
+
+    def stream(j: int) -> bytes:
+        if j not in streams:
+            streams[j] = _rc4(strings[j].encode(), b"\x00" * longest)
+        return streams[j]
     for i, s in enumerate(strings):
         if not _HEX.match(s) or len(s) < 4:
             continue
         ct = bytes.fromhex(s)
-        for j in sorted(range(max(0, i - 3), min(len(strings), i + 4)), key=lambda j: (abs(j - i), -j)):
-            k = strings[j]
-            if j == i or not _KEY.match(k):
+        for j in sorted((j for j in keys if j != i), key=lambda j: (abs(j - i), -j)):
+            near = abs(j - i) <= 3
+            if not near:
+                budget -= 1
+                if budget < 0 or len(ct) < 5:
+                    break
+            ks = stream(j)
+            if any(not (31 < a ^ b < 127 or a ^ b in (9, 10, 13)) for a, b in zip(ct[:8], ks)):
                 continue
-            pt = _rc4(k.encode(), ct)
             try:
-                txt = pt.decode("utf-8")
+                txt = bytes(a ^ b for a, b in zip(ct, ks)).decode("utf-8")
             except UnicodeDecodeError:
                 continue
-            if txt and all(31 < ord(c) < 127 or c in "\r\n\t" for c in txt):
-                out[i] = txt
-                used.add(j)
-                n += 1
-                break
+            if not txt or not all(31 < ord(c) < 127 or c in "\r\n\t" for c in txt):
+                continue
+            if not near and len(ct) < 10 and not _PLAIN_SHORT.match(txt):
+                continue
+            out[i] = txt
+            groups.setdefault(j, []).append((i, txt))
+            break
+    return out, set(groups), sum(len(v) for v in groups.values()), groups
+
+
+def decrypt_pool(strings: list[str]) -> tuple[list[str], int]:
+    """Hex constants decrypted with RC4 and the alphabetic key each one goes with; the keys that opened one are
+    taken out, so the pool keeps the order of the plain constants."""
+    out, used, n, _groups = _decrypt(strings)
     return [s for j, s in enumerate(out) if j not in used and s is not None], n
+
+
+def _by_key(groups: dict[int, list[tuple[int, str]]]) -> tuple[dict[str, str], list[str]]:
+    """The settings of a build whose strings are encrypted, from the values that share a key: an SMTP account (user,
+    recipient, server, password), or a Telegram token and its chat."""
+    for items in groups.values():
+        vals = [v for _i, v in items]
+        if len(vals) < 2:
+            continue
+        tok = next((v for v in vals if _TOKEN.match(v)), "")
+        chat = next((v for v in vals if _CHAT.match(v)), "")
+        if tok and chat:
+            return {}, [tok, chat]
+        mails = [v for v in vals if _EMAIL.match(v)]
+        hosts = [v for v in vals if _HOST.match(v) and not _EMAIL.match(v)]
+        if mails and hosts:
+            out = {"SMTP user": mails[0], "SMTP server": hosts[0]}
+            if len(mails) > 1:
+                out["Mail recipient"] = mails[1]
+            rest = [v for v in vals if v not in mails and v not in hosts and not v.isdigit()]
+            if len(rest) == 1:
+                out["SMTP password"] = rest[0]
+            port = next((v for v in vals if v.isdigit() and 0 < int(v) < 65536), "")
+            if port:
+                out["SMTP port"] = port
+            return out, []
+    return {}, []
+
+
+def _smtp_port(data: bytes, raw: list[str], out: list[str | None]) -> str:
+    """The SMTP port of a build that keeps it as a number in the code: the one mail port written near where the code
+    takes the ``smtpserverport`` field name."""
+    name = next((raw[i] for i, v in enumerate(out) if v and v.endswith("/configuration/smtpserverport")), "")
+    at = data.find(name.encode("utf-16-le")) if name else -1
+    if at < 0 or len(data) < 0x40:
+        return ""
+    try:
+        import pefile
+        pe = pefile.PE(data=data, fast_load=True)
+        va = pe.OPTIONAL_HEADER.ImageBase + pe.get_rva_from_offset(at)
+    except Exception:  # noqa: BLE001
+        return ""
+    found = set()
+    for m in re.finditer(re.escape(struct.pack("<I", va)), data):
+        win = data[m.end():m.end() + 0x180]
+        for p in (25, 26, 465, 587, 2525):
+            # mov dword / word ptr [ebp - x], port
+            if re.search(rb"\xc7[\x45\x85].{1,4}" + re.escape(struct.pack("<I", p)), win, re.S) \
+                    or re.search(rb"\x66\xc7[\x45\x85].{1,4}" + re.escape(struct.pack("<H", p)), win, re.S):
+                found.add(p)
+    return str(found.pop()) if len(found) == 1 else ""
 
 
 def _host_of(v: str) -> str:
@@ -228,6 +308,8 @@ def identify(data: bytes, pool: list[str]) -> tuple[str, str]:
         return version, "version string"
     if any(_PLACEHOLDER.match(s) and s in {p for p, _ in FIELDS} for s in pool):
         return "", "builder placeholders"
+    if any(re.fullmatch(r"=+\s*DARKCLOUD\s*=+", s, re.IGNORECASE) for s in pool):
+        return "", "the DARKCLOUD banner of its reports"
     joined = "\n".join(pool)
     exfil = ("sendDocument" in joined and "api.telegram.org" in joined) or "cdo/configuration/smtpserver" in joined
     steals = [w for w, marks in _STEALS if any(m in joined for m in marks)]
@@ -250,11 +332,19 @@ def extract(data: bytes) -> dict[str, Any] | None:
     if data[:2] != b"MZ" or b"MSVBVM60" not in data[:_MAX]:
         return None
     raw = bstrs(data)
-    pool, n_dec = decrypt_pool(raw)
+    out, used, n_dec, groups = _decrypt(raw)
+    pool = [s for j, s in enumerate(out) if j not in used and s is not None]
     version, known_by = identify(data, pool)
     if not known_by:
         return None
     values, unset, tg, how = _config(pool)
+    if n_dec and how != "builder order":
+        keyed, bot = _by_key(groups)
+        if keyed or bot:
+            values, tg, how = keyed, bot, "by the values that share a key (encrypted build)"
+            port = _smtp_port(data, raw, out) if keyed and "SMTP port" not in keyed else ""
+            if port:
+                values["SMTP port"] = port
     summary: dict[str, Any] = {}
     c2: list[str] = []
     if version:
@@ -322,8 +412,9 @@ def extract(data: bytes) -> dict[str, Any] | None:
     return {"family": FAMILY, "kind": "stealer" if found else "indicators",
             "method": "VB6 string constants (BSTR pool)" + (" · RC4 per-string keys" if n_dec else "")
                       + (" · builder placeholders" if unset else "")
-                      + (" · values named by their shape" if found and how != "builder order" else ""),
-            "confidence": ("high" if (version or unset) and found and how == "builder order"
+                      + (" · values grouped by their key" if found and "share a key" in how else
+                         " · values named by their shape" if found and how != "builder order" else ""),
+            "confidence": ("high" if (version or unset) and found and how == "builder order" or found and "share a key" in how
                            else "medium" if found or version else "low"),
             "summary": summary, "c2": list(dict.fromkeys(h for h in c2 if h)), "fields": fields,
             **({"indicators": [f"DarkCloud {version}" if version else f"DarkCloud ({known_by})"]}

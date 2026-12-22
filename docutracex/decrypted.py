@@ -286,10 +286,17 @@ def try_keys(raw: bytes, keys: dict[str, list[bytes]] | None) -> tuple[bytes, li
 BLIND_BUDGET = 600            # cipher trials per blob (each on its first 512 bytes)
 
 
+def sized_gzip(raw: bytes) -> bool:
+    """GZip behind its unpacked size (4 bytes, little endian), as many .NET loaders store it."""
+    return raw[4:7] == b"\x1f\x8b\x08" and 64 <= int.from_bytes(raw[:4], "little") <= 256 * 1024 * 1024
+
+
 def _accept(raw: bytes) -> bool:
     """A decryption that looks right: a file, text, or compressed data that inflates."""
     if _good(raw):
         return True
+    if sized_gzip(raw):
+        return _accept(raw[4:])
     if raw[:3] == b"\x1f\x8b\x08" or raw[:2] in (b"\x78\x9c", b"\x78\xda", b"\x78\x01", b"\x78\x5e"):
         try:
             d = zlib.decompressobj(31 if raw[:2] == b"\x1f\x8b" else 15)
@@ -368,7 +375,7 @@ def _blind_ciphers(raw: bytes, keys: dict[str, list[bytes]] | None) -> tuple[byt
         else:
             algos = []
         if len(k) in (16, 24):
-            algos.append(("3des", TripleDES, 8, ivs8))
+            algos.append(("3des", lambda x: TripleDES(x + x[:8] if len(x) == 16 else x), 8, ivs8))
         for name, algo, block, ivs in algos:
             trials = [("ecb", None, raw, "")] + [("cbc", iv, raw, lab) for iv, lab in ivs] + \
                      [("cbc", raw[:block], raw[block:], "iv in front")]

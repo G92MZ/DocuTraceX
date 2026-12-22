@@ -1,3 +1,10 @@
+## 1.421.0 — 2026-12-23 (#544)
+
+**.NET loaders that keep the key next to the payload are opened, and encrypted DarkCloud builds are read**
+
+- A .NET loader whose payload is an encrypted static array is opened with the key it carries (AES, 3DES or RC4; a base64 key or a hashed password; GZip inside). The payload becomes a Nested child and its configuration shows in the C2 tab. It takes under a second, where it took minutes and often failed.
+- DarkCloud: builds with all their strings encrypted now give the SMTP server and port, account, password and recipient, or the Telegram bot. They are recognised by the banner of their reports even with no version in them.
+
 ## 1.420.0 — 2026-12-23 (#543)
 
 **C2: current Havoc builds, Kharon and Sliver under Garble; no more false Cobalt Strike on Windows DLLs**
