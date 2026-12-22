@@ -1,3 +1,11 @@
+## 1.422.0 — 2026-12-23 (#545)
+
+**PowerShell loaders that hide the next URL written backwards are followed to it**
+
+- The URL a loader hands to the assembly it downloads, written backwards (with or without its `https`), is reported as a download and as an IOC.
+- When a script tries several mirrors, all of them are reported, and what it does with the download is followed.
+- A script launched as `powershell "…"` by another one is read as it runs; before, nothing came out of it.
+
 ## 1.421.0 — 2026-12-23 (#544)
 
 **.NET loaders that keep the key next to the payload are opened, and encrypted DarkCloud builds are read**

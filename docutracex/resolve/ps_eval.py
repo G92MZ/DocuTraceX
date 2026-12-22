@@ -713,6 +713,8 @@ class Interp:
         if node[0] == "stmtexpr":
             out: list = []
             self.statement(node[2], out)
+            if node[2][0] == "assign" and node[2][2][0] == "var":     # ``($t = …) -match …``: the value it gave
+                return self.eval(node[2][2])
             return out[0] if len(out) == 1 else (PSList(out) if out else None)
         if node[0] == "chainassign":
             v = self.rhs(node[4])
@@ -1048,6 +1050,8 @@ class Interp:
             b = b.value
         if isinstance(a, Unk) or isinstance(b, Unk):
             u = a if isinstance(a, Unk) else b
+            if op in ("match", "imatch", "cmatch"):        # its groups ($Matches[1]) are as unknown as the text
+                self.scopes[-1]["matches"] = Unk(u.why, rec(u))
             return Unk(u.why, rec(a) or rec(b))
         if op == "+":
             if isinstance(a, (str, bytes, bytearray, list)) and hasattr(b, "__len__") and len(a) + len(b) > T.MAX_OUT:
@@ -1457,16 +1461,21 @@ class Interp:
         line = node[1] if node else None
         if n == "getmethod" and args and not isinstance(args[0], Unk) and node and not node[5]:
             return Obj("typemethod", type=t, name=self.text(args[0]))
+        args = _mirrors(args)
         for src in self.__dict__.get("_csharp") or []:     # a class compiled by Add-Type, handed bytes
             if not re.search(rf"\bclass\s+{re.escape(t.name.split('.')[-1])}\b", src):
                 continue
             from .cs_loader import decrypt as cs_decrypt
+            loads = re.search(rf"\b{re.escape(name)}\s*\([^)]*\)\s*\{{\s*return\s+(?:System\.)?(?:Reflection\.)?"
+                              r"(?:Assembly|AppDomain\.CurrentDomain)\.Load\(", src)
             for a in args:
+                if isinstance(a, Unk) and loads:           # what it downloaded: loaded all the same
+                    self.sinks.load(self.to_value(a), f"[{t.name}]::{name} → Assembly.Load", line=line)
+                    return Obj("assembly", data=b"", recipe=rec(a))
                 if isinstance(a, (bytes, bytearray, RBytes)) or (isinstance(a, list) and a and all(isinstance(x, int) for x in a[:64])):
                     raw = bytes(self.as_bytes(a))
                     got = cs_decrypt(src, raw)
-                    if not got and re.search(rf"\b{re.escape(name)}\s*\([^)]*\)\s*\{{\s*return\s+(?:System\.Reflection\.)?"
-                                             r"Assembly\.Load\(", src):
+                    if not got and loads:
                         self.sinks.load(self.to_value(tag(RBytes(raw), rec(a))), f"[{t.name}]::{name} → Assembly.Load",
                                         line=line)
                         return Obj("assembly", data=raw, recipe=rec(a))
@@ -1979,6 +1988,7 @@ class Interp:
         return Unk(f"{name}() of {type(o).__name__}")
 
     def obj_method(self, o: Obj, n: str, name: str, args: list, node: Any, line: int | None) -> Any:  # noqa: C901
+        args = _mirrors(args)
         k = o.kind
         if k in ("encoding",):
             if n == "getstring":
@@ -2209,6 +2219,14 @@ class Interp:
             dst.pos += len(data)
             dst.recipe = rec(data) or dst.recipe
 
+    def _types_asked(self, items: list, sb: Any) -> Any:
+        """``$asm.GetTypes() | ? { $_.FullName -eq 'P.Home' }``: the type it looks for, by its name in the condition."""
+        if len(items) != 1 or not isinstance(items[0], Obj) or items[0].kind != "rtype" or not isinstance(sb, ScriptBlock):
+            return None
+        m = re.search(r"""(?i)\$_\.(?:full)?name\s+-c?(?:eq|like|match)\s+(?:'([^']+)'|"([^"$]+)"|\$(\w+))""", sb.text or "")
+        name = (m.group(1) or m.group(2) or self.text(self.eval(("var", 0, m.group(3))))) if m else ""
+        return Obj("rtype", asm=items[0].asm, name=name) if name else None
+
     def _invoke_loaded(self, asm: Any, tname: str, mname: str, call_args: Any, line: int | None) -> Any:
         """A method of an assembly the script loaded: what it is handed is recorded (a PE passed
         to a loader's "run" method is the payload it injects)."""
@@ -2223,6 +2241,11 @@ class Interp:
             else:
                 shown.append(type(a).__name__)
         self.sinks.step(line, f"invokes {tname}.{mname}({', '.join(shown)}) of the loaded assembly", Value.of(""))
+        for x in [y for a in items for y in (a if isinstance(a, list) and not isinstance(a, RBytes) else [a])]:
+            url = backwards_url(x) if isinstance(x, str) else ""
+            if url:
+                self._download(tag(url, rec(x) + ("reverse",)), f"argument of {mname} (written backwards)",
+                               "the loaded assembly downloads it", line)
         return Unk(f"the result of {tname}.{mname} in the loaded assembly")
 
     def com_call(self, o: Obj, n: str, name: str, args: list, line: int | None) -> Any:
@@ -2573,6 +2596,9 @@ class Interp:
                 return tag(PSList(out), rec(piped)) if rec(piped) else PSList(out)
             if low == "where-object":
                 sb = pos[0] if pos else None
+                types = self._types_asked(self.iterate(piped), sb)
+                if types is not None:
+                    return types
                 return PSList([x for x in self.iterate(piped) if self.truth(self.run_sb(sb, [], dollar_=x))])
             if low == "select-object":
                 items = self.iterate(piped)
@@ -2617,6 +2643,10 @@ class Interp:
                 p = self.text(named.get("path", pos[0] if pos else ""))
                 return p.rsplit("\\", 1)[-1] if "leaf" in named else (p.rsplit("\\", 1)[0] if "\\" in p else "")
             if low == "get-random":
+                pool = named.get("inputobject", pos[0] if pos else piped)
+                if isinstance(pool, (list, tuple)) and len(pool) and not isinstance(pool, (RBytes, bytearray)):
+                    # one of the list (or all of it, shuffled): every candidate is worth following
+                    return PSList(pool)
                 return 4
             if low == "get-date":
                 return Unk("the date on the victim's machine")
@@ -2823,9 +2853,38 @@ def _net_repl(r: str) -> str:
     return r.replace("$$", "$")
 
 
+_BACKWARDS = re.compile(r"[\w\-./?&=%+~:@,;!$#]{6,}//:(?:s?ptth)?", re.IGNORECASE)
+_HOST = re.compile(r"(?:[a-z0-9-]+\.)+[a-z]{2,24}|\d{1,3}(?:\.\d{1,3}){3}", re.IGNORECASE)
+
+
+def _mirrors(args: list) -> list:
+    """What comes from several downloads (a list of mirrors, tried in turn) is as unknown as what comes from one."""
+    return [a[0] if isinstance(a, list) and not isinstance(a, RBytes) and 0 < len(a) <= 64
+            and all(isinstance(x, Unk) for x in a) else a for a in args]
+
+
+def backwards_url(text: str) -> str:
+    """The URL a loader is given written backwards (``txt.a/elpmaxe.b//:sptth``), with or without its scheme: some
+    put ``https`` back themselves. Empty when the text is not one."""
+    t = text.strip()
+    if len(t) > 2000 or not _BACKWARDS.fullmatch(t):
+        return ""
+    url = t[::-1]
+    url = "https" + url if url.startswith("://") else url
+    host = url.split("://", 1)[1].split("/", 1)[0].rsplit("@", 1)[-1].split(":", 1)[0]
+    return url if _HOST.fullmatch(host) else ""
+
+
+def _launched(code: str) -> str:
+    """``powershell -w hidden "<script>"`` as another program launches it: the quotes are the command line's, so the
+    script is what is between them (as code, its variables would be expanded to nothing)."""
+    m = re.fullmatch(r"""(?is)\s*"?(?:[a-z]:\\[^"\r\n]{1,200}\\)?(?:powershell|pwsh)(?:\.exe)?"?((?:\s+-[a-z]+(?:\s+(?!-)[\w.]+)?)*)\s+"([^"]{20,})"\s*""", code)
+    return m.group(2) if m and "$" in m.group(2) else code
+
+
 def resolve(code: str, location: str = "powershell") -> Sinks:
     """Evaluate a PowerShell script statically; its stages, downloads, unresolved calls and trace."""
-    code = code.lstrip("\ufeff")
+    code = _launched(code.lstrip("\ufeff"))
     s = Sinks("powershell")
     it = Interp(s, code)
     try:
