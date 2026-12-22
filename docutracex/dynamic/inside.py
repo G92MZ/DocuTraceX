@@ -949,6 +949,25 @@ def patch_ntdll():
     from speakeasy.winenv.arch import CALL_CONV_STDCALL as STD
 
     N = _n.Ntdll
+
+    def has(name):
+        return any(getattr(getattr(N, a, None), "__apihook__", (None,))[0] == name for a in dir(N) if not a.startswith("__"))
+
+    if not has("RtlDosPathNameToNtPathName_U"):
+        def dos_to_nt(self, emu, argv, ctx=_api.NO_CONTEXT):
+            """BOOLEAN RtlDosPathNameToNtPathName_U(PCWSTR DosName, PUNICODE_STRING NtName, ...) — speakeasy has no
+            emulation, and a blind success leaves NtName empty: a protector's loader (Enigma) that opens its own file
+            with it then calls ZwCreateFile with no name and the run dies on a null call."""
+            dos, nt = argv[0], argv[1]
+            name = ("\\??\\" + self.read_mem_string(dos, 2)).encode("utf-16le") if dos else b""
+            buf = emu.mem_map(len(name) + 2, tag="api.dtx.ntpath")
+            emu.mem_write(buf, name + b"\0\0")
+            emu.mem_write(nt, struct.pack("<HHIQ", len(name), len(name) + 2, 0, buf))
+            return 1
+        dos_to_nt.__name__ = "dtx_RtlDosPathNameToNtPathName_U"
+        N.dtx_RtlDosPathNameToNtPathName_U = _api.ApiHandler.apihook(
+            "RtlDosPathNameToNtPathName_U", argc=4, conv=STD)(dos_to_nt)
+
     if any(getattr(getattr(N, a, None), "__apihook__", (None,))[0] == "NtQueryVirtualMemory"
            for a in dir(N) if not a.startswith("__")):
         return                                         # speakeasy has it (a newer version): keep its own
