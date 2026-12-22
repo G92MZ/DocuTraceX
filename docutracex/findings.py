@@ -88,7 +88,7 @@ def consolidate(modules: dict[str, Any]) -> list[dict[str, Any]]:
 
     for mod_name, source in (("unlock", "unlock"), ("archive", "archive"),
                              ("msoffcrypto", "msoffcrypto"), ("xlmdeobf", "xlmdeobf"),
-                             ("officemalscanner", "officemalscanner"),
+                             ("embedscan", "embedscan"), ("officemalscanner", "officemalscanner"),
                              ("pdf", "pdf"), ("nested", "nested"), ("yara", "yara"), ("ml", "ml"), ("c2", "c2"), ("golang", "golang"), ("code", "code"), ("dotnet", "dotnet"),
                              ("ole", "ole"), ("officerules", "officerules"),
                              ("vbatools", "vbatools"), ("vipermonkey", "vipermonkey"),

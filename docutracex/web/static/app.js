@@ -763,10 +763,10 @@ function collectFindings(mods, ooxml) {
     severity: f.severity, source: "xlmdeobf", rule: f.rule,
     detail: f.detail || "", location: f.location || "xlm",
   }));
-  const oms = mods.officemalscanner;
-  if (oms) (oms.findings || []).forEach((f) => out.push({
-    severity: f.severity, source: "officemalscanner", rule: f.rule,
-    detail: f.detail || "", location: f.location || "officemalscanner",
+  const emb = mods.embedscan || mods.officemalscanner;     // the second: analyses made before 1.414.0
+  if (emb) (emb.findings || []).forEach((f) => out.push({
+    severity: f.severity, source: "embedscan", rule: f.rule,
+    detail: f.detail || "", location: f.location || "document",
   }));
   out.sort((a, b) => (SEV_RANK[a.severity] ?? 9) - (SEV_RANK[b.severity] ?? 9));
   return out;
@@ -789,7 +789,7 @@ function pivotTarget(f, ids) {
     return has("auth") ? "auth" : null;
   }
   if (["olevba", "oleid", "mraptor", "msodde", "oleobj", "oletools", "msoffcrypto"].includes(src)) return has("tools") ? "tools" : null;
-  if (src === "officemalscanner") return has("oms") ? "oms" : null;
+  if (src === "embedscan" || src === "officemalscanner") return has("embed") ? "embed" : null;
   if (src === "vipermonkey" || src === "vbatools" || src === "vba_deobf") {
     if (/xlm_very_hidden/.test(rule)) return has("tools") ? "tools" : null;
     return has("vba") ? "vba" : null;
@@ -984,7 +984,7 @@ const FINDING_SOURCE_LABEL = {
   java: "Java", pdf: "PDF", pdftools: "PDF tools", officerules: "Office rules", oletools: "oletools",
   olevba: "olevba", oleid: "oleid", mraptor: "mraptor", msodde: "msodde", oleobj: "oleobj",
   msoffcrypto: "msoffcrypto", vipermonkey: "ViperMonkey", vbatools: "VBA tools", vba_deobf: "VBA deobfuscation",
-  officemalscanner: "OfficeMalScanner", xlmdeobf: "XLM deobfuscator", mailrules: "Email rules", email: "Email",
+  embedscan: "Shellcode / embedded files", officemalscanner: "OfficeMalScanner", xlmdeobf: "XLM deobfuscator", mailrules: "Email rules", email: "Email",
   archive: "Archive", rtf: "RTF", onenote: "OneNote", shortcut: "Shortcut", netcheck: "Network checks",
   manual: "Manual", hex: "Hex extracts", ole: "OLE", ooxml: "OOXML", memdump: "Memory dump", registry: "Registry",
 };
@@ -1521,19 +1521,23 @@ function paneDidier(didier) {
 }
 
 // trace: 9qwDpeYpKo
-function paneOms(oms) {
-  if (!oms || !oms.available) return `<p class="hint-line">OfficeMalScanner not provisioned.</p>`;
-  const tools = oms.tools || {};
-  let html = "";
-  Object.keys(tools).forEach((name) => {
-    const t = tools[name];
-    const cmd = t.command ? ` — <span class="mono">${escapeHtml(t.command)}</span>` : "";
-    html += `<p class="hint-line">${escapeHtml(name)}${t.returncode != null ? ` (rc ${t.returncode})` : ""}${cmd}</p>`;
-    if (t.error) html += `<p class="hint-line">${escapeHtml(t.error)}</p>`;
-    if (t.output) html += `<pre class="text-sample">${escapeHtml(t.output.slice(0, 8000))}</pre>`;
-  });
-  return html || `<p class="hint-line">No output.</p>`;
+// Shellcode patterns, API names and embedded (encoded) files found by the own scan.
+function paneEmbed(emb) {
+  const kinds = { code: "Shellcode pattern", api: "API name", executable: "Executable", ole: "OLE file" };
+  const hex = (n) => `0x${Number(n).toString(16).toUpperCase()}`;
+  const rows = Object.entries(emb.targets || {}).flatMap(([name, t]) => (t.hits || []).map((h) => `<tr>
+      <td>${escapeHtml(kinds[h.kind] || h.kind)}</td>
+      <td>${escapeHtml(h.what || "")}${h.count > 1 ? ` ×${escapeHtml(String(h.count))}` : ""}</td>
+      <td class="mono">${escapeHtml(hex(h.offset))}</td>
+      <td>${h.method ? `<span class="badge badge-warn">${escapeHtml(h.method.toUpperCase())} ${escapeHtml(hex(h.key))}</span>` : ""}</td>
+      <td class="mono">${escapeHtml(name)}</td></tr>`));
+  if (!rows.length) return `<p class="hint-line">Nothing found.</p>`;
+  const n = (emb.carved || []).length;
+  return `<p class="hint-line">Byte patterns of shellcode, API names it resolves by name, and executables or OLE files hidden in the document, in clear or encoded with a one-byte key.${
+    n ? ` ${n} executable${n === 1 ? "" : "s"} decoded: see Nested.` : ""}</p>`
+    + table(["What", "Detail", "Offset", "Encoding (key)", "In"], rows.join(""));
 }
+const embedHits = (emb) => !!emb && Object.values(emb.targets || {}).some((t) => (t.hits || []).length);
 
 function paneRelationships(rels) {
   if (!rels || !rels.length) return `<p class="hint-line">No relationships.</p>`;
@@ -4409,7 +4413,7 @@ async function openComponents(analysisId, keepTab, viewId) {
     const crypto = mods.msoffcrypto;
     const xlm = mods.xlmdeobf;
     const didier = mods.didier;
-    const oms = mods.officemalscanner;
+    const embed = mods.embedscan || (mods.officemalscanner || {}).own;
     const email = mods.email;
     const pdf = mods.pdf;
     const oleLegacy = mods.ole;
@@ -4633,7 +4637,7 @@ async function openComponents(analysisId, keepTab, viewId) {
       sections.push({ id: "tools", label: "Tools", html: paneTools(ole, crypto, xlm, vbat) });
     }
     if (didier && didier.available) sections.push({ id: "didier", label: "Didier", html: paneDidier(didier) });
-    if (oms && oms.available) sections.push({ id: "oms", label: "OfficeMalScanner", html: paneOms(oms) });
+    if (embedHits(embed)) sections.push({ id: "embed", label: "Shellcode / embedded", html: paneEmbed(embed) });
     if (!rtf && (sem || (ole && ole.available) || (xlm && xlm.xlm_macros))) {
       sections.push({ id: "metadata", label: "Metadata", html: paneMetadata(sem, ole, mods.officerules) });
       sections.push({ id: "content", label: "Content", html: paneContent(sem, ole, xlm) });

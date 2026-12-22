@@ -1,6 +1,6 @@
 """Shellcode and embedded-file scan for Office / RTF content (own code, OfficeMalScanner-style).
 
-DocuTraceX's replacement for OfficeMalScanner's ``scan brute`` and RTFScan. It looks in raw
+DocuTraceX's replacement for OfficeMalScanner's ``scan brute`` (retired) and RTFScan. It looks in raw
 bytes (a legacy Office file, a ``vbaProject.bin``, an embedded OLE object, the data of an RTF
 object) for:
 
@@ -23,7 +23,13 @@ from __future__ import annotations
 import hashlib
 import re
 import struct
+import zipfile
+from pathlib import Path
 from typing import Any
+
+from ..logging_config import get_logger
+
+log = get_logger(__name__)
 
 MAX_SCAN = 32 * 1024 * 1024
 MAX_HITS = 200
@@ -238,7 +244,7 @@ def tool_labels(output: str) -> set[str]:
 
 def compare(own: dict[str, Any], tool_output: str) -> dict[str, Any]:
     a, b = labels(own), tool_labels(tool_output)
-    return {"both": sorted(a & b), "only_officemalscanner": sorted(b - a), "only_docutracex": sorted(a - b)}
+    return {"both": sorted(a & b), "only_rtfscan": sorted(b - a), "only_docutracex": sorted(a - b)}
 
 
 def findings(res: dict[str, Any], where: str, tool: str = "embedscan") -> list[dict[str, Any]]:
@@ -263,3 +269,58 @@ def findings(res: dict[str, Any], where: str, tool: str = "embedscan") -> list[d
                               + (f"; API names {', '.join(h['what'] for h in api[:8])}" if api else ""),
                     "location": where, "evidence": f"first at 0x{code[0]['offset']:X}", "attack": "T1203"})
     return out
+
+
+def _targets(original_path: Path, family: str) -> list[tuple[str, bytes]]:
+    """What the scan reads: the OLE file itself, or an OOXML package's binary parts
+    (vbaProject.bin, embedded OLE objects, ActiveX, printer settings…)."""
+    if family == "ole":
+        return [(original_path.name, original_path.read_bytes())]
+    out: list[tuple[str, bytes]] = []
+    if zipfile.is_zipfile(original_path):
+        with zipfile.ZipFile(original_path) as zf:
+            for info in zf.infolist()[:500]:
+                low = info.filename.lower()
+                if (low.endswith(".bin") or "/embeddings/" in low) and not low.endswith((".xml", ".rels")) \
+                        and info.file_size <= MAX_SCAN:
+                    out.append((info.filename, zf.read(info)))
+    return out
+
+
+def scan_all(targets: list[tuple[str, bytes]], carve_dir: Path | None, rel_root: Path | None) -> dict[str, Any]:
+    """Scan each target; carved executables are written to ``carve_dir``."""
+    res: dict[str, Any] = {"targets": {}, "findings": [], "carved": [], "index": 0}
+    for name, data in targets:
+        r = scan(data)
+        res["targets"][name] = summary(r)
+        res["index"] += r["index"]
+        res["findings"] += findings(r, name)
+        for i, c in enumerate(r["carved"]):
+            rec = {k: v for k, v in c.items() if k != "data"} | {"source": name}
+            if carve_dir is not None:
+                carve_dir.mkdir(parents=True, exist_ok=True)
+                tag = "plain" if c["method"] == "none" else f"{c['method']}{c['key']:02x}"
+                stem = re.sub(r"[^A-Za-z0-9._-]", "_", Path(name).name)[:60]
+                dest = carve_dir / f"{stem}_{i:02d}_{tag}_{c['offset']:x}.exe"
+                dest.write_bytes(c["data"])
+                rec["filename"] = dest.name
+                if rel_root is not None:
+                    rec["stored_path"] = dest.relative_to(rel_root).as_posix()
+            res["carved"].append(rec)
+    return res
+
+
+def analyze(original_path: Path, family: str, extracted_dir: Path | None = None) -> dict[str, Any]:
+    """The scan of an Office file (``ole``: the file; ``ooxml``: the package's binary parts). Never raises."""
+    result: dict[str, Any] = {"module": "embedscan", "available": True, "findings": [], "carved": [], "error": None}
+    try:
+        own = scan_all(_targets(original_path, family), (extracted_dir / "embedscan") if extracted_dir else None,
+                       extracted_dir.parent if extracted_dir else None)
+        result.update(index=own["index"], targets=own["targets"], carved=own["carved"], findings=own["findings"])
+    except Exception as exc:  # noqa: BLE001
+        log.warning("embedded-file scan failed on %s: %s", original_path.name, exc)
+        result["error"] = str(exc)[:300]
+    result["counts"] = {"findings": len(result["findings"])}
+    if result["findings"]:
+        result["status"] = "ok_with_findings"
+    return result

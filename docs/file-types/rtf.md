@@ -16,7 +16,7 @@ macros: its danger is in **embedded objects** and **fields**.
     hidden in clear or with a one-byte XOR / ADD / ROL key; an encoded executable is decoded
     and analysed as a nested child too. RTFScan's verdict, when it is installed, is shown next to
     it and compared. The same scan runs on legacy Office files and on the binary parts of
-    OOXML packages (next to OfficeMalScanner).
+    OOXML packages.
 
     ![Objects tab of sample.rtf](../assets/shots/rtf/objects.webp){ .shot }
 

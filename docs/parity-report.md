@@ -11,7 +11,9 @@ No tool is removed because of the inert samples alone: they only prove the
 report works. The decision is taken on **your real corpus**.
 
 Retired so far (the real corpus found nothing the own code missed): **LnkParse3**
-(own MS-SHLLINK reader) and **pdfid / pdf-parser** (own PDF object parser). Their
+(own MS-SHLLINK reader), **pdfid / pdf-parser** (own PDF object parser) and
+**OfficeMalScanner** (own shellcode / embedded-file scan; compared on a document with all
+its signatures, `word/sample_shellcode_patterns.doc`). Their
 pairs stay in the report so analyses made before the retirement can still be read.
 
 ## Running it
