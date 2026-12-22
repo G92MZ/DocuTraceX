@@ -55,9 +55,27 @@ HIGHLIGHT = {"injection", "process", "network", "service", "crypto", "anti-analy
 RUN_KEY = re.compile(r"\\(Run|RunOnce|Winlogon|Image File Execution Options|Services)\b", re.IGNORECASE)
 
 
+# C runtime: whole names (without the leading "_"), as the fragments above would misread them
+# ("_register_onexit_function" is not the registry)
+_CRT_MOD = re.compile(r"^(?:msvcr(?:t|\d+)d?|ucrtbased?|crtdll|api-ms-win-crt-.+)$")
+_CRT_CATS = {
+    "file": frozenset("""fopen wfopen fopen_s wfopen_s fsopen wfsopen freopen wfreopen freopen_s fdopen fclose fcloseall feof
+        fread fread_s fwrite fgets fgetws fputs fputws fgetc fgetwc fputc fputwc fseek fseeki64 ftell ftelli64 rewind
+        open wopen sopen sopen_s wsopen wsopen_s creat wcreat read write close lseek lseeki64 remove wremove unlink wunlink
+        rename wrename mkdir wmkdir rmdir wrmdir access waccess access_s waccess_s chmod wchmod tmpfile tmpnam tempnam
+        findfirst findnext wfindfirst wfindnext findfirst64i32 findnext64i32 wfindfirst64i32 wfindnext64i32""".split()),
+    "process": frozenset("""system wsystem popen wpopen execl execle execlp execlpe execv execve execvp execvpe
+        wexecl wexecv wexecve wexecvp spawnl spawnle spawnlp spawnlpe spawnv spawnve spawnvp spawnvpe
+        wspawnl wspawnv wspawnve wspawnvp beginthread beginthreadex""".split()),
+    "anti-analysis": frozenset(("sleep",)),
+}
+
+
 def category(api: str) -> str:
     fn = api.split(".")[-1].lower()
     mod = api.split(".")[0].lower() if "." in api else ""
+    if _CRT_MOD.match(mod):
+        return next((cat for cat, names in _CRT_CATS.items() if fn.lstrip("_") in names), "other")
     if mod in ("ws2_32", "wsock32", "wininet", "winhttp", "urlmon", "dnsapi"):
         return "network"
     for cat, frags in CATS:
@@ -487,7 +505,8 @@ def _iocs(t: dict) -> None:
         if n.get("server") and str(n["server"]).lower() not in url_hosts:
             texts.append(f"{n.get('proto') or 'tcp'}://{n['server']}:{n.get('port')}/")
     # what the sample did, not the emulator's own environment (in-memory strings list its fake user / paths)
-    texts += [" ".join(str(a) for a in c["args"]) for c in t["calls"]]
+    # (box-ps: the script's line and the values it used apart, or both would read as one command that never ran)
+    texts += [("\n" if t.get("tool") == "box-ps" else " ").join(str(a) for a in c["args"]) for c in t["calls"]]
     texts += [" ".join(str(x.get(k) or "") for k in ("path", "value_name", "data", "sample", "command_line"))
               for x in t["files"] + t["registry"] + t["processes"]]
     try:
@@ -511,6 +530,9 @@ def _iocs(t: dict) -> None:
                      if not (arg and str(i.get("value", "")).lower() in arg and str(i.get("value", "")).lower() not in used)]
     t["iocs"] = [dict(i, seen_in_emulation=True) for i in found.get("iocs") or []
                  if i.get("type") != "hash_like" and str(i.get("value", "")).lower() not in own
+                 # a line with its variables unread: the values are in the trace (URL, path, command line)
+                 and not (t.get("tool") == "box-ps" and i.get("type") == "command"
+                          and re.search(r"\$\{?[A-Za-z_]", str(i.get("value"))))
                  and not (i.get("type") == "ipv4" and str(i.get("value")) in EMULATOR_IPS)]
 
 
@@ -719,15 +741,27 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
     if comps:
         loaded_names = {str(r.get("name") or "").lower() for r in t["runs"]} | {
             str(m.get("path") or m.get("name") or "").lower().rsplit("\\", 1)[-1] for m in t["modules"]}
+        # files of the set the sample opened or read next to itself (its configuration, its payload)
+        folder = {str(p.get("path") or "").lower().rpartition("\\")[0] for p in t["processes"] if p.get("op") == "process"}
+        used: dict[str, dict] = {}
+        for f in t["files"]:
+            d, _, base = str(f.get("path") or "").lower().rpartition("\\")
+            if f.get("op") == "file_read" and d in folder:
+                used.setdefault(base, f)
         t["companions"] = []
         for c in comps:
             n = c["name"].lower()
             stem = n.removesuffix(".dll")
             loaded = stem in loaded_names or n in loaded_names
-            t["companions"].append({**c, "loaded": loaded})
+            read = used.get(n)
+            t["companions"].append({**c, "loaded": loaded, "read": bool(read)})
+            if read:
+                t["highlights"].append({"cat": "file", "i": read.get("i"), "text": f"{c['name']} read by the sample from its own folder"
+                                        + (f" ({read['size']} bytes)" if read.get("size") else "")})
             if loaded and n.endswith(".dll"):
                 t["highlights"].append({"cat": "loading", "i": None,
                                         "text": f"{c['name']} loaded from the sample's own folder (side-loading)"})
+        t["highlights"].sort(key=lambda h: (h["i"] is None, h["i"] or 0))
     if result.get("note"):
         t["log"].append(str(result["note"]))
     watch, own_socks = watch_split(result.get("watch") or {})

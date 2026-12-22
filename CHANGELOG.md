@@ -1,3 +1,11 @@
+## 1.416.0 — 2026-12-22 (#538)
+
+**Dynamic: files the sample reads from its set, and cleaner PowerShell commands**
+
+- When files are run together, the trace says which ones the sample read ("factura.cfg read by the sample from its own folder"), not only which DLLs it loaded.
+- C runtime calls get their category: `fopen` / `fread` are *file*, `system` / `_popen` are *process* (and highlighted). They were all under *other*.
+- PowerShell runs no longer list as IOCs commands with unread variables (`-Uri $u`) or a line glued to its values. The URL, the path and the real command line are still there.
+
 ## 1.415.0 — 2026-12-22 (#537)
 
 **RTFScan retired: DocuTraceX's own scan covers it**
