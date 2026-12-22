@@ -201,11 +201,12 @@ def test_box_ps_comparison() -> None:
     import ast
     import re
     from pathlib import Path
-    # inside.py runs inside the sandbox (not importable here): take the function alone
+    # inside.py runs inside the sandbox (not importable here): take the functions alone
     src = Path(__file__).resolve().parents[1] / "docutracex" / "dynamic" / "inside.py"
-    fn = next(n for n in ast.parse(src.read_text()).body if isinstance(n, ast.FunctionDef) and n.name == "_ps_compare")
+    fns = [n for n in ast.parse(src.read_text()).body if isinstance(n, ast.FunctionDef)
+           and n.name in ("_any_user", "_ps_compare")]
     ns: dict = {"_re": re}
-    exec(compile(ast.Module([fn], []), str(src), "exec"), ns)  # noqa: S102
+    exec(compile(ast.Module(fns, []), str(src), "exec"), ns)  # noqa: S102
     report = {"Actions": [{"BehaviorProps": {"uri": "https://factura-sync.example.net/pago.php"}},
                           {"BehaviorProps": {"processes": ["C:\\Temp\\upd.exe"]}}]}
     events = [{"api": "powershell.Invoke-WebRequest", "args": ["https://factura-sync.example.net/pago.php"]},
