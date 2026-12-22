@@ -937,6 +937,34 @@ def patch_msvcrt():
         add(name, argc, approx(name))
 
 
+# ExitProcess ends the whole process on Windows. speakeasy ends only the current run and still runs the other threads
+# (to the end of per_run_time), so a program's own exit was followed by minutes of the protector's watchdog thread (Enigma:
+# GetTickCount / Sleep / NtSetInformationThread in a loop), thousands of calls of noise and a run that always ended on the
+# time limit. After the first exit the threads that had not run get a short grace period (what a real process would have
+# had before the exit), not the whole time.
+EXIT_GRACE = 10
+
+
+def patch_exit_process():
+    from speakeasy.windows.win32 import Win32Emulator
+    if getattr(Win32Emulator, "_dtx_exit", False):
+        return
+    orig = Win32Emulator.exit_process
+
+    def exit_process(self):
+        if not getattr(self, "_dtx_exited", False):
+            self._dtx_exited = True
+            try:                                    # the config is frozen: a copy with the shorter limit
+                lim = self.config.limits
+                grace = min(lim.per_run_time or EXIT_GRACE, EXIT_GRACE)
+                self.config = self.config.model_copy(update={"limits": lim.model_copy(update={"per_run_time": grace})})
+            except Exception:  # noqa: BLE001 - never break ExitProcess for this
+                pass
+        return orig(self)
+    Win32Emulator.exit_process = exit_process
+    Win32Emulator._dtx_exit = True
+
+
 # NtQueryVirtualMemory is not in speakeasy: the blind stub answers STATUS_SUCCESS and leaves the structure as the
 # program cleared it (base 0, size 0), so a program that walks memory region by region (to find what to patch:
 # AMSI, ETW, EDR hooks; shellcode looking for a module) asks about address 0 forever. Answered like VirtualQuery.
@@ -1466,6 +1494,7 @@ def run_speakeasy():
     try:
         patch_msvcrt()                              # before the emulator builds its API handlers
         patch_ntdll()
+        patch_exit_process()
     except Exception as e:  # noqa: BLE001
         STATE["note"] = f"C runtime additions not loaded: {e!r}"
     try:

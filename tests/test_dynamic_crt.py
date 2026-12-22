@@ -191,3 +191,36 @@ def test_usage_message_without_arguments_is_flagged(tmp_path) -> None:
     assert "usage_hint" not in _speakeasy_trace(exe, tmp_path, arguments="http://test.example/")
     assert "needs_arguments" not in _speakeasy_trace(exe, tmp_path, arguments="x")["summary"]
     assert "usage_hint" not in _speakeasy_trace(_ms().enigma_loader_emulable_exe(), tmp_path)
+
+
+def test_exit_process_ends_the_threads_after_a_short_grace(tmp_path) -> None:
+    import re
+    import time
+    speakeasy = pytest.importorskip("speakeasy")
+    import speakeasy.config as sc
+    src = (Path(__file__).parent.parent / "docutracex" / "dynamic" / "inside.py").read_text(encoding="utf-8")
+    block = re.search(r"^EXIT_GRACE = 10\n.*?(?=^STATUS|^# NtQuery)", src, re.S | re.M).group(0)
+    g: dict = {}
+    exec(compile(block, "inside.py", "exec"), g)
+    g["EXIT_GRACE"] = 2
+    from speakeasy.windows.win32 import Win32Emulator
+    original = Win32Emulator.exit_process
+    g["patch_exit_process"]()
+    try:
+        exe = _ms().exit_with_watchdog_exe()           # a thread that never ends, then ExitProcess(0)
+        p = tmp_path / "w.exe"
+        p.write_bytes(exe)
+        conf = sc.get_default_config_dict()
+        conf["limits"].update(per_run_time=20, total_time=60)
+        se = speakeasy.Speakeasy(config=conf)
+        t0 = time.time()
+        se.run_module(se.load_module(str(p)))
+        took = time.time() - t0
+        report = se.get_report().model_dump(mode="json")
+    finally:
+        Win32Emulator.exit_process = original
+        Win32Emulator._dtx_exit = False
+    assert took < 12                                   # not the 20 s of the thread's own limit
+    t = trace.build({"tool": "speakeasy", "report": report}, tmp_path / "t", static=[exe])
+    assert not t["errors"]
+    assert any("ExitProcess" in h["text"] and "grace" in h["text"] for h in t["highlights"])

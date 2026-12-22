@@ -1,3 +1,10 @@
+## 1.409.0 — 2026-12-22 (#531)
+
+**Dynamic stops shortly after the program exits**
+
+- When the program calls ExitProcess, the threads still running (a protector's watchdog, for example) now get a few seconds and are cut, as Windows ends them with the process. An Enigma-protected program no longer keeps running for half an hour after it has finished, and its trace stops filling with thousands of timing-check calls.
+- The trace says so in a note instead of reporting a time-limit error.
+
 ## 1.408.0 — 2026-12-22 (#530)
 
 **A "needs arguments" chip on Dynamic runs that only ran a usage message**
