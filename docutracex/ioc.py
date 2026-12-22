@@ -704,6 +704,8 @@ def _scan_text(
         before = text[max(0, match.start() - 14):match.start()]
         if before.endswith("OID.") or before.endswith("oid ") or before.endswith("OID="):
             continue                                   # an X.509 OID (OID.2.5.4.15 = businessCategory)
+        if before.endswith("Setup Data ("):
+            continue                                   # Inno Setup's own version: "Inno Setup Setup Data (7.0.0.3)"
         if value.endswith(".0") or _VERSION_BEFORE.search(before) or re.search(r"\d\.$", before) or (
             text[match.end():match.end() + 1] == "."
             and text[match.end() + 1:match.end() + 2].isdigit()

@@ -608,7 +608,7 @@ case or in the script's resolution — shows the proposed run. The droppers it r
   `ADODB.Stream`… and launch with `Shell` / `WScript.Shell.Run`), and by ViperMonkey where it runs;
 - **shortcuts in a container** (ISO / IMG / ZIP…) that launch a file shipped next to them (`rundll32
   factlib.dll,Start`, `cmd /c start x.exe`): the files keep the names they have in the container.
-- **installers** unpacked statically: Inno Setup's `[Run]` entries (`install_script.iss` from innounp) and
+- **installers** unpacked statically: Inno Setup's `[Run]` entries (`install_script.iss`) and
   NSIS's `Exec` / `ExecWait` / `ExecShell` / `nsExec::Exec` (`[NSIS].nsi` from 7-Zip), with the files the
   installer carries under their own names;
 - **shell scripts** that write a Linux program and run it (`… > /tmp/.x; chmod +x /tmp/.x; /tmp/.x --id 7`): the

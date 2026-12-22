@@ -2954,9 +2954,15 @@ function innoOwn(up) {
   let html = `<h4>Inno Setup header (DocuTraceX reader)</h4>` + kv([
     ["Setup data", `${o.setup_id || ""}${o.compression ? " · " + o.compression : ""}${o.encryption && o.encryption !== "none" ? " · encryption: " + o.encryption : ""}`],
     ...keys.filter((k) => h[k]).map((k) => [k, h[k]]),
+    ["Files", o.files_stored == null ? "" : `${o.files} of ${o.files_stored} extracted, each checked against its hash${
+      o.files_compression ? ` · ${o.files_compression}` : ""}${o.encrypted ? ` · ${o.encrypted} encrypted` : ""}`],
+    ["Runs as", o.privileges === "admin" ? "administrator" : o.privileges === "lowest" ? "the user (no elevation asked)" : ""],
+    ["Entries", Object.entries(o.counts || {}).map(([k, v]) => `${v} ${k}`).join(", ")],
     ["[Code]", o.compiled_code_size ? `compiled Pascal Script, ${o.compiled_code_size} bytes` : "none"],
     ["Problems", (o.errors || []).join("; ")],
   ]);
+  const secs = Object.entries(o.sections || {});
+  if (secs.length) html += itable(["Section", "What it does"], secs.flatMap(([k, l]) => l.map((x) => [`[${k}]`, x])));
   const rows = [];
   (o.executables || []).forEach((s) => rows.push(["executable", s]));
   (o.paths || []).filter((s) => !(o.executables || []).includes(s)).forEach((s) => rows.push(["path", s]));
@@ -2964,8 +2970,12 @@ function innoOwn(up) {
   if (rows.length) html += itable(["Named by the setup", "Value"], rows.slice(0, 200));
   const c = up.inno_compare;
   if (c) {
-    const bits = Object.entries(c).filter(([k]) => k !== "tool" && k !== "compiled_code")
+    const bits = Object.entries(c).filter(([k, v]) => v && typeof v === "object" && "same" in v)
       .map(([k, v]) => `${k}: ${v.same ? "same" : `DocuTraceX "${v.docutracex || ""}" / ${c.tool} "${v[c.tool] || ""}"`}`);
+    if (c.files) {
+      const t = c.files[`only_${c.tool}`] || [], d = c.files.only_docutracex || [];
+      bits.unshift(`files: ${c.files.both} the same${t.length ? `, only ${c.tool}: ${t.join(", ")}` : ""}${d.length ? `, only DocuTraceX: ${d.join(", ")}` : ""}`);
+    }
     if (c.compiled_code) bits.push(`[Code]: ${c.compiled_code.replace(/_/g, " ")}`);
     html += `<p class="hint-line">Compared with ${escapeHtml(c.tool)}: ${escapeHtml(bits.join(" · ") || "nothing to compare")}</p>`;
   }

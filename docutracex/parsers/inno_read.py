@@ -1,4 +1,5 @@
-"""Inno Setup installers read by DocuTraceX itself (first step to replace innounp).
+"""Inno Setup installers read by DocuTraceX itself: the setup header and [Code]. The entries and the files are
+read from there by :mod:`inno_extract`.
 
 Static, nothing runs. From the setup EXE:
 
@@ -18,10 +19,8 @@ Static, nothing runs. From the setup EXE:
    (RemObjects Pascal Script ``IFPS``, read by :mod:`ifps`);
 4. the rest of the block (languages, messages, files, icons, registry, [Run]…)
    scanned for its length-prefixed strings: paths with Inno constants
-   (``{app}``, ``{tmp}``…), executables, URLs.
-
-Files are not extracted yet (setup-1 / data entries): innoextract / innounp
-still do that and are compared with this reader.
+   (``{app}``, ``{tmp}``…), executables, URLs; and decoded record by record when
+   the version's layout is known (``entries``, 5.4.2 to 7.2).
 """
 
 from __future__ import annotations
@@ -31,6 +30,8 @@ import re
 import struct
 import zlib
 from typing import Any
+
+from . import inno_extract
 
 LOADER_ID = b"rDlPtS\xcd\xe6\xd7\x7b\x0b\x2a"
 SETUP_ID = b"Inno Setup Setup Data ("
@@ -112,8 +113,8 @@ def _layout(ver: tuple[int, ...]) -> list[str] | None:
     return None
 
 
-def _block(data: bytes, p: int, res: dict[str, Any]) -> tuple[bytes, bool] | None:
-    """The first compressed block at ``p``: (stored data without chunk CRCs, compressed)."""
+def _block(data: bytes, p: int, res: dict[str, Any]) -> tuple[bytes, bool, int] | None:
+    """The compressed block at ``p``: (stored data without chunk CRCs, compressed, where it ends)."""
     try:
         hcrc = struct.unpack_from("<I", data, p)[0]
     except struct.error:
@@ -142,7 +143,7 @@ def _block(data: bytes, p: int, res: dict[str, Any]) -> tuple[bytes, bool] | Non
         q += 4 + len(chunk)
     if bad:
         res["errors"].append(f"{bad} chunk CRC mismatch(es)")
-    return bytes(out), bool(compressed)
+    return bytes(out), bool(compressed), q
 
 
 def _lzma1(raw: bytes, res: dict[str, Any]) -> bytes:
@@ -154,9 +155,13 @@ def _lzma1(raw: bytes, res: dict[str, Any]) -> bytes:
         return b""
     lc, rest = props % 9, props // 9
     lp, pb = rest % 5, rest // 5
-    dec = lzma.LZMADecompressor(lzma.FORMAT_RAW, filters=[
-        {"id": lzma.FILTER_LZMA1, "dict_size": max(dict_size, 4096), "lc": lc, "lp": lp, "pb": pb}])
     out = bytearray()
+    try:
+        dec = lzma.LZMADecompressor(lzma.FORMAT_RAW, filters=[
+            {"id": lzma.FILTER_LZMA1, "dict_size": min(max(dict_size, 4096), MAX_HEADER), "lc": lc, "lp": lp, "pb": pb}])
+    except (lzma.LZMAError, ValueError, MemoryError) as exc:
+        res["errors"].append(f"LZMA: {exc}")
+        return b""
     body = raw[5:]
     try:
         for i in range(0, len(body), 65536):           # in pieces: a late error keeps what came before
@@ -166,6 +171,18 @@ def _lzma1(raw: bytes, res: dict[str, Any]) -> bytes:
     except lzma.LZMAError as exc:
         res["errors"].append(f"LZMA: {exc}")
     return bytes(out)
+
+
+def _plain(raw: bytes, how: str, res: dict[str, Any]) -> bytes:
+    if how == "lzma":
+        return _lzma1(raw, res)
+    if how == "zlib":
+        try:
+            return zlib.decompressobj().decompress(raw, MAX_HEADER)
+        except zlib.error as exc:
+            res["errors"].append(f"zlib: {exc}")
+            return b""
+    return raw
 
 
 def _strings_after(buf: bytes, start: int, unicode: bool) -> list[str]:
@@ -189,7 +206,7 @@ def read(data: bytes) -> dict[str, Any] | None:
     """The Inno Setup header of a setup EXE; None when it is not Inno Setup."""
     res: dict[str, Any] = {"engine": "docutracex", "setup_id": "", "version": "", "unicode": False,
                            "loader_table": None, "encryption": "none", "compression": "", "header": {},
-                           "compiled_code": None, "strings": [], "paths": [], "executables": [], "urls": [],
+                           "compiled_code": None, "entries": None, "entries_error": "", "offset1": 0, "strings": [], "paths": [], "executables": [], "urls": [],
                            "errors": []}
     table = loader_table(data)
     off0 = None
@@ -222,20 +239,9 @@ def read(data: bytes) -> dict[str, Any] | None:
     if blk is None:
         res["errors"].append("unknown or corrupt compressed block header (Inno Setup older than 4.0.9?)")
         return res
-    raw, compressed = blk
-    if not compressed:
-        res["compression"] = "stored"
-        buf = raw
-    elif ver >= (4, 1, 6):
-        res["compression"] = "lzma"
-        buf = _lzma1(raw, res)
-    else:
-        res["compression"] = "zlib"
-        try:
-            buf = zlib.decompressobj().decompress(raw, MAX_HEADER)
-        except zlib.error as exc:
-            res["errors"].append(f"zlib: {exc}")
-            buf = b""
+    raw, compressed, after = blk
+    res["compression"] = "stored" if not compressed else "lzma" if ver >= (4, 1, 6) else "zlib"
+    buf = _plain(raw, res["compression"], res)
     res["header_size"] = len(buf)
     names = _layout(ver)
     q = 0
@@ -265,6 +271,16 @@ def read(data: bytes) -> dict[str, Any] | None:
             ln = struct.unpack_from("<I", buf, k - 4)[0]
             if 0 < ln <= len(buf) - k:
                 res["compiled_code"] = buf[k:k + ln]
+    res["offset1"] = (table or {}).get("offset1") or 0
+    if ver >= inno_extract.FIRST:
+        try:
+            blk = _block(data, after, res)
+            if blk is None:
+                raise inno_extract.Layout("the block of file locations is not after the first one")
+            second = _plain(blk[0], "lzma" if blk[1] else "stored", res)
+            res["entries"] = inno_extract.entries(buf, second, ver, res["unicode"])
+        except (inno_extract.Layout, struct.error) as exc:
+            res["entries_error"] = str(exc)[:300]
     strings = _strings_after(buf, q, res["unicode"])
     res["strings"] = strings
     res["paths"] = _dedupe(s for s in strings if _CONST.search(s))[:500]
@@ -294,20 +310,25 @@ _SCRIPT_KEYS = ("AppName", "AppVerName", "AppId", "AppVersion", "AppPublisher", 
 
 
 def script_text(res: dict[str, Any]) -> str:
-    """An ``install_script.iss``-style view of what was read (the [Setup] keys, the paths
-    and executables the entries name). Not a full script: files and [Run] entries are
-    not decoded yet."""
+    """The setup as an ``install_script.iss``: the [Setup] keys and every section decoded; when the entries could
+    not be, the paths and executables they name."""
     h = dict(res.get("header") or {})
     if "BaseFilename" in h:
         h["OutputBaseFilename"] = h.pop("BaseFilename")
-    lines = [(f"; Inno Setup {res.get('version')} — setup header read by DocuTraceX "
-              f"({res.get('setup_id')}, {res.get('compression') or 'n/a'})"),
-             "; Files and [Run] entries are not decoded yet: the strings the entries carry are listed below.",
-             "", "[Setup]"]
+    ents = res.get("entries")
+    lines = [f"; Inno Setup {res.get('version')} — read by DocuTraceX ({res.get('setup_id')}, "
+             f"{res.get('compression') or 'n/a'})"]
+    if not ents:
+        lines.append("; The entries could not be decoded: the strings they carry are listed below.")
+    lines += ["", "[Setup]"]
     lines += [f"{k}={h[k]}" for k in _SCRIPT_KEYS if h.get(k)]
     if res.get("compiled_code"):
         lines += ["", "[Code]", (f"; compiled Pascal Script ({len(res['compiled_code'])} bytes): "
                                  "embedded/CompiledCode.bin")]
+    if ents:
+        for title, rows in inno_extract.sections(ents):
+            lines += ["", f"[{title}]", *rows]
+        return "\n".join(lines) + "\n"
     for title, key in (("Paths with Inno Setup constants", "paths"), ("Executables named by the entries",
                                                                        "executables"), ("URLs", "urls")):
         if res.get(key):

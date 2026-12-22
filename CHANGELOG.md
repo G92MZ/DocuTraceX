@@ -1,3 +1,12 @@
+## 1.417.0 — 2026-12-22 (#540)
+
+**Inno Setup installers extracted with DocuTraceX's own code**
+
+- From Inno Setup 5.4.2 to 7.2, the files come out without innoextract or innounp, each checked against its hash. When those are installed they are compared, file by file.
+- The script is now complete: what it runs, the registry keys, the shortcuts and the tasks, shown in *Packer / unpack* and in `install_script.iss`, so "Run in Dynamic (as the dropper does)" works for every version.
+- Password-protected installers and those split into `.bin` parts still need the tools.
+- The version inside an Inno Setup 7 installer (`7.0.0.3`) is no longer listed as an IP address.
+
 ## 1.416.1 — 2026-12-22 (#539)
 
 **Dynamic: Stop keeps what was seen**
