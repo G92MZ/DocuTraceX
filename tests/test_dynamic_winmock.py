@@ -212,5 +212,5 @@ def test_box_ps_comparison() -> None:
     events = [{"api": "powershell.Invoke-WebRequest", "args": ["https://factura-sync.example.net/pago.php"]},
               {"api": "powershell.IO.File.WriteAllBytes", "args": ["C:\\Temp\\upd.exe", "133 bytes"]}]
     c = ns["_ps_compare"](report, events)
-    assert c["both"] == ["https://factura-sync.example.net/pago.php"]
-    assert c["only_boxps"] == [] or c["only_boxps"] == ["c:\\temp\\upd.exe"]
+    assert c["both"] == ["c:\\temp\\upd.exe", "https://factura-sync.example.net/pago.php"]     # the written file too
+    assert c["only_boxps"] == []

@@ -238,3 +238,45 @@ def test_a_macho_is_not_emulated_as_shellcode() -> None:
                         run=lambda a: (_ for _ in ()).throw(AssertionError("no WSL call")),
                         long_run=lambda a: (_ for _ in ()).throw(AssertionError("no WSL call")))
     assert out["state"] == "not_supported" and "macOS program (Mach-O)" in out["error"] and "Not covered" in out["error"]
+
+
+def test_a_copy_whose_network_is_still_on_is_checked_again(env, monkeypatch) -> None:
+    """WSL can answer before the boot command has turned the network off: looked at again, never run without passing."""
+    monkeypatch.setattr(runs, "RECHECK_WAIT", 0)
+    late = HARDENED.replace("@@links\n", "@@links\neth0 up\n")
+    assert late != HARDENED
+
+    class Late(Wsl):
+        def __init__(self, n):
+            super().__init__()
+            self.left = n
+
+        def run(self, args):
+            if "sh" in args and "unshare" not in args and self.left:
+                self.left -= 1
+                self.calls.append(args[1:])
+                return 0, late.encode()
+            return super().run(args)
+    w = Late(1)
+    r = _go(env, w)
+    assert r["state"] == "done" and any("looking again" in x and "eth0" in x for x in r["log"]), r["error"]
+    w = Late(99)
+    r = _go(env, w)
+    assert r["state"] == "failed" and w.proc is None and not w.distros
+    assert "No network (interfaces up: eth0)" in r["error"] and "/mnt/wsl" not in r["error"]
+    assert [c[0] for c in w.calls].count("--terminate") == 2           # started again once, then destroyed
+
+
+def test_a_loop_that_only_counts_instructions_is_noticed(monkeypatch) -> None:
+    from docutracex.dynamic import queue
+    monkeypatch.setattr(runs, "STALL", 0.5)
+    code = ("import json, sys, time\nsys.stdin.buffer.read()\n"
+            "for i in range(8):\n    print('@@DTX progress ' + json.dumps({'phase': 'running', 'calls': 0,"
+            " 'instructions': i * 1000 + 1}), flush=True)\n    time.sleep(0.2)\n"
+            "print('@@DTX result {}', flush=True)\n")
+    proc = subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    out, seen = {"state": "", "error": ""}, []
+    runs._talk(proc, b"x", out, 30, None, seen.append, lambda: None, lambda: None)
+    assert any("quiet" in p for p in seen) and not any("stalled" in p for p in seen)
+    assert any("No new API call" in w for w in out["warnings"])
+    assert "no new API call for" in queue.detail({"phase": "running", "elapsed": 200, "calls": 0, "instructions": 9, "quiet": 130})

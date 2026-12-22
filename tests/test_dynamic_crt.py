@@ -204,3 +204,10 @@ def test_usage_again_with_arguments_and_values_only_in_the_arguments(tmp_path) -
     assert t["usage_hint"]["given"] and t["summary"]["needs_arguments"]
     assert any("did not accept" in h["text"] for h in t["highlights"])
     assert not [i for i in t["iocs"] if "test.example" in str(i["value"])]
+
+
+def test_a_run_that_ends_at_the_limit_without_calls_says_so(tmp_path) -> None:
+    rep = {"runs": [{"type": "module_entry", "instruction_count": 1200000, "api_call_count": 0, "events": [],
+                     "error": {"type": "per_run_time_limit", "pc": 0x401000}}]}
+    t = trace.build({"tool": "speakeasy", "report": rep}, tmp_path / "t")
+    assert any("without a single API call" in h["text"] and "0x401000" in h["text"] for h in t["highlights"])

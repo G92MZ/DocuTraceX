@@ -30,6 +30,7 @@ PREFIX = "dtx-run-"
 DEFAULT_TIMEOUT = 30 * 60
 MAX_TIMEOUT = 2 * 3600
 GRACE = 90
+RECHECK_WAIT = 5                  # seconds before checking again a copy whose network was still on
 XTOOLS: dict = {}                 # tests only: stand-ins for box-js / pwsh / box-ps paths
 RESCUE = 30                     # after Stop, the runner reports what it saw if the emulator has not stopped
 STALL = 120                     # no new API call, instruction or phase for this long: the run looks stuck
@@ -1051,9 +1052,23 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
         prep.step("checking the copy")
         checks = hardening.check(distro, run, exe)
         prep.check()
+        # the network is turned off by the boot command, which WSL does not wait for: when that is all that fails, look
+        # again a little later, and a last time after starting the copy again. It never runs without passing.
+        for again in (1, 2):
+            bad = {c["id"] for c in hardening.blocking(checks["checks"])}
+            if checks["ready"] or not bad or not bad <= hardening.BOOT_CHECKS:
+                break
+            log.append(f"check {again} of the copy failed: {hardening.failure(checks['checks'])}; "
+                       + ("looking again" if again == 1 else "starting the copy again"))
+            prep.step(f"checking the copy again ({again + 1} of 3)")
+            if again == 2:
+                run([exe, "--terminate", distro])
+            time.sleep(RECHECK_WAIT)
+            prep.check()
+            checks = hardening.check(distro, run, exe)
+            prep.check()
         if not checks["ready"]:
-            failed = [c["label"] for c in checks["checks"] if not c["ok"]]
-            raise RuntimeError(checks["error"] or "The copy does not pass the checks: " + "; ".join(failed))
+            raise RuntimeError(checks["error"] or "The copy does not pass the checks: " + hardening.failure(checks["checks"]))
         log.append("hardening checks passed on the copy")
         # only the global WSL ones (.wslconfig, WSL version): the VM-level ones (interop registration, /mnt/wsl…) are already shut out
         # of the run, as "Each run is isolated" verified just above
@@ -1178,7 +1193,7 @@ def _talk(proc, data: bytes, out: dict, timeout: int, cancel, on_progress, soft_
             pass
 
     flood = threading.Event()
-    seen = {"key": None, "since": time.monotonic(), "worst": 0.0}
+    seen = {"key": None, "since": time.monotonic(), "worst": 0.0, "calls": None, "quiet_since": time.monotonic(), "quiet": 0.0}
 
     def progress(p: dict) -> None:
         # "not responding": the same counters for STALL seconds while it runs (a loop the emulator does not
@@ -1190,6 +1205,15 @@ def _talk(proc, data: bytes, out: dict, timeout: int, cancel, on_progress, soft_
         if p.get("phase") == "running" and now - seen["since"] >= STALL:
             p = dict(p, stalled=round(now - seen["since"]))
             seen["worst"] = max(seen["worst"], now - seen["since"])
+        # instructions go on but no API call comes: a busy loop (jmp $) looks like this, and so does a protector
+        # decoding itself, so it is told apart from a hang
+        calls = (p.get("phase"), p.get("calls"))
+        if calls != seen["calls"]:
+            seen.update(calls=calls, quiet_since=now)
+        elif p.get("phase") == "running" and p.get("instructions") and now - seen["quiet_since"] >= STALL:
+            seen["quiet"] = max(seen["quiet"], now - seen["quiet_since"])
+            if not p.get("stalled"):
+                p = dict(p, quiet=round(now - seen["quiet_since"]))
         if on_progress:
             on_progress(p)
 
@@ -1260,6 +1284,10 @@ def _talk(proc, data: bytes, out: dict, timeout: int, cancel, on_progress, soft_
         out.setdefault("warnings", []).append(
             f"No visible progress for {round(seen['worst'] / 60, 1)} min while it ran (no new API call or instruction): "
             f"the sample may loop in code the emulator does not count, or the emulator hung.")
+    elif seen["quiet"]:
+        out.setdefault("warnings", []).append(
+            f"No new API call for {round(seen['quiet'] / 60, 1)} min while it kept executing: a busy loop (anti-emulation "
+            f"stall) or a long decoding routine (a protector's loader).")
     for line in lines:
         if line.startswith(b"@@DTX result "):
             try:

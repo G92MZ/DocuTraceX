@@ -35,6 +35,9 @@ def detail(p: dict) -> str:
         parts.append(f"last: {p['last']}")
     if p.get("stalled"):
         parts.append(f"⚠ no progress for {_clock(p['stalled'])}: it may be stuck (Stop keeps what was seen)")
+    elif p.get("quiet"):
+        parts.append(f"⚠ no new API call for {_clock(p['quiet'])}: a busy loop or a long decoding "
+                     "(Stop keeps what was seen)")
     return " · ".join(x for x in parts if x)
 
 

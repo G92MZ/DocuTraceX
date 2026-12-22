@@ -808,6 +808,25 @@ $BridgeDll = [IO.Path]::ChangeExtension($Bridge, '.dll')
 Microsoft.PowerShell.Utility\Add-Type -TypeDefinition (Get-Content -Raw $Bridge) -Language CSharp -OutputAssembly $BridgeDll
 Microsoft.PowerShell.Utility\Add-Type -Path $BridgeDll
 [WinMockBridge]::Init($Req, $Resp)
+# Windows' environment (this pwsh runs on Linux, where $env:TEMP is empty and names are case-sensitive), and Join-Path
+# with its rules: the cmdlet fails on a drive that does not exist here
+foreach ($kv in @{ TEMP = 'C:\Users\user\AppData\Local\Temp'; TMP = 'C:\Users\user\AppData\Local\Temp'
+    APPDATA = 'C:\Users\user\AppData\Roaming'; LOCALAPPDATA = 'C:\Users\user\AppData\Local'
+    USERPROFILE = 'C:\Users\user'; PUBLIC = 'C:\Users\Public'; PROGRAMDATA = 'C:\ProgramData'
+    ALLUSERSPROFILE = 'C:\ProgramData'; PROGRAMFILES = 'C:\Program Files'; WINDIR = 'C:\Windows'
+    SYSTEMROOT = 'C:\Windows'; SYSTEMDRIVE = 'C:'; HOMEDRIVE = 'C:'; COMSPEC = 'C:\Windows\System32\cmd.exe'
+    USERNAME = 'user'; COMPUTERNAME = 'DESKTOP-PC'; USERDOMAIN = 'DESKTOP-PC'; OS = 'Windows_NT'
+    PROCESSOR_ARCHITECTURE = 'AMD64' }.GetEnumerator()) {
+  foreach ($n in $kv.Key, $kv.Key.ToLower(), ($kv.Key.Substring(0, 1) + $kv.Key.Substring(1).ToLower())) {
+    [Environment]::SetEnvironmentVariable($n, $kv.Value) } }
+foreach ($n in 'AppData', 'LocalAppData', 'UserProfile', 'ProgramData', 'ProgramFiles', 'WinDir', 'SystemRoot', 'SystemDrive',
+               'ComSpec', 'UserName', 'ComputerName') {
+  [Environment]::SetEnvironmentVariable($n, [Environment]::GetEnvironmentVariable($n.ToUpper())) }
+function global:Join-Path { param([Parameter(Position=0, ValueFromPipeline=$true)][string[]]$Path, [Parameter(Position=1)][string]$ChildPath,
+    [Parameter(Position=2, ValueFromRemainingArguments=$true)][string[]]$AdditionalChildPath, [switch]$Resolve, $Credential)
+  process { foreach ($p in $Path) {
+    if ($p.StartsWith('/')) { $r = $p; foreach ($c in @($ChildPath) + @($AdditionalChildPath)) { if ($c) { $r = [IO.Path]::Combine($r, $c.TrimStart('/', '\')) } }; $r }
+    else { $r = $p; foreach ($c in @($ChildPath) + @($AdditionalChildPath)) { if ($c) { $r = $r.TrimEnd('\', '/') + '\' + $c.TrimStart('\', '/') } }; $r } } } }
 function global:Add-Type {
   param([string]$Name, [string]$Namespace, [string[]]$MemberDefinition, [string]$TypeDefinition,
         [string[]]$UsingNamespace, [string[]]$AssemblyName, [string[]]$ReferencedAssemblies, [string]$Language,

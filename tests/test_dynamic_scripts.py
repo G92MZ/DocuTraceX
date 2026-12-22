@@ -225,3 +225,32 @@ def test_box_js_own_code_is_not_a_dump_of_the_script(env) -> None:
     """))
     _r, t = _run(env, b"// factura 2026-0187\r\nvar sh = new ActiveXObject('WScript.Shell');", "factura.js")
     assert sorted(d["name"] for d in t["dumps"] if d["name"].endswith(".js")) == ["00000000-0003.js", "9f8e7d6c-0000.js"]
+
+
+def test_box_ps_lone_values_paths_and_its_own_process() -> None:
+    """box-ps writes a lone URL as a string, its disk as /C_DRIVE, and starts the script with ``timeout … pwsh``."""
+    tmp = "/C_DRIVE/Users/victim/AppData/Local/Temp/factura_update.exe"
+    rep = {"Actions": [
+        {"Behaviors": ["file_system"], "SubBehaviors": ["file_write"], "Actor": "[System.IO.File]::WriteAllBytes",
+         "Line": "x", "BehaviorProps": {"paths": tmp}},
+        {"Behaviors": ["network"], "Actor": "Invoke-WebRequest", "Line": "iwr $u",
+         "BehaviorProps": {"uri": "https://factura-sync.example.net/pago.php"}},
+        {"Behaviors": ["file_exec"], "SubBehaviors": ["start_process"], "Actor": "Start-Process", "Line": "Start-Process $p",
+         "BehaviorProps": {"files": [tmp]}, "Parameters": {"FilePath": tmp, "ArgumentList": ["FACTURA20260187"]}}]}
+    t: dict = {k: [] for k in ("calls", "network", "files", "processes", "log")}
+    trace._boxps(rep, t)
+    win = "C:\\Users\\victim\\AppData\\Local\\Temp\\factura_update.exe"
+    assert [n["url"] for n in t["network"]] == ["https://factura-sync.example.net/pago.php"]
+    assert [f["path"] for f in t["files"]] == [win]
+    assert t["processes"][0]["command_line"] == win + " FACTURA20260187"
+    ev = [{"api": "powershell.IO.File.WriteAllBytes", "args": [win.replace("victim", "user"), "133 bytes"]},
+          {"api": "powershell.Start-Process", "args": [win.replace("victim", "user"), "FACTURA20260187"]},
+          {"api": "powershell.Invoke-WebRequest", "args": ["https://factura-sync.example.net/pago.php"]}]
+    c = _inside("_any_user", "_ps_compare")["_ps_compare"](rep, ev)
+    assert len(c["both"]) == 2 and not c["only_boxps"] and not c["only_docutracex"]
+    own = {"pid": 55, "comm": "timeout", "parent": "pwsh",
+           "cmdline": "/usr/bin/timeout --foreground 1770 pwsh -noni ./working_36/harnessed_script.ps1"}
+    assert trace.watch_split({"processes": [own]})[0] == {}
+    # anything else, or a second one, stays a possible escape
+    other = dict(own, pid=60, cmdline="/usr/bin/timeout 5 sh -c id")
+    assert trace.watch_split({"processes": [own, other, dict(own, pid=61)]})[0]["processes"] == [other, dict(own, pid=61)]
