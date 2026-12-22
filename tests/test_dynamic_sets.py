@@ -63,6 +63,38 @@ def test_trace_marks_loaded_companions(tmp_path) -> None:
     assert any("version.dll loaded from the sample's own folder" in h["text"] for h in t["highlights"])
 
 
+def test_trace_marks_companions_the_sample_read(tmp_path) -> None:
+    own = "C:\\Users\\Public\\Downloads\\"
+    ev = [{"event": "file_read", "path": own + "factura.cfg", "size": 75, "pos": {}},
+          {"event": "file_read", "path": "C:\\Windows\\other.dat", "size": 3, "pos": {}}]
+    t = trace.build({"tool": "speakeasy", "companions": [{"name": "factura.cfg", "size": 75}, {"name": "other.dat", "size": 3}],
+                     "report": {"processes": [{"pid": 1, "path": own + "app.exe"}],
+                                "runs": [{"type": "module_entry", "events": ev}]}}, tmp_path)
+    assert [c["read"] for c in t["companions"]] == [True, False]        # the other one is not in its folder
+    assert [h["text"] for h in t["highlights"]] == ["factura.cfg read by the sample from its own folder (75 bytes)"]
+
+
+@pytest.mark.parametrize(("api", "cat"), [
+    ("msvcrt.fopen", "file"), ("msvcrt._wfopen", "file"), ("ucrtbase.fread", "file"), ("msvcr100._unlink", "file"),
+    ("msvcrt.system", "process"), ("msvcrt._wsystem", "process"), ("msvcrt._sleep", "anti-analysis"),
+    ("msvcrt._register_onexit_function", "other"), ("msvcrt.memcpy", "other"),
+    ("kernel32.ReadFile", "file"), ("advapi32.RegOpenKeyExW", "registry")])
+def test_c_runtime_calls_have_their_category(api: str, cat: str) -> None:
+    assert trace.category(api) == cat
+
+
+def test_box_ps_line_and_values_are_not_one_command(tmp_path) -> None:
+    exe = "/C_DRIVE/Users/victim/AppData/Local/Temp/factura_update.exe"
+    acts = [{"Behaviors": ["network"], "Actor": "Invoke-WebRequest", "BehaviorProps": {"uri": "https://factura-sync.example.net/pago.php"},
+             "Line": "try { Invoke-WebRequest -Uri $u -UseBasicParsing | Out-Null } catch { }"},
+            {"Behaviors": ["file_exec"], "SubBehaviors": ["start_process"], "Actor": "Start-Process", "BehaviorProps": {"files": [exe]},
+             "Parameters": {"FilePath": exe, "ArgumentList": ["FACTURA20260187"]},
+             "Line": "Start-Process -FilePath $p -ArgumentList 'FACTURA20260187'"}]
+    t = trace.build({"tool": "box-ps", "report": {"Actions": acts}}, tmp_path)
+    got = {(i["type"], i["value"]) for i in t["iocs"]}
+    assert ("url", "https://factura-sync.example.net/pago.php") in got and not [v for k, v in got if k == "command"]
+
+
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "cases_dir", tmp_path / "cases")
