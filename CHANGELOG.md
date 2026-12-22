@@ -1,3 +1,12 @@
+## 1.418.0 — 2026-12-22 (#541)
+
+**innounp retired: DocuTraceX's own Inno Setup extractor covers it**
+
+- innounp is no longer downloaded or run, and Diagnostics no longer asks for it. The own extractor was checked on 24 real installers (Inno Setup, Git, Audacity, VSCodium), data versions 5.5.7 to 7.2: every file matches its hash.
+- innoextract only runs for installers the own extractor cannot open (before Inno Setup 5.4.2, 2011): the others are no longer unpacked twice (Git for Windows: 7 s instead of 11).
+- An installer with a damaged file keeps all the others, and says which one failed.
+- You can delete the `tools/innounp/` folder. Older analyses still show their comparison.
+
 ## 1.417.0 — 2026-12-22 (#540)
 
 **Inno Setup installers extracted with DocuTraceX's own code**

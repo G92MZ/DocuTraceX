@@ -1,5 +1,5 @@
 """Inno Setup's compiled ``[Code]``: the RemObjects Pascal Script bytecode (``IFPS``)
-that innounp extracts as ``embedded/CompiledCode.bin``.
+kept as ``embedded/CompiledCode.bin`` when the setup is unpacked.
 
 The script is where an installer does its own work — a downloader asks a server
 what to fetch, downloads and runs it, writes the registry… Statically, without
