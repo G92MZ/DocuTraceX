@@ -45,7 +45,8 @@ _TIMEOUT = tmo(180)
 
 # OfficeMalScanner prints a "Malicious Index = N" summary line.
 _MALICIOUS_INDEX = re.compile(r"Malicious Index\s*=\s*(\d+)", re.IGNORECASE)
-_SHELLCODE_HINT = re.compile(r"shellcode|FS:\[30h\]|API-Name string|PE-Header", re.IGNORECASE)
+_SHELLCODE_HINT = re.compile(r"shellcode|(?:FS:\[30h\]|API-Hashing|CALL next/POP|FSTENV \[esp-12\]|encrypted MZ/PE)"
+                             r"[^\n]*signature found|encrypted MZ/PE signature found", re.IGNORECASE)
 
 
 def oms_dir() -> Path:
