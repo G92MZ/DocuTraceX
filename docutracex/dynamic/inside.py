@@ -1594,10 +1594,25 @@ BOXJS = _XT.get("boxjs") or "/opt/dtx/box-js/node_modules/box-js/run.js"
 OWN_JS: dict = {}                     # the own WSH model's events when box-js also runs
 
 
+def _any_user(x: str) -> str:
+    """A lower-case path or command with the profile folder's name taken out: each model invents its own user
+    (box-js SYSOP1~1, ours user), so the same file under both must compare equal. Public / Default are real folders."""
+    return _re.sub(r'\b([a-z]:\\+users\\+)(?!(?:public|default|all users)\\)[^\\/:*?"<>|]+(?=\\)', r"\1<user>", x)
+
+
+def _boxjs_own(code: bytes, boilerplate: str) -> bool:
+    """A .js box-js saved that is its own and not the script's: the whole program it runs (its patches and boilerplate
+    around the sample), or a bare word that is the value of one of its boilerplate variables ("x64")."""
+    if b"__PATCH_CODE_ADDED__" in code:
+        return True
+    word = code.strip().decode("latin-1")
+    return bool(_re.fullmatch(r"[\w$.]{1,40}", word)) and (f'"{word}"' in boilerplate or f"'{word}'" in boilerplate)
+
+
 def _ps_compare(report: dict, events: list) -> dict:
     """URLs, processes and written paths: box-ps's report against winmock's PowerShell recorders."""
     def norm(x) -> str:
-        return _re.sub(r"\s+", " ", str(x)).strip().strip("'\"").lower()[:300]
+        return _any_user(_re.sub(r"\s+", " ", str(x)).strip().strip("'\"").lower())[:300]
     theirs = set()
     for a in report.get("Actions") or [] if isinstance(report, dict) else []:
         props = a.get("BehaviorProps") or {}
@@ -1653,7 +1668,7 @@ def _wsh_keep(events: list, keep) -> None:
 def _wsh_compare(iocs: list, events: list) -> dict:
     """Commands, URLs and written files: box-js IOC.json against the own WSH model."""
     def norm(x) -> str:
-        return _re.sub(r"\s+", " ", str(x)).strip().lower()[:300]
+        return _any_user(_re.sub(r"\s+", " ", str(x)).strip().lower())[:300]
     theirs = set()
     for i in iocs:
         v = i.get("value") if isinstance(i, dict) else None
@@ -1981,6 +1996,12 @@ def run_script():
                 except UnicodeEncodeError:
                     raw = c.encode("utf-8")
                 names[hashlib.md5(raw).hexdigest()] = str(v.get("file") or "")
+        boiler = ""
+        try:
+            with open(os.path.join(os.path.dirname(BOXJS), "boilerplate.js"), encoding="utf-8", errors="replace") as f:
+                boiler = f.read()
+        except OSError:
+            pass
         for fn in sorted(os.listdir(rdir)) if rdir else []:
             p = os.path.join(rdir, fn)
             if not os.path.isfile(p) or fn.endswith((".json", ".log")):
@@ -1988,7 +2009,8 @@ def run_script():
             with open(p, "rb") as f:
                 data = f.read()
             if fn.endswith(".js"):
-                keep(f"snippets/{fn}", data, "code the script built and ran (eval / Function / new script)")
+                if not _boxjs_own(data, boiler):
+                    keep(f"snippets/{fn}", data, "code the script built (eval / Function / new script) or held in a variable")
                 continue
             path = names.get(hashlib.md5(data).hexdigest(), "")
             base = re.sub(r"[^A-Za-z0-9._ -]+", "_", path.replace("/", "\\").rsplit("\\", 1)[-1]).strip(" .") or fn

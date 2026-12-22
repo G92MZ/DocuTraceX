@@ -469,7 +469,10 @@ def _resolve(code: str, loc: str, alt: str | None) -> dict[str, Any] | None:
 def _compare_wsh(boxjs_events: list[dict[str, Any]], sandbox_log: list[dict[str, Any]]) -> dict[str, list[str]]:
     """Commands, URLs and written files seen by box-js vs the STPyV8 sandbox's WSH model."""
     def norm(x: str) -> str:
-        return re.sub(r"\s+", " ", str(x)).strip().lower()[:300]
+        x = re.sub(r"\s+", " ", str(x)).strip().lower()
+        # each model invents its own user name: the same file in both profiles is the same file
+        return re.sub(r'\b([a-z]:\\+users\\+)(?!(?:public|default|all users)\\)[^\\/:*?"<>|]+(?=\\)',
+                      r"\1<user>", x)[:300]
     theirs = {norm(e.get("detail", "")) for e in boxjs_events if e.get("kind") in ("command", "network", "writes")}
     ours: set[str] = set()
     for e in sandbox_log:

@@ -1,3 +1,10 @@
+## 1.411.0 — 2026-12-22 (#533)
+
+**The comparison with box-js counts the same file as the same**
+
+- Each tool invents its own Windows user name, so a script that wrote to `%TEMP%` looked as if box-js and DocuTraceX had seen different files. The user folder is now ignored when comparing (also with box-ps, and in the static analysis).
+- The dumps of a JScript run no longer include box-js's own code (a `.js` of about 95 KB and a 3-byte one) as if the script had built it.
+
 ## 1.410.0 — 2026-12-22 (#532)
 
 **Dynamic notices when a program rejects the arguments, and stops listing your own arguments as indicators**

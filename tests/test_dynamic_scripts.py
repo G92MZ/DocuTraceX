@@ -187,3 +187,41 @@ def test_own_model_compared_with_box_js(env) -> None:
     cmp = r["result"]["boxjs_compare"]
     assert set(cmp) == {"both", "only_boxjs", "only_docutracex"}
     assert "https://factura-sync.example.net/pago.php" in cmp["both"] + cmp["only_docutracex"]
+
+
+def _inside(*names: str) -> dict:
+    """Functions of the runner on their own (inside.py runs in the sandbox and cannot be imported)."""
+    import re
+    src = (Path(runs.__file__).parent / "inside.py").read_text(encoding="utf-8")
+    ns: dict = {"_re": re, "json": json}
+    for n in names:
+        exec(compile(re.search(rf"^def {n}\(.*?(?=^\S)", src, re.S | re.M).group(), n, "exec"), ns)
+    return ns
+
+
+def test_the_same_file_under_each_models_own_user_is_the_same() -> None:
+    from docutracex.parsers import javascript
+    a, b = "C:\\Users\\SYSOP1~1\\AppData\\Local\\Temp\\", "C:\\Users\\user\\AppData\\Local\\Temp\\"
+    iocs = [{"type": "FileWrite", "value": {"file": a + "factura_runner.exe"}},
+            {"type": "Run", "value": {"command": f'"{a}factura_runner.exe" "{a}FACTURA20260187"'}},
+            {"type": "FileWrite", "value": {"file": "C:\\Users\\Public\\factura.vbs"}}]
+    ours = [{"kind": "drop_b64", "name": b + "factura_runner.exe", "args": [""]},
+            {"kind": "call", "name": "WScript.Shell.Run", "args": [f'"{b}factura_runner.exe" "{b}FACTURA20260187"', "0"]},
+            {"kind": "drop", "name": b + "factura.vbs", "args": [""]}]
+    theirs = [{"kind": "command" if i["type"] == "Run" else "writes",
+               "detail": i["value"].get("command") or i["value"].get("file")} for i in iocs]
+    for c in (_inside("_any_user", "_wsh_compare")["_wsh_compare"](iocs, ours), javascript._compare_wsh(theirs, ours)):
+        assert len(c["both"]) == 2, c
+        # Public is a real folder, not an invented user: a file there is not the one in the profile
+        assert c["only_boxjs"] == ["c:\\users\\public\\factura.vbs"] and len(c["only_docutracex"]) == 1
+
+
+def test_box_js_own_code_is_not_a_dump_of_the_script(env) -> None:
+    (env / "boilerplate.js").write_text('var arch = "x64";\n')
+    (env / "boxjs.py").write_text(BOXJS + textwrap.dedent("""
+        open(os.path.join(r, "00000000-0001.js"), "w").write("let __PATCH_CODE_ADDED__ = true;\\nvar sh = 1;")
+        open(os.path.join(r, "00000000-0002.js"), "w").write("x64")
+        open(os.path.join(r, "00000000-0003.js"), "w").write("Factura0187")
+    """))
+    _r, t = _run(env, b"// factura 2026-0187\r\nvar sh = new ActiveXObject('WScript.Shell');", "factura.js")
+    assert sorted(d["name"] for d in t["dumps"] if d["name"].endswith(".js")) == ["00000000-0003.js", "9f8e7d6c-0000.js"]
