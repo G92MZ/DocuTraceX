@@ -1,3 +1,12 @@
+## 1.419.0 — 2026-12-23 (#542)
+
+**Script loaders that waste time are followed to their download**
+
+- VBScript: loops of millions of rounds that only burn time are worked out at once, and loops that wait for the clock too. These scripts used up the time limit and stopped there; now they take under a second.
+- A script handed to PowerShell through an environment variable (`echo %VAR% | powershell -`) is opened as a stage, with nothing written to disk.
+- PowerShell: string decoders inside a `for (;;)` run to their end, short pieces of code run once per string instead of once, and `New-Object -Com` shows the URL it asks for. A wait that never ends here is skipped.
+- Very large PowerShell files with nested parentheses are read in seconds instead of minutes.
+
 ## 1.417.0 — 2026-12-22 (#540)
 
 **Inno Setup installers extracted with DocuTraceX's own code**

@@ -400,8 +400,14 @@ ENV_MACHINE = {"USERNAME": "the victim's user name", "COMPUTERNAME": "the victim
 _LIB_UNKNOWN = "not defined in the script (a library or the page)"
 
 
-def _expand_env(s: str) -> str:
-    return re.sub(r"%([A-Za-z_][\w()]*)%", lambda m: ENV.get(m.group(1).upper(), m.group(0)), s)
+def _expand_env(s: str, own: dict[str, Any] | None = None) -> str:
+    """``%NAME%`` → its value: the variables the script set itself (``own``) first, then the usual Windows ones."""
+    def val(m: re.Match) -> str:
+        u = m.group(1).upper()
+        if own and u in own and not isinstance(own[u], Unk):
+            return to_str(own[u])
+        return ENV.get(u, m.group(0))
+    return re.sub(r"%([A-Za-z_][\w()]*)%", val, s)
 
 
 # --- the interpreter -----------------------------------------------------------------------------
@@ -412,6 +418,7 @@ class Interp:  # noqa: PLR0904
         self.sinks = sinks
         self.source = source
         self.top_source = source
+        self.proc_env: dict[str, Any] = {}      # WScript.Shell.Environment("Process"): what the script set there
         self.gscope = Scope(func=True)
         self.steps = 0
         self.t0 = time.monotonic()
@@ -2423,14 +2430,24 @@ class Interp:  # noqa: PLR0904
                 self.sinks.unresolved_(self.text(node), cmd.why, "the command it runs is computed at run time", line)
             return 0
         text = to_str(cmd)
-        if not commands.launch(self.sinks, text, rec(cmd), line, via):
+        recipe = rec(cmd)
+        if self.proc_env:                        # the program it starts inherits the variables the script set
+            # %NAME%, ^%NAME^% (expanded by the second cmd of a pipe) and !NAME! (cmd /v:on)
+            names = {n: re.compile(rf"\^?%{re.escape(n)}\^?%|!{re.escape(n)}!", re.I) for n in self.proc_env}
+            used = [n for n, rx in names.items() if not isinstance(self.proc_env[n], Unk) and rx.search(text)]
+            if used:
+                for n in used:
+                    text = names[n].sub(lambda _m, v=to_str(self.proc_env[n]): v, text)
+                longest = max((self.proc_env[n] for n in used), key=lambda v: len(to_str(v)))
+                recipe = (rec(longest) or recipe) + (f"process environment %{'%, %'.join(used)}%",)
+        if not commands.launch(self.sinks, text, recipe, line, via):
             for d in self.sinks.downloads:
                 dest = d.get("saved_to") or ""
                 if dest and dest.lower().rsplit("\\", 1)[-1] in text.lower():
                     d["use"] = d["use"] + f", then runs it ({via})" if "runs it" not in d["use"] else d["use"]
             if len(text) > 120:
                 n = len(self.sinks.stages)
-                self.sinks.exec_(Value("str", text, rec(cmd)), via, line)
+                self.sinks.exec_(Value("str", text, recipe), via, line)
                 if len(self.sinks.stages) > n:
                     self.sinks.stages[-1].ext = ".bat"
         return 0
@@ -2534,6 +2551,12 @@ class Interp:  # noqa: PLR0904
                     return UNDEF
                 return mth(sc_run)
             return mth(lambda a, n: UNDEF)
+        if kind == "EnvBlock":                         # Environment("Process"): read, set and passed on by Run / Exec
+            if kl == "item":
+                return mth(lambda a, n: self.env(to_str(a[0]) if a else ""))
+            if kl == "remove":
+                return mth(lambda a, n: self.proc_env.pop(to_str(a[0]).upper(), UNDEF) and UNDEF if a else UNDEF)
+            return UNDEF
         if kind == "MsiSession":                       # Windows Installer's Session (a custom action script)
             from . import msisession
             if kl == "property":
@@ -3179,12 +3202,14 @@ class Interp:  # noqa: PLR0904
                 if isinstance(s, Unk):
                     return s
                 m = re.fullmatch(r"\s*%([A-Za-z_][\w()]*)%\s*", to_str(s))
+                if m and m.group(1).upper() in self.proc_env:
+                    return self.proc_env[m.group(1).upper()]
                 if m and m.group(1).upper() not in ENV and m.group(1).upper() not in ENV_MACHINE:
                     return Unk(f"the environment variable {m.group(1)}")
-                return step(s, "", _expand_env(to_str(s)))
+                return step(s, "", _expand_env(to_str(s), self.proc_env))
             return mth(exp)
         if kl == "environment":
-            return mth(lambda a, n: Host("callable", fn=lambda this, args, n2: self.env(to_str(args[0]) if args else "")))
+            return mth(lambda a, n: Host("EnvBlock"))
         if kl == "regread":
             return mth(lambda a, n: Unk(f"the registry value {to_str(a[0]) if a else ''}"))
         if kl in ("regwrite", "regdelete", "popup", "sendkeys", "appactivate", "logevent"):
@@ -3208,6 +3233,8 @@ class Interp:  # noqa: PLR0904
 
     def env(self, name: str) -> Any:
         u = name.upper()
+        if u in self.proc_env:
+            return self.proc_env[u]
         if u in ENV:
             return ENV[u]
         if u in ENV_MACHINE:

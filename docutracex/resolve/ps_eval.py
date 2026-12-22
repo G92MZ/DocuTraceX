@@ -35,6 +35,7 @@ MAX_STEPS = 60_000_000   # bounded by MAX_SECONDS; multi-layer ciphers in PowerS
 MAX_SECONDS = 90.0
 MAX_LOOP = 2_000_000          # iterations of one loop
 MAX_FOREVER = 3               # iterations of a loop whose condition is a constant true
+MAX_RERUNS = 5000             # times one short piece of code handed to Invoke-Expression & co. is evaluated
 MAX_DEPTH = 12                # code evaluated inline (Invoke-Expression of Invoke-Expression…)
 MAX_CALL_DEPTH = 64
 
@@ -320,6 +321,29 @@ AUTOMATIC = {
 }
 
 
+def _leaves(body: Any) -> bool:
+    """The statements can leave the loop they are in (``break``, ``return``, ``exit``, ``throw``)."""
+    if isinstance(body, tuple):
+        return bool(body) and (body[0] in ("break", "return", "exit", "throw") or any(_leaves(x) for x in body[1:]))
+    return isinstance(body, list) and any(_leaves(x) for x in body)
+
+
+class _Still:
+    """Notices a loop that waits for something that will not happen here (``while (!$done) { sleep }``): looked at
+    now and then, two rounds in a row that leave every variable as it was mean that the rest will too."""
+
+    def __init__(self, it: "Interp") -> None:
+        self.it, self.last = it, None
+
+    def __call__(self, n: int) -> bool:
+        if n < 4 or n & (n - 1) and (n - 1) & (n - 2):          # 4, 5, 8, 9, 16, 17, 32, 33…
+            return False
+        now = self.it.state()
+        same = now == self.last
+        self.last = now
+        return same
+
+
 class Interp:
     def __init__(self, sinks: Sinks, source: str = "") -> None:
         self.sinks = sinks
@@ -336,7 +360,7 @@ class Interp:
         self.depth = 0
         self.call_depth = 0
         self.errors: list[str] = []
-        self.ran_inline: set[str] = set()
+        self.ran_inline: dict[str, int] = {}        # sha256 of the code -> times run
         self.assigned: dict[str, str] = {}          # variable -> sha256 of the value when assigned
         self.tracked: dict[str, Any] = {}           # variable -> its last value (any scope)
 
@@ -421,6 +445,25 @@ class Interp:
         if not self.steps & 0x3FFF and time.monotonic() - self.t0 > MAX_SECONDS:
             raise Limit("time limit")
 
+    def state(self) -> tuple:
+        """Everything a loop can change, in a form two rounds can be compared by."""
+        def of(v: Any, depth: int = 0) -> Any:
+            if isinstance(v, (RBytes, bytearray)):
+                return "bytes", hash(bytes(v))
+            if v is None or isinstance(v, (str, int, float)):
+                return type(v).__name__, v
+            if isinstance(v, (list, dict)):
+                if depth > 3 or len(v) > 100_000:
+                    return type(v).__name__, len(v), id(v)
+                return tuple(of(x, depth + 1) for x in (v.items() if isinstance(v, dict) else v))
+            if isinstance(v, tuple):
+                return tuple(of(x, depth + 1) for x in v)
+            if isinstance(v, Unk):
+                return "?", v.why
+            return type(v).__name__, getattr(v, "kind", "")
+        return (len(self.sinks.stages), len(self.sinks.downloads), len(self.functions),
+                tuple((k, of(v)) for sc in self.scopes for k, v in sc.items()))
+
     # -- scopes -------------------------------------------------------------------------------
     def get(self, name: str, line: int | None = None) -> Any:
         n = name.lower()
@@ -450,6 +493,8 @@ class Interp:
 
     def set(self, name: str, value: Any) -> None:
         n = name.lower()
+        if n in ("null", "true", "false"):              # ``$null = ++$i`` throws the value away
+            return
         scope = self.scopes[-1]
         for p in ("script:", "global:"):
             if n.startswith(p):
@@ -526,6 +571,8 @@ class Interp:
         elif k == "do":
             body, cond, until = st[2], st[3], st[4]
             n = 0
+            cap = self._loop_cap(None if self._never_ends(cond, until) else cond, body)
+            still = _Still(self)
             while True:
                 n += 1
                 try:
@@ -535,13 +582,14 @@ class Interp:
                 except _Continue:
                     pass
                 c = self.truth(self.eval(cond))
-                if c is None or (c if until else not c) or n >= self._loop_cap(cond):
+                if c is None or (c if until else not c) or n >= cap or still(n):
                     break
         elif k == "for":
             if st[2]:
                 self.statement(st[2] if st[2][0] in ("assign", "expr") else ("expr", line, st[2]), [])
             n = 0
-            cap = self._loop_cap(st[3])
+            cap = self._loop_cap(st[3], [*st[5], *([st[4]] if st[4] else [])])
+            still = _Still(self)
             while True:
                 if st[3] is not None:
                     c = self.truth(self.eval(st[3]))
@@ -550,7 +598,7 @@ class Interp:
                     if not c:
                         break
                 n += 1
-                if n > cap:
+                if n > cap or still(n):
                     break
                 try:
                     self.emit_all(out, self.block(st[5]))
@@ -627,15 +675,24 @@ class Interp:
     def emit_all(self, out: list, items: list) -> None:
         out.extend(items)
 
-    def _loop_cap(self, cond: Any) -> int:
-        # a loop on a constant true ("watch" loops) runs a few rounds: what it computes is the same
-        if cond is None or (cond[0] == "var" and cond[2].lower() == "true") or (cond[0] == "num" and cond[2]):
-            return MAX_FOREVER
+    @staticmethod
+    def _never_ends(cond: Any, until: bool) -> bool:
+        while cond and cond[0] == "paren":
+            cond = cond[2]
+        return bool(cond) and ((cond[0] == "var" and cond[2].lower() == ("false" if until else "true"))
+                               or (cond[0] == "num" and bool(cond[2]) is not until))
+
+    def _loop_cap(self, cond: Any, body: Any = None) -> int:
+        """A loop on a constant true ("watch" loops) runs a few rounds: what it computes is the same. One that ends
+        itself (``for (;;) { …; if (…) { continue } else { break } }``: a string decoder) runs like any other."""
+        if cond is None or self._never_ends(cond, False):
+            return MAX_LOOP if _leaves(body) else MAX_FOREVER
         return MAX_LOOP
 
     def loop(self, out: list, cond: Any, body: list, line: int) -> None:
         n = 0
-        cap = self._loop_cap(cond)
+        cap = self._loop_cap(cond, body)
+        still = _Still(self)
         while True:
             c = self.truth(self.eval(cond))
             if c is None:
@@ -643,7 +700,7 @@ class Interp:
             if not c:
                 return
             n += 1
-            if n > cap:
+            if n > cap or still(n):
                 return
             try:
                 self.emit_all(out, self.block(body))
@@ -757,6 +814,8 @@ class Interp:
         if k in ("subexpr", "arrayexpr"):
             out = self.block(n[2])
             if k == "arrayexpr":
+                if len(out) == 1 and isinstance(out[0], RBytes):    # @(f) with f returning byte[]: its bytes
+                    return out[0]
                 return PSList(out)
             return out[0] if len(out) == 1 else (PSList(out) if out else None)
         if k == "array":
@@ -1117,6 +1176,8 @@ class Interp:
         return self.text(a).lower(), self.text(b).lower()
 
     def equal(self, a: Any, b: Any, case: bool = False) -> bool:
+        if a is None or b is None:                      # 0, "" and $false are not $null
+            return a is None and b is None
         if isinstance(a, (int, float)) and not isinstance(a, bool):
             try:
                 return a == self.num(b)
@@ -1124,8 +1185,6 @@ class Interp:
                 return False
         if isinstance(a, bool):
             return a == bool(self.truth(b))
-        if a is None or b is None:
-            return a is None and b is None
         ta, tb = self.text(a), self.text(b)
         return ta == tb if case else ta.lower() == tb.lower()
 
@@ -1396,6 +1455,8 @@ class Interp:
         k = t.key
         n = name.lower()
         line = node[1] if node else None
+        if n == "getmethod" and args and not isinstance(args[0], Unk) and node and not node[5]:
+            return Obj("typemethod", type=t, name=self.text(args[0]))
         for src in self.__dict__.get("_csharp") or []:     # a class compiled by Add-Type, handed bytes
             if not re.search(rf"\bclass\s+{re.escape(t.name.split('.')[-1])}\b", src):
                 continue
@@ -2091,6 +2152,12 @@ class Interp:
                 return Obj("method", asm=o.asm, type=o.name, name=self.text(args[0]) if args else "")
             if n == "invokemember":
                 return self._invoke_loaded(o.asm, o.name, self.text(args[0]) if args else "", args[4] if len(args) > 4 else [], line)
+        if k == "typemethod":                              # [type].GetMethod("Name").Invoke($null, @(args))
+            if n == "invoke":
+                a = args[1] if len(args) > 1 else None
+                vals = list(a) if isinstance(a, list) and not isinstance(a, RBytes) else ([] if a is None else [a])
+                return self.call_static(o.type, o.name, vals, node)
+            return Unk(f"{o.name}() by reflection")
         if k == "method":
             if n == "invoke":
                 call_args = args[1] if len(args) > 1 else []
@@ -2170,7 +2237,7 @@ class Interp:
             self.sinks.step(line, f"Shell.Application.ShellExecute {cmd[:200]}", self.to_value(cmd))
             self.external(cmd, line, ())
             return None
-        if pid in ("msxml2.xmlhttp", "microsoft.xmlhttp", "msxml2.serverxmlhttp", "winhttp.winhttprequest.5.1"):
+        if re.fullmatch(r"(?:msxml2\.(?:server)?xmlhttp|microsoft\.xmlhttp)(?:\.\d\.0)?|winhttp\.winhttprequest\.5(?:\.1)?", pid):
             if n == "open" and len(args) >= 2:
                 o.props["url"] = args[1]
             if n == "send":
@@ -2239,9 +2306,12 @@ class Interp:
         text = self.text(code)
         self.sinks.exec_(self.to_value(tag(text, rec(code))), sink, line)
         h = hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
-        if self.depth >= MAX_DEPTH or h in self.ran_inline:
+        # a short piece run again and again (``-join [char[]]$buf``: a decoder's last step) gives another result each
+        # time; a whole script is followed once
+        ran = self.ran_inline.get(h, 0)
+        if self.depth >= MAX_DEPTH or ran >= (MAX_RERUNS if len(text) <= 2000 else 1):
             return None
-        self.ran_inline.add(h)
+        self.ran_inline[h] = ran + 1
         self.depth += 1
         self.sinks.depth = self.depth
         saved = self.source
@@ -2443,8 +2513,12 @@ class Interp:
                 return _Silent(None)
             if low == "new-object":
                 tn = named.get("typename", pos[0] if pos else "")
-                if "comobject" in named:
-                    return self.com_object(self.text(named["comobject"]))
+                named, pos = self._args(args, ["TypeName", "ComObject", "ArgumentList", "Property", "Strict"])   # -Com …
+                com = named.get("comobject")
+                if isinstance(com, Unk):
+                    return Unk(f"a COM object whose name depends on {com.why}")
+                if com is not None:
+                    return self.com_object(self.text(com))
                 if isinstance(tn, Unk):
                     self.sinks.unresolved_(self._span(node), tn.why, "the type it creates is computed from something not in the script", line)
                     return Unk(f"an object whose type depends on {tn.why}")

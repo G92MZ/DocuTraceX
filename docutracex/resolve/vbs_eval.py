@@ -35,6 +35,8 @@ from .value import Value
 MAX_STEPS = 60_000_000   # bounded by MAX_SECONDS; script-written ciphers need more than a few million
 MAX_SECONDS = 30.0
 MAX_LOOP = 3_000_000
+CLOCK_ROUNDS = 50_000    # rounds of a loop that only waits for the clock (``Do Until Now() > t``)
+_CLOCK = "the current date"
 MAX_DEPTH = 12
 MAX_CALL_DEPTH = 80
 MAX_STR = 64 * 1024 * 1024
@@ -45,6 +47,9 @@ tag = J.tag
 step = J.step
 
 
+# functions of the language that only compute from their arguments
+_PLAIN_FUNCS = {"replace", "chr", "chrw", "mid", "left", "right", "len", "asc", "ascw", "ucase", "lcase", "trim", "ltrim",
+                "rtrim", "string", "space", "strreverse", "cstr", "cint", "clng", "instr", "abs", "int", "hex", "oct"}
 _MEM_APIS = {"rtlmovememory", "copymemory", "writeprocessmemory", "rtlcopymemory", "movememory",
              "ntwritevirtualmemory", "createthread", "createremotethread", "enumsystemcodepagesa",
              "enumdatetimeformatsa", "callwindowproca", "enumwindows"}
@@ -1024,11 +1029,63 @@ class Interp:  # noqa: PLR0904
                 self.block(body, sc)
                 cur = self.lookup_var(low, sc)
                 i = vb_num(cur) + stp
+                if n == 3 and isinstance(i, int) and isinstance(stp, int):
+                    i = self._skip_padding(body, low, i, end, stp, sc)
             self.set_var(low, i, sc, line, quiet=True)
         except _Exit as e:
             if e.kind != "for":
                 raise
         self._loop_after(before, sc)
+
+    def _names(self, e: Any) -> set[str]:
+        if isinstance(e, tuple) and e:
+            own = {e[1].lower()} if e[0] == "id" and isinstance(e[1], str) else set()
+            return own.union(*(self._names(y) for y in e[1:]))
+        return set().union(*(self._names(y) for y in e)) if isinstance(e, list) else set()
+
+    def _only_computes(self, body: list) -> bool:
+        """Only assignments to variables, from operators and plain string / number functions: running it again
+        touches nothing else."""
+        for st in body:
+            if st[0] != "assign" or st[2][0] != "id":
+                return False
+            for u in self._names(st[3]):
+                s = self.find_scope(u, self.g)
+                if u in self.procs or (u in self.builtins and u not in _PLAIN_FUNCS) \
+                        or (s is not None and isinstance(s.vars[u], (J.Host, Unk))):
+                    return False
+        return bool(body)
+
+    def _skip_padding(self, body: list, var: str, i: int, end: Any, stp: int, sc: Scope) -> int:
+        """A loop kept only to waste time (``For i = 0 To 2152515: s = Replace(s, "x", "y"): k = k + 1: Next``): once
+        a round changes nothing but counters, the rounds left are worked out at once. Returns the next value of the
+        loop's variable (``i`` when the loop does something else)."""
+        left = int((end - i) // stp) + 1
+        if left < 1000 or not self._only_computes(body):
+            return i
+        counters: dict[str, int] = {}
+        others: list[tuple] = []
+        for st in body:
+            name, e = st[2][1].lower(), st[3]
+            if e[0] == "bin" and e[1] in ("+", "-") and e[2][0] == "id" and e[2][1].lower() == name and e[3][0] == "num" \
+                    and isinstance(e[3][1], int) and name not in counters:
+                counters[name] = e[3][1] if e[1] == "+" else -e[3][1]
+            else:
+                others.append(st)
+        moving = set(counters) | {var}
+        if any(st[2][1].lower() in moving or self._names(st[3]) & moving for st in others):
+            return i                                      # its result depends on the round
+        if any(type(self.lookup_var(c, sc, quiet=True)) is not int for c in counters):
+            return i
+        before = [self.lookup_var(st[2][1].lower(), sc, quiet=True) for st in others]
+        for st in others:                                 # one more round: does anything still change?
+            self.stmt(st, sc)
+        if any(type(a) is not type(b) or a != b
+               for a, b in zip(before, [self.lookup_var(st[2][1].lower(), sc, quiet=True) for st in others])):
+            return i
+        for c, d in counters.items():
+            self.set_var(c, self.lookup_var(c, sc, quiet=True) + d * left, sc, None, quiet=True)
+        return i + stp * left
 
     def do_loop(self, st: tuple, sc: Scope) -> None:
         _, line, pre, post, body = st
@@ -1046,15 +1103,19 @@ class Interp:  # noqa: PLR0904
         has_exit = self._has_exit(body)
         cap = 3 if forever and not has_exit else MAX_LOOP
         n = 0
+        unsure = 3                                        # rounds while the condition is not known
+        cond = (pre or post or (None, None))[1]
+        if cond is not None and self._names(cond) & {"now", "time", "timer"} and self._only_computes(body):
+            unsure = CLOCK_ROUNDS                         # it fills a string for some seconds: what it builds is used later
         try:
             while n < cap:
                 n += 1
                 r = ok(pre)
-                if r is False or (r is None and n > 3):
+                if r is False or (r is None and n > unsure):
                     break
                 self.block(body, sc)
                 r = ok(post)
-                if r is False or (r is None and n > 3):
+                if r is False or (r is None and n > unsure):
                     break
         except _Exit as e:
             if e.kind != "do":
@@ -1306,6 +1367,11 @@ class Interp:  # noqa: PLR0904
                 if isinstance(arr, J.Host):
                     self.com_set_default(arr, idx, v)
                     return
+            if base[0] == "member" and base[2].lower() == "item":        # x.Item(k) = v: the default member, by name
+                owner = self.eval(base[1], sc)
+                if isinstance(owner, J.Host):
+                    self.com_set_default(owner, idx, v)
+                    return
             obj = self.eval(base, sc)
             if isinstance(obj, list):
                 self.set_index(obj, idx, v)
@@ -1323,6 +1389,8 @@ class Interp:  # noqa: PLR0904
     def com_set_default(self, h: J.Host, idx: list, v: Any) -> None:
         if h.kind == "Dictionary" and idx:
             h.st["d"][vb_str(idx[0])] = v
+        elif h.kind == "EnvBlock" and idx:
+            self.com.proc_env[vb_str(idx[0]).upper()] = v
 
     def set_index(self, arr: list, idx: list, v: Any) -> None:
         a = arr
@@ -1486,6 +1554,8 @@ class Interp:  # noqa: PLR0904
             return self.from_js(h.st["fn"](J.UNDEF, [self.to_js(x) for x in vals], None))
         if h.kind == "Dictionary":
             return h.st["d"].get(vb_str(vals[0]) if vals else "", EMPTY)
+        if h.kind == "EnvBlock":
+            return self.from_js(self.com.env(vb_str(vals[0]) if vals else ""))
         return EMPTY
 
     def to_js(self, v: Any) -> Any:
@@ -1945,7 +2015,7 @@ class Interp:  # noqa: PLR0904
         for name in ("now", "date", "time", "timer", "day", "month", "year", "hour", "minute", "second",
                      "weekday", "dateadd", "datediff", "datepart", "dateserial", "timeserial", "cdate", "monthname",
                      "weekdayname", "formatdatetime"):
-            B[name] = lambda a, l, s, _n=name: Unk("the current date")
+            B[name] = lambda a, l, s, _n=name: Unk(_CLOCK)
         B["rnd"] = lambda a, l, s: Unk("a random number")
         B["randomize"] = lambda a, l, s: EMPTY
         B["msgbox"] = lambda a, l, s: 1
