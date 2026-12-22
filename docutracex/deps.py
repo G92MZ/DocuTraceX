@@ -612,24 +612,6 @@ def run_checks() -> dict[str, Any]:
     except Exception:  # noqa: BLE001
         pass
 
-    # External binary: RTFScan (optional, Windows; checked by presence).
-    try:
-        exe = settings.tools_dir / "officemalscanner" / "RTFScan.exe"
-        present = exe.is_file()
-        checks.append(Check(
-            category="External scripts",
-            name="RTFScan",
-            status="ok" if present else "warn",
-            detail="RTFScan.exe present in tools/officemalscanner/" if present
-                   else "not provisioned (optional; skipped until present)",
-            remedy="" if present
-                   else f"run scripts/setup_portable_python.py, or drop RTFScan.exe into {exe.parent}",
-            purpose="Second opinion on the shellcode / embedded-object scan of RTF files",
-            retry="rtfscan",
-        ))
-    except Exception:  # noqa: BLE001
-        pass
-
     # Network checks: offline IP database + Chromium for screenshots, and the proxy.
     try:
         from . import appsettings

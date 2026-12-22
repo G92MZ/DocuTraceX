@@ -58,21 +58,6 @@ def test_the_scanned_file_itself_is_not_embedded() -> None:
     assert E.scan(bytes.fromhex("d0cf11e0a1b11ae1") + b"\x00" * 600)["hits"] == []
 
 
-def test_compare_with_officemalscanner_output() -> None:
-    r = E.scan(os.urandom(500) + bytes(b ^ 0x5A for b in PE) + CODE)
-    out = ("Brute-forcing for encrypted PE- and embedded OLE-files now...\n"
-           "Bruting XOR Key: 0x59Bruting XOR Key: 0x5aXOR encrypted MZ/PE signature found at offset: 0x1f4 - "
-           "encryption KEY: 0x5a\n"
-           "CALL next/POP signature found at offset: 0x9f4\n"
-           "FS:[30h] signature found at offset: 0x9fa\n"
-           "API-Name LoadLibrary string found at offset: 0xa06\n"
-           "Malicious Index = 60\n")
-    cmp = E.compare(r, out)
-    assert "executable: xor 0x5a" in cmp["both"] and "code: GetEIP" in cmp["both"]
-    assert "code: PEB access" in cmp["both"] and "api: LoadLibrary" in cmp["both"]
-    assert not cmp["only_rtfscan"]
-
-
 def test_ole_family_runs_without_the_tool(tmp_path: Path) -> None:
     from cfb import build_cfb
     doc = build_cfb({"WordDocument": b"\x00" * 600, "Data": os.urandom(700) + bytes(b ^ 0x37 for b in PE)})
@@ -98,56 +83,21 @@ def test_rtf_sample_end_to_end(tmp_path: Path) -> None:
     assert carved["key"] == 0x5A and carved["method"] == "xor"
     data = (ex.parent / carved["stored_path"]).read_bytes()
     assert data[:2] == b"MZ" and b"Factura 2026-0187" in data
+    # everything RTFScan (retired) reported on this sample, at the same offsets
+    hits = {(h["what"].split(" (")[0], h["offset"]) for t in res["embedscan"]["targets"].values() for h in t["hits"]}
+    assert {("GetEIP", 0x8C8), ("PEB access", 0x8CE), ("LoadLibraryA", 0x8E0), ("WinExec", 0x900)} <= hits
+    assert "rtfscan" not in res["tools"] and "rtfscan_compare" not in res
 
 
-# What OfficeMalScanner v0.62 really printed for the sample (`scan brute`), without its progress
-OMS_REAL = """
-FS:[30h] signature found at offset: 0x1b70
-API-Hashing signature found at offset: 0x1c13
-API-Name UrlDownloadToFile string found at offset: 0x1d2f
-API-Name GetTempPath string found at offset: 0x1d6d
-API-Name GetSystemDirectory string found at offset: 0x1d88
-API-Name WinExec string found at offset: 0x1d42
-API-Name ShellExecute string found at offset: 0x1d7a
-API-Name CreateFile string found at offset: 0x1d4a
-API-Name WriteFile string found at offset: 0x1d56
-API-Name VirtualAlloc string found at offset: 0x1d60
-API-Name GetProcAddr string found at offset: 0x1d0d
-API-Name LoadLibrary string found at offset: 0x1d00
-PUSH DWORD[]/CALL[] signature found at offset: 0x1cb0
-FLDZ/FSTENV [esp-12] signature found at offset: 0x1b20
-CALL next/POP signature found at offset: 0x1a80
-Embedded OLE signature found at offset: 0x3ee0
-
-Dumping Memory to disk as filename: sample__EMBEDDED_OLE__OFFSET=0x3ee0.bin
-
-unencrypted MZ/PE signature found at offset: 0x1de0
-
-Brute-forcing for encrypted PE- and embedded OLE-files now...
-Bruting XOR Key: 0x7aBruting XOR Key: 0x7bXOR encrypted embedded OLE signature found at offset: 0x4920 - encryption KEY: 0x7b
-Bruting ADD Key: 0xecBruting ADD Key: 0xedADD encrypted MZ/PE signature found at offset: 0x2e60 - encryption KEY: 0xed
-Bruting ROL Key: 0x05
-ROL encrypted MZ/PE signature found at offset: 0x36a0 - encryption KEY: 0x05
-Bruting ROL Key: 0x08
-ROL encrypted embedded OLE signature found at offset: 0x3ee0 - encryption KEY: 0x08
-ROL encrypted MZ/PE signature found at offset: 0x1de0 - encryption KEY: 0x08
-
-sample.doc seems to be malicious! Malicious Index = 173
-"""
-
-
-def test_real_officemalscanner_output_against_the_own_scan() -> None:
+def test_every_signature_of_the_retired_scanners(tmp_path: Path) -> None:
     doc = zipcrypto.read(ROOT / "samples" / "samples.zip", "word/sample_shellcode_patterns.doc")
-    cmp = E.compare(E.scan(doc), OMS_REAL)
-    assert {"executable: plain", "executable: add 0x13", "executable: rol 0x03", "ole: plain", "ole: xor 0x7b",
-            "code: GetEIP", "code: PEB access", "code: API hashing", "api: LoadLibrary", "api: URLDownloadToFile",
-            "api: GetProcAddress", "api: GetSystemDirectory"} <= set(cmp["both"])
-    assert cmp["only_rtfscan"] == ["code: PUSH / CALL"]
-    # the tool misses the XOR-encoded executable, the NOP slide and ExitProcess
-    assert cmp["only_docutracex"] == ["api: ExitProcess", "code: NOP slide", "executable: xor 0x5a"]
-    # a clean file: only progress, no hits
-    assert E.tool_labels("Brute-forcing for encrypted PE- and embedded OLE-files now...\nBruting XOR Key: 0x01\n"
-                         "No malicious traces found in this file!\n") == set()
+    hits = E.scan(doc)["hits"]
+    assert {(h["kind"], h.get("method"), h.get("key")) for h in hits if h["kind"] in ("executable", "ole")} >= {
+        ("executable", None, None), ("executable", "xor", 0x5A), ("executable", "add", 0x13), ("executable", "rol", 3),
+        ("ole", None, None), ("ole", "xor", 0x7B)}
+    whats = " ".join(h["what"] for h in hits)
+    assert all(w in whats for w in ("GetEIP", "PEB access", "API hashing", "NOP slide", "GetProcAddress",
+                                    "GetSystemDirectoryA", "URLDownloadToFileA", "VirtualAlloc"))
 
 
 def test_nothing_to_scan_or_not_a_package(tmp_path: Path) -> None:

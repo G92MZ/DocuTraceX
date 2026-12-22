@@ -46,7 +46,6 @@ TOOLS = ROOT / "tools"
 PY_DIR = TOOLS / "python"
 LIBMAGIC_DIR = TOOLS / "libmagic"
 DIDIER_DIR = TOOLS / "didier"
-OMS_DIR = TOOLS / "officemalscanner"
 
 DIDIER_BASE = "https://raw.githubusercontent.com/DidierStevens/DidierStevensSuite/master/"
 DIDIER_FILES = [
@@ -74,16 +73,6 @@ VIPERMONKEY_URLS = (
 # and ``psutil`` (only used to drive LibreOffice for Excel exports).
 VIPERMONKEY_DEPS = ["oletools>=0.56.1,<=0.60.2", "olefile", "prettytable", "colorlog",
                     "colorama", "pyparsing==2.2.0", "xlrd2", "xlrd", "unidecode==1.2.0"]
-
-# RTFScan, from the OfficeMalScanner suite (Frank Boldewin), freeware. The original site
-# (reconstructer.org) is offline; the author republished it on his GitHub, which
-# is tried first. Windows PE binaries, downloaded at provision time, never
-# redistributed here.
-OMS_URLS = (
-    "https://raw.githubusercontent.com/fboldewin/reconstructer.org/master/OfficeMalScanner.zip",
-    "http://www.reconstructer.org/code/OfficeMalScanner.zip",
-)
-RTFSCAN_EXE = "RTFScan.exe"
 
 PBS_API = "https://api.github.com/repos/astral-sh/python-build-standalone/releases/latest"
 DEFAULT_VERSION = "3.13"
@@ -235,49 +224,6 @@ def install_didier() -> None:
 
 def _didier_present() -> bool:
     return all((DIDIER_DIR / f).is_file() for f in DIDIER_FILES)
-
-
-def install_rtfscan() -> None:
-    """Download RTFScan (and the DLLs it comes with) into tools/officemalscanner/.
-
-    Best-effort: if every source fails, or the EXE is quarantined by AV, it
-    prints a note and the module simply degrades (checked by presence, like the
-    Didier scripts). Drop the files there manually if the download fails.
-    """
-    print("[>] Provisioning RTFScan into tools/officemalscanner/")
-    data = None
-    for url in OMS_URLS:
-        try:
-            data = _get(url)
-            break
-        except Exception as exc:  # noqa: BLE001
-            print(f"[!] Could not download RTFScan from {url} ({exc}).")
-    if data is None:
-        print(f"    Drop {RTFSCAN_EXE} (and its DLLs) into {OMS_DIR} manually "
-              "(https://github.com/fboldewin/reconstructer.org).")
-        return
-    OMS_DIR.mkdir(parents=True, exist_ok=True)
-    got: list[str] = []
-    try:
-        import io
-        with zipfile.ZipFile(io.BytesIO(data)) as z:
-            for member in z.namelist():
-                # The EXE may need the bundled DLLs (Unzipper, LZNT1Decompress, ...).
-                if member.lower().endswith(".dll") or Path(member).name.lower() == RTFSCAN_EXE.lower():
-                    target = OMS_DIR / Path(member).name
-                    with z.open(member) as src, target.open("wb") as dst:
-                        shutil.copyfileobj(src, dst)
-                    got.append(target.name)
-    except Exception as exc:  # noqa: BLE001
-        print(f"[!] Could not extract the RTFScan zip: {exc}")
-        return
-    print(f"[+] RTFScan files: {', '.join(got) or 'none'} -> {OMS_DIR}")
-    if RTFSCAN_EXE not in got:
-        print(f"[!] {RTFSCAN_EXE} not found in the archive; it stays disabled (optional).")
-
-
-def _rtfscan_present() -> bool:
-    return (OMS_DIR / RTFSCAN_EXE).is_file()
 
 
 # --- PyPy 2.7 + ViperMonkey -------------------------------------------------------
@@ -2243,7 +2189,6 @@ def provision(version: str = DEFAULT_VERSION, force: bool = False) -> None:
     if sys.platform.startswith("win"):
         install_libmagic_windows()
     install_didier()
-    install_rtfscan()
     install_vipermonkey()
     install_ipdb()
     install_tlds()
@@ -2584,7 +2529,6 @@ def ensure(version: str = DEFAULT_VERSION) -> bool:
             py = _portable_python()
             deps_ok = _tool_deps_ok(py)
             didier_ok = _didier_present()
-            rtfscan_ok = _rtfscan_present()
             vm_ok = _vipermonkey_ok()
             ipdb_ok = _ipdb_ok()
             chromium_ok = _chromium_ok()
@@ -2592,7 +2536,7 @@ def ensure(version: str = DEFAULT_VERSION) -> bool:
             install_tlds()       # no-op while the cached IANA list is fresh
             install_lolrmm()     # no-op while the cached LOLRMM catalogue is fresh
             install_recmd_batches()  # no-op while the RECmd batch files are fresh
-            if deps_ok and didier_ok and rtfscan_ok and vm_ok and ipdb_ok and chromium_ok:
+            if deps_ok and didier_ok and vm_ok and ipdb_ok and chromium_ok:
                 print(f"[=] Portable Python present with tools OK at {PY_DIR}")
                 return True
             if not deps_ok:
@@ -2602,8 +2546,6 @@ def ensure(version: str = DEFAULT_VERSION) -> bool:
                     install_libmagic_windows()
             if not didier_ok:
                 install_didier()
-            if not rtfscan_ok:
-                install_rtfscan()  # retried on each start until present
             if not vm_ok:
                 install_vipermonkey()  # PyPy 2.7 + ViperMonkey; retried until present
             if not ipdb_ok:
@@ -2646,11 +2588,6 @@ def _install_didier() -> bool:
     return _didier_present()
 
 
-def _install_rtfscan() -> bool:
-    install_rtfscan()
-    return _rtfscan_present()
-
-
 def _install_ipdb() -> bool:
     return bool(install_ipdb(force=True)) and _ipdb_ok()
 
@@ -2662,7 +2599,6 @@ COMPONENTS: dict = {
     "portable": _install_portable,
     "tool-deps": _install_tool_deps,
     "didier": _install_didier,
-    "rtfscan": _install_rtfscan,
     "ipdb": _install_ipdb,
     "chromium": lambda: bool(install_chromium()) and _chromium_ok(),
     "vipermonkey": lambda: bool(install_vipermonkey()) and _vipermonkey_ok(),

@@ -2413,7 +2413,8 @@ function paneRtfStructure(rtf) {
   const rd = tools.rtfdump || {};
   if (rd.objects) blocks.push(toolOutputBlock("rtfdump -O", rd.objects, false));
   if (rd.groups) blocks.push(toolOutputBlock("rtfdump", rd.groups, false));
-  if (tools.rtfscan) blocks.push(toolOutputBlock("RTFScan", tools.rtfscan, false));
+  if (tools.rtfscan) blocks.push(  // retired: analyses made before 1.415.0
+    toolOutputBlock("RTFScan", tools.rtfscan, false));
   if (rd.available === false) blocks.push(`<p class="hint-line">rtfdump: ${escapeHtml(rd.error || "not provisioned")}</p>`);
   if (blocks.length) html += `<h3 class="formats-title">Tool output</h3>` + blocks.join("");
   return html;
@@ -4413,7 +4414,8 @@ async function openComponents(analysisId, keepTab, viewId) {
     const crypto = mods.msoffcrypto;
     const xlm = mods.xlmdeobf;
     const didier = mods.didier;
-    const embed = mods.embedscan || (mods.officemalscanner || {}).own;
+    const embed = mods.embedscan || (mods.officemalscanner || {}).own
+      || (mods.rtf && mods.rtf.embedscan ? { ...mods.rtf.embedscan, carved: mods.rtf.carved } : null);   // RTF objects
     const email = mods.email;
     const pdf = mods.pdf;
     const oleLegacy = mods.ole;

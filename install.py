@@ -7,7 +7,7 @@ Run this once. It does the whole setup:
      multipart — nothing heavy, so your machine's Python is never a constraint).
   2. Provisions a PORTABLE Python under tools/ and installs the full analysis
      toolchain into it (oletools, YARA, STPyV8, Playwright, pikepdf, ViperMonkey
-     via PyPy 2.7, the Didier Stevens scripts, RTFScan, the IP database
+     via PyPy 2.7, the Didier Stevens scripts, the IP database
      and Chromium for screenshots). None of that touches your Python.
 
 After it finishes, every day you just run:
