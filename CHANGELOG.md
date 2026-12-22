@@ -1,3 +1,10 @@
+## 1.407.0 — 2026-12-22 (#529)
+
+**Dynamic warns when a program only ran its usage message**
+
+- If a program reads its command line, prints to the console and exits with an error after a handful of calls, the trace now says it probably wanted arguments, so what it really does is not in that run.
+- When its own usage line names the argument (a URL, a file, an IP, a port), the warning suggests a harmless value to try.
+
 ## 1.406.0 — 2026-12-22 (#528)
 
 **Dynamic can now run Enigma Protector programs past their loader**

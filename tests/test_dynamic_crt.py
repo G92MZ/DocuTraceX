@@ -169,3 +169,23 @@ def test_enigma_style_loader_opens_its_own_file_under_the_dynamic_runner(tmp_pat
     run = se.get_report().runs[0].model_dump()
     assert not run["error"] and run["api_call_count"] >= 4
     assert "kernel32.WriteFile" in [e.get("api_name") for e in run["events"]]
+
+
+def _speakeasy_trace(exe: bytes, tmp_path, **extra) -> dict:
+    speakeasy = pytest.importorskip("speakeasy")
+    p = tmp_path / "s.exe"
+    p.write_bytes(exe)
+    se = speakeasy.Speakeasy()
+    se.run_module(se.load_module(str(p)))
+    report = se.get_report().model_dump(mode="json")
+    return trace.build({"tool": "speakeasy", "report": report, **extra}, tmp_path / "t", static=[exe])
+
+
+def test_usage_message_without_arguments_is_flagged(tmp_path) -> None:
+    exe = _ms().usage_exit_exe()
+    t = _speakeasy_trace(exe, tmp_path)
+    assert t["usage_hint"]["exit_code"] == 1 and t["usage_hint"]["suggested"] == "http://test.example/"
+    assert any("usage" in h["text"] and "http://test.example/" in h["text"] for h in t["highlights"])
+    # the same run with arguments given is not flagged; a program that never reads its command line neither
+    assert "usage_hint" not in _speakeasy_trace(exe, tmp_path, arguments="http://test.example/")
+    assert "usage_hint" not in _speakeasy_trace(_ms().enigma_loader_emulable_exe(), tmp_path)
