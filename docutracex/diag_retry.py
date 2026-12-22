@@ -17,7 +17,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent.parent
 SETUP = ROOT / "scripts" / "setup_portable_python.py"
 # Must match COMPONENTS in scripts/setup_portable_python.py.
-COMPONENTS = ("portable", "tool-deps", "didier", "rtfscan", "ipdb", "chromium",
+COMPONENTS = ("portable", "tool-deps", "didier", "ipdb", "chromium",
               "vipermonkey", "webcrack", "boxjs", "boxps", "pycdc", "cfr", "floss", "capa",
               "upx", "7zip", "die", "innoextract", "innounp", "nuitka-extractor",
               "autoit-ripper", "evbunpack", "ember", "goresym", "rizin", "kuna", "kuna-latest", "ilspy", "de4dot")

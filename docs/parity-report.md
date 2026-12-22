@@ -12,8 +12,9 @@ report works. The decision is taken on **your real corpus**.
 
 Retired so far (the real corpus found nothing the own code missed): **LnkParse3**
 (own MS-SHLLINK reader), **pdfid / pdf-parser** (own PDF object parser) and
-**OfficeMalScanner** (own shellcode / embedded-file scan; compared on a document with all
-its signatures, `word/sample_shellcode_patterns.doc`). Their
+**OfficeMalScanner / RTFScan** (own shellcode / embedded-file scan; compared on
+`word/sample_shellcode_patterns.doc`, which carries every signature, and
+`word/sample_rtf_equation_xor_pe.rtf`). Their
 pairs stay in the report so analyses made before the retirement can still be read.
 
 ## Running it

@@ -14,8 +14,7 @@ macros: its danger is in **embedded objects** and **fields**.
     nested child. DocuTraceX's own scan reads each object's data for shellcode patterns
     (get-EIP, PEB access, API hashing, NOP slides), API names and executables or OLE files
     hidden in clear or with a one-byte XOR / ADD / ROL key; an encoded executable is decoded
-    and analysed as a nested child too. RTFScan's verdict, when it is installed, is shown next to
-    it and compared. The same scan runs on legacy Office files and on the binary parts of
+    and analysed as a nested child too. The same scan runs on legacy Office files and on the binary parts of
     OOXML packages.
 
     ![Objects tab of sample.rtf](../assets/shots/rtf/objects.webp){ .shot }

@@ -1,3 +1,11 @@
+## 1.415.0 — 2026-12-22 (#537)
+
+**RTFScan retired: DocuTraceX's own scan covers it**
+
+- RTFScan is no longer downloaded or run, and Diagnostics no longer asks for it. On the RTF sample the own scan found everything it did, at the same offsets, plus an XOR-encoded executable the tool missed.
+- The **Shellcode / embedded** tab now shows up in RTF files too, with the hits of each embedded object.
+- You can delete the `tools/officemalscanner/` folder. Older analyses still show RTFScan's output.
+
 ## 1.414.0 — 2026-12-22 (#536)
 
 **OfficeMalScanner retired: DocuTraceX's own scan covers it**

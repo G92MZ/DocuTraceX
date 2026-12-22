@@ -15,8 +15,8 @@ This module never renders or executes anything. It runs:
 - oletools ``rtfobj`` (Python API) for the ``\\objdata`` objects, which follows
   Word's own quirks; objects are extracted to ``extracted/rtfobj`` so the
   recursive scan analyses them with their own tools;
-- Didier Stevens' ``rtfdump.py`` (groups list and object overview) and
-  ``RTFScan.exe`` (OfficeMalScanner's suite) when provisioned (raw output);
+- Didier Stevens' ``rtfdump.py`` (groups list and object overview; raw output);
+- DocuTraceX's own shellcode / embedded-file scan on every object (``embedscan``);
 
 and turns the results into findings (Equation Editor, OLE2Link, Package,
 ActiveX/MSCOMCTL, remote template/fields, font table overflow, pFragments,
@@ -28,12 +28,10 @@ from __future__ import annotations
 import hashlib
 import re
 import struct
-import subprocess
 from pathlib import Path
 from typing import Any
 
 from .. import quiet, toolrun
-from ..config import settings
 from ..logging_config import get_logger
 from ..config import tmo
 
@@ -425,20 +423,6 @@ def _rtfobj_cli(path: Path) -> dict[str, Any]:
                        timeout=tmo(120), extra_env=toolrun.with_package_path(), bound=_OUTPUT_BOUND)
 
 
-def _rtfscan(path: Path, workdir: Path | None) -> dict[str, Any] | None:
-    exe = settings.tools_dir / "officemalscanner" / "RTFScan.exe"
-    if not exe.is_file():
-        return None
-    try:
-        proc = subprocess.run([str(exe), str(path), "scan"], capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", timeout=tmo(180),
-                              cwd=str(workdir) if workdir else None)
-        return toolrun.bounded({"command": f"RTFScan.exe {path.name} scan", "returncode": proc.returncode},
-                               proc.stdout, f"RTFScan {path.name}", _OUTPUT_BOUND)
-    except Exception as exc:  # noqa: BLE001
-        return {"command": f"RTFScan.exe {path.name} scan", "error": str(exc)}
-
-
 # --- rules -------------------------------------------------------------------------------
 
 _FIELD = re.compile(r"^\s*(INCLUDEPICTURE|INCLUDETEXT|LINK|IMPORT|HYPERLINK|DDEAUTO|DDE)\b\s*"
@@ -649,10 +633,9 @@ def analyze(path: Path, declared_ext: str = ".rtf", extracted_dir: Path | None =
         res["objects"].append(rec)
     res["tools"]["rtfobj"] = _rtfobj_cli(path)
     res["tools"]["rtfdump"] = _rtfdump(path)
-    # Own shellcode / embedded-file scan (embedscan) on every object's data; RTFScan compared.
+    # Own shellcode / embedded-file scan (embedscan) on every object's data.
     from . import embedscan
     targets = [(f"object#{o['index']}", o["_blob"]) for o in res["objects"] if o.get("_blob")]
-    own = None
     if targets:
         try:
             own = embedscan.scan_all(targets, (extracted_dir / "embedscan") if extracted_dir else None,
@@ -664,16 +647,6 @@ def analyze(path: Path, declared_ext: str = ".rtf", extracted_dir: Path | None =
                 res["findings"].append(x)
         except Exception as exc:  # noqa: BLE001
             res["tools"]["embedscan_error"] = str(exc)[:300]
-    scan = _rtfscan(path, (extracted_dir / "rtfscan") if extracted_dir else None)
-    if scan is not None:
-        res["tools"]["rtfscan"] = scan
-        if re.search(r"Malicious Index\s*=\s*([1-9]\d*)", scan.get("output") or "", re.I):
-            res["findings"].append(_finding("rtfscan_malicious_index", "medium",
-                                            "RTFScan reports a non-zero Malicious Index", "RTFScan",
-                                            (scan.get("output") or "")[-600:]))
-        if own is not None:
-            merged = {"hits": [h for t in own["targets"].values() for h in t["hits"]]}
-            res["rtfscan_compare"] = embedscan.compare(merged, scan.get("output") or "")
     _rules(res, declared_ext)
     for o in res["objects"]:
         o.pop("_blob", None)

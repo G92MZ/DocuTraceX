@@ -695,14 +695,14 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
                 findings_total += nested_res.get("counts", {}).get("findings", 0)
     elif family == "rtf":
         # RTF (also a .doc/.dot... that is really RTF): own structure/object rules,
-        # rtfobj, rtfdump and RTFScan; oleid/msodde from oletools; recursion
+        # rtfobj and rtfdump; oleid/msodde from oletools; recursion
         # into the extracted objects.
         from . import nested
         from .parsers import oletools_suite, rtf
 
         declared_ext = manifest["original"].get("declared_extension", "")
         # c9omYR6Yrv
-        rtf_res = run("rtf: structure · objects (rtfobj) · fields · template · rtfdump · RTFScan · own rules",
+        rtf_res = run("rtf: structure · objects (rtfobj) · fields · template · rtfdump · own rules",
                       lambda: rtf.analyze(original, declared_ext, paths.extracted_dir))
         write_subresult(paths, "rtf", rtf_res)
         ran.append("rtf")
