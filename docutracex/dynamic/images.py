@@ -232,8 +232,8 @@ def create(name: str, run: wsl.Runner | None = None, exe: str | None = None,
             return {"started": False, "error": f"An image of {JOB.get('distro')} is already being created.", "job": dict(JOB)}
         checks = hardening.check(name, run, exe)
         if not checks["ready"]:
-            failed = [c["label"] for c in checks["checks"] if not c["ok"]]
-            return {"started": False, "error": checks["error"] or "The distro does not pass the checks: " + "; ".join(failed),
+            return {"started": False,
+                    "error": checks["error"] or "The distro does not pass the checks: " + hardening.failure(checks["checks"]),
                     "job": dict(JOB)}
         JOB.clear()
         JOB.update(state="running", distro=name, started=time.time(), error="")

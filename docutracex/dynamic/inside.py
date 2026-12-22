@@ -1612,11 +1612,13 @@ def _boxjs_own(code: bytes, boilerplate: str) -> bool:
 def _ps_compare(report: dict, events: list) -> dict:
     """URLs, processes and written paths: box-ps's report against winmock's PowerShell recorders."""
     def norm(x) -> str:
-        return _any_user(_re.sub(r"\s+", " ", str(x)).strip().strip("'\"").lower())[:300]
+        x = _re.sub(r"\s+", " ", str(x)).strip().strip("'\"").lower()
+        m = _re.match(r"[\\/]([a-z])_drive(?=[\\/])(.*)", x)       # box-ps's stand-in for the disk: /C_DRIVE/…
+        return _any_user(f"{m.group(1)}:" + m.group(2).replace("/", "\\") if m else x)[:300]
     theirs = set()
     for a in report.get("Actions") or [] if isinstance(report, dict) else []:
         props = a.get("BehaviorProps") or {}
-        for k in ("uri", "url", "urls", "paths", "processes"):
+        for k in ("uri", "url", "urls", "paths", "processes", "files"):
             v = props.get(k)
             for x in v if isinstance(v, list) else [v] if v else []:
                 theirs.add(norm(x))
@@ -1626,7 +1628,7 @@ def _ps_compare(report: dict, events: list) -> dict:
         if not api.startswith("powershell.") or api in ("powershell.output", "powershell.Invoke-Expression"):
             continue
         if any(t in api for t in ("WebRequest", "RestMethod", "WebClient.", "BitsTransfer", "Start-Process",
-                                  ".Run", ".Exec", ".ShellExecute", "Set-Content", "Add-Content", "Out-File")):
+                                  ".Run", ".Exec", ".ShellExecute", "Set-Content", "Add-Content", "Out-File", "IO.File.")):
             ours.add(norm(args[0]))
     theirs.discard("")
     ours.discard("")

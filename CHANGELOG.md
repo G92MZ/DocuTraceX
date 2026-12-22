@@ -1,3 +1,11 @@
+## 1.412.0 — 2026-12-22 (#534)
+
+**Dynamic: PowerShell runs read properly, and a slow start of the sandbox no longer fails the run**
+
+- PowerShell: a URL shows as one request instead of one per letter, launched programs show their real path and arguments, and box-ps's own process is no longer reported as a possible escape attempt. DocuTraceX's own recorder now knows `%TEMP%` and the other Windows folders.
+- If the network of the disposable copy is still on when it is checked, it is checked again (up to three times) before giving up; it never runs without passing. The error now says what failed and leaves the warnings out.
+- A program stuck in a busy loop is noticed again after two minutes ("no new API call for …"), and the trace says so when it used up its time without a single API call.
+
 ## 1.411.0 — 2026-12-22 (#533)
 
 **The comparison with box-js counts the same file as the same**

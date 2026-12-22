@@ -105,6 +105,12 @@ def _speakeasy(report: dict, t: dict) -> None:
                                             "with the process"})
         elif run.get("error"):
             e = run["error"]
+            if e.get("type") == "per_run_time_limit" and not run.get("api_call_count"):
+                t["highlights"].append({"cat": "emulator", "i": None,
+                                        "text": f"the run used up its time without a single API call "
+                                                f"({run.get('instruction_count') or 0:,} instructions, last at "
+                                                f"{_hx(e.get('pc'))}): a busy loop (anti-emulation stall) or a very "
+                                                "long decoding routine"})
             t["errors"].append({"type": e.get("type"), "message": e.get("message") or e.get("context_summary"),
                                 "pc": _hx(e.get("pc")), "api": e.get("api_name") or e.get("last_api")})
         for ev in run.get("events") or []:
@@ -289,6 +295,27 @@ def _winmock(events: list, t: dict) -> None:
                                     "text": f"{e.get('api')}: {e['note']}"})
 
 
+def _listed(v) -> list:
+    """A box-ps property as a list: it writes a lone value as a string, not as a list of one."""
+    return list(v) if isinstance(v, (list, tuple)) else [v] if v else []
+
+
+def _boxps_path(v: str) -> str:
+    """``/C_DRIVE/Users/victim/x.exe`` (box-ps's stand-in for the disk) → ``C:\\Users\\victim\\x.exe``."""
+    m = re.match(r"[\\/]([A-Za-z])_DRIVE(?=[\\/]|$)(.*)", str(v), re.S)
+    return f"{m.group(1).upper()}:" + m.group(2).replace("/", "\\") if m else str(v)
+
+
+def _boxps_command(a: dict) -> str:
+    """What Start-Process launches, with its values; the line of the script (variables and all) when unknown."""
+    par = a.get("Parameters") if isinstance(a.get("Parameters"), dict) else {}
+    exe = _boxps_path(par.get("FilePath") or "")
+    if not exe:
+        return _short(a.get("Line") or "")
+    args = " ".join(_boxps_path(x) for x in _listed(par.get("ArgumentList")))
+    return _short((f'"{exe}"' if " " in exe else exe) + (f" {args}" if args else ""))
+
+
 def _boxps(report: dict, t: dict) -> None:
     """box-ps report.json: every action of the script (cmdlet / .NET call), with the line that did it."""
     for a in (report or {}).get("Actions") or []:
@@ -302,18 +329,20 @@ def _boxps(report: dict, t: dict) -> None:
         args = [_short(a.get("Line") or "")]
         for k in ("uri", "paths", "processes", "files", "script", "code"):
             if props.get(k):
-                args.append(_short(props[k]))
+                vals = [_boxps_path(x) if k in ("paths", "processes", "files") else x for x in _listed(props[k])]
+                args.append(_short(vals[0] if len(vals) == 1 else vals))
         t["calls"].append({"i": n, "run": 0, "api": str(a.get("Actor") or "?"), "args": args, "ret": "", "pc": "",
                            "ra": "", "pid": None, "tid": None, "calls": 1, "cat": cat,
                            "note": ", ".join(beh + sub)})
         if "network" in beh:
-            for u in props.get("uri") or []:
+            for u in _listed(props.get("uri")):
                 t["network"].append({"op": "http_request", "i": n, "url": u, "server": "", "query": ""})
         if "file_system" in beh and ("file_write" in sub or "file_delete" in sub):
-            for pth in props.get("paths") or []:
-                t["files"].append({"op": "file_write" if "file_write" in sub else "file_delete", "i": n, "path": pth})
+            for pth in _listed(props.get("paths")):
+                t["files"].append({"op": "file_write" if "file_write" in sub else "file_delete", "i": n,
+                                   "path": _boxps_path(pth)})
         if beh and set(beh) & {"process", "file_exec", "script_exec"} and "start_process" in sub + beh:
-            t["processes"].append({"op": "process_create", "i": n, "command_line": _short(a.get("Line") or "")})
+            t["processes"].append({"op": "process_create", "i": n, "command_line": _boxps_command(a)})
     probes = (report or {}).get("EnvironmentProbes") or {}
     if probes:
         t["log"].append("environment probes: " + _short(probes, 1000))
@@ -520,11 +549,21 @@ def runner_ping(proc: dict) -> bool:
             and bool(_SYNC_RPC_NC.match(str(proc.get("cmdline") or "").strip())))
 
 
+_BOXPS_CMD = re.compile(r"^(?:/usr/bin/)?timeout --foreground \d+ pwsh -noni \./working_\d+/harnessed_script\.ps1$")
+
+
+def runner_boxps(proc: dict) -> bool:
+    """box-ps starting the script it has instrumented (``timeout … pwsh … harnessed_script.ps1``): that is the run."""
+    return (str(proc.get("comm") or "") == "timeout" and str(proc.get("parent") or "") == "pwsh"
+            and bool(_BOXPS_CMD.match(str(proc.get("cmdline") or "").strip())))
+
+
 def watch_split(watch: dict) -> tuple[dict, list]:
     """The watch without the runner's own loopback traffic (box-js's sync-rpc helper, the nc that pings it), and
     those apart (informational)."""
     procs = [p for p in (watch or {}).get("processes") or [] if isinstance(p, dict)]
     pings = [p for p in procs if runner_ping(p)]
+    pings += [p for p in procs if runner_boxps(p)][:1]           # it starts it once: a second one is not box-ps
     ping_pids = {p.get("pid") for p in pings}
     socks = [k for k in (watch or {}).get("sockets") or [] if isinstance(k, dict)]
     own = [k for k in socks if runner_loopback(k) or (k.get("pid") in ping_pids and k.get("comm") == "nc"
@@ -695,7 +734,8 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
     for k in own_socks:
         if k.get("proto") == "process":
             t["log"].append(f"the runner's own {k.get('cmdline')} (pid {k.get('pid')}, started by {k.get('parent')}): "
-                            "box-js pinging its download helper on loopback, not the sample")
+                            + ("box-ps starting the instrumented script" if runner_boxps(k) else
+                               "box-js pinging its download helper on loopback") + ", not the sample")
             continue
         t["log"].append(f"the runner's own {k.get('proto')} socket on loopback {k.get('local')} ({k.get('comm')}, "
                         f"pid {k.get('pid')}): the tool talking to itself inside the namespace, not the sample")

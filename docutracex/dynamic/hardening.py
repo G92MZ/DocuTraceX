@@ -420,6 +420,19 @@ def wsl_version(run: wsl.Runner, exe: str) -> dict:
             "fix": "" if ok else "wsl --update (and keep it updated: WSL and its kernel get security fixes)"}
 
 
+BOOT_CHECKS = {"network", "offline"}      # what boot.sh does at every start: WSL can answer before it has finished
+
+
+def blocking(checks: list[dict]) -> list[dict]:
+    """The checks that stop a run (the warnings do not)."""
+    return [c for c in checks if not c["ok"] and not c.get("warn")]
+
+
+def failure(checks: list[dict]) -> str:
+    """What stops the run, with what was seen (the warnings are not the reason, so they are not in it)."""
+    return "; ".join(f"{c['label']} ({c['detail']})" if c.get("detail") else c["label"] for c in blocking(checks))
+
+
 def check(name: str, run: wsl.Runner | None = None, exe: str | None = None, wslconfig: Path | None = None) -> dict:
     """{distro, ready, checks, error}. ``ready`` only when every check passes."""
     if not NAME_RE.match(name or ""):
