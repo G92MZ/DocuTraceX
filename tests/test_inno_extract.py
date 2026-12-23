@@ -1,4 +1,4 @@
-"""Entries and files of an Inno Setup installer read by DocuTraceX itself (innounp replacement, step 2)."""
+"""Entries and files of an Inno Setup installer read by DocuTraceX itself."""
 
 from __future__ import annotations
 
@@ -91,12 +91,11 @@ def test_innoextract_reads_the_same(sid: str, tmp_path: Path) -> None:
 
 def test_samples_through_the_unpack_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(unpack, "innoextract_exe", lambda: None)
-    monkeypatch.setattr(unpack, "innounp_exe", lambda: None)
     for name in ("sample_inno_header.exe", "sample_inno_files.exe"):
         exe = tmp_path / name
         exe.write_bytes(zipcrypto.read(ROOT / "samples" / "samples.zip", f"windows-pe/{name}"))
         res = unpack._unpack_inno(exe, tmp_path / "o" / name)
-        assert res["status"] == "ok" and "3 file(s), every hash checked" in res["detail"] and "compare" not in res
+        assert res["status"] == "ok" and "3 file(s), every hash checked" in res["detail"]
         assert set(_tree(tmp_path / "o" / name)) == {"embedded/CompiledCode.bin", "install_script.iss",
                                                      "{app}/factura_viewer.exe", "{app}/leeme.txt", "{tmp}/fac.dll"}
         assert res["own"]["files"] == 3 and res["own"]["privileges"] == "lowest" and not res["own"]["errors"]
@@ -104,20 +103,34 @@ def test_samples_through_the_unpack_step(tmp_path: Path, monkeypatch: pytest.Mon
             'Filename: "{app}\\factura_viewer.exe"; Parameters: "FACTURA20260187"; Flags: skipifnotsilent nowait runhidden']
 
 
-def test_compared_with_the_tool_by_content(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def tool(path: Path, out: Path) -> dict:  # noqa: ARG001
+def test_innoextract_only_when_the_own_reader_gives_no_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ran = []
+
+    def tool(path: Path, out: Path) -> dict:
+        ran.append(path.name)
         (out / "app").mkdir(parents=True)
-        (out / "app" / "visor.exe").write_bytes(FILES[0][1])
-        (out / "app" / "other.bin").write_bytes(b"theirs")
-        (out / "install_script.iss").write_text("[Setup]\nAppName=Visor\n", "utf-8")
-        return {"status": "ok", "tool": "innounp", "detail": ""}
-    monkeypatch.setattr(unpack, "_unpack_inno_tools", tool)
-    exe = tmp_path / "s.exe"
-    exe.write_bytes(_setup("(6.7.0)"))
-    res = unpack._unpack_inno(exe, tmp_path / "o")
-    assert res["tool"] == "DocuTraceX Inno Setup reader" and res["compare"]["AppName"]["same"]
-    f = res["compare"]["files"]
-    assert f["both"] == 1 and f["only_innounp"] == ["app/other.bin"] and len(f["only_docutracex"]) == 4
+        (out / "app" / "old.exe").write_bytes(b"MZ")
+        return {"status": "ok", "tool": "innoextract", "detail": "Inno Setup payload extracted"}
+    monkeypatch.setattr(unpack, "_innoextract", tool)
+
+    def go(name: str, data: bytes) -> tuple[dict, set[str]]:
+        (tmp_path / name).write_bytes(data)
+        res = unpack._unpack_inno(tmp_path / name, tmp_path / "o" / name)
+        return res, set(_tree(tmp_path / "o" / name))
+    res, _ = go("new.exe", _setup("(6.7.0)"))
+    assert not ran and res["tool"] == "DocuTraceX Inno Setup reader"
+    # one damaged file: the others are kept, and it is said
+    bad = bytearray(_setup("(6.7.0)", method="cmStored", solid=False))
+    bad[bad.rfind(b"outside")] ^= 1
+    res, files = go("damaged.exe", bytes(bad))
+    assert not ran and "4 of 5 file(s)" in res["detail"] and "hash mismatch" in res["detail"] and "{app}/visor.exe" in files
+    # encrypted: innoextract has no password either
+    res, files = go("password.exe", _setup("(6.7.0)", encrypted=True))
+    assert not ran and "needs its password" in res["detail"] and files == {"install_script.iss"}
+    # older than the layouts known: innoextract's files, with the script it does not give
+    old = _setup("(5.5.0)").replace(b"Setup Data (5.5.0)", b"Setup Data (5.3.0)")
+    res, files = go("old.exe", old)
+    assert ran == ["old.exe"] and res["tool"] == "innoextract" and "app/old.exe" in files
 
 
 def test_encrypted_and_damaged(tmp_path: Path) -> None:

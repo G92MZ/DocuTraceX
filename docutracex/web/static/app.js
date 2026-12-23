@@ -2945,7 +2945,7 @@ function paneUnpack(up) {
 }
 
 // Inno Setup as DocuTraceX's own reader sees it (setup header, [Code], entry strings),
-// and how it compares with innoextract / innounp while they still run.
+// and, in analyses made before 1.418.0, how it compared with innoextract / innounp.
 function innoOwn(up) {
   const o = up.inno;
   if (!o) return "";
