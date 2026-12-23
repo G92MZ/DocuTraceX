@@ -17,6 +17,10 @@ Works with any endpoint compatible with the OpenAI API (``/chat/completions``
 Nothing is stored or sent on its own: the endpoint is only called when the
 analyst asks a question. The tools cannot modify anything. The network-check
 proxy is NOT used here (it is for contacting attacker infrastructure).
+
+The browser says which endpoint to use, but the request leaves from this machine: one on the
+internal network (a company LiteLLM, a model on this machine) must be in the list the admin keeps
+in Settings → AI (``ai.endpoints``). Redirects are not followed.
 """
 
 from __future__ import annotations
@@ -29,6 +33,7 @@ from . import ai_tools
 MAX_ITERS = 12             # code questions chain list_code_objects → list_functions → get_function…
 TIMEOUT = 180
 MAX_TOOL_CHARS = 24000
+_NOT_LISTED = "{} is on the internal network: the admin has to allow it in Settings → AI endpoints."
 
 SYSTEM_PROMPT = (
     "You are a DFIR analyst assistant inside DocuTraceX, a static forensic analyser of documents, e-mail, "
@@ -58,6 +63,26 @@ def _headers(cfg: dict[str, Any]) -> dict[str, str]:
     return h
 
 
+DEFAULT_ENDPOINTS = ["http://localhost:11434", "http://127.0.0.1:11434", "http://localhost:1234", "http://127.0.0.1:1234"]
+
+
+def origin(url: str) -> str:
+    """``scheme://host:port`` of a URL, the form the admin's list keeps. ``ValueError`` if it is not http(s)."""
+    from urllib.parse import urlsplit
+    p = urlsplit((url or "").strip())
+    if p.scheme.lower() not in ("http", "https") or not p.hostname:
+        raise ValueError(f"not an http(s) address: {str(url)[:100]}")
+    host = f"[{p.hostname}]" if ":" in p.hostname else p.hostname.lower()
+    return f"{p.scheme.lower()}://{host}:{p.port or (443 if p.scheme.lower() == 'https' else 80)}"
+
+
+def endpoints() -> list[str]:
+    """Origins on the internal network the AI tab may use."""
+    from . import appsettings
+    got = appsettings.load().get("ai", {}).get("endpoints")
+    return DEFAULT_ENDPOINTS if got is None else [str(x) for x in got]
+
+
 def _post_json(url: str, headers: dict[str, str], payload: dict[str, Any], timeout: int) -> tuple[int, str]:
     """POST JSON with urllib (stdlib). The AI tab runs in the web service, whose
     Python has only the web deps — `requests` lives on the portable — so this
@@ -65,14 +90,26 @@ def _post_json(url: str, headers: dict[str, str], payload: dict[str, Any], timeo
     import urllib.error
     import urllib.request
 
+    from . import netguard
+
+    listed = origin(url) in endpoints()
+    if not listed:
+        try:
+            netguard.check_url(url)
+        except netguard.InternalAddress as exc:
+            raise ValueError(_NOT_LISTED.format(origin(url))) from exc
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(url, data=data,
                                  headers={**headers, "Content-Type": "application/json"}, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with netguard.opener(trusted=listed).open(req, timeout=timeout) as r:
             return r.status, r.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:
-        return exc.code, exc.read().decode("utf-8", "replace")
+        return exc.code, exc.read(65536).decode("utf-8", "replace")
+    except urllib.error.URLError as exc:
+        if isinstance(exc.reason, netguard.InternalAddress):
+            raise ValueError(_NOT_LISTED.format(origin(url))) from exc
+        raise
 
 
 def chat(message: str, cfg: dict[str, Any], history: list[dict[str, Any]] | None = None,

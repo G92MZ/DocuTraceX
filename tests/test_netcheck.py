@@ -33,6 +33,12 @@ def _have_v8() -> bool:
 
 
 @pytest.fixture(autouse=True)
+def _phishing_kit_on_loopback(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The invented sites of these tests are servers on this machine, which a check refuses."""
+    monkeypatch.setenv("DOCUTRACEX_ALLOW_INTERNAL", "127.0.0.0/8, localhost")
+
+
+@pytest.fixture(autouse=True)
 def _config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DOCUTRACEX_CONFIG_DIR", str(tmp_path / "config"))
 

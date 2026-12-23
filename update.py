@@ -13,12 +13,18 @@ external tools (``tools/``), your YARA rules (``yara/``) and your settings
   python update.py --check    # only check, change nothing
   python update.py --yes      # update without asking
 
+Signed versions: once ``PUBLIC_KEY`` holds the author's key, an update is only applied when
+its list of files is signed with it (``scripts/sign_release.py``, outside GitHub) and every
+file is the one listed: somebody who takes over the repository cannot send code to the
+installations. While it is empty, updates are trusted because they come from the repository.
+
 Private repo? Set a token in the environment first:
   GITHUB_TOKEN=ghp_xxx python update.py
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import os
 import shutil
@@ -33,6 +39,10 @@ BRANCH = "main"
 
 # Top-level folders that are NEVER overwritten (your data + expensive runtime).
 PROTECTED = {"cases", "tools", "yara", "config"}
+
+# Ed25519 public key (64 hex digits) of whoever signs the versions; "" = not signed yet.
+PUBLIC_KEY = ""
+MANIFEST = "MANIFEST.sha256"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOKEN = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
@@ -90,6 +100,89 @@ def _download_zip() -> bytes:
     return _get(url, timeout=180)
 
 
+# --- signed versions ---------------------------------------------------------------
+# Ed25519 verification (RFC 8032) with nothing but the standard library: this program runs on the
+# machine's own Python. Only public data goes through it, so it need not be constant-time.
+_P = 2 ** 255 - 19
+_L = 2 ** 252 + 27742317777372353535851937790883648493
+_D = -121665 * pow(121666, _P - 2, _P) % _P
+_SQ = pow(2, (_P - 1) // 4, _P)
+
+
+def _add(a: tuple, b: tuple) -> tuple:
+    e, f = (a[1] - a[0]) * (b[1] - b[0]) % _P, (a[1] + a[0]) * (b[1] + b[0]) % _P
+    g, h = 2 * a[3] * b[3] * _D % _P, 2 * a[2] * b[2] % _P
+    x, y, z, t = f - e, h - g, h + g, f + e
+    return x * y % _P, z * t % _P, y * z % _P, x * t % _P
+
+
+def _mul(n: int, q: tuple) -> tuple:
+    r = (0, 1, 1, 0)
+    while n:
+        if n & 1:
+            r = _add(r, q)
+        q, n = _add(q, q), n >> 1
+    return r
+
+
+def _point(raw: bytes) -> tuple | None:
+    y = int.from_bytes(raw, "little")
+    sign, y = y >> 255, y & (2 ** 255 - 1)
+    if y >= _P:
+        return None
+    x2 = (y * y - 1) * pow(_D * y * y + 1, _P - 2, _P) % _P
+    x = pow(x2, (_P + 3) // 8, _P)
+    if (x * x - x2) % _P:
+        x = x * _SQ % _P
+    if (x * x - x2) % _P or (x == 0 and sign):
+        return None
+    if x & 1 != sign:
+        x = _P - x
+    return x, y, 1, x * y % _P
+
+
+def signature_ok(public: bytes, message: bytes, signature: bytes) -> bool:
+    if len(public) != 32 or len(signature) != 64:
+        return False
+    a, r, s = _point(public), _point(signature[:32]), int.from_bytes(signature[32:], "little")
+    if a is None or r is None or s >= _L:
+        return False
+    by = 4 * pow(5, _P - 2, _P) % _P
+    base = _point(by.to_bytes(32, "little"))
+    k = int.from_bytes(hashlib.sha512(signature[:32] + public + message).digest(), "little") % _L
+    left, right = _mul(s, base), _add(r, _mul(k, a))
+    return (left[0] * right[2] - right[0] * left[2]) % _P == 0 and (left[1] * right[2] - right[1] * left[2]) % _P == 0
+
+
+def manifest_of(zf: zipfile.ZipFile, version: str) -> bytes:
+    """The list that is signed: the version, and the SHA-256 of every file of a source ZIP."""
+    rows = sorted((i.filename.split("/", 1)[1], hashlib.sha256(zf.read(i)).hexdigest())
+                  for i in zf.infolist() if not i.is_dir())
+    return (f"# {REPO} {version}\n" + "".join(f"{h}  {n}\n" for n, h in rows)).encode("utf-8")
+
+
+def _asset(version: str, name: str) -> bytes:
+    return _get(f"https://github.com/{OWNER}/{REPO}/releases/download/v{version}/{name}")
+
+
+def check_signature(zf: zipfile.ZipFile) -> None:
+    """Refuse (RuntimeError) an update that its author did not sign. Nothing to do without a key."""
+    if not PUBLIC_KEY:
+        return
+    version = next((zf.read(n).decode("utf-8").strip() for n in zf.namelist() if n.count("/") == 1 and n.endswith("/VERSION")), "")
+    if not version or not is_newer(version, local_version()):
+        raise RuntimeError(f"the download holds version {version or '?'}, not a newer one: nothing was changed")
+    try:
+        listed, sig = _asset(version, MANIFEST), _asset(version, MANIFEST + ".sig")
+    except Exception as exc:  # noqa: BLE001
+        raise RuntimeError(f"version {version} is not signed yet ({exc}): nothing was changed; try again later") from exc
+    if not signature_ok(bytes.fromhex(PUBLIC_KEY), listed, sig):
+        raise RuntimeError(f"the signature of version {version} is NOT the author's: nothing was changed")
+    if manifest_of(zf, version) != listed:
+        raise RuntimeError(f"the files of version {version} are NOT the signed ones: nothing was changed")
+    print(f"  Signature of {version}: right")
+
+
 def apply_update() -> int:
     """Download the latest code and copy it over the install dir. Returns the
     number of files written. Protected data folders are left untouched.
@@ -103,6 +196,7 @@ def apply_update() -> int:
     names = [n for n in zf.namelist() if n.strip()]
     if not names:
         raise RuntimeError("empty archive")
+    check_signature(zf)
     root = names[0].split("/")[0]          # e.g. "DocuTraceX-main" or a commit hash
     tmp = tempfile.mkdtemp(prefix=f"{REPO}_upd_")
     try:

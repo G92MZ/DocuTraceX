@@ -44,6 +44,18 @@ installer and the updater never use it.
 !!! warning "Credentials"
     The proxy password is stored in plain text in `config/settings.json` on this machine.
 
+## What is on your internal network
+
+The URLs you check are the attacker's, and they can redirect anywhere. DocuTraceX never asks for an
+address of the internal network on their behalf (private, loopback, link-local, cloud metadata): neither
+the URL itself, nor a redirect, nor an image of the live screenshot. The check says where it was being sent,
+which also happens when your DNS answers a blocked domain with an internal *sinkhole* address.
+
+- `DOCUTRACEX_ALLOW_INTERNAL`: what may be checked all the same, for a lab: networks, addresses or
+  names separated by commas (`10.9.0.0/16, lab.corp`), or `*`.
+- **Settings → Network → AI endpoints on the internal network**: where the AI tab may connect inside (your company's LiteLLM,
+  Ollama or LM Studio, already listed on this machine). Public APIs need no listing.
+
 ## Your organisation: own domains and brands
 
 What turns a generic phishing check into *"someone is imitating us"*: spoofing of your own
@@ -139,7 +151,8 @@ The service uses HTTPS on the network with a certificate of its own: see
 - **YARA**: the rules are managed in **Settings → Detection rules** ([above](#yara-rules)); the
   [YARA](engines/yara.md) tab runs them.
 - **AI**: the endpoint, model and key of your OpenAI-compatible API (a company LiteLLM, a provider)
-  or of a local model (Ollama, LM Studio). The key stays in your browser.
+  or of a local model (Ollama, LM Studio). The key stays in your browser. An endpoint inside your
+  network has to be [allowed by the admin](#what-is-on-your-internal-network) first.
 - **MCP**: the **AI → MCP** tab has the configuration for Claude Desktop / Claude Code, and the
   command, URL and **token** to serve it over HTTP to other machines (OpenCode, Claude Code…):
   [MCP over HTTP and its token](engines/reports.md#mcp-over-http-and-its-token).

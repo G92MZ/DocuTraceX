@@ -84,8 +84,19 @@ def main(argv: list[str]) -> int:
     ua = argv[4] if len(argv) > 4 and argv[4] else None
     strict = len(argv) > 5 and argv[5] == "strict"  # free (untrusted) proxy: never accept a bad certificate
     res = {"ok": False, "mode": mode}
+    guard = None
+    if mode == "live":
+        from .. import netguard
+        try:
+            netguard.check_url(target)
+        except (netguard.InternalAddress, ValueError) as exc:
+            print(json.dumps({**res, "error": str(exc)}))
+            return 0
+        if not proxy:
+            guard = netguard.BrowserProxy()        # its connections are judged one by one
+    pw = {"server": guard.url, "bypass": "<-loopback>"} if guard else (_pw_proxy(proxy) if mode == "live" else None)
     with sync_playwright() as p:
-        browser = _launch(p, _pw_proxy(proxy) if mode == "live" else None)
+        browser = _launch(p, pw)
         try:
             ctx = browser.new_context(java_script_enabled=False, viewport=VIEWPORT, user_agent=ua,
                                       locale="es-ES", accept_downloads=False, ignore_https_errors=not strict,
@@ -96,9 +107,18 @@ def main(argv: list[str]) -> int:
                 page.set_content(Path(target).read_text(encoding="utf-8", errors="replace"), wait_until="domcontentloaded",
                                  timeout=30000)
             else:
+                def allow(route) -> None:  # noqa: ANN001
+                    try:                               # through a proxy: what is internal by its text
+                        netguard.check_url(route.request.url)
+                        route.continue_()
+                    except (netguard.InternalAddress, ValueError):
+                        route.abort()
+                page.route(lambda u: u.startswith("http"), allow)
                 resp = page.goto(target, wait_until="load", timeout=GOTO_TIMEOUT_MS)
                 res["status"] = resp.status if resp else None
                 res["final_url"] = page.url
+                if guard and guard.refused:
+                    res["refused"] = guard.refused[:10]
             page.screenshot(path=out, full_page=True, timeout=30000)
             res["ok"] = True
         except Exception as exc:  # noqa: BLE001

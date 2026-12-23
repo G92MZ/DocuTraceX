@@ -1,3 +1,12 @@
+## 1.431.0 — 2026-12-23 (#554)
+
+**Checks stay out of your network; downloads are verified**
+
+- Checking a URL never reaches an address of your internal network, whatever it redirects to; nor does the live screenshot. For a lab, `DOCUTRACEX_ALLOW_INTERNAL` lists what may be checked.
+- **If you use an AI on your internal network** (a company LiteLLM), the admin has to add it once in Settings → Network → AI endpoints. Ollama and LM Studio on the same machine already work, and so do public APIs.
+- Everything the installer downloads to run is checked against a known SHA-256, and Didier Stevens' scripts and box-ps are pinned to a version. What you have installed is not touched.
+- Updates can now be signed by the author, so a stolen repository cannot send code to installations (not active until the first version is signed).
+
 ## 1.430.0 — 2026-12-23 (#553)
 
 **HTTPS on the network, with nothing to configure**

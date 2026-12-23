@@ -16,6 +16,16 @@ from docutracex.config import settings
 ROOT = Path(__file__).resolve().parent.parent
 
 
+@pytest.fixture(autouse=True)
+def _the_model_of_the_tests_is_listed(monkeypatch: pytest.MonkeyPatch) -> None:
+    from docutracex import ai
+
+    class Every(list):
+        def __contains__(self, x: object) -> bool:
+            return str(x).startswith("http://127.0.0.1:")
+    monkeypatch.setattr(ai, "endpoints", Every)
+
+
 @pytest.fixture(scope="module")
 def case(tmp_path_factory):
     base = tmp_path_factory.mktemp("cases")

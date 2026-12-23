@@ -308,6 +308,28 @@ async def c2_shared_put(body: dict = Body(...)) -> dict:
     return {"watermarks": len(wms), "pubkeys": len(keys), "ignored": bad[:20]}
 
 
+@router.get("/ai-endpoints")
+async def ai_endpoints_get() -> dict:
+    """Addresses on the internal network the AI tab may use (public ones need no listing)."""
+    from .. import ai
+    return {"endpoints": ai.endpoints()}
+
+
+@router.put("/ai-endpoints")
+async def ai_endpoints_put(body: dict = Body(...)) -> dict:
+    from .. import ai
+    raw = body.get("endpoints") or []
+    lines = raw.splitlines() if isinstance(raw, str) else [str(x) for x in raw]
+    try:
+        got = list(dict.fromkeys(ai.origin(x) for x in lines if x.strip()))[:100]
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    data = appsettings.load()
+    data.setdefault("ai", {})["endpoints"] = got
+    appsettings.save(data)
+    return {"endpoints": got}
+
+
 @router.get("/allowed-countries")
 async def allowed_countries_get() -> dict:
     """ISO country codes the organisation expects mail servers in (empty = no check)."""
