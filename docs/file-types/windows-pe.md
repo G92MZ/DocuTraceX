@@ -94,7 +94,9 @@ analysed.
 ??? abstract "PyInstaller and other bundles"
 
     Frozen Python executables are unpacked (CArchive, PYZ), their modules written back as `.pyc`
-    and decompiled in the [Python](scripts.md) tab.
+    and decompiled in the [Python](scripts.md) tab. In a PyInstaller program, **the files its author bundled** (a second
+    program, a decoy, a configuration: what the script opens through `sys._MEIPASS`) are extracted too and analysed in
+    **Nested**; the libraries every PyInstaller program carries are left out.
 
     ![PyInstaller tab of sample_pyinstaller.exe](../assets/shots/windows-pe/pyinstaller.webp){ .shot }
 

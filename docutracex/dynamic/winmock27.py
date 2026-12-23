@@ -294,6 +294,30 @@ def _ctypes():
         ctypes.WINFUNCTYPE = ctypes.CFUNCTYPE
 
 
+def meipass(work):
+    """A program frozen with PyInstaller finds the files bundled in it in sys._MEIPASS, and its modules."""
+    import zipfile
+    z = os.path.join(work, "dtx_meipass.zip")
+    if not os.path.isfile(z):
+        return
+    mei, pyz = os.path.join(work, "_MEI38562"), os.path.join(work, "dtx_pyz")
+    f = zipfile.ZipFile(z)
+    for n in f.namelist():
+        kind, _, rel = n.partition("/")
+        parts = [p for p in re.split(r"[\\/]+", rel) if p not in ("", ".", "..") and ":" not in p]
+        if kind in ("data", "pyz") and parts:
+            dest = os.path.join(mei if kind == "data" else pyz, *parts)
+            if not os.path.isdir(os.path.dirname(dest)):
+                os.makedirs(os.path.dirname(dest))
+            with open(dest, "wb") as g:
+                g.write(f.read(n))
+    f.close()
+    if not os.path.isdir(mei):
+        os.makedirs(mei)
+    sys.path.append(pyz)
+    sys.frozen, sys._MEIPASS = True, mei
+
+
 def main(argv):
     global OUT
     _lang, path, OUT = argv[1], argv[2], argv[3]
@@ -302,6 +326,7 @@ def main(argv):
     save()
     sys.path.insert(0, os.path.dirname(os.path.abspath(path)))
     sys.argv = [path]
+    meipass(os.path.dirname(os.path.abspath(path)))
     install()
     import runpy
     try:

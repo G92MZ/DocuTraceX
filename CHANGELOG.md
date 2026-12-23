@@ -1,3 +1,11 @@
+## 1.439.0 — 2026-12-23 (#568)
+
+**PyInstaller programs run in Dynamic, and the files hidden in them are analysed**
+
+- **Dynamic**: PyInstaller programs no longer stop at `sys._MEIPASS`. Python scripts find a drive C:, the environment, the registry and the files bundled in the executable; what they do with them is recorded. No new image needed.
+- **Static**: the files the author bundled in a PyInstaller program (a second program, a decoy) are extracted and analysed in Nested.
+- When a script stops with an error, the highlights say so, with the line.
+
 ## 1.438.0 — 2026-12-23 (#567)
 
 **All the API keys in one place**
