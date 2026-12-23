@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .. import isolation
 from ..logging_config import get_logger
 
 log = get_logger(__name__)
@@ -53,7 +54,9 @@ def _run(args: list[str], timeout: float) -> subprocess.CompletedProcess | None:
         return None
     try:
         # its own cache for the SLEIGH tree it unpacks once, inside tools/kuna (portable: nothing in the profile)
-        env = dict(os.environ, XDG_CACHE_HOME=str(_dir() / "cache"), LOCALAPPDATA=str(_dir() / "cache"))
+        # (in the analysis container tools/ is only to read, and it would wait minutes for its lock: in its temporary folder)
+        cache = Path(os.environ["DOCUTRACEX_ISOLATED_TMP"], "kuna") if isolation.inside() else _dir() / "cache"
+        env = dict(os.environ, XDG_CACHE_HOME=str(cache), LOCALAPPDATA=str(cache))
         return subprocess.run([str(exe), *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
                               timeout=timeout, stdin=subprocess.DEVNULL, env=env, cwd=str(_dir()), check=False)
     except (OSError, subprocess.SubprocessError) as exc:

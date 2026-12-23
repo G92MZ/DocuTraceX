@@ -60,8 +60,7 @@ def main() -> None:
     from docutracex.cases import create_case
     work = Path(tempfile.mkdtemp(prefix="dtx-probe-")).resolve()
     settings.cases_dir = work
-    import pyzipper
-    z = pyzipper.AESZipFile(ROOT / "samples" / "samples.zip")
+    z = zipfile.ZipFile(ROOT / "samples" / "samples.zip")
     n = next(x for x in z.namelist() if x.endswith("sample_cs_artifact_kit.exe"))
     case = work / create_case(io.BytesIO(z.read(n, pwd=b"infected")), "a.exe", cases_dir=work)["analysis_id"]
     target = next((case / "original").iterdir())
