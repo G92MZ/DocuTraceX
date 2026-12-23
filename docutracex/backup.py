@@ -45,10 +45,10 @@ def _allowed(name: str) -> bool:
                              and all(p not in ("", ".", "..") and "\\" not in p and ":" not in p for p in parts))
 
 
-def _map_secrets(name: str, raw: bytes, f: Any) -> bytes:
+def _map_protected(name: str, raw: bytes, f: Any) -> bytes:
     """The file with ``f`` applied to each secret kept inside it."""
     if name == "settings.json":
-        return json.dumps(appsettings.map_secrets(json.loads(raw), f), indent=2).encode()
+        return json.dumps(appsettings.map_protected(json.loads(raw), f), indent=2).encode()
     if name == "users.json":
         data = json.loads(raw)
         for u in (data.get("users") or {}).values():
@@ -84,7 +84,7 @@ def create(password: str) -> bytes:
         for p in sorted(root.rglob("*")):
             name = p.relative_to(root).as_posix()
             if p.is_file() and not p.is_symlink() and _allowed(name):
-                z.writestr(name, _map_secrets(name, p.read_bytes(), secretstore.reveal))
+                z.writestr(name, _map_protected(name, p.read_bytes(), secretstore.reveal))
     return _box("seal", password, buf.getvalue())
 
 
@@ -100,7 +100,7 @@ def restore(box: bytes, password: str) -> dict[str, Any]:
                 raise BackupError("The backup is too large.")
             for i in z.infolist():
                 if _allowed(i.filename):
-                    files[i.filename] = _map_secrets(i.filename, z.read(i), secretstore.protect)
+                    files[i.filename] = _map_protected(i.filename, z.read(i), secretstore.protect)
         if users.ADMIN not in json.loads(files["users.json"]).get("users", {}):
             raise BackupError("The backup has no admin user: nothing was changed.")
     except (KeyError, ValueError, zipfile.BadZipFile) as exc:
