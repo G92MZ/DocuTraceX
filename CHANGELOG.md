@@ -1,3 +1,10 @@
+## 1.454.0 — 2026-12-23 (#585)
+
+**PowerShell with the sandbox (box-ps): minutes and repeated stages less**
+
+- A script run in the sandbox no longer appears again as a new stage inside itself, over and over: those cases took minutes, with hundreds of repeated findings and stages in Nested.
+- What the script really runs in a second step is now kept as one stage each, instead of all in one text.
+
 ## 1.447.0 — 2026-12-23 (#577)
 
 **MCP clients that do not trust the certificate: the fix is in the app**

@@ -36,5 +36,40 @@ def test_load_report_parses_actions_and_layers(tmp_path) -> None:
     }))
     report = boxps._load_report(out)
     assert len(report["actions"]) == 2
-    assert "DownloadString" in report["layers"]
+    assert len(report["layers"]) == 1 and "DownloadString" in report["layers"][0]
     assert report["raw"]["Actions"][0]["Behaviors"] == ["network"]
+
+
+def _written(*scripts: str) -> str:
+    """layers.ps1 as box-ps writes it."""
+    line = "*" * 100
+    return "".join(f"{line}\r\n$FAKE_LOOP__ = 0\n\n{s}\n\r\n{line}\r\n\n" for s in scripts)
+
+
+def test_layers_are_the_scripts_it_ran_not_the_one_it_was_given() -> None:
+    given = "IEX \"Write-Host hola; IEX 'Get-Date'\""
+    assert boxps.split_layers(_written(given)) == []
+    assert boxps.split_layers(_written(given, "Write-Host hola; IEX 'Get-Date'", "Get-Date", "Get-Date ")) == [
+        "Write-Host hola; IEX 'Get-Date'", "Get-Date"]
+    assert boxps.split_layers("Get-Date") == ["Get-Date"] and boxps.split_layers("") == []
+
+
+def test_a_script_with_no_layers_leaves_no_stage(tmp_path, monkeypatch) -> None:
+    """The frame box-ps writes around the script is not a new script: it was one stage inside another, up to the limit."""
+    from docutracex.parsers import powershell
+    code = "$u = 'https://descargas.example/f.txt'\nInvoke-WebRequest $u -OutFile f.txt\n"
+    monkeypatch.setattr(powershell.boxps, "boxps_status", lambda: {"available": True})
+
+    def ran(*layers: str):  # noqa: ANN202
+        got = {"available": True, "actions": [], "iocs": [], "findings": [], "error": None, "layers": list(layers)}
+        monkeypatch.setattr(powershell.boxps, "analyze", lambda c, loc="": got)
+        f = tmp_path / "f.ps1"
+        f.write_text(code, encoding="utf-8")
+        (tmp_path / "extracted").mkdir(exist_ok=True)
+        r = powershell.analyze(f, tmp_path / "extracted", {}, fallback=True, fallback_text=code)
+        assert r["scripts"]
+        return [st["text"] for s in r["scripts"] for st in s["decoded_stages"] if st.get("sink") == "box-ps"]
+
+    monkeypatch.setattr("docutracex.appsettings.sandbox_wanted", lambda *a: True)
+    assert ran() == [] and ran(code.replace("\n", "\r\n\r\n")) == []
+    assert ran("Get-Date", "Get-Process") == ["Get-Date", "Get-Process"]

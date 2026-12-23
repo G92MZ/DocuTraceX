@@ -16,6 +16,7 @@ Degrades gracefully: when pwsh/box-ps are not provisioned it returns
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -30,7 +31,7 @@ log = get_logger(__name__)
 
 PROCESS_TIMEOUT = tmo(90)
 _MAX_ACTIONS = 300
-_MAX_LAYER = 200_000
+_MAX_LAYERS_FILE = 4_000_000
 
 # behaviour keyword -> (rule, severity, label); first match wins.
 _BEHAVIOUR_RULES: list[tuple[tuple[str, ...], str, str, str]] = [
@@ -66,16 +67,43 @@ def _classify(text: str) -> tuple[str, str, str] | None:
     return None
 
 
+_LAYER_LINE = re.compile(r"(?m)^\*{100}\r?$")
+_LAYER_HEAD = re.compile(r"\A\s*\$FAKE_LOOP__ = 0\s*")       # box-ps puts it at the top of everything it runs
+
+
+def squeeze(code: str) -> str:
+    """A script without its white space: whether two are the same one, however box-ps wrote them."""
+    return re.sub(r"\s+", "", code)
+
+
+def split_layers(text: str) -> list[str]:
+    """layers.ps1 as the scripts in it. box-ps writes each one between two lines of asterisks, and the first is always the
+    script it was given: not a layer. Read as one text, that frame made a "new" script of any script, with its own frame
+    the next time, and so on."""
+    if not _LAYER_LINE.search(text):
+        return [text.strip()] if text.strip() else []
+    parts = [_LAYER_HEAD.sub("", p).strip() for p in _LAYER_LINE.split(text)]
+    parts = [p for p in parts if p]
+    out: list[str] = []
+    seen = {squeeze(p) for p in parts[:1]}
+    for p in parts[1:]:
+        k = squeeze(p)
+        if k not in seen:
+            seen.add(k)
+            out.append(p)
+    return out
+
+
 def _load_report(out: Path) -> dict[str, Any]:
     """Read box-ps output defensively: a report.json (or any json) holding the
     actions, plus layers.ps1 with the deobfuscated script."""
-    report: dict[str, Any] = {"actions": [], "layers": "", "raw": None}
+    report: dict[str, Any] = {"actions": [], "layers": [], "raw": None}
     # Deobfuscated layers.
     for name in ("layers.ps1", "Layers.ps1"):
         f = out / name
         if f.is_file():
             try:
-                report["layers"] = f.read_text(encoding="utf-8", errors="replace")[:_MAX_LAYER]
+                report["layers"] = split_layers(f.read_text(encoding="utf-8", errors="replace")[:_MAX_LAYERS_FILE])
             except OSError:
                 pass
             break
@@ -98,7 +126,7 @@ def _load_report(out: Path) -> dict[str, Any]:
 
 def analyze(code: str, location: str = "powershell") -> dict[str, Any]:
     result: dict[str, Any] = {"available": False, "actions": [], "iocs": [],
-                              "artifacts": [], "layers": "", "findings": [], "error": None}
+                              "artifacts": [], "layers": [], "findings": [], "error": None}
     pwsh = settings.pwsh_executable()
     box = settings.boxps_script()
     if pwsh is None or box is None:
@@ -118,8 +146,8 @@ def analyze(code: str, location: str = "powershell") -> dict[str, Any]:
              "-InFile", str(infile), "-OutDir", str(outdir)],
             f"box-ps {location}", timeout=PROCESS_TIMEOUT, cwd=box.parent)
         result["tool"] = rec
-        report = _load_report(outdir) if outdir.is_dir() else {"actions": [], "layers": ""}
-        result["layers"] = report.get("layers") or ""
+        report = _load_report(outdir) if outdir.is_dir() else {"actions": [], "layers": []}
+        result["layers"] = report.get("layers") or []
         for a in report.get("actions") or []:
             if not isinstance(a, dict):
                 continue
