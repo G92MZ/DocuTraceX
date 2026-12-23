@@ -1847,8 +1847,8 @@ class Interp:  # noqa: PLR0904
             "match": match, "repeat": rep,
             "search": lambda s, a, n: (lambda m: m.start() if m else -1)(
                 (a[0].st["re"] if a and isinstance(a[0], Host) and a[0].kind == "RegExp" else re.compile(re.escape(to_str(a[0]) if a else ""))).search(s)),
-            "padStart": lambda s, a, n: s.rjust(int(to_num(a[0])), to_str(a[1])[:1] if len(a) > 1 else " "),
-            "padEnd": lambda s, a, n: s.ljust(int(to_num(a[0])), to_str(a[1])[:1] if len(a) > 1 else " "),
+            "padStart": lambda s, a, n: s.rjust(min(int(to_num(a[0])), MAX_STR), to_str(a[1])[:1] if len(a) > 1 else " "),
+            "padEnd": lambda s, a, n: s.ljust(min(int(to_num(a[0])), MAX_STR), to_str(a[1])[:1] if len(a) > 1 else " "),
             "normalize": lambda s, a, n: s, "localeCompare": lambda s, a, n: (s > to_str(a[0])) - (s < to_str(a[0])),
         }
         return table.get(name)
@@ -1966,6 +1966,8 @@ class Interp:  # noqa: PLR0904
             return JSArr(removed)
 
         def concat(arr: list, a: list, n: Any) -> Any:
+            if len(arr) + sum(len(x) if isinstance(x, list) else 1 for x in a) > MAX_STR // 4:
+                raise Limit("array size")
             out = JSArr(arr)
             for x in a:
                 out.extend(x if isinstance(x, list) else [x])

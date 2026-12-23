@@ -201,6 +201,8 @@ def _decompress(plain: bytes) -> tuple[bytes, list[str]] | None:
     if i < 0:
         return (plain, []) if plain[:2] == b"MZ" else None
     size = struct.unpack_from("<I", plain, 1)[0] if i >= 5 else 0
+    if size > 256 * 1024 * 1024:
+        return None
     body = plain[i + 28:]
     try:
         from dissect.util.compression import lzxpress, lzxpress_huffman

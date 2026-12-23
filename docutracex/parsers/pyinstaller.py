@@ -21,6 +21,8 @@ import zlib
 from pathlib import Path
 from typing import Any
 
+from .. import inflate
+
 from .python import _PYC_MAGIC
 
 MAGIC = b"MEI\014\013\012\013\016"
@@ -65,11 +67,13 @@ def _parse_pyz(data: bytes, hdr: bytes) -> list[tuple[str, bytes]]:
     except Exception:  # noqa: BLE001
         return out
     entries = toc.items() if isinstance(toc, dict) else toc
+    total = 0
     for item in entries:
         try:
             name, (_ispkg, pos, length) = item
             raw = data[pos:pos + length]
-            code = zlib.decompress(raw)
+            code = inflate.unzlib(raw, limit=_MAX_TOTAL - total)
+            total += len(code)
             out.append((str(name), hdr + code))
         except Exception:  # noqa: BLE001
             continue
@@ -139,7 +143,7 @@ def extract(path: Path, out_dir: Path) -> dict[str, Any]:
         data = blob[overlay + entry_pos:overlay + entry_pos + csize]
         if flag == 1:
             try:
-                data = zlib.decompress(data)
+                data = inflate.unzlib(data, limit=_MAX_TOTAL)
             except zlib.error:
                 continue
         total += len(data)

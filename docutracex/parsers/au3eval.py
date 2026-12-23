@@ -253,12 +253,21 @@ class _P:
         raise Unsupported(f"unexpected {v}")
 
 
+def _word(toks: list, w: str) -> int:
+    for k, t in enumerate(toks):
+        if t[0] == "id" and t[1].lower() == w:
+            return k
+    raise Unsupported(f"For without {w}")
+
+
 def _num(v: str) -> int | float:
     if v[:2].lower() == "0x":
         n = int(v, 16)
         return n - (1 << 32) if len(v) <= 10 and n >= 1 << 31 else n   # 0xFFFFFFFF is -1 in AutoIt
     if any(c in v for c in ".eE"):
         return float(v)
+    if len(v) > 4000:                                    # longer than Python reads: AutoIt has a double there
+        return float("inf")
     n = int(v)
     # a 32-bit token printed unsigned by the decompiler: 4294967196 is -100 in the compiled script
     return n - (1 << 32) if (1 << 31) <= n < (1 << 32) else n
@@ -369,7 +378,7 @@ def _block(lines: list[str], i: int, ends: tuple[str, ...]) -> tuple[list, int, 
             continue
         if head == "for":
             if any(t[0] == "id" and t[1].lower() == "in" for t in toks):
-                k = next(k for k, t in enumerate(toks) if t[0] == "id" and t[1].lower() == "in")
+                k = _word(toks, "in")
                 var = toks[1][1][1:].lower()
                 seq = _expr(toks[k + 1:])
                 sub, i, _ = _block(lines, i + 1, ("next",))
@@ -377,7 +386,7 @@ def _block(lines: list[str], i: int, ends: tuple[str, ...]) -> tuple[list, int, 
                 i += 1
                 continue
             var = toks[1][1][1:].lower()
-            k_to = next(k for k, t in enumerate(toks) if t[0] == "id" and t[1].lower() == "to")
+            k_to = _word(toks, "to")
             k_step = next((k for k, t in enumerate(toks) if t[0] == "id" and t[1].lower() == "step"), None)
             start = _expr(toks[3:k_to])
             stop = _expr(toks[k_to + 1:k_step] if k_step else toks[k_to + 1:])

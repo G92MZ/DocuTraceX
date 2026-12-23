@@ -52,7 +52,7 @@ def decrypt_normal(array: bytes, seed: int) -> bytes | None:
     if len(out) < 13 or out[0] > 225:                 # LZMA props byte: (pb*5+lp)*9+lc ≤ 224
         return None
     try:
-        d = lzma.LZMADecompressor(format=lzma.FORMAT_ALONE)
+        d = lzma.LZMADecompressor(format=lzma.FORMAT_ALONE, memlimit=512 * 1024 * 1024)
         b = d.decompress(bytes(out), max_length=MAX_OUT)
     except lzma.LZMAError:
         return None

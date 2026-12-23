@@ -3404,7 +3404,7 @@ def _library(it: Interp) -> dict[str, Any]:  # noqa: C901, PLR0915
         reg("sprintf", guard(lambda args, e, sc: _sprintf(s_(args[0]), args[1:])))
         reg("array_reverse", guard(lambda args, e, sc: it_keep_list(args[0], RList(reversed(list(args[0].values()) if isinstance(args[0], dict) else list(args[0]))), "reverse")))
         reg("array_map", lambda args, e, sc: _array_map(it, args, sc))
-        reg("array_merge", guard(lambda args, e, sc: RList(x for arr in args for x in (arr.values() if isinstance(arr, dict) else arr))))
+        reg("array_merge", guard(_array_merge))
         reg("array_keys", guard(lambda args, e, sc: RList(args[0].keys() if isinstance(args[0], dict) else range(len(args[0])))))
         reg("array_values", guard(lambda args, e, sc: RList(args[0].values() if isinstance(args[0], dict) else args[0])))
         reg("range", guard(lambda args, e, sc: RList(_range(args))))
@@ -3573,6 +3573,12 @@ def _library(it: Interp) -> dict[str, Any]:  # noqa: C901, PLR0915
         reg("envget", lambda args, e, sc: Unk(f"the environment variable {s_(a(args, 0, ''))}"))
         reg("regread", lambda args, e, sc: Unk(f"the registry value {s_(a(args, 0, ''))}"))
     return L
+
+
+def _array_merge(args: list, e: Any, sc: Any) -> RList:
+    if sum(len(x) for x in args) > MAX_STR // 4:
+        raise Limit("array size")
+    return RList(x for arr in args for x in (arr.values() if isinstance(arr, dict) else arr))
 
 
 def _rep(s: str, n: int) -> str:

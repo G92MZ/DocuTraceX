@@ -178,7 +178,7 @@ def arith(expr: str, env: dict[str, float] | None = None) -> float | None:
     py = _NUM.sub(lambda m: str(int(m.group(0), 16)), expr)
     try:
         tree = ast.parse(py, mode="eval")
-    except SyntaxError:
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
         return None
     env = env or {}
 

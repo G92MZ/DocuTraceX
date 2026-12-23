@@ -232,11 +232,18 @@ class Parser:
     def __init__(self, toks: list[Tok], code: str = "") -> None:
         self.t = toks
         self.i = 0
+        self.past = 0
         self.code = code
 
     # -- helpers ------------------------------------------------------------------------
     @property
     def cur(self) -> Tok:
+        if self.i >= len(self.t):                        # past the end: still the end, but not for ever
+            over, self.i = self.i - len(self.t), len(self.t) - 1
+            self.past += 1
+            if self.past > 200 or over > 200:
+                self.past = 0
+                raise ParseError("the script ends in the middle of something")
         return self.t[self.i]
 
     def peek(self, k: int = 1) -> Tok:
@@ -446,6 +453,8 @@ class Parser:
                 if self.accept("PUNCT", "="):
                     default = self.expr(no_comma=True)
                 params.append((name, typ, default))
+            elif self.cur.kind == "EOF":
+                break
             elif not self.accept("PUNCT", ","):
                 self.i += 1
         return params

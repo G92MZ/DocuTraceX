@@ -28,6 +28,8 @@ from base64 import urlsafe_b64decode
 from typing import Callable
 from urllib.parse import parse_qs, unquote, urlparse
 
+from . import inflate
+
 _V3 = re.compile(r"v3/__(?P<url>.+?)__;(?P<enc>.*?)!")
 _V3_TOKEN = re.compile(r"\*(\*.)?")
 _V3_RUN = {c: i + 2 for i, c in enumerate(string.ascii_uppercase + string.ascii_lowercase
@@ -108,7 +110,7 @@ def _as_url(value: str | None) -> str | None:
 def _inflate(raw: bytes) -> bytes:
     for wbits in (15, -15, 31):
         try:
-            return zlib.decompress(raw, wbits)
+            return inflate.unzlib(raw, wbits, 1024 * 1024)
         except zlib.error:
             continue
     return b""

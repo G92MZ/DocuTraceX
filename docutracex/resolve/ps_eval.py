@@ -34,6 +34,7 @@ from .value import Value
 
 MAX_STEPS = 60_000_000   # bounded by MAX_SECONDS; multi-layer ciphers in PowerShell need tens of millions
 MAX_SECONDS = 90.0
+MAX_ITEMS = 16 * 1024 * 1024      # of a list: each one takes 8 bytes and up
 MAX_LOOP = 2_000_000          # iterations of one loop
 MAX_FOREVER = 3               # iterations of a loop whose condition is a constant true
 MAX_RERUNS = 5000             # times one short piece of code handed to Invoke-Expression & co. is evaluated
@@ -950,6 +951,8 @@ class Interp:
                 out.append(self.text(v))
                 r = r or rec(v)
                 pos = m.end()
+        if sum(map(len, out)) > T.MAX_OUT:
+            raise Limit("value too large")
         return tag("".join(out), r) if r else "".join(out)
 
     def _sub_eval(self, code: str) -> Any:
@@ -1055,7 +1058,7 @@ class Interp:
                 self.scopes[-1]["matches"] = Unk(u.why, rec(u))
             return Unk(u.why, rec(a) or rec(b))
         if op == "+":
-            if isinstance(a, (str, bytes, bytearray, list)) and hasattr(b, "__len__") and len(a) + len(b) > T.MAX_OUT:
+            if isinstance(a, (str, bytes, bytearray, list)) and hasattr(b, "__len__") and len(a) + len(b) > (MAX_ITEMS if isinstance(a, list) else T.MAX_OUT):
                 raise Limit("value too large")
             if isinstance(a, str):
                 return tag(a + self.text(b), rec(a) or rec(b)) if (rec(a) or rec(b)) else a + self.text(b)
@@ -1903,6 +1906,8 @@ class Interp:
                     return s.lower().endswith(self.text(args[0]).lower())
                 if n in ("padleft", "padright"):
                     w = self.num(args[0])
+                    if w > T.MAX_OUT:
+                        raise Limit("value too large")
                     ch = self.text(args[1])[:1] if len(args) > 1 else " "
                     return s.rjust(w, ch) if n == "padleft" else s.ljust(w, ch)
                 if n in ("tostring", "normalize", "clone"):

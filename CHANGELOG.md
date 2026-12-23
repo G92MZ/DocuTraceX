@@ -1,3 +1,11 @@
+## 1.436.0 — 2026-12-23 (#559)
+
+**Broken or hostile scripts and compressed data no longer hang an analysis**
+
+- Some malformed shell and PowerShell scripts kept their analysis going until the time limit; now they end at once.
+- Compressed data that expands without end, or asks for gigabytes of memory, is cut at a ceiling in every unpacker.
+- `scripts/fuzz.py` feeds altered samples to the script evaluators and unpackers; it also runs on GitHub once a week.
+
 ## 1.435.0 — 2026-12-23 (#558)
 
 **Backup of the configuration, old cases deleted by themselves, and encrypted API keys**

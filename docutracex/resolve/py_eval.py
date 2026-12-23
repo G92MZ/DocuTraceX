@@ -177,7 +177,7 @@ class Interp:
     def run(self, code: str) -> None:
         try:
             tree = ast.parse(code)
-        except (SyntaxError, ValueError, RecursionError) as exc:
+        except (SyntaxError, ValueError, RecursionError, MemoryError) as exc:   # MemoryError: nested too deep
             self.errors.append(f"not parsed: {exc}"[:300])
             return
         try:
@@ -1070,11 +1070,11 @@ class Interp:
             if want:
                 try:
                     return self.eval(ast.parse(text.strip(), mode="eval").body)
-                except SyntaxError:
+                except (SyntaxError, MemoryError):
                     pass
             tree = ast.parse(text)
             self.block(tree.body, top=True)
-        except (SyntaxError, ValueError) as exc:
+        except (SyntaxError, ValueError, MemoryError) as exc:
             self.errors.append(f"line {line}: {sink} of code that does not parse: {exc}"[:300])
         finally:
             self.source = saved

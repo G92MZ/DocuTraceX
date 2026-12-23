@@ -441,6 +441,8 @@ def _resource_child(root: Path, sha: str, label: str, x: dict[str, Any], raw: by
     """Write a managed resource under extracted/dotnet_resources/ for the nested
     analysis; Costura's ``*.compressed`` resources are deflated first."""
     import zlib
+
+    from .. import inflate
     if len(raw) < MIN_RESOURCE:
         return None
     name = x["name"]
@@ -448,7 +450,7 @@ def _resource_child(root: Path, sha: str, label: str, x: dict[str, Any], raw: by
     data = raw
     if name.lower().startswith("costura.") and name.lower().endswith(".compressed"):
         try:
-            data = zlib.decompress(raw, -15)
+            data = inflate.unzlib(raw, -15)
             name = name[:-len(".compressed")]
             recipe.append("deflate")
             x["costura"] = True

@@ -553,7 +553,7 @@ def _cab_extract(path: Path, out_dir: Path, pw: str | None) -> list[dict[str, An
                     out = b""
                 else:
                     d = zlib.decompressobj(-15, zdict=history[-32768:]) if history else zlib.decompressobj(-15)
-                    out = d.decompress(raw[2:]) + d.flush()
+                    out = d.decompress(raw[2:], 32768)       # a block is never larger
             else:                  # LZX / Quantum: unsupported here
                 out = b""
             data += out

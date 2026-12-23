@@ -24,13 +24,12 @@ from __future__ import annotations
 import ast
 import base64
 import binascii
-import bz2
 import codecs
-import gzip
-import lzma
 import re
 import zlib
 from typing import Any, Callable
+
+from .. import inflate
 
 MAX_LAYERS = 120
 MAX_SIZE = 96 * 1024 * 1024        # a layer can carry a whole PE as "\\x.." escapes (58 MB seen)
@@ -53,9 +52,9 @@ def _codecs_decode(x: Any, enc: str = "utf-8", *_a: Any) -> Any:
     if e in ("base64", "base64_codec", "base_64"):
         return base64.b64decode(x)
     if e in ("zlib", "zlib_codec", "zip"):
-        return zlib.decompress(x)
+        return inflate.unzlib(x, limit=MAX_SIZE)
     if e in ("bz2", "bz2_codec"):
-        return bz2.decompress(x)
+        return inflate.unbz2(x, MAX_SIZE)
     return x.decode(enc) if isinstance(x, bytes) else x
 
 
@@ -91,9 +90,9 @@ _FUNCS: dict[str, tuple[Callable[..., Any], str]] = {
     "binascii.a2b_base64": (binascii.a2b_base64, "base64"),
     "bytes.fromhex": (bytes.fromhex, "hex"),
     "zlib.decompress": (_zdec, "zlib"),
-    "gzip.decompress": (_limit(gzip.decompress), "gzip"),
-    "bz2.decompress": (_limit(bz2.decompress), "bz2"),
-    "lzma.decompress": (_limit(lzma.decompress), "lzma"),
+    "gzip.decompress": (lambda b, *_a: inflate.ungzip(b, MAX_SIZE), "gzip"),
+    "bz2.decompress": (lambda b, *_a: inflate.unbz2(b, MAX_SIZE), "bz2"),
+    "lzma.decompress": (lambda b, *_a, **_k: inflate.unlzma(b, MAX_SIZE), "lzma"),
     "codecs.decode": (_codecs_decode, "codecs"),
     "marshal.loads": (lambda b, *_a: _Marshal(b), "marshal"),
 }
