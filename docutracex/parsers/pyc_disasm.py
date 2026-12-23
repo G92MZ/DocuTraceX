@@ -1,4 +1,4 @@
-"""Python bytecode, CPython 2.7, 3.0 and 3.2–3.14, read in pure Python (own code; replaces pycdc).
+"""Python bytecode, CPython 2.7, 3.0 and 3.2–3.14, read in pure Python (own code; replaced pycdc).
 
 The analysing interpreter's ``marshal`` / ``dis`` only understand their own
 version and can crash natively on foreign bytecode, so this module does it all

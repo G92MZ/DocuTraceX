@@ -349,8 +349,8 @@ the lines the rules flagged, like the other languages.
 
 ??? abstract "Python"
 
-    Source, `exec` chains of public obfuscators, and byte-compiled `.pyc` (decompiled with pycdc
-    when available, otherwise the calls and strings are rebuilt from the bytecode).
+    Source, `exec` chains of public obfuscators, and byte-compiled `.pyc` (rebuilt as
+    pseudo-source by the own bytecode reader).
 
     ![Python tab of sample_dropper.pyc](../assets/shots/scripts/python.webp){ .shot }
 

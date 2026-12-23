@@ -1310,7 +1310,7 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
             ran.append("powershell")
             findings_total += ps_res.get("counts", {}).get("findings", 0)
         from .parsers import python as python_parser
-        py_res = run("python: .py/.pyc · decompile (pycdc) / disassemble · behaviour rules",
+        py_res = run("python: .py/.pyc · bytecode reader · behaviour rules",
                      lambda: python_parser.analyze(original, paths.extracted_dir, code_mods,
                                                           fallback=_fb("python"), fallback_text=fallback_text))
         if py_res.get("scripts"):

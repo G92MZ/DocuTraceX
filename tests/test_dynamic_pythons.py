@@ -112,7 +112,6 @@ def test_the_runner_says_when_the_python_is_missing(env, tmp_path, monkeypatch) 
 
 
 def test_a_version_the_image_lacks(env, monkeypatch) -> None:  # noqa: F811
-    monkeypatch.setattr(runs, "pyc_source", lambda data, name: "")
     _tools(env, winmock="1", Python="3.12")                    # an image from before several Pythons
     out = runs.execute(_sample("python/sample_pyc_py38_dropper.pyc"), "factura.pyc", **NO_WSL)
     assert out["state"] == "not_supported"

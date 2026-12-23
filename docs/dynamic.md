@@ -136,7 +136,7 @@ bytecode on **the Python of its version**: `prepare_dtx.sh` installs CPython 3.8
 checks list them (*Pythons for bytecode*, a warning when one is missing or not the tested build) and the image
 records them. The version is read from the bytecode's magic number (the `.pyc` header, PyInstaller's cookie,
 py2exe's `pythonXY.dll`) and the runner starts winmock on that Python. When the image does not have it, the run
-falls back to the source from pycdc (`tools/pycdc`) when it is complete; otherwise it ends as `not_supported` and
+ends as `not_supported` and
 says which version it needs and what to do: *run prepare_dtx.sh again and create a new image* (an image from before
 several Pythons only has winmock's), or *update DocuTraceX* for a version newer than it knows. **Python 2.7** (old
 PyInstaller / py2exe programs, 2.7 `.pyc`) has no standalone build, so `prepare_dtx.sh` builds CPython 2.7.18 from

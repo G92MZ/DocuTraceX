@@ -294,17 +294,13 @@ def test_pyinstaller_entry_runs_as_bytecode(env) -> None:  # noqa: F811
     assert r["result"]["tool"] == "winmock"
 
 
-def test_python_bytecode_of_another_version(env, monkeypatch) -> None:  # noqa: F811
+def test_python_bytecode_of_another_version(env) -> None:  # noqa: F811
     exe = _sample("windows-pe/sample_pyinstaller.exe")
     _with_tools(env, winmock="1", Python="3.9")
-    monkeypatch.setattr(runs, "pyc_source", lambda data, name: "")
     out = runs.execute(exe, "visor.exe", exe="wsl.exe",
                        run=lambda a: (_ for _ in ()).throw(AssertionError("no WSL")),
                        long_run=lambda a: (_ for _ in ()).throw(AssertionError("no WSL")))
     assert out["state"] == "not_supported" and "bytecode only runs on its own version" in out["error"]
-    monkeypatch.setattr(runs, "pyc_source", lambda data, name: "print('factura 2026-0187')\n")
-    r, _t = _run(env, exe, "visor.exe")
-    assert r["kind"] == "py" and "decompiled source runs" in r["warnings"][0]
 
 
 def test_dotnet_on_mono(env) -> None:  # noqa: F811

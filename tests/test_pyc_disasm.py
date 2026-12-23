@@ -103,8 +103,7 @@ def test_current_interpreter_matches_marshal(tmp_path: Path) -> None:
         assert want in src, want
 
 
-def test_recover_pyc_uses_own_reader(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setattr(pyparser, "_decompile", lambda _p: "")
+def test_recover_pyc_uses_own_reader(tmp_path: Path) -> None:
     info: dict = {}
     code, kind, ver = pyparser.recover_pyc(tmp_path / "x.pyc", _ms().pyc38_dropper(), info)
     assert kind == "disassembled" and ver.startswith("3.8") and "Popen(" in code
@@ -112,14 +111,6 @@ def test_recover_pyc_uses_own_reader(tmp_path: Path, monkeypatch) -> None:
     hits = {h["rule"] for h in pyparser.static_hits(code)}
     assert hits, "behaviour rules must match the rebuilt calls"
 
-
-def test_pycdc_comparison(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setattr(pyparser, "_decompile", lambda _p: "import os\nos.system('x')\nPopen(['cmd'])\n")
-    info: dict = {}
-    pyparser.recover_pyc(tmp_path / "x.pyc", _ms().pyc38_dropper(), info)
-    c = info["pycdc_compare"]
-    assert "os.system(" in c["only_pycdc"] and "Popen(" not in c["only_pycdc"]
-    assert "ur.urlopen(" in c["only_docutracex"]
 
 
 def test_hostile_bytes_never_raise() -> None:
@@ -192,13 +183,3 @@ def test_async_agent_sample() -> None:
                  "os.path.getsize(f)", "os.listdir(CONFIG['folder'])",
                  "Commands().shell('echo Factura 2026-0187')", "Commands().shell('whoami')", "@functools.lru_cache(maxsize=None)"):
         assert want in r["source"], want
-
-
-def test_partial_pycdc_output_never_stands_alone(tmp_path: Path, monkeypatch) -> None:
-    """pycdc often stops half-way (or crashes) without its "incomplete" note."""
-    blob = _pyc(tmp_path)
-    monkeypatch.setattr(pyparser, "_decompile", lambda p: "import urllib.request as ur\nURL = 'x'")
-    code, kind, _ = pyparser.recover_pyc(tmp_path / "m.pyc", blob)
-    assert kind == "decompiled + bytecode" and "Popen(['cmd', '/c', 'start', p]" in code
-    monkeypatch.setattr(pyparser, "_decompile", lambda p: SRC)
-    assert pyparser.recover_pyc(tmp_path / "m.pyc", blob)[1] == "decompiled"
