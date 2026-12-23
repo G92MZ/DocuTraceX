@@ -91,7 +91,9 @@ PYTHONPATH=<DocuTraceX> DOCUTRACEX_CASES_DIR=<DocuTraceX>/cases \
 `--host 0.0.0.0` listens on every interface and accepts connections by IP or host name;
 `--host 127.0.0.1` (the default) keeps it on this machine, over plain `http://`. On start it prints the
 URL and how to get a token. On the network it uses the web app's
-[HTTPS certificate](../https.md#mcp-over-http), whose CA the client has to trust.
+[HTTPS certificate](../https.md#mcp-over-http), whose CA the client has to trust: if it answers
+`CERTIFICATE_VERIFY_FAILED`, see [how to do it](../https.md#mcp-over-http), or serve it
+[without encryption](../https.md#mcp-without-encryption).
 
 !!! warning "Use `--http`, not your own script"
     The token is checked by `python -m docutracex.mcp_server --http`. A hand-written script that
