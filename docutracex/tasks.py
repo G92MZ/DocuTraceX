@@ -161,6 +161,7 @@ class TaskManager:
         self._workers: list[threading.Thread] = []
         self._max_workers = max_workers
         self._bg_cancel: dict[str, threading.Event] = {}
+        self._running: dict[str, threading.Event] = {}      # cancel of the tasks being run
 
     def _worker_count(self) -> int:
         if self._max_workers is not None:        # pinned (tests)
@@ -299,8 +300,10 @@ class TaskManager:
                 self._cancel.add(tid)
                 return True
             if task.state == RUNNING:
-                task.state = CANCELLING  # cooperative; best effort
+                task.state = CANCELLING
                 self._cancel.add(tid)
+                if (running := self._running.get(tid)) is not None:
+                    running.set()               # its processes are ended (proctree.py)
                 return True
             return False
 
@@ -428,6 +431,7 @@ class TaskManager:
                 self._cancel.discard(tid)
                 return
             task.state = RUNNING
+            stop = self._running[tid] = threading.Event()
             task.started_utc = _now()
             task.t0 = time.monotonic()
             task.phase = "network check" if task.type == "netcheck" else "analyzing"
@@ -440,7 +444,7 @@ class TaskManager:
         paths = CasePaths(task.analysis_id, cases_dir=cases_dir)
         if task.type == "netcheck":
             # tag: gmzpt
-            self._process_netcheck(task, paths)
+            self._process_netcheck(task, paths, stop)
             return
         module = None if task.target in ("", "full") else task.target
         if module or task.type != "analyze":
@@ -474,6 +478,7 @@ class TaskManager:
 
         task.steps = []
         analyze.set_step_listener(on_step)
+        analyze.set_cancel(stop)
         error = None
         try:
             analyze.run_analysis(paths.root, module=module)
@@ -481,6 +486,7 @@ class TaskManager:
             error = str(exc)
         finally:
             analyze.set_step_listener(None)
+            analyze.set_cancel(None)
 
         summary = read_json(paths.summary) or {}
         with self._lock:
@@ -489,6 +495,7 @@ class TaskManager:
             task.counts = summary.get("counts", {})
             task.steps = summary.get("steps") or task.steps
             task.phase = "done"
+            self._running.pop(tid, None)
             if tid in self._cancel:
                 task.state = CANCELLED
                 self._cancel.discard(tid)
@@ -503,12 +510,12 @@ class TaskManager:
             from . import reputation
             reputation.auto_after_analysis(paths.root)   # only when the analyst turned it on
 
-    def _process_netcheck(self, task: Task, paths: CasePaths) -> None:
+    def _process_netcheck(self, task: Task, paths: CasePaths, stop: threading.Event) -> None:
         from . import netcheck
 
         error = None
         try:
-            netcheck.run_task(paths.root, task.params)
+            netcheck.run_task(paths.root, task.params, cancel=stop)
         except Exception as exc:  # noqa: BLE001
             error = str(exc)[:500]
         summary = read_json(paths.summary) or {}
@@ -518,8 +525,9 @@ class TaskManager:
             task.counts = summary.get("counts", {})
             task.steps = [_netcheck_step(task, error)]
             task.phase = "done"
-            task.state = FAILED if error else COMPLETED
-            task.error = error
+            task.state = CANCELLED if stop.is_set() and error else FAILED if error else COMPLETED
+            task.error = None if task.state == CANCELLED else error
+            self._running.pop(task.id, None)
             self._cancel.discard(task.id)
         _append_attempt(paths, task)
         log.info("Network check %s finished: %s", task.id, task.state)

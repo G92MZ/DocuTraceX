@@ -119,6 +119,11 @@ downloaded and refreshed weekly (C2 view → *Family YARA rules* → *Refresh no
   is faster on a big machine, but each analysis can start several tools.
 - `DOCUTRACEX_TIMEOUT_FACTOR` (default **5**) multiplies every tool's time limit: on a slow machine
   or VM, a slow tool is better than a lost analysis.
+- `DOCUTRACEX_ANALYSIS_MEM_MB`: memory of one analysis, all its tools together (default: three
+  quarters of the machine's, at least **4096**; 0 = no limit). Lower it if you run several at once.
+- `DOCUTRACEX_ANALYSIS_CPU_S`: CPU time of one analysis (default: twice its time limit; 0 = no limit).
+  Over either, only that task fails, and it says which limit it was.
+- **Cancel** in Tasks ends a running analysis at once, with every tool it had started.
 - `DOCUTRACEX_MAX_UPLOAD_MB` (default **2048**; 0 = no limit): the largest file that can be
   uploaded. A file that would leave the disk with less than 512 MB free is refused too.
 
