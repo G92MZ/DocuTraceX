@@ -120,39 +120,40 @@ def _marker() -> Path:
     return settings.tools_dir / "isolation.json"
 
 
-def _signature() -> str:
-    """Changes when a tool is installed or DocuTraceX is updated: the permissions are looked at again."""
-    parts = [str(APP_ROOT), (APP_ROOT / "VERSION").read_text(encoding="utf-8").strip() if (APP_ROOT / "VERSION").is_file() else ""]
-    for d in app_folders():
+def _tool_folders() -> dict[str, str]:
+    """Each tool's folder and when it was installed or changed (``os.stat``: what a listing says of a folder can be old)."""
+    out = {}
+    for e in os.scandir(settings.tools_dir):
         with contextlib.suppress(OSError):
-            parts += [f"{e.name}:{int(e.stat().st_mtime)}" for e in sorted(os.scandir(d), key=lambda e: e.name)
-                      if e.is_dir() and e.name not in ("cache", "reputation", "__pycache__")] if d.is_dir() else [d.name]
-    import hashlib
-    return hashlib.sha256("|".join(parts).encode()).hexdigest()
+            if e.is_dir(follow_symlinks=False) and e.name not in ("cache", "reputation"):
+                out[e.name] = str(os.stat(e.path).st_ctime_ns if os.name == "nt" else os.stat(e.path).st_ino)
+    return out
 
 
 def open_app_folders(force: bool = False) -> None:
-    """Let the containers read the app's folders. Once: Windows passes it on to what they hold, now and later."""
-    sig = _signature()
+    """Let the containers read the app's folders. Once: Windows passes it on to what they hold, now and later. Then only the
+    folder of a tool installed since: one moved here from another place keeps the permissions it had there, until told."""
+    cap = launcher.capability_sid(APP_READ)
+    folders = [str(p) for p in app_folders()]
     with _LOCK:
         try:
-            done = json.loads(_marker().read_text(encoding="utf-8")).get("signature") == sig
-        except (OSError, ValueError, AttributeError):
-            done = False
-        if done and not force:
+            old = json.loads(_marker().read_text(encoding="utf-8"))
+            done = old["tools"] if old.get("folders") == folders and old.get("capability") == cap and not force else None
+        except (OSError, ValueError, AttributeError, KeyError):
+            done = None
+        now = _tool_folders()
+        if done == now:
             return
         t0 = time.monotonic()
-        cap = launcher.capability_sid(APP_READ)
-        _icacls(APP_ROOT, "/grant", f"*{cap}:(RX)")                       # this folder only: to find the package in it
-        for p in app_folders():
-            _icacls(p, "/grant", f"*{cap}:(OI)(CI)(RX)" if p.is_dir() else f"*{cap}:(R)")
-        # a tool moved here from another folder keeps the permissions it had there: inherited again
-        for p in (settings.tools_dir,):
-            for e in os.scandir(p):
-                if e.is_dir() and not e.is_symlink():
-                    with contextlib.suppress(OSError):
-                        _icacls(Path(e.path), "/reset", "/T", "/C")
-        _marker().write_text(json.dumps({"signature": sig, "capability": cap}), encoding="utf-8")
+        if done is None:
+            _icacls(APP_ROOT, "/grant", f"*{cap}:(RX)")                   # this folder only: to find the package in it
+            for p in app_folders():
+                _icacls(p, "/grant", f"*{cap}:(OI)(CI)(RX)" if p.is_dir() else f"*{cap}:(R)")
+        for name in now:
+            if (done or {}).get(name) != now[name]:
+                with contextlib.suppress(OSError):
+                    _icacls(settings.tools_dir / name, "/reset", "/T", "/C")
+        _marker().write_text(json.dumps({"folders": folders, "capability": cap, "tools": now}), encoding="utf-8")
         log.info("isolation: the app's folders are readable from the containers (%.1f s)", time.monotonic() - t0)
 
 
