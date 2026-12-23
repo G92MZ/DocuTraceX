@@ -138,7 +138,9 @@ def https_self_signed(tmp_path: Path):
     srv.shutdown()
 
 
-def test_invalid_certificate_is_reported_normally_but_refused_through_a_free_proxy(https_self_signed: str) -> None:
+def test_invalid_certificate_is_reported_normally_but_refused_through_a_free_proxy(
+        https_self_signed: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DOCUTRACEX_ALLOW_INTERNAL", "127.0.0.1")        # the invented site is on this machine
     normal = http.fetch(http.session(None, strict_tls=False), https_self_signed, http.profile("desktop"))
     assert normal["status"] == 200 and normal["hops"][0]["tls_error"]  # fetched, certificate problem reported
     strict = http.fetch(http.session(None, strict_tls=True), https_self_signed, http.profile("desktop"))
