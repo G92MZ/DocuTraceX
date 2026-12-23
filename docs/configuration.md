@@ -4,15 +4,17 @@ DocuTraceX works out of the box, but a few settings make it yours. Do them once 
 start: they live in `config/` (`config/settings.json`, your rules in `config/rules/`, the users,
 sessions, audit trail and MCP token) and survive updates.
 
-Settings is one page in four groups, each a set of cards, with an index at the top to jump
+Settings is one page in six groups, each a set of cards, with an index at the top to jump
 between them (nothing is folded away):
 
 | Group | Cards |
 |---|---|
-| **Network** | proxy, free public proxy, without a proxy, how URLs are checked, reference data (IP database, TLD list) |
+| **Network** | proxy, free public proxy, without a proxy, how URLs are checked, AI endpoints on the internal network, HTTPS certificate, reference data (IP database, TLD list) |
+| **API keys** | abuse.ch (MalwareBazaar and URLhaus), VirusTotal, AbuseIPDB, and when they are used |
 | **Your organisation** | own domains, brands and look-alike distance; generic legitimate domains |
-| **Email intelligence** | reputation lists (and the abuse.ch key), Microsoft 365 tenants, allowed countries |
+| **Email intelligence** | reputation lists, Microsoft 365 tenants, allowed countries |
 | **Detection rules** | YARA rules |
+| **Data** | old cases, backup of the configuration |
 
 !!! tip "Ready in five minutes"
     1. **First start**: set the admin password, then create your colleagues' accounts in **Users**
@@ -20,7 +22,7 @@ between them (nothing is folded away):
     2. **Settings → Network → Proxy**: the proxy for network checks (or a free public one).
     3. **Settings → Your organisation**: your own domains and brands, and the providers you use so
        they are not reported as look-alikes.
-    4. **Settings → Email intelligence**: optional keys and lookups.
+    4. **Settings → API keys**: optional, [the keys](#api-keys) of abuse.ch, VirusTotal and AbuseIPDB.
     5. **Settings → Detection rules**: your **YARA** rules.
     6. **New analysis**: how many analyses run at once.
     7. Optional: the **AI** endpoint or **MCP**, and a look at **Diagnostics**.
@@ -84,6 +86,25 @@ python -m docutracex.backup create  docutracex.dtxbackup
 python -m docutracex.backup restore docutracex.dtxbackup
 ```
 
+## API keys
+
+**Settings → API keys** has them all together, each with a badge that says whether it is set. All are optional.
+
+![Settings: API keys](assets/shots/configuration/api-keys.webp){ .shot }
+
+| Key | What it gives | Where to get it |
+|---|---|---|
+| **abuse.ch** | **MalwareBazaar** in the Reputation tab, and the **URLhaus** list straight from abuse.ch instead of a mirror | [auth.abuse.ch](https://auth.abuse.ch/), free |
+| **VirusTotal** | files, domains, IPs and URLs in the Reputation tab | [your API key](https://www.virustotal.com/gui/my-apikey) |
+| **AbuseIPDB** | IPs in the Reputation tab | [your API key](https://www.abuseipdb.com/account/api) |
+
+Paste a key and press **Save**; **Remove** deletes it. Once saved it is not shown again, only its last characters. A service without a key is not
+asked, and **its column does not appear in Reputation**. The last card of the group chooses whether every new case is looked up by
+itself, and whether the lookups go through the proxy.
+
+The environment variables `DOCUTRACEX_ABUSECH_KEY`, `DOCUTRACEX_VT_KEY` and `DOCUTRACEX_ABUSEIPDB_KEY` work too and take priority. The key of
+the AI is typed in the **AI** tab and stays in your browser.
+
 ## Your organisation: own domains and brands
 
 What turns a generic phishing check into *"someone is imitating us"*: spoofing of your own
@@ -133,7 +154,7 @@ downloaded and refreshed weekly (C2 view → *Family YARA rules* → *Refresh no
 
 - **Email reputation lists** (free webmail, disposable domains, phishing domains and IPs, malware
   hosts) are compared locally — nothing is sent — and refreshed on start when older than a day. An
-  optional **abuse.ch Auth-Key** (free) gets URLhaus directly.
+  optional, free [abuse.ch key](#api-keys) gets URLhaus directly.
 - **Microsoft 365 tenants**: resolve the sender's tenant (`X-MS-Exchange-CrossTenant-Id`) with
   AZMap and Microsoft's public sign-in endpoints, and look the tenant up in tenant.fyi for every
   domain it has held. Only the tenant ID and the sender's domains are sent, never yours; answers

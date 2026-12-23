@@ -395,7 +395,7 @@ def _sources(f: dict[str, Any]) -> list[tuple[str, str]]:
     from urllib.parse import urlsplit
     out += [(f"mirror {urlsplit(u).hostname}", u) for u in f.get("mirrors") or []]
     if not out:
-        raise NeedsKey("needs a free abuse.ch Auth-Key (auth.abuse.ch): set it below this table")
+        raise NeedsKey("needs a free abuse.ch Auth-Key (auth.abuse.ch): set it in Settings → API keys")
     return out
 
 

@@ -6694,24 +6694,52 @@ async function loadMailintel() {
   loadYaraRules();
   loadAllowedCountries();
   try { renderMailintel(await (await fetch("/api/settings/mailintel")).json()); } catch (_) { /* optional */ }
-  try {
-    const a = await (await fetch("/api/settings/abusech")).json();
-    document.getElementById("abusech-key").placeholder = a.configured ? `set (${a.hint})` : "not set";
-  } catch (_) { /* optional */ }
+  try { keyState("abusech-key", await (await fetch("/api/settings/abusech")).json()); } catch (_) { /* optional */ }
 }
 
-document.getElementById("abusech-save").addEventListener("click", async () => {
-  const inp = document.getElementById("abusech-key"), msg = document.getElementById("abusech-msg");
-  msg.className = "status"; msg.textContent = "Saving…";
+// Settings → API keys: one card for each service. Its badge says if there is a key; "Remove" takes it away
+// (saving an empty box does nothing).
+function keyState(id, k) {
+  const b = document.getElementById(`${id}-state`);
+  b.className = `badge ${k.configured ? "badge-ok" : "badge-muted"}`;
+  b.textContent = k.configured ? `set ${k.hint === "set" ? "" : k.hint}`.trim() : "not set";
+  document.getElementById(id).placeholder = k.configured ? "Paste another key to replace it" : "Paste the key";
+  document.getElementById(`${id}-remove`).hidden = !k.configured;
+}
+
+const API_KEYS = {
+  "abusech-key": { url: "/api/settings/abusech", field: "auth_key", save: "abusech-save", pick: (j) => j,
+    after: () => { document.getElementById("mailintel-refresh").click(); return "Saved. Downloading the lists with it…"; } },
+  "vt-key": { url: "/api/settings/reputation", field: "vt_key", save: "vt-key-save", pick: (j) => j.vt },
+  "abuseipdb-key": { url: "/api/settings/reputation", field: "abuseipdb_key", save: "abuseipdb-key-save", pick: (j) => j.abuseipdb },
+};
+async function putApiKey(id, value) {
+  const k = API_KEYS[id], inp = document.getElementById(id), msg = document.getElementById(`${id}-msg`);
+  const say = (cls, text) => { msg.className = `status ${cls}`; msg.textContent = text; };
+  say("", "Saving…");
   try {
-    const r = await fetch("/api/settings/abusech", { method: "PUT", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ auth_key: inp.value.trim() }) });
-    const j = await r.json();
-    if (!r.ok) throw new Error(j.detail || r.statusText);
-    inp.value = ""; inp.placeholder = j.configured ? `set (${j.hint})` : "not set";
-    msg.textContent = j.configured ? "Saved — downloading URLhaus…" : "Removed.";
-    if (j.configured) document.getElementById("mailintel-refresh").click();
-  } catch (err) { msg.className = "status bad-text"; msg.textContent = String(err.message || err); }
+    const j = await jsonOrError(await fetch(k.url, { method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ [k.field]: value }) }));
+    const st = k.pick(j);
+    inp.value = "";
+    keyState(id, st);
+    if (!value && st.configured) say("warn-text", "Removed here, but the environment variable still sets one.");
+    else say("ok-text", !value ? "Removed." : k.after ? k.after() : "Saved.");
+  } catch (err) { say("bad-text", String(err.message || err)); }
+}
+Object.entries(API_KEYS).forEach(([id, k]) => {
+  const inp = document.getElementById(id);
+  const save = () => {
+    const v = inp.value.trim();
+    if (v) { putApiKey(id, v); return; }
+    const msg = document.getElementById(`${id}-msg`);
+    msg.className = "status bad-text"; msg.textContent = "Paste the key first.";
+  };
+  document.getElementById(k.save)?.addEventListener("click", save);
+  inp?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } });
+  document.getElementById(`${id}-remove`)?.addEventListener("click", () => {
+    if (confirm("Remove this key from DocuTraceX?")) putApiKey(id, "");
+  });
 });
 
 
@@ -6798,7 +6826,7 @@ async function loadReputation() {
   const lk = Object.entries(est.lookups || {}).filter(([, n]) => n).map(([p, n]) => `${n} in ${REP_PROV[p]}`);
   const mine = repMineLines().length;
   caseLine.innerHTML = `Keys: ` + (keysSet.length ? keysSet.map((k) => REP_PROV[k]).join(", ") : `<span class="bad-text">none</span>`)
-    + ` (<a href="#" data-settings-jump="set-intel">Settings</a>)`
+    + ` (<a href="#" data-settings-jump="set-keys">Settings</a>)`
     + (lk.length && !running ? ` · ${_repCase ? "this case" : "last run"}: ${lk.join(", ")}`
       + (est.minutes >= 1 ? ` — about ${Math.ceil(est.minutes)} min at a gentle pace (below each service's quota)` : "") : "")
     + (mine ? ` · +${mine} of your own` : "");
@@ -6877,11 +6905,8 @@ const PROV_KINDS = { vt: ["file", "domain", "ip", "url"], mb: ["file"], abuseipd
 async function loadRepSettings() {
   try {
     const j = await (await fetch("/api/settings/reputation")).json();
-    document.getElementById("vt-key").placeholder = j.vt.configured ? `set (${j.vt.hint})` : "not set";
-    document.getElementById("abuseipdb-key").placeholder = j.abuseipdb.configured ? `set (${j.abuseipdb.hint})` : "not set";
-    const mb = document.getElementById("mb-key-state");
-    mb.className = "status " + (j.mb.configured ? "ok-text" : "bad-text");
-    mb.textContent = j.mb.configured ? `set (${j.mb.hint})` : "not set";
+    keyState("vt-key", j.vt);
+    keyState("abuseipdb-key", j.abuseipdb);
     document.getElementById("vt-premium").checked = !!j.vt_premium;
     document.getElementById("rep-auto").checked = !!j.auto;
     document.getElementById("rep-proxy").checked = !!j.use_proxy;
@@ -6900,11 +6925,6 @@ async function saveRepSettings(body, msgId) {
     loadRepSettings();
   } catch (err) { if (msg) { msg.className = "status bad-text"; msg.textContent = String(err.message || err); } }
 }
-[["vt-key-save", "vt-key", "vt_key", "vt-key-msg"], ["abuseipdb-key-save", "abuseipdb-key", "abuseipdb_key", "abuseipdb-key-msg"]]
-  .forEach(([btn, inp, field, msg]) => document.getElementById(btn)?.addEventListener("click", () => {
-    const el = document.getElementById(inp);
-    saveRepSettings({ [field]: el.value.trim() }, msg).then(() => { el.value = ""; });
-  }));
 document.getElementById("vt-premium")?.addEventListener("change", (e) => saveRepSettings({ vt_premium: e.target.checked }, "vt-key-msg"));
 document.getElementById("rep-auto")?.addEventListener("change", (e) => saveRepSettings({ auto: e.target.checked }, "rep-auto-msg"));
 document.getElementById("rep-proxy")?.addEventListener("change", (e) => saveRepSettings({ use_proxy: e.target.checked }, "rep-proxy-msg"));
