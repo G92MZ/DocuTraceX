@@ -272,11 +272,14 @@ def parse(data: bytes) -> dict[str, Any]:
             # a packer's payload compiled in as a static array and decrypted in place by its own code
             if not out.get("_confuser_payloads"):
                 try:
-                    from .cilemu import packed_array, unpack_payloads
+                    from .cilemu import keyed_arrays, packed_array, unpack_payloads
                     size = packed_array(pe)
                     readers = out.pop("_payload_readers", None)
-                    pls = []
-                    if readers:          # methods that read a large resource: run again with a large budget
+                    pls = keyed_arrays(pe, meths) if size else []
+                    if pls:              # opened with the key kept beside it: nothing to emulate
+                        c["packed_array"] = {"size": size, "source": "static array", "payloads": len(pls), "keyed": True,
+                                             "how": " → ".join(pls[0][1])}
+                    if readers and not pls:          # methods that read a large resource: run again with a large budget
                         pls = unpack_payloads(data, readers=readers)
                         if pls:
                             c["packed_array"] = {"size": 0, "source": "resource", "payloads": len(pls),
@@ -403,8 +406,9 @@ def _findings(item: dict[str, Any]) -> list[dict[str, Any]]:
                     "tool": "dotnet", "location": loc, "attack": "T1027.002",
                     "detail": (("packer: an encrypted resource" if pa.get("source") == "resource" else
                                 f"packer: a {pa['size']}-byte encrypted static array")
-                               + (", decrypted by the assembly's own code (CIL emulation) into "
-                                  f"{pa['payloads']} PE payload(s) — Nested child" if pa["payloads"]
+                               + ((", decrypted with the key the assembly keeps beside it into " if pa.get("keyed") else
+                                   ", decrypted by the assembly's own code (CIL emulation) into ")
+                                  + f"{pa['payloads']} PE payload(s) — Nested child" if pa["payloads"]
                                   else " (its payload, not opened)")),
                     "evidence": pa.get("how", "")})
     em = cil.get("emulated_strings")
