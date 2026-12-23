@@ -1,3 +1,11 @@
+## 1.425.0 — 2026-12-23 (#548)
+
+**Compiled Python: decorated, async and nested code no longer goes missing**
+
+- The code of functions and classes with a decorator, `await` / `async with` / `async for`, comprehensions and lambdas is now shown and scanned; so are long config dictionaries, which came out empty in files from Python 3.10 or later.
+- Checked on 1,190 standard-library modules compiled with Python 3.8 to 3.14: 99.7 % of the calls are recovered (94.6 % before).
+- When pycdc stops half-way without saying so, its partial output is no longer shown on its own: the code read from the bytecode follows it.
+
 ## 1.424.0 — 2026-12-23 (#547)
 
 **JavaScript from obfuscator.io comes back whole, whatever version made it**

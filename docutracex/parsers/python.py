@@ -200,9 +200,10 @@ def recover_pyc(path: Path, blob: bytes, info: dict[str, Any] | None = None) -> 
     Returns (code, source_kind, py_version). The own bytecode reader
     (``pyc_disasm``) works for CPython 2.7, 3.0 and 3.2–3.14 whatever the analysing
     interpreter, so the calls, strings, imports, defs and classes are always
-    there as pseudo-source. pycdc, when provisioned, still runs: its complete
-    output is preferred (nested blocks); when it stops early ("Decompyle
-    incomplete") the own pseudo-source is appended below the partial source.
+    there as pseudo-source. pycdc, when provisioned, still runs: its output is
+    preferred (nested blocks) when it names everything the own reader sees;
+    when it stops early, says so or not, the own pseudo-source is appended
+    below the partial source.
     ``info`` receives the comparison between both (names only one of them saw).
     """
     from . import pyc_disasm
@@ -225,6 +226,11 @@ def recover_pyc(path: Path, blob: bytes, info: dict[str, Any] | None = None) -> 
                 recon = ""
     src = _decompile(path)                     # pycdc, optional (may be partial)
     complete = bool(src) and not any(m in src.lower() for m in _INCOMPLETE_MARKERS)
+    if complete and own["source"]:
+        # pycdc also stops half-way (or crashes) without saying so: what only the own reader sees tells
+        ids = re.compile(r"\.?([A-Za-z_]\w*)\(")
+        seen = set(re.findall(r"\w+", src))
+        complete = all(x in seen or re.match(r"_[A-Za-z]\w*?__\w", x) for x in ids.findall(own["source"]))
     if info is not None:
         info["own"] = {"version": own.get("version"), "error": own.get("error"), "lines": len(recon.splitlines())}
         if src and own["source"]:

@@ -23,6 +23,7 @@ table and reports what the reader still lacks (see that script's docstring).
 from __future__ import annotations
 
 import json
+import re
 import struct
 from pathlib import Path
 from typing import Any, Self
@@ -364,10 +365,19 @@ def jump_target(ins: Instr, ver: str) -> int | None:
 class V:
     """A stack value: its source text, the Python constant when known, a kind."""
 
-    __slots__ = ("extra", "kind", "py", "text")
+    __slots__ = ("_text", "decos", "extra", "items", "kind", "py")
 
-    def __init__(self, text: str, py: Any = None, kind: str = "expr", extra: Any = None) -> None:
-        self.text, self.py, self.kind, self.extra = text, py, kind, extra
+    def __init__(self, text: str, py: Any = None, kind: str = "expr", extra: Any = None,
+                 items: list[str] | None = None) -> None:
+        self._text, self.py, self.kind, self.extra = text, py, kind, extra
+        self.items = items                   # of a list / set / dict still being filled, one by one
+        self.decos: list[str] = []           # decorators, for a function or a class
+
+    @property
+    def text(self) -> str:
+        if self.items is None:
+            return self._text
+        return self._text[0] + ", ".join(self.items) + self._text[-1]
 
     def __repr__(self) -> str:
         return self.text
@@ -382,18 +392,16 @@ _LOADS = {"LOAD_NAME", "LOAD_GLOBAL", "LOAD_FAST", "LOAD_DEREF", "LOAD_CLASSDERE
 _STORES = {"STORE_NAME", "STORE_GLOBAL", "STORE_FAST", "STORE_DEREF"}
 _QUIET = {"BREAK_LOOP", "CONTINUE_LOOP", "NOP", "CACHE", "RESUME", "PRECALL", "TO_BOOL", "NOT_TAKEN", "COPY_FREE_VARS", "MAKE_CELL",
           "RETURN_GENERATOR", "SETUP_ANNOTATIONS", "GEN_START", "EXTENDED_ARG", "INTERPRETER_EXIT",
-          "POP_BLOCK", "SETUP_LOOP", "JUMP_FORWARD", "JUMP_BACKWARD", "JUMP_ABSOLUTE", "JUMP",
-          "JUMP_NO_INTERRUPT", "JUMP_BACKWARD_NO_INTERRUPT", "END_FOR", "POP_ITER", "END_SEND",
+          "POP_BLOCK", "SETUP_LOOP", "SETUP_FINALLY", "SETUP_EXCEPT", "SETUP_ASYNC_WITH", "JUMP_FORWARD", "JUMP_BACKWARD", "JUMP_ABSOLUTE", "JUMP",
+          "JUMP_NO_INTERRUPT", "CLEANUP_THROW",
           "ASYNC_GEN_WRAP"}
-_RESET = {"WITH_CLEANUP", "SETUP_FINALLY", "SETUP_EXCEPT", "PUSH_EXC_INFO", "POP_EXCEPT", "RERAISE", "CHECK_EXC_MATCH",
+_RESET = {"WITH_CLEANUP", "PUSH_EXC_INFO", "POP_EXCEPT", "RERAISE",
           "WITH_EXCEPT_START", "END_FINALLY", "BEGIN_FINALLY", "CALL_FINALLY", "POP_FINALLY",
-          "WITH_CLEANUP_START", "WITH_CLEANUP_FINISH", "JUMP_IF_NOT_EXC_MATCH", "CLEANUP_THROW",
-          "SEND", "YIELD_FROM", "GET_YIELD_FROM_ITER", "SETUP_ASYNC_WITH", "BEFORE_ASYNC_WITH",
-          "GET_AWAITABLE", "GET_AITER", "GET_ANEXT", "END_ASYNC_FOR"}
+          "WITH_CLEANUP_START", "WITH_CLEANUP_FINISH", "END_ASYNC_FOR"}
 
 
 _CLASS_NOISE = {"__module__", "__qualname__", "__firstlineno__", "__classdict__", "__static_attributes__",
-                "__classcell__", "__doc__"}
+                "__classcell__", "__classdictcell__", "__doc__"}
 
 
 def _lit(v: Any) -> str:
@@ -408,8 +416,9 @@ def _lit(v: Any) -> str:
 
 
 class _Sim:
-    def __init__(self, ver: str, out: list[str], depth: int) -> None:
+    def __init__(self, ver: str, out: list[str], depth: int, shown: set[int] | None = None) -> None:
         self.ver, self.out, self.depth = ver, out, depth
+        self.shown: set[int] = set() if shown is None else shown      # code objects already written
         self.tab = _TABLES[ver]
 
     def emit(self, line: str, ind: int) -> None:
@@ -418,8 +427,10 @@ class _Sim:
 
     def run(self, co: Code, ind: int, module: bool = False) -> None:
         ver = self.ver
+        self.shown.add(id(co))
         v = tuple(int(x) for x in ver.split("."))
         stack: list[V] = []
+        sending = False                                  # inside the loop that "await" / "yield from" compile to
         kwnames: tuple = ()
         print_items: list[str] = []
         print_to = [""]
@@ -464,8 +475,8 @@ class _Sim:
                 if len(grp["names"]) < grp["n"]:
                     return
                 tgt = ", ".join(grp["names"])
-                if pending and pending[0] == "for" and grp["src"].text == "<item>":
-                    self.emit(f"for {tgt} in {pending[1].text}:", ind)
+                if pending and pending[0].endswith("for") and grp["src"].text == "<item>":
+                    self.emit(f"{pending[0]} {tgt} in {pending[1].text}:", ind)
                     pending = None
                 else:
                     self.emit(f"{tgt} = {grp['src'].text}", ind)
@@ -473,11 +484,11 @@ class _Sim:
             if pending:
                 kind, src = pending
                 pending = None
-                if kind == "for":
-                    self.emit(f"for {target} in {src.text}:", ind)
+                if kind.endswith("for"):
+                    self.emit(f"{kind} {target} in {src.text}:", ind)
                     return
-                if kind == "with":
-                    self.emit(f"with {src.text} as {target}:", ind)
+                if kind.endswith("with"):
+                    self.emit(f"{kind} {src.text} as {target}:", ind)
                     return
             if val.kind == "import":
                 mod = val.extra
@@ -490,6 +501,8 @@ class _Sim:
                 mod, nm = val.extra
                 self.emit(f"from {mod} import {nm}" + ("" if nm == target else f" as {target}"), ind)
                 return
+            for d in reversed(val.decos):
+                self.emit(f"@{d}", ind)
             if val.kind == "func":
                 self.function(val.extra, target, ind)
                 return
@@ -497,9 +510,13 @@ class _Sim:
                 _cname, body, bases = val.extra
                 self.emit(f"class {target}{'(' + bases + ')' if bases else ''}:", ind)
                 if self.depth < 20 and isinstance(body, Code):
-                    _Sim(ver, self.out, self.depth + 1).run(body, ind + 1)
+                    _Sim(ver, self.out, self.depth + 1, self.shown).run(body, ind + 1)
                 return
             if target in _CLASS_NOISE:
+                return
+            if val.text in (target, "?"):                   # a comprehension puts the names it used back
+                if val.text == "?" and self.out and self.out[-1].lstrip().startswith("except") and " as " not in self.out[-1]:
+                    self.out[-1] = f"{self.out[-1][:-1]} as {target}:"
                 return
             self.emit(f"{target} = {val.text}", ind)
 
@@ -508,6 +525,8 @@ class _Sim:
                 if arg & 1:
                     stack.append(V("NULL", kind="null"))
                 return name(arg >> 1)
+            if op.startswith("LOAD_FROM_DICT_OR_") and stack and stack[-1].text == "locals()":
+                pop()
             if op in ("LOAD_NAME", "LOAD_GLOBAL", "LOAD_FROM_DICT_OR_GLOBALS"):
                 return name(arg)
             if op in ("LOAD_DEREF", "LOAD_CLASSDEREF", "LOAD_CLOSURE", "LOAD_FROM_DICT_OR_DEREF"):
@@ -522,15 +541,28 @@ class _Sim:
                 f = pop()
             elif stack and stack[-1].kind == "null":
                 pop()
+            elif v >= (3, 11) and stack and not args and (f.kind in ("func", "class") or stack[-1].kind == "func"):
+                args = pos = [f]                            # [decorator, function] / [genexpr, iterator]: no NULL
+                f = pop()
             if f.kind == "self":                            # 3.11–3.13 [meth, self] pair
                 f = pop() if stack else f
             parts = [a.text for a in pos] + [f"{k}={a.text}" for k, a in zip(kw, kws)]
             if f.kind == "enter":                           # 3.14 with: __enter__()
                 nonlocal pending
-                pending = ("with", V(f.text))
+                pending = (f.extra, V(f.text))
                 stack.append(V("<with value>"))
                 return
+            if len(args) == 1 and not kw and args[0].kind in ("func", "class") and not args[0].text.startswith("<function <"):
+                args[0].decos.append(f.text)                # @f above a def or a class
+                stack.append(args[0])
+                return
+            if f.kind == "func" and len(args) == 1 and f.text.startswith("<function <"):
+                stack.append(V(self.comprehension(f.extra.get("code"), args[0].text)))
+                return
             if f.text in ("None", "?", "NULL") or f.text.startswith("<with"):
+                for x in args:                              # what is called is unknown here; its arguments are not
+                    if x.kind == "call":
+                        self.emit(x.text, ind)
                 stack.append(V("?"))
                 return
             if f.kind == "func" and not args and v < (3, 0):    # 2.x class body: called, then BUILD_CLASS
@@ -541,12 +573,42 @@ class _Sim:
                 cname = pos[1].py if isinstance(pos[1].py, str) else pos[1].text
                 stack.append(V(f"<class {cname}>", kind="class",
                                extra=(cname, body,
-                                      ", ".join(a.text for a in pos[2:]))))
+                                      ", ".join([a.text for a in pos[2:]] + [f"{k}={a.text}" for k, a in zip(kw, kws)]))))
                 return
             stack.append(V(f"{f.text}({', '.join(parts)})", kind="call"))
 
-        for ins in ins_list:
+        loops: dict[int, int] = {}                       # end of a "for" -> stack size with its iterator
+        saved: dict[int, list[V]] = {}                   # target of a conditional jump -> the stack it leaves
+        skip_to = -1
+        same = False                                     # 3.14 "if any is any": an inlined copy of any() / all() follows
+        joins: dict[int, list[tuple[int, str]]] = {}     # end of "A if c else B", "A or B" -> stack size with A
+        for pos_, ins in enumerate(ins_list):
             op, arg = ins.opname, ins.arg
+            if ins.offset < skip_to:
+                continue
+            if ins.offset in loops and v < (3, 12) and len(stack) >= loops[ins.offset] > 0:
+                k = loops[ins.offset] - 1                    # the loop is over: its iterator goes
+                if stack[k].kind == "iter":
+                    del stack[k]
+            if len(stack) < len(saved.get(ins.offset, ())):          # the other branch ended (return, raise, continue):
+                stack[:] = saved[ins.offset]                          # this one starts from what there was at the "if"
+            for h, word in joins.pop(ins.offset, ()):              # both sides of "A if c else B" are here now
+                if len(stack) == h + 1 and h > 0:
+                    b, a = pop(), pop()
+                    stack.append(V(f"({a.text} {word} {b.text})", kind="call" if "call" in (a.kind, b.kind) else "expr"))
+            if op == "JUMP_FORWARD" and stack and stack[-1].kind in ("expr", "const", "call", "BUILD_LIST", "BUILD_SET") \
+                    and stack[-1].text[:1] not in ("<", "?"):
+                joins.setdefault(jump_target(ins, ver) or 0, []).insert(0, (len(stack), "if ... else"))
+            if stack and op.startswith("JUMP_IF_") and op.endswith("_OR_POP"):
+                joins.setdefault(jump_target(ins, ver) or 0, []).insert(0, (len(stack), "or" if "TRUE" in op else "and"))
+                continue
+            if stack and op == "COPY" and arg == 1 and v >= (3, 12):            # the same, in three instructions
+                near = [x for x in ins_list[pos_ + 1:pos_ + 5] if x.opname not in ("TO_BOOL", "NOT_TAKEN")][:2]
+                if len(near) == 2 and near[0].opname in ("POP_JUMP_IF_TRUE", "POP_JUMP_IF_FALSE") and near[1].opname == "POP_TOP":
+                    word = "or" if "TRUE" in near[0].opname else "and"
+                    joins.setdefault(jump_target(near[0], ver) or 0, []).insert(0, (len(stack), word))
+                    skip_to = near[1].offset + 1
+                    continue
             try:
                 if op in _QUIET:
                     continue
@@ -584,9 +646,9 @@ class _Sim:
                     stack.append(V("locals()"))
                 elif op == "LOAD_SPECIAL":                      # 3.14: pops 1, pushes 2
                     x = pop()
-                    if arg == 0:
+                    if arg in (0, 2):
                         stack.append(V("NULL", kind="null"))
-                        stack.append(V(x.text, kind="enter"))
+                        stack.append(V(x.text, kind="enter", extra="async with" if arg else "with"))
                     else:
                         stack.append(V("<with exit>", kind="null"))
                         stack.append(V("<with exit>", kind="null"))
@@ -605,10 +667,16 @@ class _Sim:
                 elif op == "STORE_ATTR":
                     obj = pop()
                     val = pop()
-                    self.emit(f"{obj.text}.{name(arg)} = {val.text}", ind)
+                    if val.kind == "unpack" or pending:         # self.a, self.b = f() / with x as self.a
+                        store(f"{obj.text}.{name(arg)}", val)
+                    else:
+                        self.emit(f"{obj.text}.{name(arg)} = {val.text}", ind)
                 elif op == "STORE_SUBSCR":
                     key, obj, val = pop(), pop(), pop()
-                    self.emit(f"{obj.text}[{key.text}] = {val.text}", ind)
+                    if val.kind == "unpack" or pending:
+                        store(f"{obj.text}[{key.text}]", val)
+                    else:
+                        self.emit(f"{obj.text}[{key.text}] = {val.text}", ind)
                 elif op in ("DELETE_NAME", "DELETE_GLOBAL", "DELETE_FAST", "DELETE_DEREF"):
                     nm = name(arg) if op in ("DELETE_NAME", "DELETE_GLOBAL") else local(arg)
                     self.emit(f"del {nm}", ind)
@@ -638,7 +706,7 @@ class _Sim:
                     x = pop()
                     what = _intrinsic(self.tab, arg)
                     stack.append(V(f"[*{x.text}]" if what == "INTRINSIC_LIST_TO_TUPLE" else x.text,
-                                   x.py, x.kind, x.extra) if what in ("INTRINSIC_LIST_TO_TUPLE", "INTRINSIC_UNARY_POSITIVE")
+                                   x.py, x.kind, x.items if what == "INTRINSIC_LIST_TO_TUPLE" else x.extra) if what in ("INTRINSIC_LIST_TO_TUPLE", "INTRINSIC_UNARY_POSITIVE")
                                  else x)
                 elif op == "KW_NAMES":
                     c = co.consts[arg] if 0 <= arg < len(co.consts) else ()
@@ -667,16 +735,20 @@ class _Sim:
                     names_ = tuple(kn.py) if isinstance(kn.py, tuple) else ()
                     call(popn(arg), names_)
                 elif op == "CALL_FUNCTION_EX":
-                    kw = pop() if arg & 1 else None
+                    kw = pop() if arg & 1 or v >= (3, 14) else None      # 3.14: always there, NULL without **kw
+                    if kw is not None and kw.kind == "null":
+                        kw = None
                     a = pop()
-                    if v >= (3, 14) and kw is None and stack and stack[-1].kind == "null":
-                        pass
                     f = pop()
                     if f.kind == "null":
                         f = pop()
                     elif stack and stack[-1].kind == "null":
                         pop()
-                    stack.append(V(f"{f.text}(*{a.text}{', **' + kw.text if kw else ''})", kind="call"))
+                    parts = a.extra if isinstance(a.extra, list) else [f"*{a.text}"]
+                    for x in ([] if kw is None else kw.items if kw.items is not None else [f"**{kw.text}"]):
+                        km = re.match(r"'([A-Za-z_]\w*)': ", x)
+                        parts = [*parts, f"{km.group(1)}={x[km.end():]}" if km else x]
+                    stack.append(V(f"{f.text}({', '.join(parts)})", kind="call"))
                 elif v < (3, 6) and op in ("MAKE_FUNCTION", "MAKE_CLOSURE"):
                     # ≤ 3.5: [defaults, kw pairs, annotations, closure,] code[, qualname 3.3+]
                     code = pop()
@@ -730,10 +802,8 @@ class _Sim:
                         self.emit(f"del {obj.text}[{lo}:{hi}]", ind)
                 elif op == "STORE_MAP":                         # ≤ 3.4: {k: v} built one pair at a time
                     key, val = pop(), pop()
-                    if stack:
-                        m = stack[-1]
-                        body = m.text[1:-1]
-                        m.text = "{" + (body + ", " if body else "") + f"{key.text}: {val.text}" + "}"
+                    if stack and stack[-1].items is not None:
+                        stack[-1].items.append(f"{key.text}: {val.text}")
                 elif op == "UNARY_CONVERT":
                     stack.append(V(f"repr({pop().text})"))
                 elif op == "DUP_TOPX":
@@ -744,22 +814,27 @@ class _Sim:
                     code = pop()
                     if v < (3, 11) and code.kind != "code":     # qualname on top (≤ 3.10)
                         code = pop()
-                    fn = {"code": code.py, "defaults": None}
+                    fn = {"code": code.py, "defaults": None, "kwdefaults": None}
                     if v < (3, 13):
                         if arg & 0x08:
                             pop()
                         if arg & 0x04:
                             pop()
                         if arg & 0x02:
-                            pop()
+                            fn["kwdefaults"] = pop()
                         if arg & 0x01:
                             fn["defaults"] = pop()
-                    stack.append(V(f"<function {getattr(code.py, 'name', '?')}>", kind="func", extra=fn))
+                    if getattr(code.py, "name", "") == "<lambda>":
+                        stack.append(V(self.lambda_text(fn), extra=fn))
+                    else:
+                        stack.append(V(f"<function {getattr(code.py, 'name', '?')}>", kind="func", extra=fn))
                 elif op == "SET_FUNCTION_ATTRIBUTE":
                     f = pop()
                     val = pop()
-                    if f.kind == "func" and arg == 1:
-                        f.extra["defaults"] = val
+                    if isinstance(f.extra, dict) and arg in (1, 2):
+                        f.extra["defaults" if arg == 1 else "kwdefaults"] = val
+                        if f.kind != "func":
+                            f = V(self.lambda_text(f.extra), extra=f.extra)
                     stack.append(f)
                 elif op == "BINARY_OP":
                     b, a = pop(), pop()
@@ -795,9 +870,20 @@ class _Sim:
                     b, a = pop(), pop()
                     k = arg >> 5 if v >= (3, 13) else arg >> 4 if v >= (3, 12) else arg
                     sym = self.tab["cmp_op"][k] if 0 <= k < len(self.tab["cmp_op"]) else "?"
-                    stack.append(V(f"({a.text} {sym} {b.text})"))
+                    if sym == "exception match":
+                        self.emit(f"except {b.text}:", ind)
+                        stack.append(V("?"))
+                    else:
+                        stack.append(V(f"({a.text} {sym} {b.text})"))
+                elif op in ("CHECK_EXC_MATCH", "CHECK_EG_MATCH", "JUMP_IF_NOT_EXC_MATCH"):
+                    self.emit(f"except{'*' if op == 'CHECK_EG_MATCH' else ''} {pop().text}:", ind)
+                    if op == "JUMP_IF_NOT_EXC_MATCH":
+                        pop()
+                    else:
+                        stack.append(V("?"))
                 elif op == "IS_OP":
                     b, a = pop(), pop()
+                    same = v >= (3, 14) and a.text == b.text and a.text in ("any", "all", "tuple", "list", "set")
                     stack.append(V(f"({a.text} {'is not' if arg else 'is'} {b.text})"))
                 elif op == "CONTAINS_OP":
                     b, a = pop(), pop()
@@ -806,35 +892,41 @@ class _Sim:
                     items = popn(arg)
                     t = ", ".join(i.text for i in items)
                     if op == "BUILD_TUPLE":
+                        fixed = all(i.kind == "const" for i in items)
                         stack.append(V(f"({t}{',' if len(items) == 1 else ''})",
-                                       tuple(i.py for i in items) if all(i.kind == "const" for i in items) else None,
-                                       "const" if all(i.kind == "const" for i in items) else "expr"))
+                                       tuple(i.py for i in items) if fixed else None, "const" if fixed else "expr",
+                                       extra=[i.text for i in items]))
                     else:
-                        stack.append(V(f"[{t}]" if op == "BUILD_LIST" else "{" + t + "}", kind=op))
-                elif op in ("LIST_EXTEND", "SET_UPDATE", "LIST_APPEND", "SET_ADD"):
+                        stack.append(V("[]" if op == "BUILD_LIST" else "{}", kind=op, items=[i.text for i in items]))
+                elif op in ("LIST_EXTEND", "SET_UPDATE", "LIST_APPEND", "SET_ADD", "DICT_UPDATE", "DICT_MERGE",
+                            "MAP_ADD"):
                     item = pop()
+                    if op == "MAP_ADD":                         # ≤ 3.7: the key on top; the value since then
+                        key = pop()
+                        item = V(f"{item.text}: {key.text}" if v < (3, 8) else f"{key.text}: {item.text}")
                     k = len(stack) - arg
-                    if 0 <= k < len(stack) and op in ("LIST_EXTEND", "SET_UPDATE"):
-                        tgt = stack[k]
-                        inner = item.text[1:-1] if item.text[:1] in "([{" and item.kind == "const" else f"*{item.text}"
-                        body = tgt.text[1:-1]
-                        tgt.text = tgt.text[0] + (body + ", " if body else "") + inner + tgt.text[-1]
+                    if 0 <= k < len(stack) and stack[k].items is not None:
+                        if op.endswith(("_APPEND", "_ADD")):
+                            stack[k].items.append(item.text)
+                        elif item.kind == "const" and isinstance(item.py, (tuple, list, frozenset, set)):
+                            stack[k].items.extend(_lit(x) for x in item.py)
+                        elif item.items is not None:
+                            stack[k].items.extend(item.items)
+                        else:
+                            stack[k].items.append(("**" if op.startswith("DICT") else "*") + item.text)
                 elif op == "LIST_TO_TUPLE":
                     x = pop()
-                    stack.append(V(f"({x.text[1:-1]},)" if x.text.startswith("[") else f"tuple({x.text})"))
+                    stack.append(V(f"({x.text[1:-1]},)" if x.text.startswith("[") else f"tuple({x.text})", extra=x.items))
                 elif op == "BUILD_MAP" and v < (3, 5):          # empty dict; STORE_MAP fills it
-                    stack.append(V("{}"))
+                    stack.append(V("{}", items=[]))
                 elif op == "BUILD_MAP":
                     items = popn(2 * arg)
-                    stack.append(V("{" + ", ".join(f"{items[k].text}: {items[k + 1].text}"
-                                                   for k in range(0, len(items), 2)) + "}"))
+                    stack.append(V("{}", items=[f"{items[k].text}: {items[k + 1].text}" for k in range(0, len(items), 2)]))
                 elif op == "BUILD_CONST_KEY_MAP":
                     keys = pop()
                     vals = popn(arg)
                     ks = list(keys.py) if isinstance(keys.py, tuple) else ["?"] * len(vals)
-                    stack.append(V("{" + ", ".join(f"{_lit(k)}: {x.text}" for k, x in zip(ks, vals)) + "}"))
-                elif op in ("DICT_UPDATE", "DICT_MERGE", "MAP_ADD"):
-                    popn(2 if op == "MAP_ADD" else 1)
+                    stack.append(V("{}", items=[f"{_lit(k)}: {x.text}" for k, x in zip(ks, vals)]))
                 elif op == "FORMAT_VALUE":
                     spec = pop().text if arg & 4 else ""
                     x = pop()
@@ -861,26 +953,50 @@ class _Sim:
                         stack.insert(-1, x)
                 elif op == "FOR_ITER":
                     src = stack[-1] if stack else V("?")
+                    src.kind = "iter"
                     pending = ("for", src)
+                    loops[jump_target(ins, ver) or 0] = len(stack)
                     stack.append(V("<item>"))
-                elif op in ("BEFORE_WITH", "SETUP_WITH"):
+                elif op in ("END_FOR", "POP_ITER"):             # 3.12 / 3.14: the iterator goes with the loop
+                    if (op == "POP_ITER" or v < (3, 13)) and stack and stack[-1].kind == "iter":
+                        pop()
+                elif op in ("GET_AWAITABLE", "GET_YIELD_FROM_ITER"):
+                    x = pop()
+                    stack.append(x if x.text[:1] in ("<", "?") else V(
+                        ("await " if op == "GET_AWAITABLE" else "yield from ") + x.text, kind="call"))
+                elif op == "YIELD_FROM":                        # ≤ 3.10: the value sent goes, the result stays
+                    pop()
+                elif op == "SEND":
+                    sending = True
+                elif op in ("JUMP_BACKWARD_NO_INTERRUPT", "END_SEND"):
+                    if sending:
+                        sending = False
+                        pop()
+                elif op == "GET_AITER":
+                    stack.append(V(pop().text, kind="iter"))
+                elif op == "GET_ANEXT":
+                    pending = ("async for", stack[-1] if stack else V("?"))
+                    stack.append(V("<item>"))
+                elif op in ("BEFORE_WITH", "SETUP_WITH", "BEFORE_ASYNC_WITH"):
                     ctx = pop()
-                    pending = ("with", ctx)
+                    pending = ("async with" if "ASYNC" in op else "with", ctx)
                     stack.append(V("<with exit>", kind="null"))
                     stack.append(V("<with value>"))
                 elif op == "POP_TOP":
                     x = pop()
-                    if pending and pending[0] == "with" and x.text == "<with value>":
-                        self.emit(f"with {pending[1].text}:", ind)
+                    if pending and pending[0].endswith("with") and x.text == "<with value>":
+                        self.emit(f"{pending[0]} {pending[1].text}:", ind)
                         pending = None
                     elif x.kind == "call" or (x.kind == "expr" and x.text.startswith("(")):
                         self.emit(x.text, ind)
                 elif op in ("RETURN_VALUE", "RETURN_CONST"):
                     x = const(arg) if op == "RETURN_CONST" else pop()
-                    if not (x.py is None and x.kind == "const") and x.text != "locals()":
+                    if not (x.py is None and x.kind == "const") and x.text not in ("locals()", "?"):
                         self.emit(f"return {x.text}", ind)
                     stack.clear()
-                elif op in ("YIELD_VALUE",):
+                elif op == "YIELD_VALUE" and sending:
+                    pass
+                elif op == "YIELD_VALUE":
                     x = pop()
                     self.emit(f"yield {x.text}", ind)
                     stack.append(V("None"))
@@ -890,6 +1006,11 @@ class _Sim:
                               + (" from " + parts[1].text if len(parts) > 1 else ""), ind)
                 elif "JUMP" in op and ("IF" in op):
                     cond = stack[-1] if op.startswith("JUMP_IF") and op.endswith("OR_POP") else pop()
+                    if same:                                    # …and the call itself, whole, after it
+                        same, skip_to = False, jump_target(ins, ver) or -1
+                        continue
+                    if 0 < len(stack) <= 200:
+                        saved.setdefault(jump_target(ins, ver) or 0, list(stack))
                     neg = "FALSE" in op or ("NOT_NONE" not in op and "NONE" in op and False)
                     if "NOT_NONE" in op:
                         test = f"{cond.text} is None"
@@ -936,6 +1057,9 @@ class _Sim:
                     if 1 < k <= len(stack):
                         stack[-k:] = [stack[-1]] + stack[-k:-1]
                 elif op in _RESET:
+                    for x in stack:                              # a call whose result was still to be used
+                        if x.kind == "call":
+                            self.emit(x.text, ind)
                     stack.clear()
                     pending = None
                 else:
@@ -944,29 +1068,71 @@ class _Sim:
             except IndexError:
                 stack.clear()
 
+    def signature(self, fn: dict[str, Any]) -> str:
+        co = fn["code"]
+        n = co.argcount + co.kwonly
+        args = (co.localsplus if _vt(self.ver) >= (3, 11) else co.varnames)[:n + 2]
+        star = args[n] if co.flags & 4 and n < len(args) else ""
+        k2 = n + bool(co.flags & 4)
+        dstar = args[k2] if co.flags & 8 and k2 < len(args) else ""
+        defs, kwdefs = fn.get("defaults"), fn.get("kwdefaults")
+        vals: list[str] = []
+        if defs is not None:
+            vals = [_lit(x) for x in defs.py] if isinstance(defs.py, tuple) else list(defs.extra or [])
+        kwd = dict(x.partition(": ")[::2] for x in (kwdefs.items or [])) if kwdefs is not None else {}
+        sig = []
+        for k, a in enumerate(args[:co.argcount]):
+            j = k - (co.argcount - len(vals))
+            sig.append(f"{a}={vals[j]}" if 0 <= j < len(vals) else a)
+        if star or co.kwonly:
+            sig.append("*" + star)
+        if co.kwonly:
+            sig.extend(f"{a}={kwd[repr(a)]}" if repr(a) in kwd else a for a in args[co.argcount:n])
+        if dstar:
+            sig.append("**" + dstar)
+        return ", ".join(sig)
+
+    def body(self, co: Code) -> list[str]:
+        """The statements of a lambda or a comprehension, apart."""
+        sub: list[str] = []
+        if self.depth < 20:
+            _Sim(self.ver, sub, self.depth + 1, self.shown).run(co, 0)
+        return [ln.strip() for ln in sub[:200]]
+
+    def lambda_text(self, fn: dict[str, Any]) -> str:
+        lines = self.body(fn["code"])
+        text = lines[0].removeprefix("return ") if len(lines) == 1 else "; ".join(lines) or "None"
+        sig = self.signature(fn)
+        return f"(lambda{' ' + sig if sig else ''}: {text})"
+
+    def comprehension(self, co: Any, src: str) -> str:
+        """``<listcomp>`` & co. applied to ``src``, written the way they were."""
+        if not isinstance(co, Code):
+            return "?"
+        lines = [re.sub(r"(?<![\w.)\]])\.0(?!\d)", lambda _m: src, ln) for ln in self.body(co)]
+        item, loops, other = "", [], []
+        for ln in lines:
+            if ln.startswith("yield ") and not item:
+                item = ln[6:]
+            elif ln.startswith("return ") and ln[7:8] in "[{" and not item:
+                item = ln[8:-1]
+            elif re.match(r"(?:async )?for .*:$|if .*:$", ln):
+                loops.append(ln[:-1])
+            else:
+                other.append(ln)
+        op, cl = {"<listcomp>": "[]", "<setcomp>": "{}", "<dictcomp>": "{}"}.get(co.name, "()")
+        return f"{op}{' '.join([item or '?', *loops, *other])}{cl}"
+
     def function(self, fn: dict[str, Any], target: str, ind: int) -> None:
         co = fn.get("code")
         if not isinstance(co, Code):
             self.emit(f"{target} = <function>", ind)
             return
-        n = co.argcount + co.kwonly
-        args = (co.localsplus if _vt(self.ver) >= (3, 11) else co.varnames)[:n]
-        defs = fn.get("defaults")
-        vals = list(defs.py) if defs is not None and isinstance(defs.py, tuple) else []
-        sig = []
-        for k, a in enumerate(args[:co.argcount]):
-            j = k - (co.argcount - len(vals))
-            sig.append(f"{a}={_lit(vals[j])}" if 0 <= j < len(vals) else a)
-        if co.kwonly:
-            sig.append("*")
-            sig.extend(args[co.argcount:n])
-        if co.name == "<lambda>":
-            self.emit(f"{target} = lambda {', '.join(sig)}: ...", ind)
-            return
-        self.emit(f"def {target}({', '.join(sig)}):", ind)
+        kind = "async def" if co.flags & 0x280 else "def"          # coroutine, async generator
+        self.emit(f"{kind} {target}({self.signature(fn)}):", ind)
         if self.depth < 20:
             before = len(self.out)
-            _Sim(self.ver, self.out, self.depth + 1).run(co, ind + 1)
+            _Sim(self.ver, self.out, self.depth + 1, self.shown).run(co, ind + 1)
             if len(self.out) == before:
                 self.emit("pass", ind + 1)
 
@@ -985,7 +1151,18 @@ def pseudo_source(co: Code, ver: str) -> str:
                        "statements in order, blocks flattened — not a decompilation)")]
     sim = _Sim(ver, out, 0)
     sim.run(co, 0, module=True)
-    # nested code objects that were not stored as a def/class (lambdas, comprehensions)
+    # whatever was not reached above (a class in an odd construction, a corrupted function) is still code
+    seen: set[int] = set()
+    todo = [co]
+    while todo:
+        c = todo.pop()
+        if id(c) in seen or len(seen) > 20_000:
+            continue
+        seen.add(id(c))
+        if id(c) not in sim.shown and c.name != "__annotate__":
+            sim.emit(f"# (not placed above) {c.qualname or c.name}", 0)
+            sim.function({"code": c}, re.sub(r"\W", "_", c.name), 0)
+        todo += [k for k in reversed(c.consts) if isinstance(k, Code)]
     return "\n".join(out)
 
 
