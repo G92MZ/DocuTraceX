@@ -56,6 +56,12 @@ def _period(raw: bytes) -> int:
     return next(p for p in range(2, top) if same[p] >= 0.85 * best)
 
 
+def xor(data: bytes, key: bytes) -> bytes:
+    import numpy as np
+    a = np.frombuffer(data, dtype=np.uint8)
+    return (a ^ np.resize(np.frombuffer(key, dtype=np.uint8), len(a))).tobytes()
+
+
 def find(raw: bytes) -> tuple[bytes, bytes] | None:
     """(key, plain) when the data is a program, or has one in it, under a repeating XOR key."""
     if not MIN_SIZE <= len(raw) <= MAX_SIZE or raw[:2] == b"MZ" or programs(raw, 1):
@@ -72,6 +78,5 @@ def find(raw: bytes) -> tuple[bytes, bytes] | None:
     if not any(key):
         return None
     key = next(key[:q] for q in range(1, p + 1) if p % q == 0 and key[:q] * (p // q) == key)
-    a = np.frombuffer(raw, dtype=np.uint8)
-    plain = (a ^ np.resize(np.frombuffer(key, dtype=np.uint8), len(a))).tobytes()
+    plain = xor(raw, key)
     return (key, plain) if programs(plain, 1) else None

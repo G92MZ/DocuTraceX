@@ -1,3 +1,10 @@
+## 1.451.0 — 2026-12-23 (#582)
+
+**GuLoader: the address it downloads from is read from its shellcode**
+
+- C2: from the data file its installer leaves, the address, the user agent and the rest of its strings. The shellcode is only disassembled, never run.
+- The key of the file it downloads is given too: with a copy of that file, the malware behind it can be decrypted.
+
 ## 1.450.0 — 2026-12-23 (#581)
 
 **Bumblebee: one of its crypters is undone, and its servers are told from the decoys**

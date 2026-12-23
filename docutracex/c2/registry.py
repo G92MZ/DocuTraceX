@@ -84,13 +84,14 @@ EXTRACTORS: dict[str, dict[str, Any]] = {
         "limits": "a bare literal is never taken as the C2 on its own; endpoints built at run time are not seen",
     },
     "modern": {
-        "name": "Lumma / Brute Ratel / Havoc / Kharon / Pure family / IceXLoader / Latrodectus / Bumblebee", "version": "1.4",
-        "families": ["Lumma Stealer", "Brute Ratel C4 (badger)", "Havoc (Demon)", "Kharon (AdaptixC2)", "Pure family", "IceXLoader", "Latrodectus", "Bumblebee"],
+        "name": "Lumma / Brute Ratel / Havoc / Kharon / Pure family / IceXLoader / Latrodectus / Bumblebee / GuLoader", "version": "1.5",
+        "families": ["Lumma Stealer", "Brute Ratel C4 (badger)", "Havoc (Demon)", "Kharon (AdaptixC2)", "Pure family", "IceXLoader", "Latrodectus", "Bumblebee", "GuLoader"],
         "formats": ["PE", "shellcode / raw badger", ".NET assembly"],
         "engines": ["base64 + 32-byte XOR (Lumma)", "base64 + RC4 (Brute Ratel)", "Demon configuration buffer (Havoc)", "web profile (Kharon)",
                     "base64 + (GZip) + protobuf (Pure)", "string constants of a Nim program (IceXLoader)",
-                    "string records, AES-256-CTR or XOR (Latrodectus)", "RC4 with the key beside the settings (Bumblebee)"],
-        "dependencies": [], "fields": ["C2", "dead drop", "URIs", "user agent", "sleep / jitter", "spawn-to",
+                    "string records, AES-256-CTR or XOR (Latrodectus)", "RC4 with the key beside the settings (Bumblebee)",
+                    "constants of a shellcode, folded (GuLoader)"],
+        "dependencies": ["capstone (GuLoader)"], "fields": ["C2", "dead drop", "URIs", "user agent", "sleep / jitter", "spawn-to",
                                        "injection", "protobuf settings"],
         "output": "configuration, or indicators",
         "limits": "Lumma builds with ChaCha20 / flattened code, encrypted Havoc builds and Brute Ratel with a key "

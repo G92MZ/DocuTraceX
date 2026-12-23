@@ -353,6 +353,20 @@ FAMILIES: list[dict[str, Any]] = [
         "limits": "The program has to be out of its loaders: it is recognised by its messages, which are plain text in it.",
     },
     {
+        "id": "guloader",
+        "name": "GuLoader (CloudEyE)",
+        "match": ("GuLoader",),
+        "what": "Downloader sold as a protector: a shellcode with many checks against analysis that downloads the real malware "
+                "(Remcos, Agent Tesla, Formbook…), decrypts it and starts it inside another program.",
+        "arrives": "Attached NSIS installers, and VBScript / PowerShell chains; the shellcode is in one of the data files they leave, "
+                   "among others that are filling.",
+        "reads": ["the address it downloads from, the user agent and the rest of its strings",
+                  "the key of the file it downloads: with it, a copy of that file can be decrypted (XOR)"],
+        "next": "Block the address and ask the proxy who downloaded it; what matters is the malware behind it, so get that file and "
+                "decrypt it with the key.",
+        "limits": "Needs capstone. A shellcode inside an encrypted script has to come out of it first.",
+    },
+    {
         "id": "latrodectus",
         "name": "Latrodectus",
         "match": ("Latrodectus",),
