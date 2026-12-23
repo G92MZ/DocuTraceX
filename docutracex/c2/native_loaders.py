@@ -1,9 +1,10 @@
-"""Native downloaders whose strings are encrypted one by one in the program.
+"""Native loaders and implants whose settings are encrypted in the data of the program.
 
 - **Latrodectus**: each string is a record in the writable data. Since 1.4, ``[size][IV][text]`` with AES-256-CTR and one
   key for all, which its decoder writes on the stack byte by byte; before, ``[seed][size ^ seed][text]``, XORed with a seed
   that grows by one per byte. The records are found by trying each position: only text comes out as text.
 - **Bumblebee**: servers, port and botnet, each under RC4 with a key that is beside them.
+- **PlugX**: a block of fixed-size fields under RC4; the key is the number before it, in hexadecimal.
 
 Everything is read from the bytes; nothing runs."""
 
@@ -141,4 +142,64 @@ def bumblebee(data: bytes) -> dict[str, Any] | None:
                         "c2": [h.rsplit(":", 1)[0] for h in real or every],
                         "fields": {"botnet": botnet, "port": port, "rc4_key": key.decode(), "servers": real or every,
                                    "decoys": [h for h in every if h not in real] if real else []}}
+    return None
+
+
+# --- PlugX -----------------------------------------------------------------------------------
+_PLUGX_SERVER = re.compile(rb"([\x01-\x3f]\0)(..)((?:[A-Za-z0-9\-]{1,40}\.)+[A-Za-z0-9\-]{1,24})\0", re.S)
+
+
+def _wide(raw: bytes) -> list[str]:
+    """The UTF-16 texts of a block of fixed-size fields, in order (accents too: the name of the decoy is in the language of
+    who gets it)."""
+    out, i = [], 0
+    while i + 4 <= len(raw):
+        if raw[i:i + 2] == b"\0\0" or i % 2:
+            i += 2 - i % 2
+            continue
+        end = i
+        while end + 2 <= len(raw) and raw[end:end + 2] != b"\0\0":
+            end += 2
+        s = raw[i:end].decode("utf-16-le", "replace")
+        if len(s) >= 3 and s.isprintable():
+            out.append(s)
+        i = end + 2
+    return out
+
+
+def plugx(data: bytes) -> dict[str, Any] | None:
+    """The settings are a block of fixed-size fields, nearly all zeros, under RC4; the key is the number that goes before the
+    block, written in hexadecimal."""
+    from .remcos import rc4
+    if data[:2] != b"MZ" or len(data) > 32 * 1024 * 1024:
+        return None
+    for flags, raw in _sections(data):
+        if not flags & 0x80000000:
+            continue
+        for i in range(0, min(len(raw), 1 << 17) - 0x208, 4):
+            number = struct.unpack_from("<I", raw, i)[0]
+            if not number or len(set(raw[i + 8:i + 72])) < 44:
+                continue
+            for fmt in ("%X", "%x", "%08X"):
+                key = (fmt % number).encode()
+                if rc4(key, raw[i + 8:i + 72]).count(0) < 48:
+                    continue
+                size = next((n for n in range(0x200, min(len(raw) - i - 8, 0x4000), 8) if not any(raw[i + 8 + n:i + 16 + n])),
+                            min(len(raw) - i - 8, 0x4000))
+                plain = rc4(key, raw[i + 8:i + 8 + size])
+                servers = list(dict.fromkeys((m[3].decode(), struct.unpack("<H", m[2])[0], m[1][0]) for m in _PLUGX_SERVER.finditer(plain)))
+                if not servers:
+                    continue
+                first = min(m.start() for m in _PLUGX_SERVER.finditer(plain))
+                texts = _wide(plain[2 * (len(plain) % 2):first])
+                decoy = next((t for t in texts if re.search(r"\.(?:docx?|pdf|xlsx?|pptx?|rtf|jpe?g|png|txt)$", t, re.I)), "")
+                campaign = next((t for t in texts if t.isdigit()), "")
+                rest = [t for t in texts if t not in (decoy, campaign)]
+                shown = [f"{h}:{p}" for h, p, _k in servers]
+                return {"family": "PlugX", "kind": "RAT", "method": "RC4, the number before the settings as key", "confidence": "high",
+                        "summary": {"C2": shown, **({"Campaign": campaign} if campaign else {}), **({"Decoy document": decoy} if decoy else {}),
+                                    **({"Other settings": rest[:8]} if rest else {}), "RC4 key": key.decode()},
+                        "c2": list(dict.fromkeys(h for h, _p, _k in servers)),
+                        "fields": {**{f"server {n}": s for n, s in enumerate(shown, 1)}, "campaign": campaign, "decoy": decoy,
+                                   "settings": rest[:20], "rc4_key": key.decode()}}
     return None

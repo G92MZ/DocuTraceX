@@ -353,6 +353,20 @@ FAMILIES: list[dict[str, Any]] = [
         "limits": "The program has to be out of its loaders: it is recognised by its messages, which are plain text in it.",
     },
     {
+        "id": "plugx",
+        "name": "PlugX (Korplug)",
+        "match": ("PlugX",),
+        "what": "Remote-access tool of several espionage groups since 2008 (Mustang Panda among them); one of its branches copies "
+                "itself to USB drives.",
+        "arrives": "A legitimate signed program, a DLL that it loads from its own folder and, often, an encrypted data file; a decoy "
+                   "document is opened meanwhile.",
+        "reads": ["the servers and their ports, the campaign, the name of the decoy document and the other names it uses"],
+        "next": "Look for the three files together in ProgramData or AppData and for the Run key; the decoy tells who it was meant for. "
+                "Check the USB drives that were plugged in.",
+        "limits": "The variants whose settings are in the data file, or under another scheme, are not read. In sample feeds it is often "
+                  "under another name.",
+    },
+    {
         "id": "guloader",
         "name": "GuLoader (CloudEyE)",
         "match": ("GuLoader",),

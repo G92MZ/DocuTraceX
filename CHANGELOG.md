@@ -1,3 +1,9 @@
+## 1.452.0 — 2026-12-23 (#583)
+
+**PlugX: its servers are read from the DLL**
+
+- C2: servers and ports, campaign, the decoy document it opens and the other names of its settings. New family card.
+
 ## 1.451.0 — 2026-12-23 (#582)
 
 **GuLoader: the address it downloads from is read from its shellcode**

@@ -8752,7 +8752,7 @@ function c2Value(v) {
 function c2Help(c2) {
   const fams = (c2 && c2.families) || ["Cobalt Strike", "Metasploit / Meterpreter", "Remcos", "AsyncRAT", "DcRAT", "QuasarRAT",
     "njRAT", "XWorm", "AgentTesla", "NanoCore", "RedLine / META", "Snake Keylogger", "Raccoon Stealer v2", "StealC", "Vidar",
-    "Lumma Stealer", "Warzone / AveMaria", "DarkGate", "Brute Ratel C4", "Havoc (Demon)", "Kharon (AdaptixC2)", "Bumblebee", "Pure family", "IceXLoader", "Latrodectus", "GuLoader", "Sliver", "Merlin",
+    "Lumma Stealer", "Warzone / AveMaria", "DarkGate", "Brute Ratel C4", "Havoc (Demon)", "Kharon (AdaptixC2)", "Bumblebee", "Pure family", "IceXLoader", "Latrodectus", "GuLoader", "PlugX", "Sliver", "Merlin",
     "Mythic (Go agent)", "Go implant", "macOS stealers (Atomic / MacSync)", "Discord-webhook grabbers", "RMM / remote access"];
   return `<div class="ml-pane">
     <p class="hint-line">Every object of the case — the original, everything extracted, nested children and decoded or decrypted
@@ -8779,6 +8779,7 @@ function c2Help(c2) {
       <tr><td>Havoc (Demon)</td><td>The Demon's configuration buffer (unencrypted build): sleep / jitter, injection, spawn-to, kill date, working hours, method, hosts and ports, TLS, user agent, headers, URIs, proxy; in current builds also sleep obfuscation, stack spoofing, proxy loading, indirect syscalls and the AMSI / ETW patch. SMB builds: the pipe.</td></tr>
       <tr><td>Kharon (AdaptixC2)</td><td>The agent's compiled-in web profile: hosts and ports, user agent, end points; agent ID, spawn-to program and pipe.</td></tr>
       <tr><td>Pure family</td><td>PureCrypter / PureLogs / PureHVNC / PureRAT (.NET): settings as protobuf, GZip-compressed and base64 in the strings, read with a generic protobuf reader: C2 host:port and the numbered fields. The strings are found even when .NET Reactor or Babel hides them.</td></tr>
+      <tr><td>PlugX</td><td>The block of settings under RC4 (the key is the number before it): servers, campaign, decoy document.</td></tr>
       <tr><td>GuLoader</td><td>Its shellcode, in a data file of the installer: the key of the body, the strings it builds from constants (address, user agent) and the key of what it downloads.</td></tr>
       <tr><td>Latrodectus</td><td>Its strings, one record each (AES-256-CTR with the key of its decoder; XOR in the older ones): servers, campaign, RC4 key of the traffic, user agent.</td></tr>
       <tr><td>Bumblebee</td><td>RC4 with the key kept beside the settings: servers (told from the decoys by the port), port, botnet.</td></tr>
