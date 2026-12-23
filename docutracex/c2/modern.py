@@ -562,7 +562,8 @@ def icexloader(data: bytes) -> dict[str, Any] | None:
 
 def extract_all(data: bytes) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
-    for fn in (havoc, kharon, brute_ratel, lumma, pure, icexloader):
+    from .native_loaders import latrodectus
+    for fn in (havoc, kharon, brute_ratel, lumma, pure, icexloader, latrodectus):
         try:
             r = fn(data)
         except Exception:  # noqa: BLE001  (one family never breaks the others)

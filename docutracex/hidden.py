@@ -33,6 +33,7 @@ MAX_FILES = 2000
 MAX_SIZE = 64 * 1024 * 1024
 MAX_PES = 40
 MAX_KEYS = 200
+MAX_DATA = 200                    # data files and resources tried as programs under a repeating key
 
 
 def case_keys(paths: Any) -> list[Any]:
@@ -120,6 +121,29 @@ def _pe_resources(data: bytes) -> list[tuple[str, bytes]]:
                 if len(out) >= 400:
                     return out
     return out
+
+
+def _pe_data(data: bytes) -> list[tuple[str, bytes]]:
+    """(where, bytes) of everything a PE carries that can be an encrypted program: every resource, whatever type it says it
+    is (loaders hide it among the string tables), and what follows the last section."""
+    try:
+        import pefile
+        pe = pefile.PE(data=data, fast_load=True)
+        pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_RESOURCE"]])
+        out = []
+        for t in getattr(getattr(pe, "DIRECTORY_ENTRY_RESOURCE", None), "entries", []) or []:
+            for n in getattr(t, "directory", None) and t.directory.entries or []:
+                for lang in getattr(n, "directory", None) and n.directory.entries or []:
+                    d = getattr(lang, "data", None)
+                    if d is not None and 4096 <= d.struct.Size <= MAX_SIZE and len(out) < 64:
+                        label = "/".join(str(x.id if x.id is not None else x.name) for x in (t, n))
+                        out.append((f"the resource {label}", pe.get_data(d.struct.OffsetToData, d.struct.Size)))
+        end = pe.get_overlay_data_start_offset()
+        if end and len(data) - end >= 4096:
+            out.append(("the data after the last section", data[end:]))
+        return out
+    except Exception:  # noqa: BLE001  (a damaged PE)
+        return []
 
 
 def _signed(pe: bytes) -> bool:
@@ -239,7 +263,34 @@ def sweep(paths: Any, original: Path, tree: list[dict[str, Any]],
                 sev = (("info" if _signed(data) and (kind not in ("exe", "dll") or _signed(payload)) else "medium")
                        if how == "stored as it is" else "high")
                 add(f"{Path(name).stem}.{label}", f"the resource {label} of {name}", how, payload, kind, sev)
+    # 3. programs under a repeating XOR key that their own padding gives away: in what each PE carries, and in the data
+    #    files next to them
+    from .resolve import padkey
+    data_files = [(f"the {where} of {name}".replace("the the", "the"), f"{Path(name).stem}", raw)
+                  for name, data in pes for where, raw in _pe_data(data)]
+    for p in files:
+        try:
+            if 4096 <= p.stat().st_size <= MAX_SIZE and len(data_files) < MAX_DATA:
+                data_files.append((f"the file {p.name}", p.stem, p.read_bytes()))
+        except OSError:
+            continue
+    for where, stem, raw in data_files:
+        got = padkey.find(raw)
+        if not got:
+            continue
+        key, plain = got
+        shown = key.decode("latin-1") if all(32 <= b < 127 or b == 0 for b in key) else ""
+        how = f"XOR with a {len(key)}-byte key that its zero padding gives away ({shown.rstrip(chr(0)) or key.hex()})"
+        for n, (at, size) in enumerate(padkey.programs(plain), 1):
+            pe = plain[at:at + size]
+            add(f"{stem}.xor{n}", f"{where}{f', at {at:#x} after its loader code' if at else ''}", how, pe,
+                "dll" if _is_dll(pe) else "exe", "high")
     return list(found.values())
+
+
+def _is_dll(pe: bytes) -> bool:
+    e = struct.unpack_from("<I", pe, 0x3C)[0]
+    return bool(struct.unpack_from("<H", pe, e + 22)[0] & 0x2000)
 
 
 # --- images as objects of their own ---------------------------------------------

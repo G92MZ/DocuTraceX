@@ -1,3 +1,10 @@
+## 1.449.0 — 2026-12-23 (#580)
+
+**Latrodectus: its installers are followed to the payload, and its servers are read**
+
+- Programs hidden under a repeating XOR key are found in any resource, after the last section or in a data file next to the program: the key is read from their own padding. The payload goes to Nested, with the key.
+- C2: the servers, the campaign, the RC4 key of the traffic and all the strings of Latrodectus, in both of its string formats (AES-256-CTR and XOR).
+
 ## 1.448.0 — 2026-12-23 (#579)
 
 **.NET Reactor and Babel .NET are undone, and the address behind them is read**

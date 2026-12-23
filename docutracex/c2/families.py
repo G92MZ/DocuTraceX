@@ -353,6 +353,20 @@ FAMILIES: list[dict[str, Any]] = [
         "limits": "The program has to be out of its loaders: it is recognised by its messages, which are plain text in it.",
     },
     {
+        "id": "latrodectus",
+        "name": "Latrodectus",
+        "match": ("Latrodectus",),
+        "what": "Downloader that took IcedID's place in 2024: it describes the computer to its server and runs the commands, the "
+                "programs and the DLLs it answers with.",
+        "arrives": "An MSI that brings a signed program and the DLL it loads from its own folder, which is a real library with "
+                   "the payload in a resource; before that, a JavaScript or a ClickFix page.",
+        "reads": ["the addresses of its servers, the campaign, the RC4 key of its traffic and the user agent",
+                  "all its strings (AES-256-CTR since 1.4, XOR before)"],
+        "next": "Look for the scheduled task and the copy of the DLL in AppData, and for rundll32 with its exports; the "
+                "campaign name groups the computers of one wave.",
+        "limits": "A version that keeps the strings in another way gives nothing.",
+    },
+    {
         "id": "bumblebee",
         "name": "Bumblebee",
         "match": ("Bumblebee",),
