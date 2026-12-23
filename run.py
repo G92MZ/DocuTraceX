@@ -121,7 +121,8 @@ if __name__ == "__main__":
         from docutracex import users
         if users.needs_setup():
             print("\n[run] First start: open the app in a browser and set the password of the "
-                  "'admin' user.\n      Forgot it later? python -m docutracex.users reset-admin\n")
+                  "'admin' user.\n      Forgot it later? python -m docutracex.users reset-admin\n"
+                  "      (the setup code is printed below, once the app is up)\n")
     except Exception:  # noqa: BLE001
         pass
 

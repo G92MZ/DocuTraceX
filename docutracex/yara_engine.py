@@ -94,16 +94,23 @@ def _safe_name(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]", "_", Path(name).name)[:120] or "rules.yar"
 
 
+MAX_ARCHIVE_RULES = 512 * 1024 * 1024      # unpacked, of one uploaded archive
+
+
 def add_upload(filename: str, data: bytes) -> dict[str, Any]:
     """Add rules from an uploaded file: a single rule file or an archive."""
     rules_dir().mkdir(parents=True, exist_ok=True)
     low = filename.lower()
     added: list[str] = []
+    room = MAX_ARCHIVE_RULES
     if low.endswith((".zip",)):
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
             for n in zf.namelist():
                 if n.lower().endswith(_RULE_EXT) and not n.endswith("/"):
                     dest = rules_dir() / _safe_name(n)
+                    room -= zf.getinfo(n).file_size
+                    if room < 0:
+                        raise ValueError(f"the rules inside take more than {MAX_ARCHIVE_RULES >> 20} MB")
                     dest.write_bytes(zf.read(n))
                     added.append(dest.name)
     elif low.endswith((".tar.gz", ".tgz", ".tar")):
@@ -111,6 +118,9 @@ def add_upload(filename: str, data: bytes) -> dict[str, Any]:
         with tarfile.open(fileobj=io.BytesIO(data), mode=mode) as tf:
             for m in tf.getmembers():
                 if m.isfile() and m.name.lower().endswith(_RULE_EXT):
+                    room -= m.size
+                    if room < 0:
+                        raise ValueError(f"the rules inside take more than {MAX_ARCHIVE_RULES >> 20} MB")
                     f = tf.extractfile(m)
                     if f:
                         dest = rules_dir() / _safe_name(m.name)

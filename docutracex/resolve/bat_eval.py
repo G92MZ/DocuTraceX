@@ -25,6 +25,7 @@ import time
 from typing import Any
 
 from . import commands
+from . import arith
 from . import transforms as T
 from .sinks import Sinks
 from .value import Value
@@ -616,8 +617,13 @@ class Interp:
                 continue
             if op:
                 cur = self._arith(self.env.get(name, "0")) or 0
-                v = {"+": cur + v, "-": cur - v, "*": cur * v, "/": int(cur / v) if v else 0, "%": cur % v if v else 0,
-                     "&": cur & v, "|": cur | v, "^": cur ^ v, "<<": cur << v, ">>": cur >> v}[op]
+                try:
+                    v = {"+": lambda: arith.plus(cur, v), "-": lambda: arith.check(cur - v), "*": lambda: arith.times(cur, v),
+                         "/": lambda: int(cur / v) if v else 0, "%": lambda: cur % v if v else 0,
+                         "&": lambda: cur & v, "|": lambda: cur | v, "^": lambda: cur ^ v,
+                         "<<": lambda: arith.shift_left(cur, v), ">>": lambda: cur >> v}[op]()
+                except (OverflowError, ValueError):       # out of bounds, or a negative shift
+                    continue
             self.env[name] = str(v)
 
     def _arith(self, s: str) -> int | None:
@@ -631,7 +637,7 @@ class Interp:
             return None
         e = e.replace("/", "//")
         try:
-            return int(eval(e, {"__builtins__": {}}, {}))  # noqa: S307  (digits and operators only, checked above)
+            return int(arith.evaluate(e))
         except Exception:  # noqa: BLE001
             return None
 

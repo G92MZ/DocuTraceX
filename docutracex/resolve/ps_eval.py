@@ -26,6 +26,7 @@ import re
 import time
 from typing import Any, Callable
 
+from . import arith
 from . import transforms as T
 from .ps_parse import parse
 from .sinks import Sinks
@@ -1078,7 +1079,10 @@ class Interp:
                 if len(a) * max(0, self.num(b)) > T.MAX_OUT:
                     raise Limit("array too large")
                 return PSList(list(a) * self.num(b))
-            return self.arith(a, b, lambda x, y: x * y)
+            try:
+                return self.arith(a, b, arith.times)
+            except OverflowError as exc:
+                raise Limit("number too large") from exc
         if op == "/":
             r = self.arith(a, b, lambda x, y: x / y if y else 0)
             return int(r) if isinstance(r, float) and r.is_integer() else r
@@ -1646,11 +1650,11 @@ class Interp:
         if k == "math":
             nums = [self.num(a) if not isinstance(a, float) else a for a in args]
             f = {"abs": abs, "floor": lambda x: int(x // 1), "ceiling": lambda x: -int(-x // 1), "round": round,
-                 "max": max, "min": min, "pow": pow, "sqrt": lambda x: x ** 0.5, "truncate": int}.get(n)
+                 "max": max, "min": min, "pow": arith.power, "sqrt": lambda x: x ** 0.5, "truncate": int}.get(n)
             if f:
                 try:
                     return f(*nums)
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError, ZeroDivisionError):
                     return Unk("math")
         if k == "bitconverter":
             if n == "tostring":

@@ -19,6 +19,7 @@ import re
 import time
 from typing import Any
 
+from . import arith
 from . import transforms as T
 from .js_eval import rec, tag
 from .sinks import Sinks
@@ -641,8 +642,7 @@ class Interp:
         s2 = s.replace("&&", " and ").replace("||", " or ").replace("!", " not ").replace(" not =", "!=")
         if re.fullmatch(r"[\d\s+\-*/%()<>=!&|^~.a-z\"'\w]*", s2) and not re.search(r"__|import|lambda|open|exec|eval", s2):
             try:
-                v = eval(re.sub(r"\beq\b", "==", re.sub(r"\bne\b", "!=", s2)), {"__builtins__": {}},  # noqa: S307
-                         {"true": True, "false": False})
+                v = arith.evaluate(re.sub(r"\beq\b", "==", re.sub(r"\bne\b", "!=", s2)), {"true": True, "false": False})
                 return str(int(v)) if isinstance(v, bool) else str(v)
             except Exception:  # noqa: BLE001
                 return None

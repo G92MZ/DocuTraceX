@@ -23,6 +23,7 @@ import re
 import time
 from typing import Any
 
+from . import arith
 from .sinks import Sinks
 from .value import Value
 
@@ -529,7 +530,11 @@ class _P:
             if a is None or b is None or (op in ("/", "div", "mod") and not b):
                 v = Unk("arithmetic on a value not known")
             else:
-                v = {"*": a * b, "/": a / b, "div": int(a // b), "mod": a % b, "^": a ** b if abs(b) < 64 else 0}[op]
+                try:
+                    v = {"*": lambda: arith.times(a, b), "/": lambda: a / b, "div": lambda: int(a // b), "mod": lambda: a % b,
+                         "^": lambda: arith.power(a, b) if abs(b) < 64 else 0}[op]()
+                except (OverflowError, ZeroDivisionError):
+                    v = Unk("a number out of range")
         return v
 
     def coerce(self) -> Any:

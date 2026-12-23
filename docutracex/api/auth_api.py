@@ -50,6 +50,14 @@ async def setup(request: Request, payload: dict = Body(...)) -> JSONResponse:
     """First start: set the admin password (only while none is set)."""
     if not users.needs_setup():
         raise HTTPException(status_code=409, detail="The admin password is already set.")
+    addr = _addr(request)
+    if users.locked_out(addr):
+        raise HTTPException(status_code=429, detail="Too many failed attempts: try again in a few minutes.")
+    if not users.setup_code_ok(str(payload.get("code") or ""), addr):
+        audit.record("", "wrong setup code (first start)", addr=addr, request="POST /api/auth/setup", status=403,
+                     anonymous=True)
+        raise HTTPException(status_code=403, detail="The setup code is not right: it is printed on the console "
+                                                    "where DocuTraceX was started.")
     try:
         users.setup_admin(str(payload.get("password") or ""))
     except users.AuthError as exc:
@@ -68,11 +76,12 @@ async def login(request: Request, payload: dict = Body(...)) -> JSONResponse:
     wait = users.locked_out(addr)
     if wait:
         audit.record(name, "sign-in refused (too many failures)", addr=addr, request="POST /api/auth/login",
-                     status=429)
+                     status=429, anonymous=True)
         raise HTTPException(status_code=429,
                             detail=f"Too many failed attempts: try again in {max(1, wait // 60)} minute(s).")
     if not users.authenticate(name, str(payload.get("password") or ""), addr):
-        audit.record(name, "failed sign-in", addr=addr, request="POST /api/auth/login", status=401)
+        audit.record(name, "failed sign-in", addr=addr, request="POST /api/auth/login", status=401,
+                     anonymous=True)
         raise HTTPException(status_code=401, detail="Wrong user name or password.")
     audit.record(name, "signed in", addr=addr, request="POST /api/auth/login", status=200)
     resp = JSONResponse({"user": name, "role": users.role(name)})

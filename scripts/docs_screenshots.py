@@ -226,16 +226,19 @@ def _sign_in(page, base: str, first_start_shot: bool) -> None:
     """The app is behind a sign-in: take the first-start screen if asked, set the
     admin password of this throw-away installation, add two example users and
     a few audited actions for the Users page."""
+    from docutracex import users
     hdr = {"X-DTX": "1"}
+    code = users.setup_code() if users.needs_setup() else ""
     if first_start_shot:
         (OUT / "access").mkdir(parents=True, exist_ok=True)
         page.goto(base + "/login")
         page.wait_for_load_state("networkidle")
+        page.fill("#code", "XXXX-XXXX-XXXX")
         page.fill("#pw1", _ADMIN_PW)
         page.fill("#pw2", _ADMIN_PW)
         _webp(page.locator(".login-card").screenshot(), OUT / "access" / "first-start.webp")
         print(f"  {(OUT / 'access' / 'first-start.webp').relative_to(ROOT)}")
-    page.request.post(base + "/api/auth/setup", data={"password": _ADMIN_PW}, headers=hdr)
+    page.request.post(base + "/api/auth/setup", data={"password": _ADMIN_PW, "code": code}, headers=hdr)
     for name in ("analista.uno", "analista.dos"):
         page.request.post(base + "/api/users", data={"username": name, "password": "example-pass-1"}, headers=hdr)
     page.request.put(base + "/api/settings/email", headers=hdr,

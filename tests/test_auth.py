@@ -29,8 +29,41 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def _setup(c: TestClient, pw: str = "Adm1n-pass!") -> None:
-    r = c.post("/api/auth/setup", json={"password": pw}, headers=H)
+    r = c.post("/api/auth/setup", json={"password": pw, "code": users.setup_code()}, headers=H)
     assert r.status_code == 200, r.text
+
+
+def test_setup_needs_the_code_of_the_console(client: TestClient) -> None:
+    for code in ("", "AAAA-AAAA-AAAA"):
+        r = client.post("/api/auth/setup", json={"password": "Adm1n-pass!", "code": code}, headers=H)
+        assert r.status_code == 403 and users.needs_setup()
+    code = users.setup_code()
+    assert code not in client.get("/login").text and code not in client.get("/api/auth/status").text
+    r = client.post("/api/auth/setup", json={"password": "Adm1n-pass!", "code": code.lower().replace("-", " ")}, headers=H)
+    assert r.status_code == 200 and not users.needs_setup()
+
+
+def test_setup_code_guesses_are_locked_out(client: TestClient) -> None:
+    for _ in range(users.MAX_FAILURES):
+        client.post("/api/auth/setup", json={"password": "Adm1n-pass!", "code": "nope"}, headers=H)
+    r = client.post("/api/auth/setup", json={"password": "Adm1n-pass!", "code": users.setup_code()}, headers=H)
+    assert r.status_code == 429 and users.needs_setup()
+
+
+def test_failed_sign_ins_never_push_the_history_out(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    _setup(client)
+    monkeypatch.setattr(audit, "MAX_BYTES", 2000)
+    monkeypatch.setattr(audit, "FAILURES_MAX_BYTES", 2000)
+    before = Path(audit._path()).read_bytes()
+    anon = TestClient(client.app)
+    for i in range(60):
+        anon.post("/api/auth/login", json={"username": f"n{i}" + "x" * 5000, "password": "x"}, headers=H)
+    assert Path(audit._path()).read_bytes() == before                    # untouched
+    logs = list(Path(audit._path()).parent.glob("signin_failures.log*"))
+    assert 1 < len(logs) <= audit.FAILURES_KEEP + 1 and all(p.stat().st_size < 4000 for p in logs)
+    entries = client.get("/api/audit").json()["entries"]
+    assert any(e["action"].startswith("set the admin password") for e in entries)
+    assert all(len(e["user"]) <= 64 for e in entries)
 
 
 def test_first_start_gate(client: TestClient) -> None:
@@ -40,7 +73,7 @@ def test_first_start_gate(client: TestClient) -> None:
     r = client.get("/", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/login"
     assert "First start" in client.get("/login").text
-    assert client.post("/api/auth/setup", json={"password": "short"}, headers=H).status_code == 400
+    assert client.post("/api/auth/setup", json={"password": "short", "code": users.setup_code()}, headers=H).status_code == 400
     _setup(client)
     assert client.get("/api/cases").status_code == 200                # signed in by the setup
     assert client.post("/api/auth/setup", json={"password": "another-pass"}, headers=H).status_code == 409

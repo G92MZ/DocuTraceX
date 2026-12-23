@@ -23,6 +23,8 @@ import math
 import re
 from typing import Any
 
+from ..resolve import arith
+
 MAX_STEPS = 400_000          # per decoder call
 MAX_DEPTH = 40
 MAX_STR = 1 << 20
@@ -795,12 +797,15 @@ class _Run:
         if op == "-":
             return a - b
         if op == "*":
-            return a * b
+            try:
+                return arith.times(a, b)
+            except OverflowError as exc:
+                raise Unsupported("number too large") from exc
         if op == "/":
             return a / b if b else float("inf")
         if op == "^":
             try:
-                return a ** b
+                return arith.power(a, b)
             except (OverflowError, ZeroDivisionError) as exc:
                 raise Unsupported("pow") from exc
         raise Unsupported(f"op {op}")

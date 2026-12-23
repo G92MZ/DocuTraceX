@@ -26,6 +26,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from ..resolve import arith
 from . import javascript, script_rules
 
 _MAX_ITEMS = 5000              # scripts analysed per file (every one, in practice)
@@ -82,7 +83,7 @@ def vb_eval(expr: str) -> int | None:
     if len(py) > 300 or "**" in py:
         return None
     try:
-        val = eval(py, {"__builtins__": {}}, {})  # noqa: S307 - digits and operators only
+        val = arith.evaluate(py)
     except Exception:  # noqa: BLE001
         return None
     return int(round(val)) if isinstance(val, (int, float)) else None

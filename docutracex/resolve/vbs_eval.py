@@ -28,6 +28,7 @@ import time
 from typing import Any, Callable
 
 from . import js_eval as J
+from . import arith
 from . import transforms as T
 from .sinks import Sinks
 from .value import Value
@@ -1724,7 +1725,10 @@ class Interp:  # noqa: PLR0904
         if op == "-":
             return self.num(x - y)
         if op == "*":
-            return self.num(x * y)
+            try:
+                return self.num(arith.times(x, y))
+            except OverflowError as exc:
+                raise VBError("Overflow") from exc
         if op == "/":
             if y == 0:
                 raise VBError("Division by zero")
@@ -1745,7 +1749,7 @@ class Interp:  # noqa: PLR0904
             return r if xi >= 0 else -r
         if op == "^":
             try:
-                return self.num(x ** y)
+                return self.num(arith.power(x, y))
             except (OverflowError, ZeroDivisionError) as exc:
                 raise VBError("Overflow") from exc
         raise VBError(op)

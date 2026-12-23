@@ -5,7 +5,8 @@
   cases and can use every feature. Passwords are stored as scrypt hashes
   (standard library, salted, no plain text anywhere).
 - **First start**: until the admin password is set, the app only shows the
-  "set the admin password" screen.
+  "set the admin password" screen, which asks for the one-time **setup code**
+  printed on the console of the machine that runs it.
 - **Sessions**: a random token in an HttpOnly cookie; it expires after
   SESSION_IDLE_HOURS without activity and survives restarts.
 - **Login throttling**: MAX_FAILURES wrong passwords from one address lock it
@@ -49,6 +50,7 @@ _SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1, "dklen": 32}
 
 _lock = threading.RLock()
 _failures: dict[str, list[float]] = {}
+_setup_code = ""              # first start: this process's one-time code
 _touch_every = 300.0          # write a session's "last seen" at most every 5 minutes
 
 
@@ -127,7 +129,32 @@ def needs_setup() -> bool:
     return ADMIN not in _users()
 
 
+def setup_code() -> str:
+    """The one-time code the first-start screen asks for: only who sees this machine's
+    console can become the admin. New on every start, gone once the admin exists."""
+    global _setup_code
+    with _lock:
+        if not _setup_code:
+            raw = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(12))
+            _setup_code = "-".join(raw[i:i + 4] for i in range(0, 12, 4))
+        return _setup_code
+
+
+def setup_code_ok(code: str, addr: str = "") -> bool:
+    """Compared without case, spaces or dashes; wrong ones count as failed sign-ins."""
+    def norm(c: str) -> bytes:
+        return re.sub(r"[^A-Z0-9]", "", str(c)[:64].upper()).encode()
+    if locked_out(addr):
+        return False
+    if hmac.compare_digest(norm(code), norm(setup_code())):
+        return True
+    with _lock:
+        _failures.setdefault(addr, []).append(time.time())
+    return False
+
+
 def setup_admin(password: str) -> dict:
+    global _setup_code
     with _lock:
         if not needs_setup():
             raise AuthError("The admin password is already set.")
@@ -136,6 +163,7 @@ def setup_admin(password: str) -> dict:
         users[ADMIN] = {"hash": hash_password(password), "role": "admin", "active": True,
                         "created": _now()}
         _save_users(users)
+        _setup_code = ""
         return public(ADMIN)
 
 
@@ -219,8 +247,11 @@ def locked_out(addr: str) -> int:
     """Seconds left of a lockout for this address (0 = may try)."""
     now = time.time()
     with _lock:
+        for a in [a for a, ts in _failures.items() if not ts or now - ts[-1] >= LOCKOUT_MINUTES * 60]:
+            del _failures[a]
         recent = [t for t in _failures.get(addr, []) if now - t < LOCKOUT_MINUTES * 60]
-        _failures[addr] = recent
+        if recent:
+            _failures[addr] = recent
         if len(recent) >= MAX_FAILURES:
             return int(LOCKOUT_MINUTES * 60 - (now - recent[0])) + 1
     return 0

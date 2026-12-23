@@ -6,8 +6,10 @@ of who did what.
 
 ## First start
 
-The first time the app is opened — in any browser, from any machine — it asks for the password of
-the **admin** user, and shows nothing else until it is set (at least 8 characters).
+The first time the app is opened it asks for the password of the **admin** user, and shows nothing
+else until it is set. It also asks for the **setup code**: a one-time code printed on the console
+where DocuTraceX was started (`SETUP CODE: XXXX-XXXX-XXXX`), so nobody else on the network can take
+the admin account first. Each start prints a new one until the password is set.
 
 ![First start: set the admin password](assets/shots/access/first-start.webp){ .shot width="420" }
 
@@ -64,7 +66,9 @@ case also records who uploaded it.
 
 Filter by user, action or case in the **Users** tab (a case id opens the case) and **Export CSV**
 for a ticket or a spreadsheet. The trail is the file `config/audit.log` (one JSON object per line,
-appended only); it rotates at 20 MB, keeping five old files.
+appended only); it rotates at 20 MB, keeping five old files. Failed sign-ins, which anybody on the
+network can cause, go to their own `config/signin_failures.log`: they show in the same list but can
+never push the users' history out.
 
 ## Sessions and safety
 

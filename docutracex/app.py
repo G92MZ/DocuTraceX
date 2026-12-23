@@ -189,8 +189,13 @@ def create_app() -> FastAPI:
 
     # every request: sign-in gate, CSRF header for changes, audit trail (authmw.py)
     from .authmw import AuthAudit
+    from .bodylimit import BodyLimit
     app.add_middleware(AuthAudit)
+    app.add_middleware(BodyLimit)                     # outermost: a request too large is never read whole
 
+    from . import users as _users
+    if "pytest" not in sys.modules and _users.needs_setup():
+        log.warning("First start: set the admin password in the browser. SETUP CODE: %s", _users.setup_code())
     log.info("DocuTraceX %s ready", __version__)
     return app
 

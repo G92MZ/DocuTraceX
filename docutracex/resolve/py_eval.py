@@ -25,6 +25,7 @@ import re
 import time
 from typing import Any, Callable
 
+from . import arith
 from . import transforms as T
 from .sinks import Sinks
 from .value import Value
@@ -573,9 +574,9 @@ class Interp:
         if isinstance(a, Unk) or isinstance(b, Unk):
             u = a if isinstance(a, Unk) else b
             return Unk(u.why)
-        f = {ast.Add: lambda: a + b, ast.Sub: lambda: a - b, ast.Mult: lambda: a * b, ast.Div: lambda: a / b,
-             ast.FloorDiv: lambda: a // b, ast.Mod: lambda: a % b, ast.Pow: lambda: pow(a, b),
-             ast.LShift: lambda: a << b, ast.RShift: lambda: a >> b, ast.BitOr: lambda: a | b,
+        f = {ast.Add: lambda: a + b, ast.Sub: lambda: a - b, ast.Mult: lambda: arith.times(a, b) if isinstance(a, int) and isinstance(b, int) else a * b, ast.Div: lambda: a / b,
+             ast.FloorDiv: lambda: a // b, ast.Mod: lambda: a % b, ast.Pow: lambda: arith.power(a, b),
+             ast.LShift: lambda: arith.shift_left(a, b), ast.RShift: lambda: a >> b, ast.BitOr: lambda: a | b,
              ast.BitXor: lambda: a ^ b, ast.BitAnd: lambda: a & b}[type(op)]
         if isinstance(op, ast.Mult) and isinstance(a, (str, bytes, list)) and isinstance(b, int) and len(a) * b > T.MAX_OUT:
             raise Limit("repeat")
@@ -586,7 +587,10 @@ class Interp:
             raise Limit("value too large")
         if isinstance(op, ast.Pow) and isinstance(b, int) and b > 4096:
             raise Limit("pow")
-        out = f()
+        try:
+            out = f()
+        except arith.TooBig as exc:
+            raise Limit("number too large") from exc
         if isinstance(out, (str, bytes)) and (rec(a) or rec(b)):
             return tag(out, rec(a) or rec(b))
         return out
