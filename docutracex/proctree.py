@@ -166,6 +166,14 @@ class Tree:
             return int(info.PeakJobMemoryUsed >> 20)
         return 0
 
+    def _cpu_used(self) -> float:
+        """User CPU seconds of the job, the ended processes included (its exit codes vary)."""
+        k32, job = self._job
+        info = (ctypes.c_int64 * 6)()                 # JOBOBJECT_BASIC_ACCOUNTING_INFORMATION: TotalUserTime first
+        if k32.QueryInformationJobObject(job, 1, ctypes.byref(info), ctypes.sizeof(info), None):
+            return info[0] / 10_000_000
+        return 0.0
+
     # -- elsewhere
     def _look(self) -> tuple[int, float]:
         """Follow the descendants; (resident MB now, CPU seconds so far)."""
@@ -220,7 +228,7 @@ class Tree:
             try:
                 rc = self.proc.wait(timeout=STEP)
                 if self._job and rc != 0:             # the system refused memory or ended the job
-                    if self.cpu_s and rc == 1816:
+                    if self.cpu_s and self._cpu_used() >= self.cpu_s * 0.97:
                         raise Stopped("cpu", self._text("cpu"))
                     if self.mem_mb and self._peak_mb() >= self.mem_mb * 0.97:
                         raise Stopped("memory", self._text("memory"))

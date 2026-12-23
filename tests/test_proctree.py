@@ -86,6 +86,16 @@ def test_memory_is_counted_together(tmp_path: Path) -> None:
     assert e.value.why == "memory" and "250 MB" in str(e.value) and _all_gone(pids)
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows: the system refuses the memory")
+def test_memory_refused_by_the_job(tmp_path: Path) -> None:
+    code = "x=[]\nwhile 1: x.append(bytearray(10<<20))"
+    t = P.Tree(subprocess.Popen([sys.executable, "-c", code], stderr=subprocess.DEVNULL, **P.popen_flags()), mem_mb=300)
+    with pytest.raises(P.Stopped) as e:
+        t.wait(60)
+    t.close()
+    assert e.value.why == "memory"
+
+
 def test_cpu_is_counted_together(tmp_path: Path) -> None:
     t, pids = _tree(tmp_path, work="while 1: pass", cpu_s=3)
     t0 = time.monotonic()
