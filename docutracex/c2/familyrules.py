@@ -291,6 +291,7 @@ _SUFFIX = re.compile(r"(?:_?v\d+[a-z]?|_(?:payload|loader|stage\d?|dropper|confi
 _ALIASES = {"purelogsstealer": "Pure family", "purelogs": "Pure family", "purehvnc": "Pure family",
             "purecrypter": "Pure family", "purerat": "Pure family", "pureminer": "Pure family",
             "cobaltstrikebeacon": "Cobalt Strike", "cobaltstrikestager": "Cobalt Strike", "bumblebee": "Bumblebee",
+            "bumblebeeloader": "Bumblebee",
             "brc4": "Brute Ratel C4", "bruteratel": "Brute Ratel C4", "havoc": "Havoc (Demon)", "demon": "Havoc (Demon)",
             "warzonerat": "Warzone / AveMaria", "avemaria": "Warzone / AveMaria", "redline": "RedLine / META",
             "redlinestealer": "RedLine / META", "metastealer": "RedLine / META", "snakekeylogger": "Snake Keylogger",

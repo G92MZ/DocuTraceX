@@ -263,8 +263,9 @@ FAMILIES: list[dict[str, Any]] = [
         "reads": ["the framework from its packages, functions and strings (compatible / probable / confirmed)",
                   "C2 endpoints only with provenance (the function they come from); Go version and module"],
         "next": "Hunt the endpoints; the module path and build settings link builds of the same operator.",
-        "limits": "Sliver under Garble and its encrypted configuration: not read yet; endpoints built at run time "
-                  "are not in the file.",
+        "limits": "Sliver built with Garble is named by the protobuf messages it has to keep, but its C2 addresses are "
+                  "encrypted literals: the ones the Go analysis can rebuild, or a dynamic analysis. Endpoints built at "
+                  "run time are not seen.",
     },
     {
         "id": "stealc",
@@ -318,13 +319,36 @@ FAMILIES: list[dict[str, Any]] = [
     {
         "id": "havoc",
         "name": "Havoc (Demon)",
-        "match": ("Havoc (Demon)",),
+        "match": ("Havoc (Demon)", "Havoc (teamserver)"),
         "what": "Open-source C2 framework; its C agent, *Demon*, is used by red teams and intrusion sets.",
         "arrives": "Shellcode loaders, DLL side-loading and script chains.",
         "reads": ["the Demon's configuration buffer: sleep / jitter, allocation and execution methods, the spawn-to "
                   "processes, kill date, working hours", "HTTP method, hosts and ports, TLS, user agent, headers, URIs, proxy"],
         "next": "Hunt the hosts, URIs and user agent; look for the spawn-to processes started without arguments.",
-        "limits": "Builds that encrypt the buffer and the Go agent (Havoc-Go) are not read yet.",
+        "limits": "Builds that encrypt the buffer are not read. The Havoc teamserver (Go) is recognised as the server "
+                  "side: it holds no C2 address.",
+    },
+    {
+        "id": "kharon",
+        "name": "Kharon (AdaptixC2)",
+        "match": ("Kharon (AdaptixC2)",),
+        "what": "Open-source position-independent agent for the AdaptixC2 framework; often labelled as another "
+                "framework (Brute Ratel, Cobalt Strike) in sample feeds.",
+        "arrives": "Shellcode loaders and DLL side-loading, like the other post-exploitation agents.",
+        "reads": ["its compiled-in web profile: hosts and ports, user agent, end points",
+                  "the agent ID, the spawn-to program and the pipe name"],
+        "next": "Hunt the hosts, the end points and the pipe; the agent ID links builds of the same operator.",
+        "limits": "A build with its name and its messages removed is not recognised.",
+    },
+    {
+        "id": "bumblebee",
+        "name": "Bumblebee",
+        "match": ("Bumblebee",),
+        "what": "Native loader that brings Cobalt Strike, Sliver and ransomware crews' tools.",
+        "arrives": "ISO / UDF images with a shortcut and a DLL, trojanised MSI installers with a side-loaded DLL.",
+        "reads": ["named by the family YARA rules on its DLL"],
+        "next": "Look for the scheduled task and the injected Windows binaries; get the C2 from a dynamic analysis.",
+        "limits": "Its configuration (RC4) is in a payload its loader decrypts only in memory: not read statically.",
     },
     {
         "id": "discord",

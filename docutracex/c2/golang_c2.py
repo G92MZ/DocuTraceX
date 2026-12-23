@@ -33,8 +33,24 @@ FRAMEWORKS: tuple[tuple[str, str], ...] = (
     ("github.com/bishopfox/sliver", "Sliver"), ("sliverpb.", "Sliver"),
     ("github.com/Ne0nd0g/merlin", "Merlin"), ("github.com/MythicAgents/", "Mythic (Go agent)"),
     ("github.com/jpillora/chisel", "chisel (tunnel)"), ("github.com/fatedier/frp", "frp (tunnel)"),
+    ("Havoc/cmd/server.", "Havoc (teamserver)"),
     ("github.com/hashicorp/yamux", ""),              # multiplexing: context only, never a family on its own
 )
+# the operator's side, not an implant: the addresses in it are not a C2 it reports to
+SERVERS = {"Havoc (teamserver)"}
+# Sliver's messages (sliverpb): Garble renames packages and functions, but protobuf needs these names at run time
+SLIVER_NAMES = (b"GetBeaconJitter", b"GetBeaconInterval", b"PivotStartListenerReq", b"PivotStopListenerReq",
+                b"PivotListenersReq", b"NetConnPivot", b"PivotPeerEnvelope", b"PivotServerKeyExchange", b"PivotHello",
+                b"GetActiveC2", b"BeaconRegister", b"BeaconTasks", b"InvokeExecuteAssemblyReq", b"InvokeSpawnDllReq",
+                b"RportFwdStartListenerReq", b"WGTCPForwardersReq", b"RegisterExtensionReq", b"MakeTokenReq",
+                b"ImpersonateReq", b"SSHCommandReq", b"SideloadReq", b"MigrateReq", b"ReconnectInterval", b"NextCheckin")
+MIN_SLIVER_NAMES = 14
+
+
+def sliver_names(data: bytes) -> list[str]:
+    """Sliver's own message names in the file, when there are enough of them to be nothing else."""
+    hits = [n.decode() for n in SLIVER_NAMES if n in data]
+    return hits if len(hits) >= MIN_SLIVER_NAMES else []
 NET_CALLEES = ("net/http.", "net.Dial", "net.(*Dialer)", "crypto/tls.Dial", "crypto/tls.(*Dialer)",
                "github.com/gorilla/websocket.", "nhooyr.io/websocket.", "golang.org/x/net/websocket.",
                "github.com/miekg/dns.", "net.Listen", "net.ResolveTCPAddr", "net.LookupTXT")
@@ -118,7 +134,8 @@ def extract(path: Path, data: bytes) -> list[dict[str, Any]]:
 
     from ..golang import detect
     ident = detect.identify(data)
-    if ident.get("state") not in ("Confirmed", "Likely"):
+    pb = sliver_names(data)
+    if ident.get("state") not in ("Confirmed", "Likely") and not pb:
         return []
     from ..codeanalysis import case as code_case
     names = [f["name"] for f in code_case.go_names(data, ident)]
@@ -136,6 +153,10 @@ def extract(path: Path, data: bytes) -> list[dict[str, Any]]:
             framework = framework or fam
             if f"{fam}: {hit}" not in why:
                 why.append(f"{fam}: {hit}")
+    garbled = bool(pb) and not framework                # named only by its messages: Garble hid everything else
+    if garbled:
+        framework = "Sliver"
+        why.append(f"Sliver: {len(pb)} of its message names, which Garble cannot rename ({', '.join(pb[:4])}…)")
     sha = hashlib.sha256(data).hexdigest()
     ctx = _go_context(path, sha)
     found: dict[str, dict[str, Any]] = {}             # endpoint → {source, confidence}
@@ -191,10 +212,21 @@ def extract(path: Path, data: bytes) -> list[dict[str, Any]]:
     # (go:embed configuration, decrypted, used by a function that calls the network)
     if not framework and not any(rank[x["confidence"]] >= 2 for x in found.values()):
         return []
+    if garbled:                                         # its addresses are encrypted literals: a plain one is a library's
+        found = {v: x for v, x in found.items() if rank[x["confidence"]] >= 2}
+    if framework in SERVERS:
+        found = {}
     c2 = sorted(found, key=lambda v: (-rank[found[v]["confidence"]], v))[:MAX_C2]
     best = found[c2[0]]["confidence"] if c2 else "low"
     conf = "high" if best == "high" or (framework and c2) else ("medium" if best == "medium" else "low")
+    if not c2 and (garbled or framework in SERVERS):
+        conf = "high"                                   # what it is, not where it connects
     summary: dict[str, Any] = {}
+    if garbled and not c2:
+        summary["Note"] = ("built with Garble: its C2 addresses are encrypted literals, decoded only when it runs. The Go "
+                           "analysis rebuilds the ones it can reach; the rest need a dynamic analysis")
+    if framework in SERVERS:
+        summary["Note"] = "the server the operator runs, not an implant: it holds no C2 address to extract"
     if c2:
         summary["C2"] = c2
         summary["Where from"] = [f"{v} — {found[v]['source']} ({found[v]['confidence']})" for v in c2[:10]]
