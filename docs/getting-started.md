@@ -12,6 +12,9 @@ limits the analysis. No compiler, Build Tools or Java needed.
 
 ## Install and run
 
+Get the code — `git clone https://github.com/G92MZ/DocuTraceX.git`, or **Code → Download ZIP** on
+[GitHub](https://github.com/G92MZ/DocuTraceX) and extract it — and, in its folder:
+
 ```bash
 python install.py             # once: sets everything up
 python run.py                 # every time: checks for updates, then starts the app
@@ -20,8 +23,24 @@ python run.py                 # every time: checks for updates, then starts the 
 Every `python run.py` first **checks GitHub for a new version** and asks
 `Update X.Y.Z -> A.B.C? [y/N]`. On `y` it updates, re-provisions the toolchain
 (new tools get installed) and starts; on `N` (or with no Internet) it simply starts.
-Then open `https://127.0.0.1:8000`: the browser warns the first time, until it trusts DocuTraceX's
-[certificate](https.md).
+Once it is up, **the app opens in your browser**, at `https://127.0.0.1:8000`.
+
+### The first start
+
+1. **The browser warns about the certificate**: DocuTraceX made it on this computer and nobody knows it yet. Trust it
+   once, from the app's folder, in a console opened **as administrator** (Windows):
+   ```bat
+   certutil -addstore -f Root config\tls\ca.crt
+   ```
+   Then close the browser completely and open it again. Linux, macOS, Firefox and how to check the certificate first:
+   [HTTPS and its certificate](https.md).
+2. **Set the admin's password** (12 characters or more). The page asks for the **SETUP CODE** printed on the console
+   where `run.py` runs, so that nobody else on the network can do it before you.
+3. **From other computers**, the address is `https://<this machine's IP>:8000`; the console prints it. Copy
+   `config/tls/ca.crt` to each one and trust it there too — **never `ca.key`**. If it does not load, let the port through
+   the [Windows firewall](https.md).
+4. In **Users**, create an account for each person, and turn on
+   [two-step sign-in](users.md) for yours.
 
 ??? tip "Other ways to run it"
     ```bash
@@ -29,10 +48,14 @@ Then open `https://127.0.0.1:8000`: the browser warns the first time, until it t
     python run.py --host 127.0.0.1  # this computer only (plain HTTP)
     python run.py --no-update       # skip the update check (offline, scripts)
     python run.py --update          # update without asking, then start
+    python run.py --no-browser      # do not open the browser
     ```
     By default it listens on every interface, so `https://<this machine's IP>:8000` works from
     another computer or a phone, always over [HTTPS](https.md). `DOCUTRACEX_HOST` /
     `DOCUTRACEX_PORT` environment variables work too.
+
+    The browser opens only when somebody starts the app at the computer: not as a service or a scheduled task, over
+    SSH, or on a Linux without a desktop. `DOCUTRACEX_NO_BROWSER=1` turns it off for good.
 
     Prefer pip? `pip install -r requirements.txt` installs the web service, and `python run.py`
     heals the portable toolchain on start. `install.py --force` reprovisions it.
@@ -65,16 +88,26 @@ Once it runs, take five minutes for the [configuration](configuration.md): the p
 checks, your own domains and brands, and, under **Detection rules**, your
 [YARA rules](configuration.md#yara-rules) (folders on this machine or uploads, then **Recompile**).
 
+## Installing again, or on another computer
+
+To start from a clean folder without losing anything:
+
+1. Stop DocuTraceX and **rename** its folder; do not delete it yet.
+2. Download it again to a new folder and run `python install.py` there.
+3. Before the first `python run.py`, copy from the old folder what you want to keep: `config/` (users, settings, API
+   keys, certificate), `cases/` and `yara/`. Not `tools/`: the installer downloads it again and checks it.
+4. Start it. When all is well, delete the old folder.
+
+On **another computer**, or with another Windows account, do not copy `config/`: its keys are encrypted for the account that saved
+them. Use the [backup of the configuration](configuration.md#backup-of-the-configuration) instead.
+
 ## Your first case
 
-1. **First start**: the app asks for the **setup code** printed on its console and the password of
-   the **admin** user (see
-   [Users, sign-in and audit](users.md)); then create accounts for your colleagues in **Users**.
-2. Extract a sample from `samples/samples.zip` (password **`infected`**) — for example
+1. Extract a sample from `samples/samples.zip` (password **`infected`**) — for example
    `email/sample.eml` — or run `python scripts/samplegen.py --extract`.
-3. **New analysis** → drop the file. The original is copied, hashed and never modified; the
+2. **New analysis** → drop the file. The original is copied, hashed and never modified; the
    analysis is queued and **Tasks** shows it step by step.
-4. **Cases** → open it. **Components** has a tab per analysis: see the page for each
+3. **Cases** → open it. **Components** has a tab per analysis: see the page for each
    [file type](file-types/email.md).
 
 !!! note "The samples are inert"
@@ -155,7 +188,7 @@ From then on, a case shows **▶ Run in Dynamic** next to its name in **Componen
 |---|---|
 | `cases/` | evidence, results, marks, task history, reports |
 | `yara/` | the YARA rules you upload and the compiled set (folders you add are read in place) |
-| `config/` | settings (proxy, AI endpoint, rule folders' paths) |
+| `config/` | users, settings, API keys, audit trail and the HTTPS certificate: keep it private |
 | `tools/` | the portable toolchain and reference data |
 | `data/dynamic/` | the Dynamic sandbox images (another folder can be chosen in **1 · Sandbox**) |
 

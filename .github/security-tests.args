@@ -8,3 +8,4 @@ tests/test_update_atomic.py
 tests/test_tasks.py
 tests/test_backup_retention.py
 tests/test_fuzz_findings.py
+tests/test_open_browser.py

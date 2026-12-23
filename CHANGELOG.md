@@ -1,3 +1,10 @@
+## 1.437.0 — 2026-12-23 (#560)
+
+**The app opens in your browser when it starts**
+
+- `python run.py` opens the page once the app is ready. `--no-browser` or `DOCUTRACEX_NO_BROWSER=1` turns it off; it never opens as a service or over SSH.
+- **Getting started** now covers the first start step by step (certificate, setup code, other computers) and how to install again without losing anything.
+
 ## 1.436.0 — 2026-12-23 (#559)
 
 **Broken or hostile scripts and compressed data no longer hang an analysis**
