@@ -32,7 +32,7 @@ _CERTUTIL_DL = re.compile(r"(?i)\bcertutil(?:\.exe)?\b.*?-urlcache\b.*?(https?:/
 _BITS = re.compile(r"(?i)\bbitsadmin(?:\.exe)?\b.*?/transfer\b.*?(https?://[^\s\"']+)\s+[\"']?([^\s\"']+)")
 _CURL = re.compile(r"(?i)\b(?:curl|wget)(?:\.exe)?\b(.*)")
 _URL = re.compile(r"https?://[^\s\"'<>|&^]+", re.I)
-_CMDC = re.compile(r"(?is)^\s*[\"']?(?:%comspec%|(?:[a-z]:\\[^\"']*\\)?cmd(?:\.exe)?)[\"']?\s+/[ck]\s+(.+)$")
+_CMDC = re.compile(r"(?is)^\s*[\"']?(?:%comspec%|(?:[a-z]:\\[^\"']*\\)?cmd(?:\.exe)?)[\"']?\s+(?:/[a-z](?::\w+)?\s+)*?/[ck]\s+(.+)$")
 
 
 def _unquote(s: str) -> str:
@@ -52,6 +52,8 @@ def launch(sinks: Sinks, cmd: str, recipe: tuple[str, ...] = (), line: int | Non
     m = _CMDC.match(cmd)
     if m:
         inner = _unquote(m.group(1))
+        if _piped_echo(sinks, inner, recipe, line):
+            return True
         hit = False
         for part in re.split(r"\s*(?:&&|\|\||&)\s*", inner):
             hit = launch(sinks, part, recipe, line, "cmd /c", depth + 1) or hit
@@ -107,6 +109,25 @@ def launch(sinks: Sinks, cmd: str, recipe: tuple[str, ...] = (), line: int | Non
                        line, dest)
         return True
     return False
+
+
+def _piped_echo(sinks: Sinks, inner: str, recipe: tuple[str, ...], line: int | None) -> bool:
+    """``cmd /c echo <code> | powershell -``: what PowerShell reads from its standard input is the code. The echoed
+    text may be long and full of ``&`` and ``|`` escaped with carets: it is cut where cmd cuts it."""
+    if not re.match(r"(?i)\s*@?echo[\s.:(]", inner) or "|" not in inner:
+        return False
+    from .bat_eval import _split_top, _strip_carets
+    parts = _split_top(inner)
+    if len(parts) < 2 or parts[1][1] != "|":
+        return False
+    right = _strip_carets(parts[1][0]).strip()
+    if not _PS.search(right) or not re.search(r"(?i)\s-(?:c(?:ommand)?\s+-)?\s*$", right):
+        return False
+    code = _strip_carets(re.sub(r"(?i)^\s*@?echo[\s.:(]", "", parts[0][0], count=1)).strip()
+    if len(code) < 12:
+        return False
+    _stage(sinks, code, recipe + ("echo … | powershell -",), "piped into powershell (stdin)", line, ".ps1")
+    return True
 
 
 def _stage(sinks: Sinks, code: str, recipe: tuple[str, ...], sink: str, line: int | None, ext: str) -> None:

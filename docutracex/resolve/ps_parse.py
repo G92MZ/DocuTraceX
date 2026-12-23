@@ -519,7 +519,7 @@ class Parser:
         line = self.cur.line
         # assignment: <lvalue> = <statement>
         start = self.i
-        if self.cur.kind in ("VAR", "TYPE") or self.is_("PUNCT", ("[", "(")):
+        if (self.cur.kind in ("VAR", "TYPE") or self.is_("PUNCT", ("[", "("))) and self._assign_ahead():
             try:
                 lhs = self.expr(no_comma=True, lvalue=True)
             except ParseError:
@@ -534,11 +534,37 @@ class Parser:
         p = self.pipeline()
         return ("expr", line, p)
 
+    def _assign_ahead(self) -> bool:
+        """An assignment operator comes before this statement ends. Checked before reading the left side: reading it
+        to find out, at every level of ``(((…)))``, took time that doubled with each parenthesis."""
+        depth = 0
+        for j in range(self.i, len(self.t)):
+            t = self.t[j]
+            if t.kind == "EOF":
+                return False
+            if t.kind == "NL":
+                if depth == 0:
+                    return False
+            elif t.kind == "PUNCT":
+                v = t.value
+                if v in ("(", "$(", "@(", "@{", "{", "["):
+                    depth += 1
+                elif v in (")", "}", "]"):
+                    depth -= 1
+                    if depth < 0:
+                        return False
+                elif depth == 0:
+                    if v in _ASSIGN:
+                        return True
+                    if v in (";", "|", "||", "&&"):
+                        return False
+        return False
+
     def _rhs(self) -> Any:
         t = self.cur
         if t.kind == "WORD" and t.value.lower() in ("if", "switch", "foreach", "for", "while", "do", "try"):
             return ("stmtexpr", t.line, self.statement())
-        if t.kind == "VAR" or t.kind == "TYPE":
+        if (t.kind == "VAR" or t.kind == "TYPE") and self._assign_ahead():
             save = self.i
             try:
                 lhs = self.expr(no_comma=True, lvalue=True)

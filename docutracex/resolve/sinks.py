@@ -139,12 +139,18 @@ class Sinks:
                                "recipe": list(value.recipe)[-6:]})
 
     # -- out ------------------------------------------------------------------------------
+    def _out_of_reach(self, st: Stage) -> bool:
+        """What the code it executes launches, when that code alone cannot give it: ``Execute "sh.Run(cmd, 0)"`` with
+        the command in a variable of the script. Analysed on its own that line says nothing, so it comes out here."""
+        size = len(st.data)
+        return size >= 256 and all(len(p.data) * 4 < size for p in self.stages if p.depth < st.depth and p.kind == "exec")
+
     def decoded_stages(self) -> list[dict[str, Any]]:
         """The stages as the engines' ``decoded_stages`` (text or ``data_b64``)."""
         out = []
         # only what the script itself computes: what a later stage computes comes out when that
         # stage (a child in Nested) is analysed, under it
-        for st in (s for s in self.stages if s.depth == 0):
+        for st in (s for s in self.stages if s.depth == 0 or self._out_of_reach(s)):
             recipe = [r for r in st.recipe if r]
             if st.kind == "write" and not st.ext:
                 # a file the script writes: the type its own name gives it (inv_sync.vbs, x.ps1…)
