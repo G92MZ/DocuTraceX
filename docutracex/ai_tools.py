@@ -474,6 +474,9 @@ def list_code_objects(case_id: str) -> dict[str, Any]:
                      "label": lab.get(sha, ""), "functions": len(fns),
                      "decompiled": sum(1 for x in fns if x.get("decompiled")),
                      "top": [x.get("name") for x in fns[:5]], "summary": {k: sm.get(k) for k in list(sm)[:8]}})
+    for sha, _mode, _f in _types_only(paths):
+        objs.append({"object": sha[:16], "engine": "Go (types only, no code analysis)", "label": lab.get(sha, ""),
+                     "functions": 0})
     for o in (read_json(paths.subresult("dotnet")) or {}).get("objects") or []:
         r = o.get("result") or {}
         if not r or r.get("error") or o.get("duplicate"):
@@ -488,11 +491,18 @@ def list_code_objects(case_id: str) -> dict[str, Any]:
                                      "its APIs, strings, crypto…, get_call_graph for the call paths"}
 
 
+def _types_only(paths: CasePaths) -> list[tuple[str, str, Path]]:
+    """Go binaries with type information but no code analysis (no Rizin, or it could not read them)."""
+    have = {sha for sha, _mode, _f in _code_files(paths)}
+    return [(f.name.split(".")[0], "go", f) for f in sorted((paths.root / "code").glob("*.types.json"))
+            if f.name.split(".")[0] not in have]
+
+
 def _code_file(paths: CasePaths, obj: str) -> tuple[str, str, Path] | None:
     """(sha256, mode, file) of the native / Go code object ``obj`` (an id prefix or label)."""
     q = (obj or "").lower().strip()
     lab = _labels(paths)
-    return next((x for x in _code_files(paths)
+    return next((x for x in [*_code_files(paths), *_types_only(paths)]
                  if x[0].startswith(q) or (len(q) >= 3 and q in lab.get(x[0], "").lower())), None) if q else None
 
 
@@ -502,8 +512,8 @@ def _pick(paths: CasePaths, obj: str) -> tuple[str, Any]:
     if not q:
         raise ValueError("object is required (see list_code_objects)")
     hit = _code_file(paths, obj)
-    if hit:
-        return "code", read_json(hit[2]) or {}
+    if hit:                                      # types alone: no functions, get_code_overview has them
+        return "code", {} if hit[2].name.endswith(".types.json") else read_json(hit[2]) or {}
     for o in (read_json(paths.subresult("dotnet")) or {}).get("objects") or []:
         if (o.get("sha256") or "").startswith(q) or (len(q) >= 3 and q in (o.get("label") or "").lower()):
             if o.get("result"):
