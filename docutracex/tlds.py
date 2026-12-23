@@ -94,12 +94,12 @@ def status() -> dict[str, Any]:
     }
 
 
-def download(proxy: str | None = None, timeout: int = 30) -> dict[str, Any]:
-    """Fetch the IANA list (through an HTTP(S) proxy if given) and store it.
+def download(timeout: int = 30) -> dict[str, Any]:
+    """Fetch the IANA list and store it.
     Raises on network error or an implausible file; the old copy is kept."""
     from .mailintel import _routes, _short
     text, errors = None, []
-    for label, opener in _routes(proxy):     # direct / system proxy first, then Settings proxy
+    for label, opener in _routes(None):
         req = urllib.request.Request(IANA_URL, headers={"User-Agent": "DocuTraceX"})
         try:
             with opener.open(req, timeout=timeout) as r:

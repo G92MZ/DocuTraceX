@@ -10,3 +10,4 @@ tests/test_backup_retention.py
 tests/test_fuzz_findings.py
 tests/test_open_browser.py
 tests/test_pins.py
+tests/test_catalogues_direct.py

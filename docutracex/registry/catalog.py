@@ -107,11 +107,11 @@ def status() -> dict[str, Any]:
 
 
 # --- download ------------------------------------------------------------------------------
-def download(proxy: str | None = None, timeout: int = 60) -> dict[str, Any]:
+def download(timeout: int = 60) -> dict[str, Any]:
     """Fetch the batch files; a file that fails keeps its previous copy. Raises if none came."""
     try:
         from ..mailintel import _routes, _short
-        routes = _routes(proxy)
+        routes = _routes(None)
     except Exception:  # noqa: BLE001  (setup script: no app settings)
         routes = [("direct", urllib.request.build_opener())]
         _short = str  # noqa: N806
@@ -146,14 +146,14 @@ def stale() -> bool:
     return len(fs) < len(FILES) or any(time.time() - p.stat().st_mtime > MAX_AGE for p in fs)
 
 
-def refresh_in_background(proxy: str | None = None) -> None:
+def refresh_in_background() -> None:
     if not stale():
         return
 
     def run() -> None:
         import logging
         try:
-            download(proxy)
+            download()
             logging.getLogger(__name__).info("RECmd batch files updated")
         except Exception as exc:  # noqa: BLE001  (offline: the previous copy, or none)
             logging.getLogger(__name__).warning("RECmd batch files not updated: %s", exc)

@@ -1,3 +1,9 @@
+## 1.437.3 — 2026-12-23 (#566)
+
+**No catalogue is downloaded through your proxy any more**
+
+- LOLRMM, HijackLibs, the C2 family YARA rules, the RECmd batch files, the TLD list and the optional EMBER family model are downloaded from this machine, as the email reputation lists already were. The proxy of Settings → Network is only for your checks.
+
 ## 1.437.2 — 2026-12-23 (#565)
 
 **The phishing lists download again, and never through your proxy**
