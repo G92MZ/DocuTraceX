@@ -7,8 +7,9 @@ this process' standard handles and nothing else, no network capability, and a jo
 Only the standard library: it runs before anything of DocuTraceX. When the container cannot be started nothing has
 run: it prints :data:`FAILED` and why, and returns :data:`RC_FAILED`.
 
-The SIDs are computed here as Windows does (they are hashes of the names), so nothing is registered in the system
-and there is nothing to clean up: the container exists while its processes run.
+Windows wants a container registered for the user before it starts one (no administrator rights): :func:`profile` does
+it, and undoes it when the last process of the case ends. The SIDs are computed here as Windows does: they are hashes
+of the names.
 """
 
 from __future__ import annotations
@@ -36,6 +37,23 @@ def package_sid(name: str) -> str:
 def capability_sid(name: str) -> str:
     """What DeriveCapabilitySidsFromName gives for ``name``."""
     return "S-1-15-3-1024-" + _dwords(name.upper(), 8)
+
+
+def profile(name: str, create: bool) -> None:
+    """Register the container ``name`` for this user, or forget it with its folder. Both are fine if already so."""
+    u = ctypes.WinDLL("userenv")  # type: ignore[attr-defined]
+    if create:
+        sid = ctypes.c_void_p()
+        hr = u.CreateAppContainerProfile(ctypes.c_wchar_p(name), ctypes.c_wchar_p(name), ctypes.c_wchar_p("DocuTraceX: the analysis of one case"),
+                                         None, 0, ctypes.byref(sid)) & 0xFFFFFFFF
+        if hr not in (0, 0x800700B7):                  # 0x800700B7: it exists
+            raise OSError(f"CreateAppContainerProfile: {hr:#010x}")
+        if sid:
+            f = ctypes.WinDLL("advapi32").FreeSid  # type: ignore[attr-defined]
+            f.argtypes = [ctypes.c_void_p]
+            f(sid)
+    else:
+        u.DeleteAppContainerProfile(ctypes.c_wchar_p(name))
 
 
 class _SidAttr(ctypes.Structure):

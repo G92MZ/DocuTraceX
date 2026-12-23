@@ -165,6 +165,34 @@ def _config_copy(to: Path) -> None:
     (to / "settings.json").write_text(json.dumps(appsettings.map_protected(appsettings.load(), lambda _v: "")), encoding="utf-8")
 
 
+_USERS: dict[str, int] = {}            # container → processes of this app using it: forgotten with the last one
+
+
+def _profile(name: str, use: bool) -> None:
+    with _LOCK:
+        n = _USERS.get(name, 0) + (1 if use else -1)
+        if use and n == 1:
+            launcher.profile(name, True)
+        elif not use and n <= 0:
+            launcher.profile(name, False)
+        _USERS[name] = max(n, 0)
+
+
+def forget_old() -> int:
+    """Containers of cases a closed or crashed app left registered."""
+    import winreg
+    base = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Mappings"
+    names = []
+    with contextlib.suppress(OSError), winreg.OpenKey(winreg.HKEY_CURRENT_USER, base) as k:  # type: ignore[attr-defined]
+        for i in range(winreg.QueryInfoKey(k)[0]):  # type: ignore[attr-defined]
+            with contextlib.suppress(OSError), winreg.OpenKey(k, winreg.EnumKey(k, i)) as s:  # type: ignore[attr-defined]
+                names.append(str(winreg.QueryValueEx(s, "Moniker")[0]))  # type: ignore[attr-defined]
+    old = [n for n in names if n.lower().startswith("docutracex.") and not _USERS.get(n)]
+    for n in old:
+        launcher.profile(n, False)
+    return len(old)
+
+
 class Run:
     """What one isolated process needs. ``cmd`` and ``env`` are ready to start; :meth:`close` removes the rest."""
 
@@ -175,8 +203,11 @@ class Run:
         seed(case_root)
         self.case_root = case_root
         self.dir = Path(tempfile.mkdtemp(prefix="dtx-iso-")).resolve()
+        self.name = name = container_name(case_root)
+        self._registered = False
         try:
-            name = container_name(case_root)
+            _profile(name, True)
+            self._registered = True
             (self.dir / "tmp").mkdir()
             _config_copy(self.dir / "config")
             (self.dir / "spec.json").write_text(json.dumps({
@@ -194,6 +225,9 @@ class Run:
         self.cmd = [str(py), "-I", "-S", str(Path(launcher.__file__).resolve()), str(self.dir / "spec.json"), "--", *map(str, cmd)]
 
     def close(self) -> None:
+        if self._registered:
+            self._registered = False
+            _profile(self.name, False)
         for _ in range(3):
             shutil.rmtree(self.dir, onerror=_writable)
             if not self.dir.exists():
@@ -353,9 +387,10 @@ def _copy_results(src: Path, dst: Path, sha: str) -> None:
         return
     for f in src.iterdir():
         if rx.fullmatch(f.name) and f.is_file() and not (dst / f.name).exists() and f.stat().st_size < 256 << 20:
-            json.loads(f.read_text(encoding="utf-8"))
-            dst.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(f, dst / f.name)
+            with contextlib.suppress(OSError, ValueError):
+                json.loads(f.read_text(encoding="utf-8"))
+                dst.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(f, dst / f.name)
 
 
 def seed(case_root: Path) -> None:
@@ -508,8 +543,11 @@ def on_start() -> None:
     """In the background when the app starts."""
     for d in Path(settings.cases_dir).glob("*/.tools_cache/viv"):           # large, and only of use while its case is analysed
         shutil.rmtree(d, ignore_errors=True)
-    if supported() and mode() != "off":
-        check()
+    if supported():
+        with contextlib.suppress(OSError):
+            forget_old()
+        if mode() != "off":
+            check()
 
 
 if __name__ == "__main__":
