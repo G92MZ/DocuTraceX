@@ -372,9 +372,11 @@ FAMILIES: list[dict[str, Any]] = [
         "match": ("Bumblebee",),
         "what": "Native loader that brings Cobalt Strike, Sliver and ransomware crews' tools.",
         "arrives": "ISO / UDF images with a shortcut and a DLL, trojanised MSI installers with a side-loaded DLL.",
-        "reads": ["named by the family YARA rules on its DLL"],
+        "reads": ["the servers (told from the decoys mixed with them), the port, the botnet and the RC4 key, when its payload comes "
+                  "out of its crypter", "otherwise, named by the family YARA rules on its DLL"],
         "next": "Look for the scheduled task and the injected Windows binaries; get the C2 from a dynamic analysis.",
-        "limits": "Its configuration (RC4) is in a payload its loader decrypts only in memory: not read statically.",
+        "limits": "Of its crypters, the one that keeps the payload as arrays of numbers under a growing key is opened; the others decrypt "
+                  "it only in memory. The versions of 2024 that make their domains up are not read.",
     },
     {
         "id": "macos-stealers",

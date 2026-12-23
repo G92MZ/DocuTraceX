@@ -1,3 +1,10 @@
+## 1.450.0 — 2026-12-23 (#581)
+
+**Bumblebee: one of its crypters is undone, and its servers are told from the decoys**
+
+- A program kept as arrays of numbers in the data of another one is put back together and goes to Nested: the constant of each array and the key come out of the numbers themselves.
+- C2: servers, port, botnet and RC4 key of Bumblebee. The addresses it mixes in and never uses are listed apart.
+
 ## 1.449.0 — 2026-12-23 (#580)
 
 **Latrodectus: its installers are followed to the payload, and its servers are read**

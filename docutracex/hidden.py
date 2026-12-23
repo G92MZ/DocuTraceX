@@ -285,6 +285,16 @@ def sweep(paths: Any, original: Path, tree: list[dict[str, Any]],
             pe = plain[at:at + size]
             add(f"{stem}.xor{n}", f"{where}{f', at {at:#x} after its loader code' if at else ''}", how, pe,
                 "dll" if _is_dll(pe) else "exe", "high")
+    # 4. programs kept as arrays of numbers in the data of another one
+    from .resolve import arrays
+    for name, data in pes:
+        got = arrays.find(data)
+        if got:
+            how = (f"{len(got['arrays'])} arrays of numbers, each a multiple of its constant ({', '.join(map(str, got['arrays'][:8]))}), "
+                   f"and a key that grows by {got['step']:#x} per dword")
+            for n, (at, size) in enumerate(got["programs"], 1):
+                pe = got["plain"][at:at + size]
+                add(f"{Path(name).stem}.arrays{n}", f"the data of {name}", how, pe, "dll" if _is_dll(pe) else "exe", "high")
     return list(found.values())
 
 

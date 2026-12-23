@@ -8780,6 +8780,7 @@ function c2Help(c2) {
       <tr><td>Kharon (AdaptixC2)</td><td>The agent's compiled-in web profile: hosts and ports, user agent, end points; agent ID, spawn-to program and pipe.</td></tr>
       <tr><td>Pure family</td><td>PureCrypter / PureLogs / PureHVNC / PureRAT (.NET): settings as protobuf, GZip-compressed and base64 in the strings, read with a generic protobuf reader: C2 host:port and the numbered fields. The strings are found even when .NET Reactor or Babel hides them.</td></tr>
       <tr><td>Latrodectus</td><td>Its strings, one record each (AES-256-CTR with the key of its decoder; XOR in the older ones): servers, campaign, RC4 key of the traffic, user agent.</td></tr>
+      <tr><td>Bumblebee</td><td>RC4 with the key kept beside the settings: servers (told from the decoys by the port), port, botnet.</td></tr>
       <tr><td>IceXLoader</td><td>The string constants of a Nim program: addresses of the panel, version, mutex.</td></tr>
       <tr><td>Go implants</td><td>Sliver, Merlin, Mythic Go agents… identified by packages, functions and strings; C2 endpoints only with provenance.</td></tr>
       <tr><td>macOS stealers</td><td>Atomic (AMOS), MacSync and their relatives, written in AppleScript: where what they take is sent, the replacement wallets they download, build, version and API key.</td></tr>

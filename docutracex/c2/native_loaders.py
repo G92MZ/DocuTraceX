@@ -3,6 +3,7 @@
 - **Latrodectus**: each string is a record in the writable data. Since 1.4, ``[size][IV][text]`` with AES-256-CTR and one
   key for all, which its decoder writes on the stack byte by byte; before, ``[seed][size ^ seed][text]``, XORed with a seed
   that grows by one per byte. The records are found by trying each position: only text comes out as text.
+- **Bumblebee**: servers, port and botnet, each under RC4 with a key that is beside them.
 
 Everything is read from the bytes; nothing runs."""
 
@@ -102,3 +103,42 @@ def latrodectus(data: bytes) -> dict[str, Any] | None:
             "c2": list(dict.fromkeys(re.sub(r"^https?://|[:/].*$", "", u) for u in urls)),
             "fields": {**{f"url {i}": u for i, u in enumerate(urls, 1)}, "campaign": campaign, "rc4_key": key, "user_agent": agent,
                        "strings": strings[:300]}}
+
+
+# --- Bumblebee -------------------------------------------------------------------------------
+_BEE_SLOT = 80                                                 # the key, the port and the botnet have this room each
+_BEE_KEY = re.compile(rb"[!-~]{6,64}(?=\0{48,})")
+_BEE_HOSTS = re.compile(rb"^(?:[\w.\-]{4,80}:\d{1,5},)*[\w.\-]{4,80}:\d{1,5}$")
+
+
+def bumblebee(data: bytes) -> dict[str, Any] | None:
+    """The settings are together in the writable data: the servers (4096 bytes), the RC4 key in clear, the port and the
+    botnet, each encrypted apart with that key."""
+    from .remcos import rc4
+    if data[:2] != b"MZ" or len(data) > 16 * 1024 * 1024:
+        return None
+    for flags, raw in _sections(data):
+        if not flags & 0x80000000:
+            continue
+        # what is before the key is encrypted, and can look like part of it: the slots start at a multiple of 8
+        for key, at in ((raw[i:m.end()], i) for m in _BEE_KEY.finditer(raw) for i in range((m.start() + 7) & ~7, m.end() - 5, 8)):
+            for start in (at - 4096, at + _BEE_SLOT, at + 3 * _BEE_SLOT, at - 1024, at - 2 * _BEE_SLOT - 4096):
+                if start < 0 or not re.match(rb"[\w.\-]{4}", rc4(key, raw[start:start + 4])):
+                    continue
+                hosts = rc4(key, raw[start:start + 4096]).split(b"\0")[0]
+                if not _BEE_HOSTS.match(hosts):
+                    continue
+                small = [rc4(key, raw[at + k * _BEE_SLOT:at + (k + 1) * _BEE_SLOT]).split(b"\0")[0] for k in (1, 2, -1, -2)]
+                small = [s.decode() for s in small if re.fullmatch(rb"[ -~]{1,79}", s)]
+                port = next((s for s in small if s.isdigit() and 0 < int(s) < 65536), "")
+                botnet = next((s for s in small if s != port), "")
+                every = list(dict.fromkeys(hosts.decode().split(",")))
+                real = [h for h in every if port and h.endswith(f":{port}")]
+                return {"family": "Bumblebee", "kind": "loader", "method": "RC4, key beside the settings", "confidence": "high",
+                        "summary": {"C2": real or every, **({"Botnet": botnet} if botnet else {}), **({"Port": port} if port else {}),
+                                    **({"Decoys": f"{len(every) - len(real)} more addresses with another port, that it does not use"}
+                                       if real and len(every) > len(real) else {}), "RC4 key": key.decode()},
+                        "c2": [h.rsplit(":", 1)[0] for h in real or every],
+                        "fields": {"botnet": botnet, "port": port, "rc4_key": key.decode(), "servers": real or every,
+                                   "decoys": [h for h in every if h not in real] if real else []}}
+    return None
