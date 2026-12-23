@@ -1,4 +1,4 @@
-## 1.437.0 — 2026-12-23 (#560)
+## 1.437.0 — 2026-12-23 (#562)
 
 **The app opens in your browser when it starts**
 
