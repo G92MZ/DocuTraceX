@@ -1,5 +1,4 @@
-"""Reputation-list download: direct (system proxy) first, then the Settings
-proxy; a timeout becomes a short, readable reason."""
+"""Reputation-list download: never through the Settings proxy; a timeout becomes a short, readable reason."""
 
 from __future__ import annotations
 
@@ -31,27 +30,55 @@ def _tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(mailintel, "_refresh", {"running": False, "last": None, "error": None, "results": {}})
 
 
-def test_falls_back_to_settings_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[str] = []
-    monkeypatch.setattr(mailintel, "_routes", lambda proxy: [
-        ("direct / system proxy", _Opener("direct", calls, True)),
-        ("Settings proxy", _Opener("proxy", calls, False))])
-    n, route = mailintel._download("disposable", "http://192.0.2.1:8080", 5)
-    assert n == 20 and route == "Settings proxy" and calls == ["direct", "proxy"]
+def test_never_through_the_settings_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+    from docutracex import appsettings
+    calls: list = []
+    monkeypatch.setattr(appsettings, "proxy_url", lambda *_a: "http://192.0.2.1:8080")
+    monkeypatch.setattr(mailintel, "_routes", lambda proxy: calls.append(proxy) or [("direct", _Opener("direct", [], True))])
+    mailintel.refresh()
+    assert calls and set(calls) == {None}
+
+
+def test_lists_split_in_parts(monkeypatch: pytest.MonkeyPatch) -> None:
+    base = "https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/phishing-domains-ACTIVE/"
+    files = {"phishing-domains-ACTIVE.manifest.txt": "phishing-domains-ACTIVE1.txt\nphishing-domains-ACTIVE1.txt\n"
+                                                     "phishing-domains-ACTIVE2.txt\n../../other/x1.txt\nhttps://evil.example/1.txt\n",
+             "phishing-domains-ACTIVE1.txt": "\n".join(f"a{i}.example" for i in range(12)),
+             "phishing-domains-ACTIVE2.txt": "b.example\n"}
+    seen: list[str] = []
+
+    class _O:
+        def open(self, req, timeout=None):  # noqa: ANN001
+            seen.append(req.full_url)
+            return io.BytesIO(files[req.full_url.removeprefix(base)].encode())
+
+    monkeypatch.setattr(mailintel, "_routes", lambda proxy: [("direct", _O())])
+    assert mailintel._download("phishing_domains", 5) == (13, "direct")
+    assert seen == [base + n for n in files] and "b.example" in mailintel._load("phishing_domains")
+    del files["phishing-domains-ACTIVE2.txt"]                 # one part missing: the copy there was stays
+    with pytest.raises(ConnectionError):
+        mailintel._download("phishing_domains", 5)
+    files["phishing-domains-ACTIVE.manifest.txt"] = "<html>"
+    with pytest.raises(ConnectionError, match="index"):
+        mailintel._download("phishing_domains", 5)
+    assert "b.example" in mailintel._load("phishing_domains")
 
 
 def test_direct_first_and_short_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
-    monkeypatch.setattr(mailintel, "_routes", lambda proxy: [("direct / system proxy", _Opener("direct", calls, True))])
-    st = mailintel.refresh(None)
+    monkeypatch.setattr(mailintel, "_routes", lambda proxy: [("direct", _Opener("direct", calls, True))])
+    st = mailintel.refresh()
     assert "list(s) not downloaded" in st["error"] and "10060" not in st["error"]
     f = next(x for x in st["feeds"] if x["id"] == "freemail")
-    assert f["last_error"].startswith("direct / system proxy: timed out") and "Windows essay" not in f["last_error"]
+    assert f["last_error"].startswith("direct: timed out") and "Windows essay" not in f["last_error"]
 
 
-def test_routes_order() -> None:
-    assert [r[0] for r in mailintel._routes(None)] == ["direct / system proxy"]
-    assert [r[0] for r in mailintel._routes("http://192.0.2.1:3128")] == ["direct / system proxy", "Settings proxy"]
+def test_routes_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mailintel.urllib.request, "getproxies", dict)
+    assert [r[0] for r in mailintel._routes(None)] == ["direct"]
+    assert [r[0] for r in mailintel._routes("http://192.0.2.1:3128")] == ["direct", "Settings proxy"]      # other catalogues
+    monkeypatch.setattr(mailintel.urllib.request, "getproxies", lambda: {"https": "http://192.0.2.9:3128"})
+    assert [r[0] for r in mailintel._routes(None)] == ["the system's proxy"]
 
 
 def test_urlhaus_without_key_uses_the_mirror(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -64,9 +91,9 @@ def test_urlhaus_without_key_uses_the_mirror(monkeypatch: pytest.MonkeyPatch) ->
             return io.BytesIO(("# Updated: 2026-11-05\n" + "\n".join(f"0.0.0.0 h{i}.example" for i in range(15))).encode())
 
     monkeypatch.setattr(appsettings, "abusech_key", lambda: "")
-    monkeypatch.setattr(mailintel, "_routes", lambda proxy: [("direct / system proxy", _O())])
-    n, route = mailintel._download("urlhaus_hosts", None, 5)
-    assert n == 15 and route == "direct / system proxy · mirror curbengh.github.io"
+    monkeypatch.setattr(mailintel, "_routes", lambda proxy: [("direct", _O())])
+    n, route = mailintel._download("urlhaus_hosts", 5)
+    assert n == 15 and route == "direct · mirror curbengh.github.io"
     assert seen == ["https://curbengh.github.io/malware-filter/urlhaus-filter-hosts-online.txt"]
 
 
@@ -85,9 +112,9 @@ def test_blocked_export_falls_back_and_says_who_blocked(monkeypatch: pytest.Monk
             raise urllib.error.URLError(socket.timeout("timed out"))
 
     monkeypatch.setattr(appsettings, "abusech_key", lambda: "secretKEY0123456789abcdefXYZ")
-    monkeypatch.setattr(mailintel, "_routes", lambda proxy: [("direct / system proxy", _O())])
+    monkeypatch.setattr(mailintel, "_routes", lambda proxy: [("direct", _O())])
     with pytest.raises(ConnectionError) as ei:
-        mailintel._download("urlhaus_hosts", None, 5)
+        mailintel._download("urlhaus_hosts", 5)
     msg = str(ei.value)
     assert 'abuse.ch export: HTTP 403 — "Website blocked", server: Zscaler/6.2 (a proxy / firewall blocked it)' in msg
     assert "mirror curbengh.github.io: timed out" in msg and "secretKEY" not in msg
@@ -107,8 +134,8 @@ def test_urlhaus_csv_export_with_key(monkeypatch: pytest.MonkeyPatch) -> None:
             return io.BytesIO("\n".join(rows).encode())
 
     monkeypatch.setattr(appsettings, "abusech_key", lambda: "k3y-ABC_123")
-    monkeypatch.setattr(mailintel, "_routes", lambda proxy: [("direct / system proxy", _O())])
-    n, _ = mailintel._download("urlhaus_hosts", None, 5)
+    monkeypatch.setattr(mailintel, "_routes", lambda proxy: [("direct", _O())])
+    n, _ = mailintel._download("urlhaus_hosts", 5)
     assert n == 13 and "/k3y-ABC_123/" in seen[0]
     vals = mailintel._load("urlhaus_hosts")
     assert "bad3.example" in vals and "192.0.2.7" in vals and "gone.example" not in vals

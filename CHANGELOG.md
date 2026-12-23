@@ -1,3 +1,10 @@
+## 1.437.2 — 2026-12-23 (#565)
+
+**The phishing lists download again, and never through your proxy**
+
+- The project behind the phishing domains and IPs moved its files (HTTP 404): DocuTraceX reads them from the new place.
+- The email reputation lists no longer use the proxy of Settings → Network, and the table says how each one was downloaded.
+
 ## 1.437.1 — 2026-12-23 (#563)
 
 **Machine Learning: the EMBER signature features work again**

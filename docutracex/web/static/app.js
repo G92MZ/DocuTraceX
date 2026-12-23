@@ -6520,7 +6520,7 @@ function renderMailintel(m) {
   box.innerHTML = table(["List", "Entries", "Updated", "Source", "Licence"], rows)
     + `<div class="hint-line">Built in (always on): ${(m.builtin || {}).freemail || 0} big webmail providers; abused TLDs ${escapeHtml(((m.builtin || {}).abused_tlds || []).map((t) => "." + t).join(" "))}.
        ${m.running ? " Refreshing…" : ""}${m.error ? ` <span class="bad-text">Last refresh (${escapeHtml(m.last || "")}): ${escapeHtml(m.error)}.</span>
-       Tried direct (with the system proxy settings) and the proxy of Settings → Network. If this machine has no access to
+       They are never downloaded through the proxy of Settings → Network. If this machine has no access to
        raw.githubusercontent.com / urlhaus.abuse.ch, download the files from the links and drop them, renamed as
        <span class="mono">&lt;list id&gt;.txt</span>, into <span class="mono">tools/mailintel/</span>
        (${(m.feeds || []).map((f) => `<span class="mono">${escapeHtml(f.id)}.txt</span>`).join(", ")}).` : ""}</div>`;

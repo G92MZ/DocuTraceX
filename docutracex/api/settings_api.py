@@ -147,9 +147,9 @@ async def mailintel_status() -> dict:
 
 @router.post("/mailintel/refresh")
 async def mailintel_refresh() -> dict:
-    """Download the email reputation lists again (through the HTTP proxy if one is set)."""
+    """Download the email reputation lists again (never through the proxy of Settings)."""
     from .. import mailintel
-    return await asyncio.to_thread(mailintel.refresh, appsettings.proxy_url())
+    return await asyncio.to_thread(mailintel.refresh)
 
 
 @router.get("/abusech")
