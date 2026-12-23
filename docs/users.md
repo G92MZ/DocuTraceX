@@ -73,7 +73,8 @@ never push the users' history out.
 
 ## Sessions and safety
 
-- A session lasts **12 hours without activity** and survives restarts of the app.
+- A session lasts **12 hours without activity**, seven days at most, and survives restarts of the app.
+  **Close all my sessions** signs you out of every browser; the admin can close **everybody's**.
 - **New passwords** need at least **12 characters**, without the user name and not an obvious one
   (`Password12345`). Passwords set before keep working until they are changed.
 - **Five wrong passwords** for a user from one address lock that user *from that address* for five

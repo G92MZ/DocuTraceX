@@ -289,6 +289,34 @@ def test_reset_admin_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     assert users.main(["reset-admin", "--password", "corta"]) == 1
 
 
+def test_sessions_end_however_active(client: TestClient, tmp_path: Path) -> None:
+    _setup(client)
+    f = tmp_path / "config" / "sessions.json"
+    s = json.loads(f.read_text())
+    key = next(iter(s))
+    s[key]["created"] -= (users.SESSION_MAX_DAYS * 24 - 1) * 3600
+    f.write_text(json.dumps(s))
+    assert client.get("/api/cases").status_code == 200
+    s[key]["created"] -= 2 * 3600                                         # in use, but a week old
+    f.write_text(json.dumps(s))
+    assert client.get("/api/cases").status_code == 401
+
+
+def test_close_sessions_everywhere(client: TestClient) -> None:
+    _setup(client)
+    client.post("/api/users", json={"username": "analista", "password": "Portatil-gris-7"}, headers=H)
+    good = {"username": "analista", "password": "Portatil-gris-7"}
+    a, b = TestClient(client.app), TestClient(client.app)
+    for c in (a, b):
+        assert c.post("/api/auth/login", json=good, headers=H).status_code == 200
+    assert a.post("/api/auth/logout-all", json={"everyone": True}, headers=H).status_code == 403
+    assert a.post("/api/auth/logout-all", json={}, headers=H).status_code == 200
+    assert b.get("/api/cases").status_code == 401 and client.get("/api/cases").status_code == 200
+    a.post("/api/auth/login", json=good, headers=H)
+    assert client.post("/api/auth/logout-all", json={"everyone": True}, headers=H).status_code == 200
+    assert a.get("/api/cases").status_code == 401 and client.get("/api/cases").status_code == 401
+
+
 def test_mcp_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DOCUTRACEX_CONFIG_DIR", str(tmp_path))
     t = users.mcp_token()

@@ -1,0 +1,13 @@
+# Secrets scan (.github/workflows/security.yml). What is left out holds invented keys on purpose:
+# samples, tests, and the constants of malware families the C2 extractors look for.
+[extend]
+useDefault = true
+
+[allowlist]
+paths = [
+  '''^samples/''',
+  '''^tests/''',
+  '''^scripts/.*\.b64$''',
+  '''^scripts/docs_screenshots\.py$''',
+  '''^docutracex/c2/''',
+]

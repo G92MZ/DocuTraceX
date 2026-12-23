@@ -35,7 +35,7 @@ def _admin(request: Request) -> str:
 def _cookie(request: Request, resp: Response, token: str, device: str = "") -> None:
     secure = request.url.scheme == "https"                # behind a trusted proxy, the one it says
     resp.set_cookie(users.COOKIE, token, httponly=True, samesite="strict", path="/", secure=secure,
-                    max_age=users.SESSION_IDLE_HOURS * 3600 * 14)
+                    max_age=users.SESSION_MAX_DAYS * 86400)
     if device:                                         # this browser signed in as this user
         resp.set_cookie(users.DEVICE_COOKIE, users.device_cookie(device), httponly=True, samesite="strict", secure=secure,
                         path="/api/auth", max_age=users.DEVICE_DAYS * 86400)
@@ -99,6 +99,25 @@ async def logout(request: Request) -> JSONResponse:
     users.drop_session(request.cookies.get(users.COOKIE))
     if _me(request):
         audit.record(_me(request), "signed out", addr=_addr(request), request="POST /api/auth/logout", status=200)
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(users.COOKIE, path="/")
+    return resp
+
+
+@router.post("/auth/logout-all")
+async def logout_all(request: Request, payload: dict = Body(default={})) -> JSONResponse:
+    """Close every session of this user — or, the admin with ``{"everyone": true}``, everybody's."""
+    me = _me(request)
+    if not me:
+        raise HTTPException(status_code=401, detail="Sign in first.")
+    if payload.get("everyone"):
+        _admin(request)
+        users.drop_all_sessions()
+        what = "closed everybody's sessions"
+    else:
+        users.drop_user_sessions(me)
+        what = "closed all their sessions"
+    audit.record(me, what, addr=_addr(request), request="POST /api/auth/logout-all", status=200)
     resp = JSONResponse({"ok": True})
     resp.delete_cookie(users.COOKIE, path="/")
     return resp
