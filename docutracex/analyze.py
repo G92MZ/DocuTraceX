@@ -2310,6 +2310,9 @@ def run_analysis(case_root: Path, module: str | None = None) -> None:
             # would crash it too and close the whole app. Fail only this task.
             msg = (f"Analysis on portable failed (exit {proc.returncode} / "
                    f"0x{proc.returncode & 0xFFFFFFFF:08X}): {proc.stderr.strip()[-300:]}")
+            if "MemoryError" in proc.stderr[-2000:] and (cap := proctree.memory_limit_mb()):
+                msg = (f"The analysis ran out of memory (its limit is {cap} MB, all its tools together: "
+                       "DOCUTRACEX_ANALYSIS_MEM_MB): the file may be crafted to exhaust it, or very large.")
             log.warning(msg)
             raise RuntimeError(msg)
         # fall through to in-process
