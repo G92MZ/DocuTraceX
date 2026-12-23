@@ -75,7 +75,7 @@ tools = [
     # into a per-case DuckDB database (MIT) so it is queried without re-parsing.
     "regipy>=5.0",
     "duckdb>=1.1",
-    "signify==0.9.3",
+    "signify==0.7.1",
     # Encrypted Office detection + default-password decryption (evasion check).
     "msoffcrypto-tool>=5.1",
     # Excel 4.0 (XLM) macro deobfuscation (hidden macro sheets, evasion).

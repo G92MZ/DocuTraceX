@@ -1,3 +1,9 @@
+## 1.437.1 — 2026-12-23 (#563)
+
+**Machine Learning: the EMBER signature features work again**
+
+- The library that reads the signatures of Windows programs goes back to 0.7.1: the newer one lacks a function the models' features need. If you installed 1.437.0, run `python install.py` after updating.
+
 ## 1.437.0 — 2026-12-23 (#562)
 
 **The app opens in your browser when it starts**
