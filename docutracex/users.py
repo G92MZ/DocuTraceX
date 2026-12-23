@@ -144,7 +144,7 @@ def _check_new_password(password: str, name: str = "") -> None:
     if len(name) >= 4 and name.lower() in low:
         raise AuthError("The password cannot contain the user name.")
     steps = [ord(b) - ord(a) for a, b in zip(password, password[1:])]
-    words = {re.sub(r"[^a-zñ]", "", low), re.sub(r"[^a-zñ]", "", re.sub(r"[\W\d_]+$", "", low).translate(_LEET))}
+    words = {re.sub(r"[^a-zñ]", "", low), re.sub(r"[^a-zñ]", "", low.rstrip("0123456789!@$.,;:_-+*#?% ").translate(_LEET))}
     if len(set(low)) < 5 or max(steps.count(s) for s in (0, 1, -1)) > len(steps) * 0.7 or words & _COMMON:
         raise AuthError("That password is too easy to guess: try a few unrelated words.")
 
