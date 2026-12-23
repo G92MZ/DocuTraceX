@@ -19,7 +19,7 @@ DOC = ROOT / "docs" / "detection-rules.md"
 BEGIN, END = "<!-- rules:begin (python scripts/rules_doc.py) -->", "<!-- rules:end -->"
 F_BEGIN, F_END = "<!-- files:begin (python scripts/rules_doc.py) -->", "<!-- files:end -->"
 # the engines whose rules are written next to the code that finds them
-FILES = [("Shortcuts and the files that act like one", ["shortcut", "bait_files"]), ("Installers (MSI)", ["msi"]),
+FILES = [("PDF", ["pdf", "pdf_tools", "pdf_rules"]), ("Shortcuts and the files that act like one", ["shortcut", "bait_files"]), ("Installers (MSI)", ["msi"]),
          ("Windows programs", ["pe", "pe_rules"]), ("Structure of programs (PE, ELF, Mach-O) with LIEF", ["lief_info"])]
 _SEVERITIES = ("high", "medium", "low", "info")
 

@@ -1,3 +1,12 @@
+## 1.457.0 — 2026-12-23 (#588)
+
+**PDF: the bait of today's PDFs is recognised, and ordinary documents are quiet**
+
+- New: a link that covers the page, an address that opens by itself, links to programs, archives, network shares (they leak the Windows password hash), bare IP addresses or misleading ones, a sentence that asks to click with nothing else around, and an attached program.
+- A QR code is judged by where it leads: the tax QR of an invoice is no longer an alarm.
+- A scanned page, an embedded XML invoice, a font with a comma in its name or a form are not high findings any more. Of 130 ordinary PDFs, 24 had one and now 2 do.
+- JavaScript written in hexadecimal is read correctly.
+
 ## 1.456.0 — 2026-12-23 (#587)
 
 **Programs, installers and shortcuts: rules reviewed, and Remote Desktop files, Explorer libraries and others are now read**

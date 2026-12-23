@@ -366,6 +366,48 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 
 <!-- files:begin (python scripts/rules_doc.py) -->
 
+### PDF (37)
+
+| Rule | Severity | ATT&CK | What it says |
+|---|---|---|---|
+| `auto_javascript` | high | — | /OpenAction together with JavaScript — code runs on open |
+| `embedded_program` | high / medium | — | carries a …: … |
+| `form_submits_externally` | high / medium | — | XFA form submits its fields to an external URL |
+| `hex_obfuscated_name` | high / medium | — | … active name(s) written with escapes so that scanners do not see them: … |
+| `pdf_deceptive_link` | high | — | link with a name before an @: the real site is what follows it |
+| `pdf_known_cve` | high | — | JavaScript calls of … known Acrobat exploit(s) |
+| `pdf_opens_link` | high | — | opens a web address by itself, without a click |
+| `pdf_page_is_a_link` | high | — | a link covers …% of page …: wherever the user clicks, it opens |
+| `pdf_program_link` | high / medium | — | link to a program or script (.…) |
+| `pdf_protocol_link` | high | — | link that opens a program of the computer (protocol handler) |
+| `pdf_unc_link` | high | — | link to a network share: opening it sends the user's Windows credentials (NTLM hash) |
+| `peepdf_known_cve` | high / low | — | peepdf associates … known CVE(s) with elements of this PDF |
+| `update_adds_active_content` | high / low | — | Incremental update #… adds active content: … |
+| `active_content_in_object_stream` | medium | — | Active content (actions / JavaScript) packed inside compressed object streams, where byte scanners do not see it |
+| `additional_actions` | medium | — | Additional (event) actions |
+| `data_after_eof` | medium / low | — | … byte(s) after the last %%EOF (appended data) |
+| `goto_remote` | medium | — | Jumps to a remote document |
+| `javascript_extracted` | medium | — | … JavaScript block(s) extracted |
+| `modified_after_signing` | medium | — | Incremental update #… after a signed revision (shadow attack / later edit) |
+| `no_pdf_header` | medium | — | No %PDF header near the start |
+| `pdf_archive_link` | medium | — | link to a compressed file (.…) |
+| `pdf_click_lure` | medium | — | a short text that asks to click, and hardly anything else but a link (phishing bait) |
+| `pdf_ip_link` | medium | — | link to a bare IP address |
+| `phishing_lure_layout` | medium | — | Phishing-lure layout: … page(s), … chars of text and a link/QR |
+| `rich_media` | medium | — | Embedded multimedia (Flash/video) |
+| `signature_not_covering_file` | medium | — | Signature '…' does not cover the whole file (content added after signing) |
+| `submit_form` | medium | — | Submits form data to a URL |
+| `embedded_file` | low | — | Carries an embedded file |
+| `encrypted_empty_password` | low | — | Encrypted, but it opens without a password (how printing or copying is restricted; it also hides the content from scanners) |
+| `incremental_update` | low | — | … incremental update(s) appended |
+| `object_stream` | low | — | Object streams (can hide content) |
+| `open_action` | low | — | Says where or how it opens (an action, when there is one, has its own finding) |
+| `pdf_cve_element` | low | — | has parts of a kind that had flaws in old versions of Acrobat (they are ordinary by themselves) |
+| `pdf_hosting_link` | low | — | link to a shortener or a free hosting service (often abused, often legitimate) |
+| `qr_code` | low | — | … code on page … |
+| `launch_command` | varies | — | /Launch runs '…' |
+| `qr_code_url` | varies | — | … code on page … … |
+
 ### Shortcuts and the files that act like one (31)
 
 | Rule | Severity | ATT&CK | What it says |
