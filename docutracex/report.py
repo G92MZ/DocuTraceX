@@ -139,7 +139,7 @@ def _reputation_section(paths: CasePaths) -> str:
     hits = [i for i in items if i["verdict"] in ("malicious", "suspicious")]
     counts = {v: sum(1 for i in items if i["verdict"] == v) for v in ("malicious", "suspicious", "clean", "unknown")}
     head = (f"<h2>Reputation — known as malicious or suspicious ({len(hits)} of {len(items)} looked up)</h2>"
-            f"<p class='muted'>Looked up (nothing uploaded) in VirusTotal, MalwareBazaar and AbuseIPDB on "
+            f"<p class='muted'>Looked up (nothing uploaded) in {_e(reputation.coverage_text(reputation.state(paths.root)))} on "
             f"{_e(reputation.st_date(paths.root))}: {counts['malicious']} malicious, {counts['suspicious']} suspicious, "
             f"{counts['clean']} clean, {counts['unknown']} not known.</p>")
     if not hits:

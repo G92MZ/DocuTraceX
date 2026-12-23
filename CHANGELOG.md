@@ -1,3 +1,10 @@
+## 1.446.0 — 2026-12-23 (#576)
+
+**Reputation: every service has its column, and says when it has no key**
+
+- VirusTotal, MalwareBazaar (abuse.ch) and AbuseIPDB are always shown. One without a key says *no key*, with a link to Settings, instead of disappearing: not asked is not the same as nothing known.
+- The report, the Markdown export and the AI chat / MCP say which services were asked and which were left out.
+
 ## 1.445.0 — 2026-12-23 (#575)
 
 **One question for a whole case: `get_case_overview` in the AI chat and MCP**

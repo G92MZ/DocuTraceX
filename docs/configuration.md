@@ -99,7 +99,7 @@ python -m docutracex.backup restore docutracex.dtxbackup
 | **AbuseIPDB** | IPs in the Reputation tab | [your API key](https://www.abuseipdb.com/account/api) |
 
 Paste a key and press **Save**; **Remove** deletes it. Once saved it is not shown again, only its last characters. A service without a key is not
-asked, and **its column does not appear in Reputation**. The last card of the group chooses whether every new case is looked up by
+asked, and **its column in Reputation says *no key***, so it is not taken for a service that knows nothing. The last card of the group chooses whether every new case is looked up by
 itself, and whether the lookups go through the proxy.
 
 The environment variables `DOCUTRACEX_ABUSECH_KEY`, `DOCUTRACEX_VT_KEY` and `DOCUTRACEX_ABUSEIPDB_KEY` work too and take priority. The key of
