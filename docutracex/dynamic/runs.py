@@ -227,7 +227,7 @@ def entry_of(files: list[tuple[str, bytes]]) -> tuple[int, str] | None:
 
 
 _REROUTE = threading.local()
-MAX_PY_MODULES = 300
+MAX_PY_MODULES = 1500
 MAX_PY_BYTES = 32 << 20
 
 
@@ -240,8 +240,8 @@ def pyc_version(data: bytes) -> str:
 
 
 def pyinstaller_parts(data: bytes, name: str) -> dict | None:
-    """A PyInstaller executable: its entry script (.pyc), its own top-level modules from the PYZ (not the standard
-    library, the sandbox has it) and the Python version it was frozen with. Read here, nothing run."""
+    """A PyInstaller executable: its entry script (.pyc), its modules and packages from the PYZ (not the standard
+    library, the sandbox has it), the files bundled with it and its Python version. Read here, nothing run."""
     import sys as _sys
     import tempfile
     from ..parsers import pyinstaller
@@ -259,22 +259,43 @@ def pyinstaller_parts(data: bytes, name: str) -> dict | None:
         entry = scripts[-1] if scripts else ""
         safe = entry.replace("..", "_").replace("/", "_").replace("\\", "_").strip()
         if not entry or f"{safe}.pyc" not in files:
-            return {"version": res.get("python_version") or "", "entry": "", "data": b"", "modules": []}
+            return {"version": res.get("python_version") or "", "entry": "", "data": b"", "modules": [], "files": [], "left": 0}
         std = set(getattr(_sys, "stdlib_module_names", ()))
-        mods, total = [], 0
+        names = {rel[4:-4] for rel in files if rel.startswith("PYZ/")}
+        packages = {n.rpartition(".")[0] for n in names if "." in n}
+        mods, total, left = [], 0, 0
         for rel, p in files.items():
             if not rel.startswith("PYZ/"):
                 continue
             mod = rel[4:-4]
-            if "." in mod or mod.split(".")[0] in std or mod.startswith(("pyimod", "_pyi")):
-                continue                          # packages and the standard library: not shipped
+            if mod.split(".")[0] in std or mod.startswith(("pyimod", "_pyi")):
+                continue                          # the standard library: the sandbox has it
             b = p.read_bytes()
             if len(mods) >= MAX_PY_MODULES or total + len(b) > MAX_PY_BYTES:
-                break
-            mods.append((f"{mod}.pyc", b))
+                left += 1
+                continue
+            mods.append((mod.replace(".", "/") + ("/__init__.pyc" if mod in packages else ".pyc"), b))
             total += len(b)
+        data_files = [(rel[5:], p.read_bytes()) for rel, p in files.items() if rel.startswith("DATA/")]
         return {"version": res.get("python_version") or "", "entry": f"{safe}.pyc",
-                "data": files[f"{safe}.pyc"].read_bytes(), "modules": mods}
+                "data": files[f"{safe}.pyc"].read_bytes(), "modules": mods, "files": data_files,
+                "left": left + int(res.get("bundled_left_out") or 0)}
+
+
+MEIPASS_ZIP = "dtx_meipass.zip"                       # the same name as in winmock.py / winmock27.py
+
+
+def meipass_zip(exe: str, files: list[tuple[str, bytes]], modules: list[tuple[str, bytes]]) -> bytes:
+    """What the program finds unpacked when it starts (``sys._MEIPASS``), and its modules, in one file for the sandbox."""
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("dtx.json", json.dumps({"exe": Path(exe).name}))
+        for kind, items in (("data", files), ("pyz", modules)):
+            for n, b in items:
+                z.writestr(f"{kind}/{n}", b)
+    return buf.getvalue()
 
 
 _PY2EXE_RUN = """# DocuTraceX: a py2exe program's code (the PYTHONSCRIPT resource), run as py2exe's launcher does
@@ -389,12 +410,16 @@ def _run_python_bytecode(data: bytes, name: str, image: dict | None, **kw) -> di
                 "log": ["not run: Python bytecode of a version the image does not have"], "warnings": []}
     kw["python"] = avail[ver]
     how = f"its bytecode runs as it is on the image's Python {ver}"
-    kw["companions"] = list(kw.get("companions") or []) + mods
+    if pyi:
+        kw["companions"] = list(kw.get("companions") or []) + [(MEIPASS_ZIP, meipass_zip(name, pyi["files"], mods))]
     r = _execute(code, entry, image=image, **kw)
+    with_ = " and ".join(x for x in (f"{len(mods)} of its own module(s)" if mods else "",
+                                     f"the {len(pyi['files'])} file(s) bundled in it (sys._MEIPASS)" if pyi and pyi["files"] else "") if x)
     r.setdefault("warnings", []).insert(0, (f"PyInstaller executable: the entry script {entry} was extracted and "
-                                           if pyi else f"{entry}: ") + how + (f", with {len(mods)} of its own "
-                                           "module(s) next to it" if mods else "") + " (winmock).")
-    r["python"] = {"version": ver, "entry": entry, "how": how, "modules": len(mods), "pyinstaller": bool(pyi)}
+                                           if pyi else f"{entry}: ") + how + (f", with {with_}" if with_ else "") + " (winmock)."
+                                        + (f" {pyi['left']} more module(s) or file(s) were left out (limits)." if pyi and pyi["left"] else ""))
+    r["python"] = {"version": ver, "entry": entry, "how": how, "modules": len(mods), "pyinstaller": bool(pyi),
+                   "files": [n for n, _b in pyi["files"]][:200] if pyi else []}
     return r
 
 
@@ -985,7 +1010,7 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
             out["warnings"].append(f"The sample uses the Visual C++ runtime ({', '.join(rt)}), which speakeasy only "
                                    f"partly emulates: if the run stops early, add the real DLL to the set.")
     if companions:
-        out["companions"] = [{"name": n, "size": len(b)} for n, b in companions]
+        out["companions"] = [{"name": n, "size": len(b)} for n, b in companions if n != MEIPASS_ZIP]
         if kind not in ("pe", "py"):              # a frozen Python program reads its library.zip
             out["warnings"].append("Companion files are only used with Windows PE samples (speakeasy).")
     if responses:

@@ -93,6 +93,8 @@ def test_workers_run_concurrently(tmp_path: Path) -> None:
 
     def busy(case_root, module=None):  # noqa: ANN001
         nonlocal live, peak
+        if Path(case_root).parent.resolve() != tmp_path.resolve():     # a task another test left behind
+            return
         with lk:
             live += 1
             peak = max(peak, live)

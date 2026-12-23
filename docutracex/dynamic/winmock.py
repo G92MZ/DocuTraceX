@@ -8,7 +8,8 @@ would run become dumps), processes (CreateProcess, hollowing, remote writes), th
 instruction by instruction in the emulator finishes in seconds; what it does is recorded in order.
 
 Python: ``urllib.request.urlopen`` / ``socket.create_connection`` / ``subprocess`` / ``os.system`` / ``open`` for
-writing are recorded (no network, no process, the file kept).
+writing are recorded (no network, no process, the file kept), and the script finds the Windows it expects
+(:class:`PyWindows`): a drive C:, the environment, winreg and, when PyInstaller froze it, ``sys._MEIPASS``.
 
 Usage (inside the sandbox only): ``python3 winmock.py <lua|py|ps|node> <script> <out dir>`` → ``<out>/events.json`` and
 ``<out>/files/*`` (+ ``origins.json``). A language adds an adapter, never its own model.
@@ -46,6 +47,7 @@ class Win:
         self.funcs: dict[int, tuple[str, str]] = {}
         self.mods: dict[str, int] = {}
         self.tick = 1000
+        self._open, self._replace = open, os.replace
 
     # -- memory
     def alloc(self, size: int) -> int:
@@ -267,8 +269,28 @@ class Win:
         return ret
 
     def save(self) -> None:
-        with open(os.path.join(self.out, "events.json"), "w", encoding="utf-8") as f:
-            json.dump({"events": self.events, "files": self.files}, f)
+        p = os.path.join(self.out, "events.json")
+        with self._open(p + ".tmp", "w", encoding="utf-8") as f:
+            json.dump({"events": list(self.events), "files": list(self.files)}, f)
+        self._replace(p + ".tmp", p)                  # whole or not at all: the run can be cut at any moment
+
+    def keep_saving(self, every: float = 2.0) -> None:
+        """What was seen so far, for a script that never ends (the run's time limit stops it)."""
+        import threading
+        sleep = time.sleep
+
+        def loop() -> None:
+            while True:
+                sleep(every)
+                try:
+                    self.save()
+                except Exception:  # noqa: BLE001 - it changed meanwhile: next time
+                    continue
+        t = threading.Thread(target=loop, daemon=True, name="dtx-save")
+        try:
+            t.start()
+        except RuntimeError:                           # no thread to be had: only saved at the end
+            pass
 
 
 _KNOWN = {"createprocess", "loadlibrary", "loadlibraryex", "getmodulehandle", "regsetvalueex", "regcreatekeyex",
@@ -506,7 +528,6 @@ def _s(v) -> str:
 def run_python(win: Win, path: str) -> None:
     import ctypes as real
     import socket
-    import subprocess
     import types
 
     try:
@@ -621,23 +642,25 @@ def run_python(win: Win, path: str) -> None:
     mod.cast = cast
     sys.modules["ctypes"] = mod
 
-    def blocked_run(*a, **k):
-        cmd = a[0] if a else k.get("args")
-        line = cmd if isinstance(cmd, str) else " ".join(map(str, cmd or []))
-        win.event("subprocess", [line], "", "process", op="process_create", command_line=line)
-        raise PermissionError("DocuTraceX: processes are recorded, not started")
-    subprocess.Popen = subprocess.run = subprocess.call = subprocess.check_call = subprocess.check_output = blocked_run
-    os.system = lambda c: (win.event("os.system", [c], "", "process", op="process_create", command_line=c), 0)[1]
-    os.popen = lambda c, *a: (win.event("os.popen", [c], "", "process", op="process_create", command_line=c),
-                              __import__("io").StringIO(""))[1]
-
+    world = PyWindows(win, path)
+    world.install()
     class NoSocket:
         def __init__(self, *a, **k):
             pass
 
         def connect(self, addr):
-            win.event("socket.connect", [str(addr)], "", "network", op="connect", url=str(addr))
+            where = f"{addr[0]}:{addr[1]}" if isinstance(addr, tuple) and len(addr) > 1 else str(addr)
+            win.event("socket.connect", [where], "", "network", op="connect", url=where)
+            world.tried()
             raise OSError("DocuTraceX: no network")
+
+        connect_ex = connect
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *e):
+            return False
 
         def __getattr__(self, n):
             return lambda *a, **k: None
@@ -646,50 +669,719 @@ def run_python(win: Win, path: str) -> None:
     def create_connection(addr, *a, **k):              # urllib / http.client / smtplib… reach the network here
         where = f"{addr[0]}:{addr[1]}" if isinstance(addr, tuple) and len(addr) > 1 else str(addr)
         win.event("socket.create_connection", [where], "", "network", op="connect", url=where)
+        world.tried()
         raise OSError("DocuTraceX: no network")
     socket.create_connection = create_connection
+
+    def resolve(host, *a, **k):
+        win.event("socket.gethostbyname", [host], "", "network", op="connect", url=str(host))
+        world.tried()
+        raise socket.gaierror(11001, "getaddrinfo failed")
+    socket.gethostbyname = socket.gethostbyname_ex = socket.getaddrinfo = resolve
+    import http.client
     import urllib.request as _ur
 
     def urlopen(url, *a, **k):                         # the whole URL (the connection alone only has the host)
         u = url if isinstance(url, str) else getattr(url, "full_url", str(url))
-        win.event("urllib.request.urlopen", [u], "", "network", op="http_request", url=u)
+        body = getattr(url, "data", None) or (a[0] if a else k.get("data"))
+        win.event("urllib.request.urlopen", [u] + ([body] if body else []), "", "network", op="http_request", url=u)
+        world.tried()
         raise OSError("DocuTraceX: no network")
     _ur.urlopen = urlopen
-    real_open = builtins.open
 
-    def _open(file, mode="r", *a, **k):
-        if isinstance(file, str) and any(c in mode for c in "wax+") and not file.startswith(win.out):
-            path = file
+    def request(self, method, url, body=None, *a, **k):
+        u = url if "://" in str(url) else f"{'https' if isinstance(self, http.client.HTTPSConnection) else 'http'}://{self.host}{url}"
+        win.event("http.client.request", [method, u] + ([body] if body else []), "", "network", op="http_request", url=u)
+        world.tried()
+        raise OSError("DocuTraceX: no network")
+    http.client.HTTPConnection.request = request
+    world.run()
 
-            class F:
-                def __init__(self):
-                    self.buf = []
 
-                def write(self, d):
-                    self.buf.append(d.encode() if isinstance(d, str) else bytes(d))
-                    return len(d)
+# ---------------------------------------------------------------- the Windows a Python script expects to find
+# The interpreter runs on Linux; a Windows script asks for %APPDATA%, C:\\…, winreg, os.startfile, STARTUPINFO, or
+# (frozen with PyInstaller) sys._MEIPASS and the files bundled in the executable. Without them it stops at its first
+# line. Paths with a drive live in a private folder of the run, so what it writes can be read, copied and
+# started by the script later; processes are recorded and answered "ended, 0", never started.
+_DRIVE = re.compile(r"^(?:\./)?(?:\\\\\?\\)?[A-Za-z]:(?:[\\/]|$)")
+_USER = "C:\\Users\\user"
+_ENV = {"APPDATA": _USER + "\\AppData\\Roaming", "LOCALAPPDATA": _USER + "\\AppData\\Local",
+        "TEMP": _USER + "\\AppData\\Local\\Temp", "TMP": _USER + "\\AppData\\Local\\Temp", "USERPROFILE": _USER,
+        "PUBLIC": "C:\\Users\\Public", "PROGRAMDATA": "C:\\ProgramData", "ProgramData": "C:\\ProgramData",
+        "ALLUSERSPROFILE": "C:\\ProgramData", "PROGRAMFILES": "C:\\Program Files", "ProgramFiles": "C:\\Program Files",
+        "ProgramFiles(x86)": "C:\\Program Files (x86)", "PROGRAMFILES(X86)": "C:\\Program Files (x86)",
+        "WINDIR": "C:\\Windows", "windir": "C:\\Windows", "SYSTEMROOT": "C:\\Windows", "SystemRoot": "C:\\Windows",
+        "SYSTEMDRIVE": "C:", "SystemDrive": "C:", "HOMEDRIVE": "C:", "HOMEPATH": "\\Users\\user",
+        "COMSPEC": "C:\\Windows\\System32\\cmd.exe", "ComSpec": "C:\\Windows\\System32\\cmd.exe", "USERNAME": "user",
+        "COMPUTERNAME": "DESKTOP-PC", "USERDOMAIN": "DESKTOP-PC", "OS": "Windows_NT", "PROCESSOR_ARCHITECTURE": "AMD64",
+        "NUMBER_OF_PROCESSORS": "4", "PATHEXT": ".COM;.EXE;.BAT;.CMD;.VBS;.JS;.WSF;.MSC"}
+_FOLDERS = ("AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup", "AppData\\Local\\Temp", "Desktop", "Documents",
+            "Downloads")
+# modules of Windows only (their .pyd cannot load here): they answer anything, and every call is recorded
+_WIN_MODULES = {"win32api", "win32con", "win32gui", "win32process", "win32file", "win32event", "win32security", "win32service",
+                "win32serviceutil", "win32clipboard", "win32crypt", "win32ui", "win32pipe", "win32com", "pythoncom", "pywintypes",
+                "winerror", "wmi", "winshell", "win32timezone", "win10toast", "pyautogui", "pynput", "keyboard", "mouse",
+                "servicemanager", "win32print", "win32net", "win32ts", "win32job", "win32profile"}
+MEIPASS_ZIP = "dtx_meipass.zip"
 
-                def close(self):
-                    if self.buf is None:
-                        return
-                    data, self.buf = b"".join(self.buf), None
-                    win.event("open/write", [path, f"{len(data)} bytes"], "", "file", op="file_write", path=path)
-                    win.keep(data, _base(path) or "file.bin", f"file written by the script: {path}")
 
-                def __del__(self):                     # closed when dropped, as a real file is flushed
-                    self.close()
+class _Wrap:
+    """A function of ``os`` whose path arguments are looked up in the private drive. An object, not a function:
+    old pathlib versions keep these as class attributes, where a function would become a method."""
 
-                def __enter__(self):
-                    return self
+    def __init__(self, fn, n, world, before=None):
+        self.fn, self.n, self.world, self.before = fn, n, world, before
+        self.__name__ = getattr(fn, "__name__", "f")
+        self.__doc__ = getattr(fn, "__doc__", "")
 
-                def __exit__(self, *e):
-                    self.close()
-            return F()
-        return real_open(file, mode, *a, **k)
-    builtins.open = _open
-    import runpy
-    sys.path.insert(0, os.path.dirname(os.path.abspath(path)))    # its own modules next to it (as `python x.py`)
-    runpy.run_path(path, run_name="__main__")             # a .pyc of this Python's version runs as bytecode
+    def __call__(self, *a, **k):
+        if self.before:
+            self.before(*a, **k)
+        return self.fn(*[self.world.real(v) if i < self.n else v for i, v in enumerate(a)],
+                       **{x: (self.world.real(v) if x in ("path", "src", "dst", "name", "top") else v) for x, v in k.items()})
+
+
+class _Any:
+    """What a module of Windows only answers: any attribute, any call (recorded), nothing in a loop."""
+
+    def __init__(self, world, name):
+        self.__dict__.update(_w=world, _n=name)
+
+    def __getattr__(self, n):
+        if n.startswith("__") and n.endswith("__"):
+            raise AttributeError(n)
+        return _Any(self._w, f"{self._n}.{n}")
+
+    def __call__(self, *a, **k):
+        self._w.win.event(self._n, [*a, *[f"{x}={v}" for x, v in k.items()]], "", "other", note="not modelled: answered as a call that worked")
+        return _Any(self._w, self._n + "()")
+
+    def __iter__(self):
+        return iter(())
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *e):
+        return False
+
+    def __len__(self):
+        return 0
+
+    def __bool__(self):
+        return True
+
+    def __int__(self):
+        return 1
+
+    __index__ = __int__
+
+    def __str__(self):
+        return ""
+
+    def __or__(self, o):
+        return o if isinstance(o, int) else self
+
+    __ror__ = __and__ = __rand__ = __or__
+
+
+class PyWindows:
+    def __init__(self, win: Win, script: str) -> None:
+        import tempfile
+        self.win, self.script = win, os.path.abspath(script)
+        self.work = os.path.dirname(self.script)
+        self.root = tempfile.mkdtemp(prefix="dtx_drive_", dir=os.path.dirname(os.path.abspath(win.out)))
+        self.o = {n: getattr(os, n) for n in ("lstat", "listdir", "makedirs", "path")}
+        self.join, self.isdir, self.isfile = os.path.join, os.path.isdir, os.path.isfile
+        self.lexists, self.dirname, self.abspath = os.path.lexists, os.path.dirname, os.path.abspath
+        self.open = builtins.open
+        self.std = os.path.dirname(os.__file__) + os.sep
+        self.written: dict = {}                      # real path → (event, the path as the script knows it)
+        self.handles: list = []
+        self.asked: set = set()
+        self.sleeps, self.net, self.skew, self.frozen = 0, 0, 0.0, None
+        self.reg: dict = {}
+
+    # -- paths
+    def real(self, p):
+        """The file behind a Windows path (names compared without case, as Windows does); any other as it is."""
+        if isinstance(p, int) or p is None:
+            return p
+        try:
+            s = os.fspath(p)
+        except TypeError:
+            return p
+        raw = isinstance(s, bytes)
+        t = s.decode("utf-8", "surrogateescape") if raw else s
+        if not _DRIVE.match(t):
+            return p
+        t = t[2:] if t.startswith("./") else t           # pathlib writes a drive so
+        t = t[4:] if t.startswith("\\\\?\\") else t
+        parts: list = []
+        for x in re.split(r"[\\/]+", t[2:]):
+            if x == "..":
+                parts = parts[:-1]
+            elif x not in ("", "."):
+                parts.append(x)
+        cur = self.join(self.root, t[0].upper())
+        for x in parts:
+            nxt = self.join(cur, x)
+            if not self.lexists(nxt):
+                try:
+                    nxt = self.join(cur, next(n for n in self.o["listdir"](cur) if n.lower() == x.lower()))
+                except (OSError, StopIteration):
+                    pass
+            cur = nxt
+        return cur.encode("utf-8", "surrogateescape") if raw else cur
+
+    @staticmethod
+    def shown(p) -> str:
+        s = os.fspath(p) if hasattr(p, "__fspath__") else p
+        s = s.decode("utf-8", "replace") if isinstance(s, bytes) else str(s)
+        if not _DRIVE.match(s):
+            return s
+        return (s[2:] if s.startswith("./") else s).replace("/", "\\")
+
+    def mine(self, real: str) -> bool:
+        """A file of the run itself (its results, the runner, the interpreter), not of the script."""
+        r = self.abspath(real)
+        return r.startswith((self.abspath(self.win.out) + os.sep, "/dev/", "/proc/")) or r == self.script
+
+    # -- files
+    def wrote(self, path, real) -> None:
+        real = self.abspath(real if isinstance(real, str) else os.fsdecode(real))
+        if self.mine(real):
+            return
+        self.settle(real)
+        n = len(self.win.events)
+        self.win.event("open/write", [self.shown(path), "0 bytes"], "", "file", op="file_write", path=self.shown(path))
+        self.written[real] = (self.win.events[n] if len(self.win.events) > n else None, self.shown(path))
+
+    def settle(self, real: str) -> None:
+        """The content a written file has now, kept."""
+        got = self.written.pop(real, None)
+        if not got:
+            return
+        for f in self.handles:
+            try:
+                f().flush()
+            except Exception:  # noqa: BLE001 - closed, or gone
+                pass
+        try:
+            with self.open(real, "rb") as f:
+                data = f.read(MAX_FILES + 1)
+        except OSError:
+            return
+        if got[0] is not None:
+            got[0]["args"][1:] = [f"{len(data)} bytes"]
+        self.win.keep(data, _base(got[1]) or "file.bin", f"file written by the script: {got[1]}")
+
+    def opened(self, file, mode="r", *a, **k):
+        import weakref
+        if isinstance(file, int):
+            return self.open(file, mode, *a, **k)
+        try:
+            given = os.fspath(file)
+        except TypeError:
+            return self.open(file, mode, *a, **k)
+        text = os.fsdecode(given)
+        real = self.real(given)
+        writes = any(c in str(mode) for c in "wax+")
+        if writes and real is given and text.startswith("/") and not self.mine(text) \
+                and not text.startswith((self.work + os.sep, self.root + os.sep)):
+            real = self.join(self.root, "posix", text.lstrip("/"))         # nothing of this Linux is written
+        drive = bool(_DRIVE.match(text))
+        if writes and not self.isdir(real):
+            if drive or real is not given:
+                self.o["makedirs"](self.dirname(real), exist_ok=True)
+            if self.abspath(os.fsdecode(real)) in self.written:
+                self.settle(self.abspath(os.fsdecode(real)))
+            f = self.open(real, mode, *a, **k)
+            self.wrote(given, real)
+            self.handles.append(weakref.ref(f))
+            return f
+        if drive and not writes:
+            self.look("open/read", given, self.lexists(real))
+        return self.open(real, mode, *a, **k)
+
+    def look(self, api: str, path, there) -> None:
+        """What the script looks for on the disk, once each (browsers' data, wallets, its own copy…)."""
+        p = self.shown(path)
+        if sys._getframe(2).f_code.co_filename.startswith((self.std, "<frozen")):       # Python's own library asks a lot
+            return
+        if (api, p.lower()) not in self.asked and len(self.asked) < 2000:
+            self.asked.add((api, p.lower()))
+            self.win.event(api, [p], "found" if there else "not there", "file", op="file_read" if there else "")
+
+    def removed(self, path, *_a, **_k) -> None:
+        r = self.real(path)
+        if isinstance(r, (str, bytes)):
+            self.settle(self.abspath(os.fsdecode(r)))
+            self.win.event("os.remove", [self.shown(path)], "", "file", op="file_delete", path=self.shown(path))
+
+    def renamed(self, src, dst, *_a, **_k) -> None:
+        r, d = self.real(src), self.real(dst)
+        self.settle(self.abspath(os.fsdecode(r)))
+        if d is not dst:
+            self.o["makedirs"](self.dirname(os.fsdecode(d)), exist_ok=True)
+        self.win.event("os.rename", [self.shown(src), self.shown(dst)], "", "file", op="file_create", path=self.shown(dst))
+
+    def os_opened(self, path, flags=0, *_a, **_k) -> None:
+        if flags & (os.O_WRONLY | os.O_RDWR) and not isinstance(path, int) and _DRIVE.match(os.fsdecode(path)):
+            r = self.real(path)
+            self.o["makedirs"](self.dirname(os.fsdecode(r)), exist_ok=True)
+            self.wrote(path, os.fsdecode(r))
+
+    # -- processes
+    def launch(self, api: str, cmd, verb: str = "") -> str:
+        parts = [self.shown(c) for c in cmd] if isinstance(cmd, (list, tuple)) else None
+        line = " ".join(f'"{p}"' if " " in p and '"' not in p else p for p in parts) if parts is not None else self.shown(cmd)
+        self.win.event(api, [line] + ([verb] if verb else []), "", "process", op="process_create", command_line=line,
+                       note="would run (recorded, not run)")
+        for p in parts or [line, *[x or y for x, y in re.findall(r'"([^"]+)"|(\S+)', line)]]:
+            r = self.real(p.strip('"'))
+            r = r if isinstance(r, str) else ""
+            r = r if self.isfile(r) else self.join(self.work, r) if r and "\0" not in r and not r.startswith("/") else r
+            try:
+                if not r or not self.isfile(r) or self.mine(r):
+                    continue
+                self.settle(self.abspath(r))
+                with self.open(r, "rb") as f:
+                    self.win.keep(f.read(MAX_FILES), _base(p), f"file the script starts: {p}")
+            except (OSError, ValueError):
+                continue
+        return line
+
+    def processes(self) -> None:
+        import io
+        import subprocess
+        w = self
+
+        def pipe(k, v=b""):
+            text = k.get("text") or k.get("universal_newlines") or k.get("encoding") or k.get("errors")
+            return v.decode() if text else v
+
+        class Popen:
+            def __init__(self, args=(), *a, **k):
+                self.args, self.pid, self.returncode, self._k = args, 4242, 0, k
+                w.launch("subprocess", args)
+
+                def end(n):
+                    if k.get(n) != subprocess.PIPE:
+                        return None
+                    return io.StringIO() if isinstance(pipe(k), str) else io.BytesIO()
+                self.stdin, self.stdout, self.stderr = end("stdin"), end("stdout"), end("stderr")
+
+            def __class_getitem__(cls, _x):
+                return cls
+
+            def poll(self):
+                return 0
+
+            def wait(self, *a, **k):
+                return 0
+
+            def communicate(self, *a, **k):
+                return tuple(pipe(self._k) if self._k.get(n) == subprocess.PIPE else None for n in ("stdout", "stderr"))
+
+            def kill(self, *a):
+                return None
+            terminate = send_signal = kill
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *e):
+                return False
+
+        def run(*a, **k):
+            args = a[0] if a else k.get("args")
+            w.launch("subprocess", args)
+            got = k.get("capture_output")
+            return subprocess.CompletedProcess(args, 0, *[pipe(k) if got or k.get(n) == subprocess.PIPE else None for n in ("stdout", "stderr")])
+        subprocess.Popen, subprocess.run = Popen, run
+        subprocess.call = subprocess.check_call = lambda *a, **k: run(*a, **k).returncode
+        subprocess.check_output = lambda *a, **k: (run(*a, **k), pipe(k))[1]
+        subprocess.getoutput = lambda c, **k: (w.launch("subprocess", c), "")[1]
+        subprocess.getstatusoutput = lambda c, **k: (w.launch("subprocess", c), (0, ""))[1]
+
+        class STARTUPINFO:
+            def __init__(self, **k):
+                self.dwFlags, self.wShowWindow, self.lpAttributeList = 0, 0, {"handle_list": []}
+                self.hStdInput = self.hStdOutput = self.hStdError = None
+                self.__dict__.update(k)
+        subprocess.STARTUPINFO = STARTUPINFO
+        for n, v in {"STARTF_USESHOWWINDOW": 1, "STARTF_USESTDHANDLES": 0x100, "SW_HIDE": 0, "CREATE_NO_WINDOW": 0x08000000,
+                     "CREATE_NEW_CONSOLE": 0x10, "CREATE_NEW_PROCESS_GROUP": 0x200, "DETACHED_PROCESS": 8,
+                     "CREATE_DEFAULT_ERROR_MODE": 0x04000000, "CREATE_BREAKAWAY_FROM_JOB": 0x01000000,
+                     "IDLE_PRIORITY_CLASS": 0x40, "BELOW_NORMAL_PRIORITY_CLASS": 0x4000, "NORMAL_PRIORITY_CLASS": 0x20,
+                     "ABOVE_NORMAL_PRIORITY_CLASS": 0x8000, "HIGH_PRIORITY_CLASS": 0x80, "REALTIME_PRIORITY_CLASS": 0x100}.items():
+            setattr(subprocess, n, v)
+        os.system = lambda c: (w.launch("os.system", c), 0)[1]
+        os.popen = lambda c, *a: (w.launch("os.popen", c), io.StringIO(""))[1]
+        os.startfile = lambda p, op="open", *a, **k: w.launch("os.startfile", p, "" if op == "open" else str(op)) and None
+
+        def execs(path, *args, **k):
+            w.launch("os.exec", [path, *[x for x in (args[0] if args and isinstance(args[0], (list, tuple)) else args) if isinstance(x, str)][1:]])
+            raise SystemExit(0)                         # it would have become that program
+        for n in ("execv", "execve", "execvp", "execvpe", "execl", "execle", "execlp", "execlpe"):
+            setattr(os, n, execs)
+        for n in ("spawnv", "spawnve", "spawnvp", "spawnvpe", "spawnl", "spawnle", "spawnlp", "spawnlpe"):      # not posix_spawn: no
+                # Windows program calls it, and the run's own watch reports whoever does
+            setattr(os, n, lambda _m, p, *a, **k: (w.launch("os.spawn", [p, *[x for x in (a[0] if a and isinstance(a[0], (list, tuple)) else a)
+                                                                              if isinstance(x, str)][1:]]), 0)[1])
+        for n in ("fork", "forkpty"):
+            if hasattr(os, n):
+                delattr(os, n)                          # Windows has none
+
+    # -- registry
+    def winreg(self):
+        import types
+        m = types.ModuleType("winreg")
+        hives = {"HKEY_CLASSES_ROOT": "HKCR", "HKEY_CURRENT_USER": "HKCU", "HKEY_LOCAL_MACHINE": "HKLM", "HKEY_USERS": "HKU",
+                 "HKEY_CURRENT_CONFIG": "HKCC", "HKEY_PERFORMANCE_DATA": "HKPD"}
+        num = {}
+        for i, (n, short) in enumerate(hives.items()):
+            setattr(m, n, 0x80000000 + i)
+            num[0x80000000 + i] = short
+        m.__dict__.update(KEY_ALL_ACCESS=0xF003F, KEY_WRITE=0x20006, KEY_READ=0x20019, KEY_EXECUTE=0x20019, KEY_SET_VALUE=2,
+                          KEY_QUERY_VALUE=1, KEY_CREATE_SUB_KEY=4, KEY_ENUMERATE_SUB_KEYS=8, KEY_NOTIFY=16, KEY_CREATE_LINK=32,
+                          KEY_WOW64_64KEY=0x100, KEY_WOW64_32KEY=0x200, REG_NONE=0, REG_SZ=1, REG_EXPAND_SZ=2, REG_BINARY=3,
+                          REG_DWORD=4, REG_DWORD_LITTLE_ENDIAN=4, REG_DWORD_BIG_ENDIAN=5, REG_LINK=6, REG_MULTI_SZ=7, REG_QWORD=11,
+                          error=OSError)
+        reg, win = self.reg, self.win
+
+        class HKEYType:
+            def __init__(self, path):
+                self.path = path
+
+            def Close(self):
+                return None
+
+            def Detach(self):
+                return 1
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *e):
+                return False
+
+            def __int__(self):
+                return 1
+
+        def full(key, sub=""):
+            base = key.path if isinstance(key, HKEYType) else num.get(key, "HK?")
+            return base + ("\\" + str(sub).strip("\\") if sub else "")
+
+        def openkey(key, sub="", *a, **k):
+            p = full(key, sub)
+            win.event("winreg.OpenKey", [p], "", "registry", op="reg_open_key", path=p)
+            return HKEYType(p)
+
+        def createkey(key, sub="", *a, **k):
+            p = full(key, sub)
+            win.event("winreg.CreateKey", [p], "", "registry", op="reg_open_key", path=p)
+            return HKEYType(p)
+
+        def setvalue(key, name, _res, typ, data):
+            p = full(key, name or "(Default)")
+            reg[p.lower()] = (data, typ)
+            win.event("winreg.SetValueEx", [p, data], "", "registry", op="reg_write_value", path=p, data=_short(data, 2000))
+
+        def query(key, name):
+            p = full(key, name or "(Default)")
+            got = reg.get(p.lower())
+            win.event("winreg.QueryValueEx", [p], got[0] if got else "not there", "registry", op="reg_open_key", path=p)
+            if got is None:
+                raise FileNotFoundError(2, "The system cannot find the file specified")
+            return got
+
+        def none(*a, **k):
+            raise OSError(259, "No more data is available")
+
+        def delete(key, name="", *a, **k):
+            p = full(key, name)
+            reg.pop(p.lower(), None)
+            win.event("winreg.Delete", [p], "", "registry", op="reg_delete", path=p)
+        m.__dict__.update(HKEYType=HKEYType, OpenKey=openkey, OpenKeyEx=openkey, CreateKey=createkey, CreateKeyEx=createkey,
+                          SetValueEx=setvalue, QueryValueEx=query, EnumKey=none, EnumValue=none, DeleteKey=delete, DeleteKeyEx=delete,
+                          DeleteValue=delete, CloseKey=lambda k: None, FlushKey=lambda k: None, ConnectRegistry=lambda _c, k: k,
+                          QueryInfoKey=lambda k: (0, 0, 0), QueryValue=lambda k, s="": query(HKEYType(full(k, s)), "")[0],
+                          SetValue=lambda k, s, t, v: setvalue(HKEYType(full(k, s)), "", 0, t, v),
+                          ExpandEnvironmentStrings=lambda v: os.path.expandvars(v))
+        return m
+
+    # -- put it in place
+    def tried(self) -> None:
+        self.net += 1
+        if self.net > 2000:
+            raise SystemExit("DocuTraceX: it tries the network for ever")
+
+    def install(self) -> None:
+        import types
+        self.preload()
+        for d in _FOLDERS:
+            self.o["makedirs"](self.real(_USER + "\\" + d), exist_ok=True)
+        for d in ("C:\\Users\\Public", "C:\\ProgramData", "C:\\Windows\\System32", "C:\\Windows\\Temp", "C:\\Program Files"):
+            self.o["makedirs"](self.real(d), exist_ok=True)
+        self.osfuncs()
+        builtins.open = self.opened
+        import io
+        io.open = self.opened
+        self.processes()
+        sys.modules["winreg"] = sys.modules["_winreg"] = self.winreg()
+        for n, names in {"winsound": ("Beep", "PlaySound", "MessageBeep"), "msvcrt": ("getch", "getwch", "kbhit", "locking", "setmode", "putch")}.items():
+            m = types.ModuleType(n)
+            for x in names:
+                setattr(m, x, lambda *a, _x=x, **k: b"\r" if "getch" in _x else "\r" if "getwch" in _x else 0)
+            m.__dict__.update(SND_FILENAME=0x20000, SND_ASYNC=1, SND_PURGE=0x40, LK_NBLCK=2, LK_UNLCK=0, LK_LOCK=1)
+            sys.modules[n] = m
+        sys.meta_path.append(self)
+        self.clock()
+        self.identity()
+
+    def preload(self) -> None:
+        """The modules that look at the platform when they are imported: imported now, while it is still Linux."""
+        import importlib
+        for n in ("ssl", "asyncio", "multiprocessing", "multiprocessing.pool", "multiprocessing.connection", "multiprocessing.managers",
+                  "multiprocessing.popen_fork", "multiprocessing.synchronize", "concurrent.futures", "concurrent.futures.process",
+                  "concurrent.futures.thread", "selectors", "tempfile", "shutil", "uuid", "getpass", "webbrowser", "signal", "mimetypes",
+                  "logging.handlers", "zipfile", "tarfile", "sqlite3", "smtplib", "ftplib", "poplib", "imaplib", "email.mime.text",
+                  "email.mime.multipart", "email.mime.base", "http.client", "http.server", "http.cookiejar", "urllib.request", "locale",
+                  "sysconfig", "platform", "glob", "inspect", "pkgutil", "ctypes.util", "xml.etree.ElementTree", "encodings.idna",
+                  "telnetlib", "distutils.util", "importlib.metadata", "importlib.resources", "random", "secrets", "hmac", "csv"):
+            try:
+                importlib.import_module(n)
+            except Exception:  # noqa: BLE001 - this version does not have it
+                pass
+
+    def osfuncs(self) -> None:
+        import ntpath
+        import posixpath
+        import shutil
+        before = {"remove": self.removed, "unlink": self.removed, "rename": self.renamed, "replace": self.renamed, "open": self.os_opened}
+        for n, k in {"stat": 1, "lstat": 1, "access": 1, "listdir": 1, "scandir": 1, "mkdir": 1, "remove": 1, "unlink": 1, "rmdir": 1,
+                     "rename": 2, "replace": 2, "chmod": 1, "utime": 1, "open": 1, "readlink": 1, "truncate": 1, "chdir": 1,
+                     "link": 2, "symlink": 2}.items():
+            if hasattr(os, n):
+                setattr(os, n, _Wrap(getattr(os, n), k, self, before.get(n)))
+        os.rename.fn = os.replace.fn                      # both overwrite here
+
+        def text(p):
+            try:
+                p = os.fspath(p)
+            except TypeError:
+                return ""
+            return p.decode("utf-8", "replace") if isinstance(p, bytes) else p
+
+        def aware(name, nt):
+            old = getattr(posixpath, name)
+
+            def f(*a, **k):
+                return nt(*a, **k) if any(_DRIVE.match(text(p)) for p in a) else old(*a, **k)
+            f.__name__ = name
+            setattr(posixpath, name, f)
+        for n in ("basename", "dirname", "split", "splitext", "splitdrive", "join", "normpath", "commonpath", "relpath"):
+            aware(n, getattr(ntpath, n))
+        aware("isabs", lambda p: True)
+        for n in ("abspath", "realpath"):
+            aware(n, lambda p, **k: ntpath.normpath(p))
+        oldvars, olduser = posixpath.expandvars, posixpath.expanduser
+        posixpath.expandvars = lambda p: ntpath.expandvars(p) if "%" in text(p) else oldvars(p)
+        posixpath.expanduser = lambda p: _USER + text(p)[1:].replace("/", "\\") if text(p)[:2] in ("~", "~/", "~\\") else olduser(p)
+        for n in ("exists", "isfile", "isdir"):
+            old = getattr(posixpath, n)
+
+            def probe(p, _old=old, _n=n):
+                got = _old(self.real(p))
+                if _DRIVE.match(text(p)) and not text(p).lower().startswith((self.mei or "\0").lower()):
+                    self.look(f"os.path.{_n}", p, got)
+                return got
+            setattr(posixpath, n, probe)
+        # shutil copies with system calls: said and done with files, so the copy is kept
+
+        def copy(src, dst, *a, **k):
+            d = self.real(dst)
+            if self.isdir(d):
+                dst = os.path.join(dst, os.path.basename(src))
+                d = self.real(dst)
+            if d is not dst:
+                self.o["makedirs"](self.dirname(os.fsdecode(d)), exist_ok=True)
+            r = self.real(src)
+            self.win.event("shutil.copy", [self.shown(src), self.shown(dst)], "", "file")
+            self.wrote(dst, d)
+            with self.open(r, "rb") as f, self.open(d, "wb") as g:
+                g.write(f.read())
+            if r == self.real(sys.executable) and self.win.events:
+                self.written.pop(self.abspath(os.fsdecode(d)), None)          # not a new file to look at
+                self.win.events[-1].update(args=[self.shown(dst), "a copy of itself"])
+            return dst
+        shutil.copyfile = shutil.copy = shutil.copy2 = copy
+        import sqlite3
+        connect = sqlite3.connect
+        sqlite3.connect = lambda db, *a, **k: connect(self.real(db), *a, **k)
+
+    def clock(self) -> None:
+        """Sleeps are recorded and skipped, and the clock moves as if they had happened."""
+        now, mono, perf, sleep = time.time, time.monotonic, time.perf_counter, time.sleep
+
+        def skip(s=0):
+            s = float(s)
+            self.sleeps += 1
+            self.skew += max(0.0, s)
+            if s >= 1 and self.sleeps <= 50:
+                self.win.event("time.sleep", [f"{s:g} s"], "skipped", "other")
+            sleep(min(max(s, 0), 0.02))
+            if self.sleeps > 1000 or self.skew > 30 * 86400:
+                raise SystemExit("DocuTraceX: it only waits")
+        time.sleep = skip
+        time.time = lambda: now() + self.skew
+        time.monotonic = lambda: mono() + self.skew
+        time.perf_counter = lambda: perf() + self.skew
+
+    def identity(self) -> None:
+        """What the machine says it is."""
+        import collections
+        import getpass
+        import multiprocessing
+        import platform
+        import socket
+        import tempfile
+        import threading
+        os.environ.update(_ENV)
+        tempfile.tempdir = _ENV["TEMP"]
+        try:
+            import ssl
+            ssl.enum_certificates = ssl.enum_crls = lambda _store: []
+        except ImportError:
+            pass
+        un = collections.namedtuple("uname_result", "system node release version machine processor")(
+            "Windows", "DESKTOP-PC", "10", "10.0.19045", "AMD64", "Intel64 Family 6 Model 142 Stepping 10, GenuineIntel")
+        platform.uname = lambda: un
+        platform.win32_ver = lambda *a, **k: ("10", "10.0.19045", "SP0", "Multiprocessor Free")
+        platform.platform = lambda *a, **k: "Windows-10-10.0.19045-SP0"
+        platform.architecture = lambda *a, **k: ("64bit", "WindowsPE")
+        ver = collections.namedtuple("getwindowsversion", "major minor build platform service_pack")
+        sys.getwindowsversion = lambda: ver(10, 0, 19045, 2, "")
+        socket.gethostname = socket.getfqdn = lambda *a: "DESKTOP-PC"
+        os.getlogin = getpass.getuser = lambda: "user"
+
+        class Process(threading.Thread):                 # a second process is a thread here
+            def __init__(self, group=None, target=None, name=None, args=(), kwargs=None, *, daemon=None):
+                super().__init__(None, target, name, args, kwargs or {}, daemon=True if daemon is None else daemon)
+                self.exitcode, self.pid = 0, 4243
+
+            def terminate(self):
+                return None
+            kill = close = terminate
+        multiprocessing.Process = Process
+        multiprocessing.freeze_support = lambda: None
+        sys.modules.pop("pathlib", None) if sys.version_info < (3, 11) else None      # it keeps os's functions: again
+        import pathlib
+        sys.platform, os.name = "win32", "nt"
+        sys.dont_write_bytecode = True
+        for m in (pathlib, sys.modules.get("pathlib._local")):
+            if m is not None:
+                m.WindowsPath = m.PosixPath               # os.name says nt; the paths are still this system's
+
+    # -- the import of a module that only exists on Windows
+    def find_spec(self, name, path=None, target=None):
+        import importlib.machinery
+        if name.split(".")[0] not in _WIN_MODULES:
+            return None
+        return importlib.machinery.ModuleSpec(name, self, is_package=True)
+
+    def create_module(self, spec):
+        import types
+        world, m = self, types.ModuleType(spec.name)
+        m.__getattr__ = lambda n: (_ for _ in ()).throw(AttributeError(n)) if n.startswith("__") else \
+            type(n, (Exception,), {}) if n in ("error", "com_error", "Error") else _Any(world, f"{spec.name}.{n}")
+        return m
+
+    def exec_module(self, module) -> None:
+        self.win.event("import", [module.__name__], "", "loading", note="a module of Windows only: its calls are recorded, answered as done")
+
+    # -- the program
+    mei = ""
+
+    def unpack(self) -> dict | None:
+        """What a frozen program finds in ``sys._MEIPASS``: the files bundled in it, and its modules to import."""
+        import zipfile
+        z = self.join(self.work, MEIPASS_ZIP)
+        if not self.isfile(z):
+            return None
+        self.mei = _ENV["TEMP"] + "\\_MEI38562"
+        pyz = self.join(self.work, "dtx_pyz")
+        self.o["makedirs"](self.real(self.mei), exist_ok=True)
+        meta: dict = {}
+        with zipfile.ZipFile(z) as f:
+            for i in f.infolist():
+                kind, _, name = i.filename.partition("/")
+                parts = [p for p in re.split(r"[\\/]+", name) if p not in ("", ".", "..") and ":" not in p]
+                if i.filename == "dtx.json":
+                    meta = json.loads(f.read(i))
+                elif parts and kind in ("data", "pyz"):
+                    dest = self.join(pyz, *parts) if kind == "pyz" else self.real("\\".join([self.mei, *parts]))
+                    self.o["makedirs"](self.dirname(dest), exist_ok=True)
+                    with self.open(dest, "wb") as g:
+                        g.write(f.read(i))
+        os.remove.fn(z)
+        sys.path.append(pyz)
+        return meta
+
+    def run(self) -> None:
+        import runpy
+        import threading
+        import types
+        meta = self.unpack()
+        sys.path.insert(0, self.work)                    # its own modules next to it (as `python x.py`)
+        self.requests()
+        exe = "C:\\Python\\python.exe"
+        if meta is not None:
+            exe = _USER + "\\Downloads\\" + (_base(meta.get("exe") or "") or "program.exe")
+        self.o["makedirs"](self.dirname(self.real(exe)), exist_ok=True)
+        with self.open(self.real(exe), "wb") as f:
+            f.write(b"MZ (DocuTraceX: the program itself goes here)")
+        sys.executable = exe
+        try:
+            if meta is None:
+                runpy.run_path(self.script, run_name="__main__")      # a .pyc of this Python's version runs as bytecode
+                return
+            import marshal
+            sys.frozen, sys._MEIPASS, sys.argv = True, self.mei, [exe]
+            main = types.ModuleType("__main__")
+            main.__file__ = self.mei + "\\" + re.sub(r"\.pyc$", ".py", _base(self.script))
+            main.__builtins__ = builtins
+            with self.open(self.script, "rb") as f:
+                code = marshal.loads(f.read()[16:])
+            sys.modules["__main__"] = main
+            exec(code, main.__dict__)  # noqa: S102 - the sample, in its sandbox
+        finally:
+            for t in threading.enumerate():               # what it left working in other threads
+                if t is not threading.current_thread() and t.name != "dtx-save":
+                    t.join(2 if t.daemon else 20)
+            for r in list(self.written):
+                self.settle(r)
+
+    def requests(self) -> None:
+        """``requests`` (bundled in the program): the whole request, not only the host."""
+        if not self.isdir(self.join(self.work, "dtx_pyz", "requests")):
+            return
+        try:
+            import requests
+        except Exception:  # noqa: BLE001 - it needs something that is not here
+            return
+
+        def request(_s, method, url, *a, **k):
+            body = k.get("data") or k.get("json") or (a[1] if len(a) > 1 else None)
+            self.win.event(f"requests.{str(method).lower()}", [url, *([str(body)] if body else []),
+                                                                *([f"files={list(k['files'])}"] if isinstance(k.get("files"), dict) else [])],
+                           "", "network", op="http_request", url=str(url))
+            self.tried()
+            raise requests.exceptions.ConnectionError("DocuTraceX: no network")
+        requests.sessions.Session.request = request
+
 
 # ---------------------------------------------------------------- PowerShell adapter (P/Invoke → the model)
 # PowerShell reaches Windows through Add-Type C# with [DllImport] externs, and through
@@ -1115,18 +1807,29 @@ def run_node(win: Win, path: str) -> None:
 
 
 
+def _at(e: BaseException) -> str:
+    """Where the script stopped: the last line of its own code."""
+    import traceback
+    last = [f for f in traceback.extract_tb(e.__traceback__)
+            if f.filename != __file__ and "runpy" not in f.filename and not f.filename.startswith("<frozen")]
+    return f" ({_base(last[-1].filename)}, line {last[-1].lineno}, in {last[-1].name})" if last else ""
+
+
 def main() -> int:
     lang, script, out = sys.argv[1], sys.argv[2], sys.argv[3]
     win = Win(out)
-    t0 = time.time()
+    clock = time.monotonic
+    t0 = clock()
+    if lang == "py":
+        win.keep_saving()
     try:
         {"lua": run_lua, "ps": run_ps, "node": run_node}.get(lang, run_python)(win, script)
         status = "finished"
     except SystemExit:
         status = "exited"
     except BaseException as e:  # noqa: BLE001 - the script's own error ends it, as it would for real
-        status = f"error: {type(e).__name__}: {str(e)[:300]}"
-    win.event("script", [status], "", "other", note=f"{time.time() - t0:.1f} s")
+        status = f"error: {type(e).__name__}: {str(e)[:300]}{_at(e)}"
+    win.event("script", [status], "", "other", note=f"{clock() - t0:.1f} s")
     win.save()
     print(status)
     return 0

@@ -3127,6 +3127,7 @@ function panePyinstaller(pim) {
     ["Bundled runtime", pim.pylib],
     ["Archive entries", String((pim.entries || []).length)],
     ["PYZ modules recovered", pim.pyz_modules != null ? String(pim.pyz_modules) : ""],
+    ["Files bundled by its author", (pim.bundled || []).map((b) => `${b.name} (${b.size} B${b.program ? ", program or script" : ""})`).join(" · ")],
   ]);
   const entries = (pim.entries || []).slice(0, 60).map((e) => `<tr>
     <td class="mono">${escapeHtml(e.name || "")}</td>

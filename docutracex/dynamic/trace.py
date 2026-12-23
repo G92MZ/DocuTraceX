@@ -299,12 +299,19 @@ def _winmock(events: list, t: dict) -> None:
                                     f"{_short(str((e.get('args') or [''])[0]), 300)}"})
         if op == "process_create":
             t["processes"].append({"op": op, "i": n, "command_line": e.get("command_line")})
-        elif op in ("file_write", "file_create", "file_delete"):
-            t["files"].append({"op": op, "i": n, "path": e.get("path")})
+        elif op in ("file_write", "file_create", "file_delete", "file_read"):
+            t["files"].append({"op": op, "i": n, "path": e.get("path") or str((e.get("args") or [""])[0])})
         elif op in ("http_request", "connect"):
             t["network"].append({"op": op, "i": n, "url": e.get("url"), "server": "", "query": ""})
-        elif op in ("reg_write_value", "reg_open_key"):
-            t["registry"].append({"op": op, "i": n, "path": e.get("path"), "data": e.get("data") or ""})
+        elif op in ("reg_write_value", "reg_open_key", "reg_delete"):
+            t["registry"].append({"op": "reg_delete_value" if op == "reg_delete" else op, "i": n, "path": e.get("path"),
+                                  "data": e.get("data") or ""})
+        first = str((e.get("args") or [""])[0])
+        if e.get("api") == "script" and first.startswith("error:"):
+            # its own error, or something of Windows the model lacks: what comes after was not seen
+            t["errors"].append({"type": "script", "message": first[7:]})
+            t["highlights"].append({"cat": "emulator", "i": n, "text": f"the script stopped with an error, what comes after it was "
+                                    f"not seen: {_short(first[7:], 300)}"})
         if e.get("note") and e.get("op") != "process_create" \
                 and not re.match(r"would run \(recorded, not run\)", e["note"]) \
                 and any(w in e["note"] for w in ("would run", "into another process", "hollowing", "made executable")):
@@ -718,7 +725,9 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
                                     "text": f"{r['op']} {r.get('path')} {r.get('value_name') or ''} {r.get('data') or ''}".strip()})
     for f in t["files"]:
         if f["op"] in ("file_write", "file_delete", "file_create"):
-            t["highlights"].append({"cat": "file", "i": f["i"], "text": f"{f['op']} {f.get('path')}"})
+            start = f["op"] != "file_delete" and re.search(r"(?i)\\Start Menu\\Programs\\Startup\\[^\\]+$", str(f.get("path") or ""))
+            t["highlights"].append({"cat": "persistence" if start else "file", "i": f["i"], "text": f"{f['op']} {f.get('path')}"
+                                    + (" (Startup folder: runs at every sign-in)" if start else "")})
     lit = {(h["cat"], h["i"]) for h in t["highlights"] if h.get("i") is not None}
     for n in t["network"]:
         if ("network", n["i"]) in lit:

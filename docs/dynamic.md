@@ -130,7 +130,7 @@ but scripts are refused (*run prepare_dtx.sh again and create a new image*). An 
 mode has none of them.
 
 **Python bytecode** — a `.pyc`, or the entry script of a **PyInstaller** executable (extracted on the host with
-its own top-level modules from the PYZ; the standard library is the sandbox's) — runs with winmock like a `.py`, as
+its own modules and packages from the PYZ; the standard library is the sandbox's) — runs with winmock like a `.py`, as
 bytecode on **the Python of its version**: `prepare_dtx.sh` installs CPython 3.8, 3.9, 3.10, 3.11, 3.12, 3.13 and
 3.14 side by side in `/opt/dtx/py/3.X/` (python-build-standalone builds, each pinned by version and SHA-256), the
 checks list them (*Pythons for bytecode*, a warning when one is missing or not the tested build) and the image
@@ -145,6 +145,25 @@ python.org's source (pinned by SHA-256) into `/opt/dtx/py/2.7`. winmock is Pytho
 `urllib2`, sockets), files written (kept), sleeps (skipped) and `ctypes.windll` on a small Windows model (memory it
 allocates and fills is kept, the code a thread would start is kept, never run). A PyInstaller executable with no entry script
 found is emulated as a PE, as before.
+
+A PyInstaller program starts as it would on Windows: `sys.frozen`, `sys.executable` and **`sys._MEIPASS`**, the temporary
+folder with **the files bundled in the executable**. A program or document it opens from there is kept as a dump.
+Extension modules (`.pyd`) are native code of Windows and cannot load: a program that needs one (`Crypto`, `numpy`…)
+stops there, and the trace says where.
+
+**The Windows a Python script finds.** The interpreter runs on Linux, so winmock gives the script what it expects:
+
+- **A drive `C:`** in the run's private folder, with the user's folders. What the script writes can be read, copied or
+  started by it later; each file is kept. What it looks for and is not there (browsers' data, wallets) is recorded.
+- **The environment** (`%APPDATA%`, `%TEMP%`…), `sys.platform`, `os.name`, `platform` and the user and computer names.
+- **The registry** (`winreg`): keys and values are recorded, and what it writes can be read back.
+- **Processes** (`subprocess`, `os.startfile`, `os.exec…`): recorded, never started. The script is told they ended well, with
+  no output, so it goes on; the file they would start is kept.
+- **The network**: every request with its URL and body (`urllib`, `http.client`, `requests`, sockets), always answered *no network*.
+- **Sleeps** are skipped, and the clock moves as if they had happened.
+- **Modules of Windows only** (`win32api`, `wmi`, `pynput`…): their calls are recorded and answered as done.
+
+When the script ends with an error, the highlights say so, with the file and line: what comes after it was not seen.
 
 In the static analysis a `.pyc` whose magic number is newer than every Python DocuTraceX knows gets an *info*
 finding (*py_pyc_newer_python*): probably a new Python release, the recovered code may be incomplete. And next to the
