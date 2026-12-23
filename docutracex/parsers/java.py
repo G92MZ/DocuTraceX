@@ -178,7 +178,11 @@ def scan_class(path: Path, blob: bytes, loc: str, budget: list[int] | None = Non
         findings.append(_finding(chain["rule"], chain["severity"], f"[{loc}] {chain['label']}", loc, chain["detail"]))
     runs = [b for b in (own or {}).get("behaviours") or [] if b["kind"] == "exec" and '"' in b["text"]]
     if runs:
-        findings.append(_finding("java_resolved_exec", "high",
+        # (which command it is decides: a library asks "uname -m", a loader starts PowerShell or something it left in a temporary folder)
+        said = "\n".join(b["text"] for b in runs)
+        bad = script_rules.scan_text(said) or script_rules.scan_text(said, unix=True) or re.search(
+            r"(?i)\b(?:powershell|pwsh|cmd(?:\.exe)?|wscript|cscript|mshta|rundll32|regsvr32|osascript)\b|\.(?:exe|bat|vbs|ps1|scr)\b|/tmp/|java\.io\.tmpdir", said)
+        findings.append(_finding("java_resolved_exec", "high" if bad else "medium",
                                  f"[{loc}] runs a process with a command line read from the bytecode "
                                  f"({len(runs)} call(s))", loc, "\n".join(b["text"] for b in runs[:6])))
     script = {"kind": "java", "origin": loc, "location": loc,
@@ -245,9 +249,9 @@ def parse_manifest(text: str) -> dict[str, str]:
 
 
 _MF_RISKY = {
-    "Premain-Class": ("java_agent", "high", "declares a Java agent (Premain-Class)"),
-    "Launcher-Agent-Class": ("java_agent", "high", "declares a launcher Java agent"),
-    "Agent-Class": ("java_agent", "high", "declares a Java agent (Agent-Class)"),
+    "Premain-Class": ("java_agent", "medium", "declares a Java agent (Premain-Class)"),
+    "Launcher-Agent-Class": ("java_agent", "medium", "declares a launcher Java agent"),
+    "Agent-Class": ("java_agent", "medium", "declares a Java agent (Agent-Class)"),
 }
 
 

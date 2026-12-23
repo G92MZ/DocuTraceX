@@ -1,3 +1,12 @@
+## 1.455.0 — 2026-12-23 (#586)
+
+**Script rules reviewed one by one, and 110 new ones for commands**
+
+- Windows and Unix commands have their own rules (shadow copies deleted, LSASS dumped, hidden accounts, tasks from temporary folders, tunnels, exfiltration, miners, container escapes…), found the same in PowerShell, batch, VBScript, JavaScript, Python and any other script.
+- The severity now means something: high is hardly ever legitimate, medium is what administrators do too, low is context. Ordinary scripts stop being red: of 1,678 public PowerShell scripts, 420 had a high finding and now 23 do; of 5,210 JavaScript files, 286 and now 11.
+- New: ClickFix (a command copied for the user to paste), reverse shells, wallets, Telegram and Discord as a way out, web shells in Java, and an attack chain that names its steps.
+- The full list, with ATT&CK and severity, is in the detection rules document and is written from the code.
+
 ## 1.453.0 — 2026-12-23 (#584)
 
 **Three more loaders are opened, and the C2 behind them is read**

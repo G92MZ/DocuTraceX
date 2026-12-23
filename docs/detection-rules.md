@@ -1,86 +1,348 @@
-# Scripting detection rules
+# Detection rules
 
-Behaviour-rule catalogue applied by the scripting engine over the **deobfuscated** code of every scripting language (JavaScript/JScript, PowerShell, VBScript, batch/cmd). Each rule is a finding you can mark, with its MITRE ATT&CK technique and the matching line as evidence. The catalogue lives in `docutracex/parsers/script_rules.py`; this file is a generated reference.
+Behaviour-rule catalogue applied by the scripting engine over the **deobfuscated** code of every scripting language (JavaScript/JScript, PowerShell, VBScript, batch/cmd, Python, Java and the ones the generic engine reads: AutoIt, Perl, PHP, Lua, Ruby, shell, AppleScript…). Each rule is a finding you can mark, with its MITRE ATT&CK technique and the matching line as evidence. The rules live in `docutracex/parsers/script_rules.py` (one per language, and combinations) and `docutracex/parsers/command_rules.py` (Windows and Unix commands); the tables below are written from them by `python scripts/rules_doc.py`.
+
+**What the severity means**
+
+- **high** — hardly any legitimate use as it is written (it dumps LSASS, deletes the shadow copies, runs what it downloads without saving it).
+- **medium** — administrators and installers do it too: it needs to be read in its context.
+- **low / info** — context: ordinary in almost any script, useful to know what this one is made of.
+
+A severity is not an opinion: each rule was measured against thousands of ordinary scripts (public projects, package managers, system tools) and against the public Atomic Red Team test commands. A rule that fired often on the ordinary ones was lowered, narrowed or split.
+
+**Steps.** Most rules belong to a step of an attack (download, execution, persistence, evasion…). `script_attack_chain` puts them together: *high* when one of the steps is a high rule and there is at least another different one; *medium* when the steps are ordinary one by one but there are three or more. A line that is only a comment does not count.
 
 Languages run through their own deobfuscator first: JS cascade (multi-pass decode, `eval`/`Function` unfolding, Dean Edwards/JSFuck/AAEncode/JJEncode), PowerShell layers (`-enc`, `FromBase64String`, backticks, `[char]`, `-f`, IEX), VBScript (`.vbe` decode, `Chr`/`&`/`StrReverse`/`Execute`), batch (caret escaping, `set` indirection, `%VAR:~%`, delayed expansion), Python (`.py`: light `base64`/hex/`exec` decode; `.pyc`: pseudo-source rebuilt by the own bytecode reader, else raw string carving). The engine runs at the top level and inside the nested tree; the full source (original + deobfuscated) is dumped to `extracted/code/`.
 
-- **JS**: 25 rules
-- **PS**: 24 rules
-- **VBScript**: 16 rules
-- **Batch**: 9 rules
-- **Python**: 19 rules
-- **Java**: 16 rules
+<!-- rules:begin (python scripts/rules_doc.py) -->
 
-| Rule | Languages | Severity | ATT&CK | Behaviour |
+### JavaScript (36)
+
+| Rule | Severity | ATT&CK | Step | Behaviour |
 |---|---|---|---|---|
-| `bat_destructive` | Batch | high | T1485 | destructive / inhibits recovery |
-| `bat_download` | Batch | high | T1105 | downloads a file |
-| `bat_exec` | Batch | high | T1059.003 | command execution (cmd) |
-| `bat_lolbin` | Batch | high | T1218 | invokes a LOLBin |
-| `bat_persist` | Batch | high | T1547.001 | persistence (Run key / task / startup) |
-| `bat_powershell` | Batch | high | T1059.001 | spawns PowerShell |
-| `js_activex` | JS | high | T1059.007 | ActiveXObject/GetObject |
-| `js_credential_exfil` | JS | high | T1056 | sends a password field |
-| `js_dotnet_load` | JS, VBScript | high | T1620 | in-memory .NET load (DotNetToJScript) |
-| `js_download` | JS | high | T1105 | network request |
-| `js_file_write` | JS | high | T1105 | writes files (ADODB.Stream/FileSystemObject) |
-| `js_heap_spray` | JS | high | T1055 | heap-spray / shellcode pattern |
-| `js_html_smuggling` | JS | high | T1027.006 | builds a file in the browser (HTML smuggling) |
-| `js_lolbin` | JS | high | T1218 | invokes a LOLBin / shell |
-| `js_run_key` | JS | high | T1547.001 | Run-key persistence (registry) |
-| `js_scheduled_task` | JS, VBScript | high | T1053.005 | creates a scheduled task |
-| `js_wmi` | JS, VBScript | high | T1047 | WMI (winmgmts) access |
-| `js_wscript_shell` | JS | high | T1059.001 | runs commands (WScript.Shell/ShellExecute/Run) |
-| `pdf_js_exploit_api` | JS | high | T1203 | PDF: API used by known Reader exploits |
-| `pdf_js_export_launch` | JS | high | T1203 | PDF: extracts and launches an attachment |
-| `ps_addtype` | PS | high | T1059.001 | compiles inline code (Add-Type/DllImport) |
-| `ps_amsi` | PS | high | T1562.001 | AMSI bypass |
-| `ps_bits` | PS | high | T1197 | BITS transfer |
-| `ps_cred_access` | PS | high | T1003 | credential access |
-| `ps_defender_off` | PS | high | T1562.001 | disables Defender |
-| `ps_download` | PS | high | T1105 | downloads / connects out |
-| `ps_encoded` | PS | high | T1027 | base64-encoded command |
-| `ps_etw_patch` | PS | high | T1562.006 | ETW patching |
-| `ps_exec` | PS | high | T1059.001 | process / in-memory execution |
-| `ps_iex` | PS | high | T1059.001 | executes a dynamic string (IEX) |
-| `ps_keylog` | JS, PS, VBScript | high | T1056.001 | keylogging API |
-| `ps_lolbin` | PS | high | T1218 | invokes a LOLBin |
-| `ps_reflection_load` | PS | high | T1620 | reflective .NET assembly load |
-| `ps_service` | PS | high | T1543.003 | creates a service |
-| `ps_shellcode` | PS, VBScript | high | T1055 | memory-injection API |
-| `ps_wmi_persist` | PS | high | T1546.003 | WMI event-subscription persistence |
-| `vbs_activex` | VBScript | high | T1059.005 | creates/uses a COM object |
-| `vbs_download` | VBScript | high | T1105 | network request / stream |
-| `vbs_exec` | VBScript | high | T1059.005 | executes a dynamic string |
-| `vbs_file` | VBScript | high | T1105 | writes files |
-| `vbs_lolbin` | VBScript | high | T1218 | invokes a LOLBin / shell |
-| `vbs_run_key` | VBScript | high | T1547.001 | Run-key persistence (registry) |
-| `vbs_shell` | VBScript | high | T1059.005 | runs commands (WScript.Shell/Run) |
-| `bat_defense_evasion` | Batch | medium | T1562.001 | disables defences / hides |
-| `bat_discovery` | Batch | medium | T1082 | host discovery |
-| `bat_obfusc` | Batch | medium | T1027 | batch obfuscation primitives |
-| `js_atob` | JS | medium | T1140 | base64 decoding (atob) |
-| `js_document_write` | JS | medium | T1059.007 | document.write |
-| `js_eval` | JS | medium | T1059.007 | eval() of dynamic code |
-| `js_fromcharcode` | JS | medium | T1140 | String.fromCharCode |
-| `js_function_ctor` | JS | medium | T1059.007 | Function constructor |
-| `js_redirect` | JS | medium | T1105 | navigates / redirects |
-| `js_sleep` | JS, VBScript | medium | T1497.003 | long sleep (sandbox evasion) |
-| `js_unescape` | JS | medium | T1140 | unescape()/percent-decoding |
-| `pdf_js_launch_url` | JS | medium | T1204.002 | PDF: opens a URL / submits data |
-| `ps_antivm` | PS | medium | T1497.001 | VM / sandbox detection |
-| `ps_clear_logs` | PS | medium | T1070.001 | clears event logs |
-| `ps_discovery` | PS | medium | T1082 | host / domain discovery |
-| `ps_dns` | PS | medium | T1071.004 | DNS query / possible exfil |
-| `ps_hidden` | PS | medium | T1564.003 | stealth execution flags |
-| `ps_obfusc` | PS | medium | T1027 | obfuscation primitives |
-| `ps_persist` | PS | medium | T1547.001 | persistence (registry / scheduled task) |
-| `ps_sleep` | PS | medium | T1497.003 | long sleep (sandbox evasion) |
-| `vbs_antivm` | VBScript | medium | T1497.001 | VM / sandbox detection |
-| `vbs_discovery` | JS, VBScript | medium | T1082 | host discovery |
-| `vbs_obfusc` | VBScript | medium | T1027 | obfuscation primitives |
+| `js_clickfix` | high | T1204.004 | execution | copies a command to the clipboard for the user to paste (ClickFix) |
+| `js_credential_exfil` | high | T1056.003 | exfiltration | takes what is typed as a password and sends it itself |
+| `js_heap_spray` | high | T1203 | injection | heap-spray / shellcode pattern |
+| `js_html_smuggling` | high | T1027.006 | file drop | builds a file from data inside the page and saves it (HTML smuggling) |
+| `js_wallet_drain` | high | T1657 | credential theft | asks a crypto wallet to approve transfers |
+| `js_wscript_shell` | high | T1059.007 | execution | runs commands (WScript.Shell / ShellExecute) |
+| `js_wsh_dropper` | high | T1105 | file drop | downloads a file and saves it to the disk |
+| `pdf_js_exploit_api` | high | T1203 | injection | PDF: API used by known Reader exploits |
+| `pdf_js_export_launch` | high | T1203 | execution | PDF: extracts and launches an attachment |
+| `ps_hollow_host` | high | T1055.012 | injection | targets a .NET host binary for injection (process hollowing) |
+| `ps_keylog` | high | T1056.001 | credential theft | keylogging API |
+| `wsh_dotnet_load` | high | T1620 | injection | loads .NET in memory (DotNetToJScript) |
+| `wsh_run_key` | high | T1547.001 | persistence | Run-key persistence (registry) |
+| `wsh_script_moniker` | high | T1218 | execution | runs a remote scriptlet (script: moniker) |
+| `js_activex` | medium | T1059.007 | — | creates COM objects (ActiveXObject / WScript.CreateObject) |
+| `js_child_process` | medium | T1059.007 | execution | starts programs from Node.js (child_process) |
+| `js_devtools` | medium | T1622 | defence evasion | stops the page from being inspected (F12, right button, debugger loop) |
+| `js_download` | medium | T1105 | download | network request with a Windows object (XMLHTTP / WinHttp) |
+| `js_file_write` | medium | T1105 | file drop | writes files (ADODB.Stream / FileSystemObject) |
+| `js_lolbin` | medium | T1218 | execution | names a Windows shell or script host |
+| `js_regwrite` | medium | T1112 | — | writes the registry (RegWrite) |
+| `pdf_js_launch_url` | medium | T1204.002 | — | PDF: opens a URL / submits data |
+| `wsh_b64_xml` | medium | T1140 | decoding | decodes base64 with an XML element |
+| `wsh_sleep` | medium | T1497.003 | defence evasion | long sleep (sandbox evasion) |
+| `wsh_task_object` | medium | T1053.005 | persistence | creates a scheduled task (Schedule.Service) |
+| `js_atob` | low | T1140 | — | base64 decoding (atob) |
+| `js_blob` | low | T1027.006 | — | builds a file in the browser (Blob) |
+| `js_document_write` | low | T1059.007 | — | document.write |
+| `js_eval` | low | T1059.007 | — | eval() of dynamic code |
+| `js_fromcharcode` | low | T1140 | — | String.fromCharCode |
+| `js_function_ctor` | low | T1059.007 | — | Function constructor |
+| `js_redirect` | low | T1204.001 | — | navigates / redirects |
+| `js_unescape` | low | T1140 | — | unescape() / percent-decoding |
+| `js_web_request` | low | T1071.001 | — | network request of the page (fetch / XMLHttpRequest / WebSocket) |
+| `wsh_discovery` | low | T1082 | discovery | host discovery |
+| `wsh_wmi` | low | T1047 | — | asks WMI (winmgmts) |
 
-Plus `script_attack_chain` (high, T1059): emitted when a single script combines two or more distinct high-risk behaviour families (e.g. download + execution), and the per-language `*_deobfuscated` finding noting the script was deobfuscated before analysis.
+### PowerShell (44)
+
+| Rule | Severity | ATT&CK | Step | Behaviour |
+|---|---|---|---|---|
+| `ps_amsi` | high | T1562.001 | defence evasion | AMSI bypass |
+| `ps_cred_access` | high | T1003 | credential theft | reads protected credentials (DPAPI, the vault, LSASS) |
+| `ps_decode_run` | high | T1027 | execution | decodes hidden data and runs it as code |
+| `ps_download_run` | high | T1059.001 | execution | runs what it downloads without saving it |
+| `ps_dynamic_api` | high | T1106 | injection | finds Windows functions by itself (GetProcAddress by reflection, delegates) |
+| `ps_etw_patch` | high | T1562.006 | defence evasion | stops the logging of PowerShell (ETW, script-block logging) |
+| `ps_hollow_host` | high | T1055.012 | injection | targets a .NET host binary for injection (process hollowing) |
+| `ps_keylog` | high | T1056.001 | credential theft | keylogging API |
+| `ps_reflection_load` | high | T1620 | injection | loads a .NET program from memory |
+| `ps_reverse_shell` | high | T1059.001 | remote access | gives a remote computer a shell (reverse shell) |
+| `ps_run_key` | high | T1547.001 | persistence | Run-key persistence (registry) |
+| `ps_shellcode` | high | T1055 | injection | memory-injection API |
+| `ps_wmi_persist` | high | T1546.003 | persistence | WMI event-subscription persistence |
+| `ps_antivm` | medium | T1497.001 | defence evasion | VM / sandbox / analysis-tool detection |
+| `ps_bits` | medium | T1197 | download | BITS transfer |
+| `ps_clear_logs` | medium | T1070.001 | defence evasion | clears event logs or the PowerShell history |
+| `ps_clipboard` | medium | T1115 | discovery | reads or replaces the clipboard |
+| `ps_cloud_access` | medium | T1098 | persistence | gives an account or application rights in Azure / Entra ID |
+| `ps_compressed` | medium | T1027.015 | decoding | decompresses data in memory (GZip / Deflate) |
+| `ps_cred_prompt` | medium | T1056.002 | credential theft | asks the user for their password (Get-Credential / PromptForCredential) |
+| `ps_dns` | medium | T1071.004 | exfiltration | DNS query built by the script / TXT records |
+| `ps_downgrade` | medium | T1562.010 | defence evasion | asks for PowerShell 2, which has no logging |
+| `ps_download` | medium | T1105 | download | downloads / connects out |
+| `ps_encoded` | medium | T1027 | decoding | decodes base64 or runs an encoded command |
+| `ps_hidden` | medium | T1564.003 | defence evasion | hidden window or execution policy bypassed |
+| `ps_iex` | medium | T1059.001 | execution | executes a string as code (Invoke-Expression) |
+| `ps_lolbin` | medium | T1218 | execution | invokes a Windows program that can run other code |
+| `ps_mail_exfil` | medium | T1048.003 | exfiltration | sends mail from the script |
+| `ps_mailbox` | medium | T1114.003 | exfiltration | changes who can read a mailbox, or forwards and hides its mail (Exchange / Microsoft 365) |
+| `ps_obfusc` | medium | T1027 | decoding | obfuscated code (characters, backticks, shuffled format strings) |
+| `ps_persist` | medium | T1053.005 | persistence | persistence (scheduled task / registry Run key) |
+| `ps_profile` | medium | T1546.013 | persistence | writes the PowerShell profile (runs at every start) |
+| `ps_public_ip` | medium | T1016 | discovery | asks a website for the public address or the country |
+| `ps_remoting` | medium | T1021.006 | remote access | runs commands on other computers (PowerShell remoting) |
+| `ps_screenshot` | medium | T1113 | discovery | takes screenshots |
+| `ps_scriptblock` | medium | T1059.001 | execution | builds code at run time ([scriptblock]::Create) |
+| `ps_service` | medium | T1543.003 | persistence | creates a service |
+| `ps_sleep` | medium | T1497.003 | defence evasion | long sleep (sandbox evasion) |
+| `ps_socket` | medium | T1095 | download | raw network connection (TcpClient / UdpClient) |
+| `ps_timestomp` | medium | T1070.006 | defence evasion | changes the dates of a file |
+| `ps_xor` | medium | T1027.013 | decoding | decrypts data with XOR or AES |
+| `ps_addtype` | low | T1059.001 | — | compiles code in the script (Add-Type / DllImport) |
+| `ps_discovery` | low | T1082 | discovery | host / domain discovery |
+| `ps_exec` | low | T1059.001 | execution | starts programs (Start-Process / Invoke-Item) |
+
+### VBScript (23)
+
+| Rule | Severity | ATT&CK | Step | Behaviour |
+|---|---|---|---|---|
+| `js_wsh_dropper` | high | T1105 | file drop | downloads a file and saves it to the disk |
+| `ps_hollow_host` | high | T1055.012 | injection | targets a .NET host binary for injection (process hollowing) |
+| `ps_keylog` | high | T1056.001 | credential theft | keylogging API |
+| `ps_shellcode` | high | T1055 | injection | memory-injection API |
+| `vbs_decode_exec` | high | T1027 | execution | decodes hidden text and runs it as code |
+| `vbs_exec` | high | T1059.005 | execution | executes a dynamic string |
+| `wsh_dotnet_load` | high | T1620 | injection | loads .NET in memory (DotNetToJScript) |
+| `wsh_run_key` | high | T1547.001 | persistence | Run-key persistence (registry) |
+| `wsh_script_moniker` | high | T1218 | execution | runs a remote scriptlet (script: moniker) |
+| `js_regwrite` | medium | T1112 | — | writes the registry (RegWrite) |
+| `ps_public_ip` | medium | T1016 | discovery | asks a website for the public address or the country |
+| `vbs_antivm` | medium | T1497.001 | defence evasion | VM / sandbox detection |
+| `vbs_download` | medium | T1105 | download | network request |
+| `vbs_file` | medium | T1105 | file drop | writes files |
+| `vbs_lolbin` | medium | T1218 | execution | invokes a Windows shell or script host |
+| `vbs_obfusc` | medium | T1027 | decoding | obfuscation primitives (many Chr, StrReverse, hex) |
+| `vbs_shell` | medium | T1059.005 | execution | runs commands (WScript.Shell / ShellExecute) |
+| `wsh_b64_xml` | medium | T1140 | decoding | decodes base64 with an XML element |
+| `wsh_sleep` | medium | T1497.003 | defence evasion | long sleep (sandbox evasion) |
+| `wsh_task_object` | medium | T1053.005 | persistence | creates a scheduled task (Schedule.Service) |
+| `vbs_activex` | low | T1059.005 | — | creates or uses a COM object |
+| `wsh_discovery` | low | T1082 | discovery | host discovery |
+| `wsh_wmi` | low | T1047 | — | asks WMI (winmgmts) |
+
+### Batch (9)
+
+| Rule | Severity | ATT&CK | Step | Behaviour |
+|---|---|---|---|---|
+| `bat_run_key` | high | T1547.001 | persistence | Run-key persistence (registry) |
+| `bat_hidden_start` | medium | T1564.003 | defence evasion | relaunches itself minimised or hidden |
+| `bat_obfusc` | medium | T1027 | decoding | obfuscated batch (carets, characters taken out of variables) |
+| `bat_powershell` | medium | T1059.001 | execution | spawns PowerShell |
+| `ps_public_ip` | medium | T1016 | discovery | asks a website for the public address or the country |
+| `bat_delete_tree` | low | T1070.004 | — | deletes files or folders without asking |
+| `bat_download` | low | T1105 | download | names a download tool (curl / wget) |
+| `bat_kill` | low | T1489 | — | ends processes or services |
+| `bat_lolbin` | low | T1218 | — | invokes a Windows program that can run other code |
+
+### Python (34)
+
+| Rule | Severity | ATT&CK | Step | Behaviour |
+|---|---|---|---|---|
+| `bat_run_key` | high | T1547.001 | persistence | Run-key persistence (registry) |
+| `py_credentials` | high | T1555 | credential theft | reads protected credentials (DPAPI / browser stores) |
+| `py_decode_exec` | high | T1027 | execution | decodes hidden data and runs it as code |
+| `py_download_exec` | high | T1059.006 | execution | runs what it downloads |
+| `py_inject` | high | T1055 | injection | memory-injection API through ctypes |
+| `py_keylog` | high | T1056.001 | credential theft | records what is typed |
+| `py_ransom` | high | T1486 | damage | encrypts the user's files |
+| `py_reverse_shell` | high | T1059.006 | remote access | gives a remote computer a shell (reverse shell) |
+| `py_run_key` | high | T1547.001 | persistence | Run-key persistence (registry) |
+| `py_shellcode` | high | T1055 | injection | embedded shellcode (\x escapes) |
+| `ps_clipboard` | medium | T1115 | discovery | reads or replaces the clipboard |
+| `ps_public_ip` | medium | T1016 | discovery | asks a website for the public address or the country |
+| `ps_screenshot` | medium | T1113 | discovery | takes screenshots |
+| `py_antivm` | medium | T1497.001 | defence evasion | VM / sandbox / debugger / analysis-tool detection |
+| `py_clr` | medium | T1620 | injection | in-memory .NET load (pythonnet/CLR) |
+| `py_encrypt_files` | medium | T1486 | — | walks the disk and encrypts |
+| `py_exec` | medium | T1059.006 | execution | executes dynamic code (eval/exec) |
+| `py_lolbin` | medium | T1218 | execution | names a Windows shell or script host |
+| `py_obfuscator` | medium | T1027 | decoding | protected with a Python obfuscator |
+| `py_packed_code` | medium | T1027 | decoding | loads serialised code (marshal) |
+| `py_persist_os` | medium | T1547 | persistence | persistence (startup folder / task / cron / launch agent) |
+| `py_subprocess` | medium | T1059.006 | execution | spawns a process (subprocess/os) |
+| `py_b64` | low | T1140 | decoding | base64 / hex decoding |
+| `py_ctypes` | low | T1106 | — | calls the Windows API (ctypes) |
+| `py_decompress` | low | T1140 | decoding | decompresses data |
+| `py_discovery` | low | T1082 | discovery | host / user discovery |
+| `py_download` | low | T1105 | download | downloads / connects out |
+| `py_dynamic_import` | low | T1027 | — | dynamic import / attribute resolution |
+| `py_hidden_window` | low | T1564.003 | defence evasion | starts programs without a window |
+| `py_persist_registry` | low | T1112 | — | reads or writes the registry |
+| `py_pickle` | low | T1027 | — | loads serialised objects (pickle runs code when it loads) |
+| `py_shell_true` | low | T1059 | — | shell=True (shell command execution) |
+| `py_sleep` | low | T1497.003 | — | long sleep |
+| `py_socket` | low | T1095 | download | raw socket |
+
+### Java (25)
+
+| Rule | Severity | ATT&CK | Step | Behaviour |
+|---|---|---|---|---|
+| `java_defender` | high | T1562.001 | defence evasion | turns off or excludes from the antivirus |
+| `java_defineclass` | high | T1620 | injection | in-memory class loading (defineClass) |
+| `java_deserialization` | high | T1190 | execution | known deserialization gadget |
+| `java_dropper` | high | T1105 | file drop | downloads a file, saves it and runs it |
+| `java_jndi` | high | T1190 | execution | JNDI lookup of a remote object (Log4Shell / injection) |
+| `java_persist` | high | T1547.001 | persistence | Run-key or startup persistence |
+| `java_script_engine` | high | T1059.007 | execution | dynamic script eval (ScriptEngine/Nashorn) |
+| `java_steal` | high | T1555 | credential theft | reaches for browser passwords, game or chat sessions |
+| `java_webshell` | high | T1505.003 | execution | runs the commands it receives in a web request (web shell) |
+| `java_agent` | medium | T1574 | persistence | Java agent (premain/Instrumentation) |
+| `java_classloader` | medium | T1129 | — | loads classes itself (URLClassLoader / Unsafe) |
+| `java_disable_security` | medium | T1562 | defence evasion | disables the SecurityManager or the certificate checks |
+| `java_download` | medium | T1105 | download | network download / connection |
+| `java_exec` | medium | T1059 | execution | runs OS commands (Runtime/ProcessBuilder) |
+| `java_native_load` | medium | T1129 | — | loads native code (System.load/JNI) |
+| `java_robot` | medium | T1113 | discovery | controls the mouse and keyboard or captures the screen (Robot) |
+| `java_socket` | medium | T1095 | download | raw socket |
+| `java_webshell_input` | medium | T1505.003 | — | reads attacker input (JSP/servlet) |
+| `java_base64` | low | T1140 | decoding | base64 decoding |
+| `java_crypto` | low | T1027 | decoding | crypto (payload decryption) |
+| `java_file_write` | low | T1105 | file drop | writes files (FileOutputStream) |
+| `java_jsp_scriptlet` | low | T1505.003 | — | JSP scriptlet / expression |
+| `java_naming` | low | T1190 | — | uses JNDI (InitialContext) |
+| `java_objectinput` | low | T1190 | — | reads serialised objects |
+| `java_reflection` | low | T1620 | — | reflection (Class.forName / setAccessible) |
+
+### Windows commands (71)
+
+Looked for in every script language that can start a command, in the scripts of other languages and in the strings of programs.
+
+| Rule | Severity | ATT&CK | Step | Behaviour |
+|---|---|---|---|---|
+| `cmd_accessibility` | high | T1546.008 | persistence | swaps an accessibility program for a shell (a console at the sign-in screen) |
+| `cmd_ad_recon` | high | T1087.002 | discovery | maps the domain with an attacker's tool (AdFind, BloodHound, PowerView) |
+| `cmd_admin_account` | high | T1136.001 | persistence | adds an account to the administrators or remote-desktop users |
+| `cmd_autostart` | high | T1547 | persistence | registers an autostart that few programs use (Winlogon, IFEO, AppInit, logon script…) |
+| `cmd_bits_job` | high | T1197 | persistence | BITS job that runs a program when it ends |
+| `cmd_browser_data` | high | T1555.003 | credential theft | reaches for the passwords or cookies browsers keep |
+| `cmd_clear_security_log` | high | T1070.001 | defence evasion | wipes the event logs |
+| `cmd_clickfix` | high | T1204.004 | execution | command dressed up as a human check to be pasted (ClickFix) |
+| `cmd_com_hijack` | high | T1546.015 | persistence | registers a COM server for the user (COM hijacking) |
+| `cmd_credential_tool` | high | T1003 | credential theft | names a credential-theft tool or one of its commands |
+| `cmd_decode` | high | T1140 | decoding | decodes a file with certutil |
+| `cmd_defender_off` | high | T1562.001 | defence evasion | turns off or excludes from the antivirus |
+| `cmd_exfil` | high | T1567 | exfiltration | sends files out (curl upload, rclone, scripted FTP) |
+| `cmd_firewall_off` | high | T1562.004 | defence evasion | turns the firewall off |
+| `cmd_hidden_user` | high | T1564.002 | defence evasion | hides an account from the sign-in screen |
+| `cmd_kerberoast` | high | T1558.003 | credential theft | asks for service tickets to crack them (Kerberoasting) |
+| `cmd_logging_off` | high | T1562.002 | defence evasion | turns off the event log, auditing or script logging |
+| `cmd_lolbin_download` | high | T1105 | download | downloads with a Windows program that is not meant for it |
+| `cmd_lolbin_proxy` | high | T1218 | execution | runs code through a signed Windows program |
+| `cmd_lsass_dump` | high | T1003.001 | credential theft | dumps the memory of LSASS (passwords and hashes) |
+| `cmd_messenger_api` | high | T1567.004 | exfiltration | talks to a Telegram bot or a Discord webhook |
+| `cmd_network_provider` | high | T1556.008 | credential theft | adds a network provider: it receives the passwords typed at sign-in |
+| `cmd_ntds` | high | T1003.003 | credential theft | takes the Active Directory database (ntds.dit) |
+| `cmd_ps_payload` | high | T1059.001 | execution | starts PowerShell with a hidden window, an encoded command or a download |
+| `cmd_ransom_note` | high | T1486 | damage | leaves a ransom note |
+| `cmd_recovery_off` | high | T1490 | damage | destroys backups or recovery options (ransomware) |
+| `cmd_registry_hives` | high | T1003.002 | credential theft | copies the SAM / SECURITY hives (local password hashes) |
+| `cmd_remote_exec` | high | T1021.002 | remote access | runs commands on another computer |
+| `cmd_remote_tool` | high | T1219 | remote access | installs a remote-access program for unattended use |
+| `cmd_renamed_binary` | high | T1036.003 | defence evasion | copies a Windows interpreter under another name |
+| `cmd_safe_mode` | high | T1562.009 | defence evasion | prepares a start in Safe Mode, where security products do not load |
+| `cmd_service_hidden` | high | T1564 | defence evasion | changes the permissions of a service so that it cannot be seen or stopped |
+| `cmd_service_loose` | high | T1543.003 | persistence | service that runs a script host or a file from a user-writable folder |
+| `cmd_startup_folder` | high | T1547.001 | persistence | puts a file in the Startup folder |
+| `cmd_task_loose` | high | T1053.005 | persistence | scheduled task that runs a script host or a file from a user-writable folder |
+| `cmd_tunnel` | high | T1572 | remote access | opens a tunnel out of the network |
+| `cmd_uac_bypass` | high | T1548.002 | defence evasion | gets administrator rights without the UAC prompt, or turns UAC off |
+| `cmd_unsigned_drivers` | high | T1553.006 | defence evasion | lets Windows load unsigned drivers |
+| `cmd_wallets` | high | T1005 | credential theft | reaches for cryptocurrency wallets |
+| `cmd_wdigest` | high | T1112 | credential theft | makes Windows keep or accept weaker credentials (WDigest, LSA protection, Restricted Admin) |
+| `cmd_wipe` | high | T1485 | damage | wipes a disk, the free space or whole folders of the user |
+| `cmd_wmi_process` | high | T1047 | execution | starts a process through WMI |
+| `cmd_admin_share` | medium | T1021.002 | remote access | uses an administrative share of another computer |
+| `cmd_archive_password` | medium | T1560.001 | exfiltration | packs files under a password |
+| `cmd_attrib_hide` | medium | T1564.001 | defence evasion | hides files (attrib +h / +s, alternate streams) |
+| `cmd_browser_control` | medium | T1185 | credential theft | starts a browser hidden, under remote control or with an added extension |
+| `cmd_compile` | medium | T1027.004 | execution | compiles code on the computer (csc, jsc, vbc, msbuild with a project) |
+| `cmd_domain_query` | medium | T1482 | discovery | asks about the domain, its trusts or its service accounts |
+| `cmd_download` | medium | T1105 | download | downloads a file (curl / wget / scp) |
+| `cmd_driver` | medium | T1543.003 | defence evasion | installs a kernel driver (a vulnerable one turns off security products) |
+| `cmd_firewall_rule` | medium | T1562.004 | defence evasion | opens the firewall for a program or port |
+| `cmd_kill_services` | medium | T1489 | damage | stops databases or backup services (what ransomware does before encrypting) |
+| `cmd_mark_of_web` | medium | T1553.005 | defence evasion | removes the mark of downloaded files or opens a disk image to avoid it |
+| `cmd_new_account` | medium | T1136.001 | persistence | creates or activates an account |
+| `cmd_open_command` | medium | T1546.001 | persistence | changes the program that opens a type of file or a menu entry |
+| `cmd_paste_site` | medium | T1102 | download | takes data from a paste or raw-code site |
+| `cmd_permissions` | medium | T1222.001 | defence evasion | takes ownership of files or opens them to everyone |
+| `cmd_policy_lock` | medium | T1112 | defence evasion | hides things from the user or takes tools away from them (registry policies) |
+| `cmd_port_scan` | medium | T1046 | discovery | scans the network |
+| `cmd_rdp_open` | medium | T1021.001 | remote access | opens Remote Desktop |
+| `cmd_root_cert` | medium | T1553.004 | defence evasion | adds a certificate the computer will trust |
+| `cmd_saved_credentials` | medium | T1552 | credential theft | lists saved passwords (Credential Manager, Wi-Fi, GPP, unattended setup) |
+| `cmd_self_delete` | medium | T1070.004 | defence evasion | deletes itself after running |
+| `cmd_service` | medium | T1543.003 | persistence | creates a service |
+| `cmd_shadow_copy` | medium | T1003.003 | credential theft | creates or reads a volume shadow copy (a way to locked files) |
+| `cmd_shim` | medium | T1546.011 | persistence | installs an application shim |
+| `cmd_sniff` | medium | T1040 | discovery | captures network traffic |
+| `cmd_ssh_password` | medium | T1021.004 | remote access | signs in by SSH with the password in the command (plink / pscp) |
+| `cmd_task` | medium | T1053.005 | persistence | creates a scheduled task |
+| `cmd_web_root` | medium | T1505.003 | persistence | writes into the folder of a web server |
+| `cmd_recon` | low | T1082 | discovery | asks about the computer, the user or the network |
+
+### Unix and macOS commands (40)
+
+| Rule | Severity | ATT&CK | Step | Behaviour |
+|---|---|---|---|---|
+| `sh_container_escape` | high | T1611 | remote access | gets out of a container or takes over the host |
+| `sh_credentials` | high | T1003.008 | credential theft | reads the password files, SSH keys or cloud credentials |
+| `sh_decode_run` | high | T1027 | decoding | decodes hidden text and runs it |
+| `sh_download_run` | high | T1059.004 | execution | downloads a script and runs it without looking at it |
+| `sh_exfil` | high | T1048 | exfiltration | sends files out (curl upload, rclone, netcat) |
+| `sh_hide_process` | high | T1564 | defence evasion | hides a process by mounting over its /proc folder |
+| `sh_history_off` | high | T1070.003 | defence evasion | stops the shell from keeping its history, or deletes it |
+| `sh_input_capture` | high | T1056.001 | credential theft | records what is typed in the shell, or changes how passwords are checked (PAM) |
+| `sh_kernel_module` | high | T1547.006 | persistence | loads a kernel module from a file (rootkit) |
+| `sh_keychain` | high | T1555.001 | credential theft | reads the macOS keychain or asks for the password in a dialog |
+| `sh_logs_wiped` | high | T1070.002 | defence evasion | deletes the system logs |
+| `sh_mac_data` | high | T1005 | credential theft | reaches for the notes, messages, cookies or browser data of a Mac |
+| `sh_messenger_api` | high | T1567.004 | exfiltration | talks to a Telegram bot or a Discord webhook |
+| `sh_miner` | high | T1496 | damage | cryptocurrency miner |
+| `sh_new_root` | high | T1136.001 | persistence | creates an account with root rights or writes to passwd / sudoers |
+| `sh_preload` | high | T1574.006 | persistence | loads a library into every program (ld.so.preload) |
+| `sh_process_memory` | high | T1003.007 | credential theft | reads the memory of other processes (passwords in clear) |
+| `sh_raw_ip_download` | high | T1105 | download | downloads from a bare IP address |
+| `sh_reverse_shell` | high | T1059.004 | execution | opens a shell for a remote computer (reverse shell) |
+| `sh_security_off` | high | T1562.001 | defence evasion | turns off the system's protections (SELinux, AppArmor, firewall, Gatekeeper, agents) |
+| `sh_ssh_keys` | high | T1098.004 | persistence | adds a key to the ones allowed to sign in by SSH |
+| `sh_suid` | high | T1548.001 | persistence | gives a program the rights of its owner (setuid) |
+| `sh_tunnel` | high | T1572 | remote access | opens a tunnel out of the network |
+| `sh_wipe` | high | T1485 | damage | wipes the disk or the whole system |
+| `sh_cloud_access` | medium | T1098.001 | persistence | creates accounts or keys in a cloud (AWS, Google Cloud, Azure) |
+| `sh_cron` | medium | T1053.003 | persistence | scheduled job (cron) |
+| `sh_decode` | medium | T1140 | decoding | decodes hidden text (base64, hex) |
+| `sh_dns_exfil` | medium | T1048.003 | exfiltration | puts data in the name of a DNS query |
+| `sh_download` | medium | T1105 | download | downloads a file |
+| `sh_hidden_exec` | medium | T1564.001 | execution | runs a file from a temporary or hidden folder |
+| `sh_immutable` | medium | T1222.002 | defence evasion | hides its files or makes them impossible to delete (chattr +i, chflags) |
+| `sh_kill_rivals` | medium | T1489 | damage | kills other processes by name (miners remove their rivals this way) |
+| `sh_proxy` | medium | T1090 | remote access | sends the traffic through a proxy or Tor |
+| `sh_remote_desktop` | medium | T1021.005 | remote access | opens the remote control of macOS |
+| `sh_screen_clip` | medium | T1113 | discovery | captures the screen or the clipboard |
+| `sh_service` | medium | T1543.002 | persistence | service or agent that starts by itself (systemd, launchd, rc) |
+| `sh_shell_profile` | medium | T1546.004 | persistence | adds commands to the shell's start files |
+| `sh_timestomp` | medium | T1070.006 | defence evasion | gives a file the date of another one or an old one |
+| `sh_vm_check` | medium | T1497.001 | defence evasion | checks whether it runs in a virtual machine |
+| `sh_recon` | low | T1082 | discovery | asks about the computer, the user or the network |
+
+<!-- rules:end -->
+
+Plus the per-language `*_deobfuscated` finding, noting the script was deobfuscated before analysis.
 
 ## Emulation / deobfuscation engines
 
@@ -160,52 +422,7 @@ With **FLOSS** provisioned (optional) the obfuscated/stack strings it decodes ar
 | `pyinstaller_bundle` | medium | — | PyInstaller-frozen executable (Python version, bundled runtime, entry count) |
 | `pyinstaller_entry_script` | medium | — | entry script(s) recovered and analysed as Python |
 
-## Python rules
+## Notes per language
 
-Applied by the Python engine to ``.py`` source and to ``.pyc`` recovered by decompilation/disassembly (loose files, and the modules unpacked from a PyInstaller `.exe`). `py_suspicious_imports` (medium) also fires when only raw strings survive and two or more risky modules are referenced; `py_pyc_recovered` (info) records how a `.pyc` was recovered.
-
-| Rule | Severity | ATT&CK | Behaviour |
-|---|---|---|---|
-| `py_exec` | high | T1059.006 | executes dynamic code (eval/exec/compile) |
-| `py_subprocess` | high | T1059.006 | spawns a process (subprocess/os) |
-| `py_lolbin` | high | T1218 | invokes a Windows LOLBin / shell |
-| `py_download` | high | T1105 | downloads / connects out (urllib/requests/http) |
-| `py_persist_registry` | high | T1547.001 | persistence (Run key / registry) |
-| `py_persist_os` | high | T1547 | persistence (startup / task / cron) |
-| `py_packed_code` | high | T1027 | loads packed/serialised code (marshal/pickle/zlib) |
-| `py_inject` | high | T1055 | memory injection via ctypes / WinAPI |
-| `py_shellcode` | high | T1055 | embedded shellcode blob (`\x` escapes) |
-| `py_credentials` | high | T1555 | credential access (DPAPI / browser stores) |
-| `py_disable_defender` | high | T1562.001 | disables AV / Defender |
-| `py_shell_true` | medium | T1059 | `shell=True` command execution |
-| `py_socket` | medium | T1095 | raw socket (possible C2) |
-| `py_b64` | medium | T1140 | base64 / hex decoding |
-| `py_dynamic_import` | medium | T1027 | dynamic import / attribute resolution |
-| `py_discovery` | medium | T1082 | host / user discovery |
-| `py_clr` | medium | T1620 | in-memory .NET load (pythonnet/CLR) |
-| `py_antivm` | medium | T1497.001 | VM / sandbox / debugger detection |
-| `py_sleep` | medium | T1497.003 | long sleep (sandbox evasion) |
-
-## Java rules
-
-Applied by the Java engine to `.class` files (matched on the constant pool — referenced classes/methods and string literals —, on the pseudo-code of the own class reader and, with **CFR** provisioned, on the decompiled source) and to JSP scriptlet text. `.jar`/`.war`/`.ear` are unpacked and recursed; the module also surfaces `java_main_class`/`java_signed`/`java_web_descriptor` (info), `java_serialized_object` (high, `AC ED 00 05` stream magic) and the MANIFEST/web.xml/signing metadata.
-
-| Rule | Severity | ATT&CK | Behaviour |
-|---|---|---|---|
-| `java_exec` | high | T1059 | runs OS commands (Runtime/ProcessBuilder) |
-| `java_script_engine` | high | T1059.007 | dynamic script eval (ScriptEngine/Nashorn) |
-| `java_defineclass` | high | T1620 | in-memory class loading (defineClass/ClassLoader/Unsafe) |
-| `java_download` | high | T1105 | network download / connection |
-| `java_jndi` | high | T1190 | JNDI lookup (Log4Shell / injection) |
-| `java_deserialization` | high | T1190 | Java deserialization gadget |
-| `java_agent` | high | T1574 | Java agent (premain / Instrumentation) |
-| `java_reflection` | medium | T1620 | reflection (Class.forName / setAccessible) |
-| `java_socket` | medium | T1095 | raw socket (possible C2) |
-| `java_crypto` | medium | T1027 | crypto (payload decryption) |
-| `java_base64` | medium | T1140 | base64 decoding |
-| `java_native_load` | medium | T1129 | loads native code (System.load / JNI) |
-| `java_disable_security` | medium | T1562 | disables the SecurityManager |
-| `java_webshell_input` | medium | T1505.003 | reads attacker input (JSP/servlet) |
-| `java_jsp_scriptlet` | medium | T1505.003 | JSP scriptlet / expression |
-| `java_file_write` | medium | T1105 | writes files (FileOutputStream/Files) |
-| `java_resolved_exec` | high | T1059 | `Runtime.exec` / `ProcessBuilder` with a command line read from the bytecode (own class reader) |
+- **Python**: applied to ``.py`` source and to ``.pyc`` recovered by decompilation / disassembly (loose files, and the modules unpacked from a PyInstaller `.exe`). `py_suspicious_imports` (medium) also fires when only raw strings survive and two or more risky modules are referenced; `py_pyc_recovered` (info) records how a `.pyc` was recovered.
+- **Java**: applied to `.class` files (the constant pool — referenced classes, methods and strings —, the pseudo-code of the own class reader and, with **CFR** provisioned, the decompiled source) and to JSP scriptlets. `.jar` / `.war` / `.ear` are unpacked and recursed; the module also gives `java_main_class` / `java_signed` / `java_web_descriptor` (info), `java_serialized_object` (`AC ED 00 05`) and `java_resolved_exec` (high: `Runtime.exec` / `ProcessBuilder` with a command line read from the bytecode).
