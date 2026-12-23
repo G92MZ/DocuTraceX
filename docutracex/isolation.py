@@ -35,6 +35,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from . import isolate_child
 from . import isolate_launch as launcher
 from .config import APP_ROOT, settings
 from .logging_config import get_logger
@@ -456,20 +457,8 @@ def cache_dir(case_root: Path | None = None) -> Path:
 
 # ------------------------------------------------------------------ inside
 def enter() -> None:
-    """First thing of a process in the container: its temporary folder, and pipes under a name it may create."""
-    tmp = os.environ.get(ENV_TMP)
-    if not inside() or not tmp:
-        return
-    os.environ["TEMP"] = os.environ["TMP"] = tmp
-    tempfile.tempdir = tmp
-    if os.name != "nt":
-        return
-    import itertools
-    import multiprocessing.connection as mc
-    n = itertools.count()
-    old = mc.arbitrary_address
-    mc.arbitrary_address = lambda family: (rf"\\.\pipe\LOCAL\dtx-{os.getpid()}-{next(n)}-{os.urandom(6).hex()}"  # type: ignore[assignment]
-                                           if family == "AF_PIPE" else old(family))
+    """First thing of a process in the container (docutracex/isolate_child.py; importing docutracex has already done it)."""
+    isolate_child.enter()
 
 
 _PROBE = r"""
@@ -485,7 +474,7 @@ def can(f):
 from docutracex import isolation
 isolation.enter()
 out["case"] = can(lambda: open(os.path.join(os.environ["DOCUTRACEX_ISOLATED"], "probe.txt"), "w").write("x"))
-out["tmp"] = can(lambda: tempfile.TemporaryFile().write(b"x"))
+out["tmp"] = can(lambda: open(os.path.join(tempfile.mkdtemp(), "x"), "w").write("x"))
 out["tools"] = can(lambda: os.listdir(sys.argv[2]))
 out["config"] = can(lambda: open(sys.argv[3]).read())
 out["profile"] = can(lambda: open(sys.argv[4]).read())

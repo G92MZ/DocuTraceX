@@ -1,3 +1,11 @@
+## 1.455.0 — 2026-12-23 (#578)
+
+**Every analysis in its own Windows container**
+
+- On Windows, the analysis of a case now runs isolated: no network, and nothing of your computer within its reach but that case. A file that took advantage of a bug in a parser could not read your documents, your keys or other cases, nor send anything out. No administrator rights and nothing to install.
+- Settings → Security → Isolation: on (the default), required (no container, no analysis) or off, and whether it works on this computer.
+- Each case says how it was analysed.
+
 ## 1.454.0 — 2026-12-23 (#585)
 
 **PowerShell with the sandbox (box-ps): minutes and repeated stages less**
