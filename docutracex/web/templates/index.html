@@ -511,6 +511,7 @@
             <label>Repeat it<input type="password" id="own-pw-new2" autocomplete="new-password"></label>
           </div>
           <div class="row" style="margin-top:12px;gap:8px"><button class="btn btn-primary" type="submit">Change my password</button>
+            <button id="logout-all" class="btn btn-ghost" type="button" title="Signs you out here and in every other browser">Close all my sessions</button>
             <span id="own-pw-msg" class="status"></span></div>
         </form>
         <div id="users-admin" hidden>
@@ -525,6 +526,8 @@
             <div class="row" style="margin-top:12px;gap:8px"><button class="btn btn-primary" type="submit">Create user</button>
               <span id="user-new-msg" class="status"></span></div>
           </form>
+          <p><button id="logout-everyone" class="btn btn-ghost btn-sm" type="button">Close everybody's sessions</button>
+            <span class="hint-line">Everyone, you included, has to sign in again.</span></p>
           <h3 class="formats-title">Audit trail</h3>
           <p class="hint-line">Who did what: uploads, analyses and modules run, network checks, marks and comments, settings,
             users and sign-ins (newest first; never a password). The file is <span class="mono">config/audit.log</span>.</p>

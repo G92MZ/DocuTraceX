@@ -1,0 +1,11 @@
+# What the tests of .github/security-tests.args need besides the web service
+pytest>=8.0
+httpx>=0.27
+requests>=2.31
+cryptography>=42
+defusedxml
+lxml
+oletools>=0.60
+pefile
+pylnk3>=0.4.2
+esprima

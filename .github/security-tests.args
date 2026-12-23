@@ -1,0 +1,8 @@
+tests/test_auth.py
+tests/test_bounded.py
+tests/test_certs.py
+tests/test_netguard.py
+tests/test_proctree.py
+tests/test_download_integrity.py
+tests/test_update_atomic.py
+tests/test_tasks.py

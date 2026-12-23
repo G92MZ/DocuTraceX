@@ -1,3 +1,11 @@
+## 1.433.0 — 2026-12-23 (#556)
+
+**Sessions end: seven days at most, and a button to close them all**
+
+- A session lasts seven days at most, even in use; after that the app asks for the password again.
+- **Users → Close all my sessions** signs you out of every browser. The admin can close everybody's.
+- How to report a security problem privately: [SECURITY.md](https://github.com/G92MZ/DocuTraceX/blob/main/SECURITY.md).
+
 ## 1.432.0 — 2026-12-23 (#555)
 
 **Cancel really stops an analysis, and one file cannot take the whole machine**

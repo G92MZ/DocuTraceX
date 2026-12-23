@@ -9230,6 +9230,13 @@ async function renderAudit() {
     await fetch("/api/auth/logout", { method: "POST" });
     location.href = "/login";
   });
+  const closeSessions = async (everyone) => {
+    if (!confirm(everyone ? "Close everybody's sessions? You will have to sign in again too." : "Close all your sessions, this one included?")) return;
+    await fetch("/api/auth/logout-all", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ everyone }) });
+    location.href = "/login";
+  };
+  document.getElementById("logout-all")?.addEventListener("click", () => closeSessions(false));
+  document.getElementById("logout-everyone")?.addEventListener("click", () => closeSessions(true));
   loadMe();
 })();
 

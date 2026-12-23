@@ -8,7 +8,7 @@
   "set the admin password" screen, which asks for the one-time **setup code**
   printed on the console of the machine that runs it.
 - **Sessions**: a random token in an HttpOnly cookie; it expires after
-  SESSION_IDLE_HOURS without activity and survives restarts.
+  SESSION_IDLE_HOURS without activity, or SESSION_MAX_DAYS after signing in, and survives restarts.
 - **Login throttling**: MAX_FAILURES wrong passwords for one user from one address
   lock that pair out for LOCKOUT_MINUTES (behind a reverse proxy everybody shares the
   address), with higher limits per address and per user name. A browser that signed in
@@ -45,6 +45,7 @@ ADMIN = "admin"
 ROLES = ("admin", "user")
 MIN_PASSWORD = 12            # of a new password; the ones already set keep working
 SESSION_IDLE_HOURS = 12
+SESSION_MAX_DAYS = 7         # however active: then the password again
 MAX_FAILURES = 5
 MAX_ADDR_FAILURES = 30       # of one address over every user name
 MAX_NAME_FAILURES = 60       # of one user name over every address without a known browser
@@ -143,7 +144,7 @@ def _check_new_password(password: str, name: str = "") -> None:
     if len(name) >= 4 and name.lower() in low:
         raise AuthError("The password cannot contain the user name.")
     steps = [ord(b) - ord(a) for a, b in zip(password, password[1:])]
-    words = {re.sub(r"[^a-zñ]", "", low), re.sub(r"[^a-zñ]", "", re.sub(r"[\W\d_]+$", "", low).translate(_LEET))}
+    words = {re.sub(r"[^a-zñ]", "", low), re.sub(r"[^a-zñ]", "", low.rstrip("0123456789!@$.,;:_-+*#?% ").translate(_LEET))}
     if len(set(low)) < 5 or max(steps.count(s) for s in (0, 1, -1)) > len(steps) * 0.7 or words & _COMMON:
         raise AuthError("That password is too easy to guess: try a few unrelated words.")
 
@@ -380,7 +381,7 @@ def session_user(token: str | None) -> str | None:
         if not rec:
             return None
         now = time.time()
-        if now - rec.get("last", 0) > SESSION_IDLE_HOURS * 3600:
+        if _over(rec, now):
             s.pop(_key(token), None)
             _write(_sessions_path(), s)
             return None
@@ -410,9 +411,22 @@ def drop_user_sessions(name: str) -> None:
             _write(_sessions_path(), kept)
 
 
+def drop_all_sessions() -> int:
+    """Everybody signs in again (the admin's button). How many there were."""
+    with _lock:
+        n = len(_read(_sessions_path()))
+        _write(_sessions_path(), {})
+        return n
+
+
+def _over(rec: dict, now: float) -> bool:
+    return (now - rec.get("last", 0) > SESSION_IDLE_HOURS * 3600
+            or now - rec.get("created", 0) > SESSION_MAX_DAYS * 86400)
+
+
 def _expire(s: dict) -> None:
     now = time.time()
-    for k in [k for k, v in s.items() if now - v.get("last", 0) > SESSION_IDLE_HOURS * 3600]:
+    for k in [k for k, v in s.items() if _over(v, now)]:
         s.pop(k, None)
 
 
