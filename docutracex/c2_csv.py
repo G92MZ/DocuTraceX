@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from . import csvsafe
 from . import marks as marks_service
 from .storage import CasePaths, read_json
 
@@ -33,7 +34,7 @@ def build_csv(analysis_id: str, cases_dir: Path | None = None) -> str:
     for c in c2.get("configs") or []:
         s = c.get("summary") or {}
         m = marks.get(c.get("finding_id") or "") or {}
-        w.writerow({
+        w.writerow(csvsafe.fields({
             "object": c.get("object", ""), "stored_path": c.get("stored_path", ""),
             "also_in": " | ".join(c.get("also_in") or []), "family": c.get("family", ""),
             "kind": c.get("kind", ""), "method": c.get("method", ""), "confidence": c.get("confidence", ""),
@@ -41,7 +42,7 @@ def build_csv(analysis_id: str, cases_dir: Path | None = None) -> str:
             "key_fields": " | ".join(f"{k}: {_flat(v)}" for k, v in s.items()),
             "configuration": json.dumps(c.get("fields") or {}, ensure_ascii=False),
             "mark": m.get("state", "unreviewed"), "mark_comment": m.get("comment", ""),
-        })
+        }))
     return buf.getvalue()
 
 

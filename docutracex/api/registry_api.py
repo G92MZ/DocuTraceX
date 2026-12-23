@@ -153,6 +153,6 @@ async def registry_export(analysis_id: str, payload: dict = Body(...)) -> Respon
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(res["columns"])
-    w.writerows(res["rows"])
+    w.writerows(csvsafe.row(r) for r in res["rows"])
     return Response(buf.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="{analysis_id}_registry.csv"'})

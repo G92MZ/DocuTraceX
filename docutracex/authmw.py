@@ -7,6 +7,9 @@
 - Requests that change something (POST / PUT / PATCH / DELETE on ``/api``) must
   carry the ``X-DTX: 1`` header the app's own pages add: another site cannot
   forge them with the user's cookie (CSRF), on top of the SameSite cookie.
+- What every user shares (settings, keys, detection rules, the tools, the sandbox images) is
+  changed by the admin role only (:data:`_ADMIN_ONLY`); reading it, analysing, marking and
+  reporting are for everyone.
 - Every such request is written to the audit trail (``audit.py``) with the user,
   the action in words, the case, a short detail taken from the request (the
   module run, the IOC checked, the mark set, the settings changed — never a
@@ -17,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from http.cookies import SimpleCookie
 from typing import Any
@@ -31,6 +35,15 @@ _MAX_BODY = 64 * 1024
 # bodies never looked at (they hold passwords, keys or proxy credentials)
 _SECRET_BODIES = ("/api/auth/", "/api/users", "/api/settings/network", "/api/settings/abusech",
                   "/api/settings/reputation", "/api/ai/")
+
+
+# changes only the admin makes: they affect every user and every analysis
+_ADMIN_ONLY = re.compile(
+    r"^(PUT|POST|PATCH|DELETE) /api/(settings/|yara/|diagnostics/retry|version/(update|check)|dynamic/(enabled|images))")
+
+
+def admin_only(method: str, path: str) -> bool:
+    return bool(_ADMIN_ONLY.match(f"{method} {path}"))
 
 
 def _test_bypass() -> bool:
@@ -114,6 +127,14 @@ class AuthAudit:
                 return
         if is_api and method in _UNSAFE and _header(scope, b"x-dtx") != "1":
             await _json(send, 403, {"error": "Missing X-DTX header (requests must come from the DocuTraceX page)."})
+            return
+
+        if user and admin_only(method, path) and users.role(user) != "admin":
+            client = scope.get("client") or ("", 0)
+            audit.record(user, "refused (admin only): " + audit.describe(method, path), addr=client[0] or "",
+                         request=f"{method} {path}", status=403)
+            msg = "Only the admin can change this: it affects every user."
+            await _json(send, 403, {"error": msg, "detail": msg})
             return
 
         audited = (is_api and method in _UNSAFE and user

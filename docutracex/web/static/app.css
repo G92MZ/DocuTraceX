@@ -1303,3 +1303,10 @@ table.cases.rep td.where { max-width: 22em; color: var(--text-dim); }
 .rep-controls { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 12px; }
 .rep-controls select { max-width: 42em; margin-left: 6px; }
 #rep-mine-text { width: min(100%, 60em); font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; }
+
+/* Controls only the admin uses (body.not-admin: signed in without that role) */
+fieldset.plain { border: 0; margin: 0; padding: 0; min-width: 0; }
+.admin-only-note { display: none; }
+.not-admin .admin-only-note { display: block; }
+.not-admin fieldset[data-admin-only] { opacity: .6; }
+.not-admin .diag-retry-btn, .not-admin [data-dyn-del], .not-admin #dyn-image { display: none; }

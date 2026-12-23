@@ -18,6 +18,7 @@ import io
 from pathlib import Path
 from typing import Any
 
+from . import csvsafe
 from .storage import CasePaths, read_json
 
 _BOM = "﻿"
@@ -97,9 +98,9 @@ def build_csv(analysis_id: str, cases_dir: Path | None = None) -> str:
         for m in sc.get("matches", []) or []:
             strings = m.get("strings") or []
             if not strings:
-                writer.writerow(_string_row(file_rel, m, meta_keys, None))
+                writer.writerow(csvsafe.fields(_string_row(file_rel, m, meta_keys, None)))
             for s in strings:
-                writer.writerow(_string_row(file_rel, m, meta_keys, s))
+                writer.writerow(csvsafe.fields(_string_row(file_rel, m, meta_keys, s)))
     return buf.getvalue()
 
 

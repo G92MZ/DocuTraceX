@@ -28,25 +28,25 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         yield c
 
 
-def _setup(c: TestClient, pw: str = "Adm1n-pass!") -> None:
+def _setup(c: TestClient, pw: str = "Adm1n-pass-77") -> None:
     r = c.post("/api/auth/setup", json={"password": pw, "code": users.setup_code()}, headers=H)
     assert r.status_code == 200, r.text
 
 
 def test_setup_needs_the_code_of_the_console(client: TestClient) -> None:
     for code in ("", "AAAA-AAAA-AAAA"):
-        r = client.post("/api/auth/setup", json={"password": "Adm1n-pass!", "code": code}, headers=H)
+        r = client.post("/api/auth/setup", json={"password": "Adm1n-pass-77", "code": code}, headers=H)
         assert r.status_code == 403 and users.needs_setup()
     code = users.setup_code()
     assert code not in client.get("/login").text and code not in client.get("/api/auth/status").text
-    r = client.post("/api/auth/setup", json={"password": "Adm1n-pass!", "code": code.lower().replace("-", " ")}, headers=H)
+    r = client.post("/api/auth/setup", json={"password": "Adm1n-pass-77", "code": code.lower().replace("-", " ")}, headers=H)
     assert r.status_code == 200 and not users.needs_setup()
 
 
 def test_setup_code_guesses_are_locked_out(client: TestClient) -> None:
     for _ in range(users.MAX_FAILURES):
-        client.post("/api/auth/setup", json={"password": "Adm1n-pass!", "code": "nope"}, headers=H)
-    r = client.post("/api/auth/setup", json={"password": "Adm1n-pass!", "code": users.setup_code()}, headers=H)
+        client.post("/api/auth/setup", json={"password": "Adm1n-pass-77", "code": "nope"}, headers=H)
+    r = client.post("/api/auth/setup", json={"password": "Adm1n-pass-77", "code": users.setup_code()}, headers=H)
     assert r.status_code == 429 and users.needs_setup()
 
 
@@ -85,7 +85,7 @@ def test_login_logout_and_csrf_header(client: TestClient) -> None:
     client.post("/api/auth/logout", headers=H)
     assert client.get("/api/cases").status_code == 401
     assert client.post("/api/auth/login", json={"username": "admin", "password": "nope"}, headers=H).status_code == 401
-    assert client.post("/api/auth/login", json={"username": "admin", "password": "Adm1n-pass!"},
+    assert client.post("/api/auth/login", json={"username": "admin", "password": "Adm1n-pass-77"},
                        headers=H).status_code == 200
     # a change without the page's header is refused (CSRF), with it it goes through
     assert client.put("/api/settings/email", json={"own_domains": ["grupoejemplo.example"], "brands": []}).status_code == 403
@@ -98,17 +98,17 @@ def test_lockout(client: TestClient) -> None:
     client.post("/api/auth/logout", headers=H)
     for _ in range(users.MAX_FAILURES):
         client.post("/api/auth/login", json={"username": "admin", "password": "bad"}, headers=H)
-    r = client.post("/api/auth/login", json={"username": "admin", "password": "Adm1n-pass!"}, headers=H)
+    r = client.post("/api/auth/login", json={"username": "admin", "password": "Adm1n-pass-77"}, headers=H)
     assert r.status_code == 429
 
 
 def test_users_admin_only_and_password_changes(client: TestClient) -> None:
     _setup(client)
-    r = client.post("/api/users", json={"username": "analista", "password": "Analista-1"}, headers=H)
+    r = client.post("/api/users", json={"username": "analista", "password": "Portatil-gris-7"}, headers=H)
     assert r.status_code == 200 and r.json()["role"] == "user"
-    assert client.post("/api/users", json={"username": "analista", "password": "Analista-1"}, headers=H).status_code == 400
+    assert client.post("/api/users", json={"username": "analista", "password": "Portatil-gris-7"}, headers=H).status_code == 400
     client.post("/api/auth/logout", headers=H)
-    client.post("/api/auth/login", json={"username": "analista", "password": "Analista-1"}, headers=H)
+    client.post("/api/auth/login", json={"username": "analista", "password": "Portatil-gris-7"}, headers=H)
     assert client.get("/api/cases").status_code == 200                # same cases for everyone
     assert client.get("/api/users").status_code == 403                # but no user management
     assert client.get("/api/audit").status_code == 403
@@ -116,11 +116,11 @@ def test_users_admin_only_and_password_changes(client: TestClient) -> None:
     assert client.get("/api/mcp/token").json()["can_regenerate"] is False
     r = client.post("/api/auth/password", json={"current": "wrong", "new": "Nueva-clave-1"}, headers=H)
     assert r.status_code == 400
-    r = client.post("/api/auth/password", json={"current": "Analista-1", "new": "Nueva-clave-1"}, headers=H)
+    r = client.post("/api/auth/password", json={"current": "Portatil-gris-7", "new": "Nueva-clave-1"}, headers=H)
     assert r.status_code == 200 and client.get("/api/cases").status_code == 200
     # admin disables the user: their session ends
     other = TestClient(client.app)
-    other.post("/api/auth/login", json={"username": "admin", "password": "Adm1n-pass!"}, headers=H)
+    other.post("/api/auth/login", json={"username": "admin", "password": "Adm1n-pass-77"}, headers=H)
     assert other.put("/api/users/analista", json={"active": False}, headers=H).status_code == 200
     assert client.get("/api/cases").status_code == 401
     assert other.put("/api/users/admin", json={"active": False}, headers=H).status_code == 400
@@ -128,14 +128,125 @@ def test_users_admin_only_and_password_changes(client: TestClient) -> None:
     assert other.delete("/api/users/analista", headers=H).status_code == 200
 
 
+def test_shared_settings_are_the_admins(client: TestClient) -> None:
+    _setup(client)
+    client.post("/api/users", json={"username": "analista", "password": "Portatil-gris-7"}, headers=H)
+    user = TestClient(client.app)
+    user.post("/api/auth/login", json={"username": "analista", "password": "Portatil-gris-7"}, headers=H)
+    for method, url, body in (
+            ("PUT", "/api/settings/network", {"proxy": {"enabled": False}}), ("PUT", "/api/settings/analysis", {"sandbox": "off"}),
+            ("PUT", "/api/settings/email", {"own_domains": [], "brands": []}), ("POST", "/api/settings/tlds/refresh", {}),
+            ("POST", "/api/yara/path", {"path": "/"}), ("POST", "/api/yara/upload", {}), ("DELETE", "/api/yara/path", {"path": "/"}),
+            ("POST", "/api/yara/reset", {"scope": "all"}), ("POST", "/api/diagnostics/retry", {"component": "upx"}),
+            ("PUT", "/api/dynamic/enabled", {"on": True}), ("PUT", "/api/dynamic/images/dir", {"path": "/tmp"}),
+            ("POST", "/api/dynamic/images", {"distro": "x"}), ("DELETE", "/api/dynamic/images/abc", {}),
+            ("POST", "/api/version/update", {}), ("POST", "/api/version/check", {})):
+        r = user.request(method, url, json=body, headers=H)
+        assert r.status_code == 403 and "admin" in r.json()["detail"], url
+    for url in ("/api/settings/network", "/api/settings/analysis", "/api/yara", "/api/dynamic/enabled", "/api/diagnostics"):
+        assert user.get(url).status_code == 200                           # they still see them
+    r = user.post("/api/cases/quick", files={"file": ("factura.bin", b"hola")}, data={"tool": "hex"}, headers=H)
+    assert r.status_code == 201                                           # and analyse
+    assert client.put("/api/settings/analysis", json={"sandbox": "always"}, headers=H).status_code == 200
+    refused = [e for e in client.get("/api/audit?user=analista").json()["entries"] if e["action"].startswith("refused")]
+    assert len(refused) == 15
+
+
+def test_every_shared_setting_is_covered(client: TestClient) -> None:
+    """A new endpoint under these prefixes is the admin's without having to list it."""
+    from docutracex.authmw import admin_only
+    changing = [(m.upper(), p) for p, ops in client.app.openapi()["paths"].items() for m in ops if m != "get"]
+    assert len(changing) > 40
+    for m, path in changing:
+        shared = path.startswith(("/api/settings/", "/api/yara/", "/api/diagnostics/"))
+        assert admin_only(m, path) or not shared, path
+        assert not (admin_only(m, path) and path.startswith("/api/cases")), path
+
+
+def test_guessing_elsewhere_does_not_lock_a_known_browser(client: TestClient) -> None:
+    _setup(client)                                                        # this browser signed in as admin
+    client.post("/api/auth/logout", headers=H)
+    other = TestClient(client.app)                                        # same address (a reverse proxy)
+    for _ in range(users.MAX_FAILURES + 1):
+        r = other.post("/api/auth/login", json={"username": "admin", "password": "x"}, headers=H)
+    assert r.status_code == 429
+    good = {"username": "admin", "password": "Adm1n-pass-77"}
+    assert other.post("/api/auth/login", json=good, headers=H).status_code == 429
+    assert client.post("/api/auth/login", json=good, headers=H).status_code == 200
+    # another user name from that address is not locked either
+    r = other.post("/api/auth/login", json={"username": "otro", "password": "x"}, headers=H)
+    assert r.status_code == 401
+    # the cookie is one user's, and only while the password is the same
+    cookie = client.cookies.get(users.DEVICE_COOKIE, path="/api/auth") or users.device_cookie("admin")
+    assert users.device_of(cookie, "admin") and not users.device_of(cookie, "analista") and not users.device_of("a.9999999999.b", "admin")
+    users.update_user("admin", password="Otra-clave-larga-9")
+    assert not users.device_of(cookie, "admin")
+
+
+def test_limits_per_address_and_per_name(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    _setup(client)
+    monkeypatch.setattr(users, "hash_password", lambda p: "x")            # speed: only the counting matters here
+    monkeypatch.setattr(users, "check_password", lambda p, h: False)
+    for i in range(users.MAX_ADDR_FAILURES):
+        users.authenticate(f"n{i}", "x", "198.51.100.1")
+    assert users.locked_out("198.51.100.1", "nuevo") and not users.locked_out("198.51.100.2", "nuevo")
+    for i in range(users.MAX_NAME_FAILURES):
+        users.authenticate("admin", "x", f"203.0.113.{i}")
+    assert users.locked_out("198.51.100.9", "admin")
+    assert not users.locked_out("198.51.100.9", "admin", users.device_cookie("admin"))
+
+
+def test_unknown_names_cost_the_same_work(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    _setup(client)
+    calls: list[str] = []
+    real = users.check_password
+    monkeypatch.setattr(users, "check_password", lambda p, h: calls.append(h.split("$")[1]) or real(p, h))
+    users.authenticate("admin", "x", "a")
+    users.authenticate("nadie", "x", "b")
+    assert len(calls) == 2 and calls[0] == calls[1]
+
+
+@pytest.mark.parametrize("pw", ["corta", "aaaaaaaaaaaaaa", "123456789012", "abcdefghijklm", "Password12345", "P4ssw0rd!2026",
+                                "analista-2026-x", "qwerty-123456"])
+def test_weak_passwords_are_refused(client: TestClient, pw: str) -> None:
+    _setup(client)
+    assert client.post("/api/users", json={"username": "analista", "password": pw}, headers=H).status_code == 400
+
+
+def test_security_headers_and_no_inline_scripts(client: TestClient) -> None:
+    import re
+    page = client.get("/login")
+    _setup(client)
+    for r in (page, client.get("/"), client.get("/static/app.js"), client.get("/api/cases"), client.get("/api/nope")):
+        csp = r.headers["content-security-policy"]
+        assert "script-src 'self'" in csp and "frame-ancestors 'self'" in csp
+        assert r.headers["x-content-type-options"] == "nosniff" and r.headers["x-frame-options"] == "SAMEORIGIN"
+    for html in (page.text, client.get("/").text):
+        assert all("src=" in t for t in re.findall(r"<script[^>]*>", html))
+        assert not re.search(r"<[^>]+\son[a-z]+=", html)
+    js = client.get("/static/app.js").text                                 # markup the page builds: none either
+    assert not re.search(r"<[^>`]*\son[a-z]+=\\?[\"']", js)
+    assert client.get("/docs").status_code == 404
+
+
+def test_csv_exports_hold_no_formulas(client: TestClient) -> None:
+    from docutracex import csvsafe
+    _setup(client)
+    client.post("/api/auth/login", json={"username": "=1+1", "password": "x"}, headers=H)
+    line = next(ln for ln in client.get("/api/audit.csv").text.splitlines() if "1+1" in ln)
+    assert ",'=1+1," in line
+    assert csvsafe.row(["=A1", "+x", "-x", "@x", "\tx", " =x", "-5", "+1,5", "-3.2e4", "a=b", "", None, 7]) == \
+        ["'=A1", "'+x", "'-x", "'@x", "'\tx", "' =x", "-5", "+1,5", "-3.2e4", "a=b", "", None, 7]
+
+
 def test_audit_trail(client: TestClient) -> None:
     _setup(client)
     client.put("/api/settings/email", json={"own_domains": ["grupoejemplo.example"], "brands": ["grupoejemplo"]},
                headers=H)
-    client.post("/api/users", json={"username": "analista", "password": "Analista-1"}, headers=H)
+    client.post("/api/users", json={"username": "analista", "password": "Portatil-gris-7"}, headers=H)
     client.post("/api/auth/logout", headers=H)
     client.post("/api/auth/login", json={"username": "analista", "password": "mal"}, headers=H)
-    client.post("/api/auth/login", json={"username": "admin", "password": "Adm1n-pass!"}, headers=H)
+    client.post("/api/auth/login", json={"username": "admin", "password": "Adm1n-pass-77"}, headers=H)
     entries = client.get("/api/audit").json()["entries"]
     acts = [(e["user"], e["action"]) for e in entries]
     assert ("admin", "set the admin password (first start)") in acts
@@ -145,7 +256,7 @@ def test_audit_trail(client: TestClient) -> None:
     settings_e = next(e for e in entries if e["action"] == "changed settings")
     assert settings_e["detail"] == "fields: brands, own_domains"
     raw = (Path(audit._path())).read_text()
-    assert "Analista-1" not in raw and "Adm1n-pass!" not in raw          # never a password
+    assert "Portatil-gris-7" not in raw and "Adm1n-pass-77" not in raw          # never a password
     csv = client.get("/api/audit.csv?user=analista").text
     assert csv.splitlines()[0].startswith("time,user,action") and "failed sign-in" in csv
 
@@ -167,14 +278,14 @@ def test_sessions_stored_hashed_and_scrypt(client: TestClient, tmp_path: Path) -
     sess = json.loads((tmp_path / "config" / "sessions.json").read_text())
     assert tok not in sess and len(sess) == 1                           # the file alone signs nobody in
     stored = json.loads((tmp_path / "config" / "users.json").read_text())["users"]["admin"]["hash"]
-    assert stored.startswith("scrypt$") and users.check_password("Adm1n-pass!", stored)
+    assert stored.startswith("scrypt$") and users.check_password("Adm1n-pass-77", stored)
 
 
 def test_reset_admin_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DOCUTRACEX_CONFIG_DIR", str(tmp_path))
-    assert users.main(["reset-admin", "--password", "Primera-1"]) == 0     # creates it on a fresh install
-    assert users.main(["reset-admin", "--password", "Segunda-1"]) == 0
-    assert users.authenticate("admin", "Segunda-1", "t") == "admin"
+    assert users.main(["reset-admin", "--password", "Primera-prueba-1"]) == 0     # creates it on a fresh install
+    assert users.main(["reset-admin", "--password", "Segunda-prueba-1"]) == 0
+    assert users.authenticate("admin", "Segunda-prueba-1", "t") == "admin"
     assert users.main(["reset-admin", "--password", "corta"]) == 1
 
 

@@ -1,3 +1,12 @@
+## 1.429.0 — 2026-12-23 (#552)
+
+**Shared settings are the admin's; stronger sign-in; safer page and exports**
+
+- **Changed for ordinary users**: settings, API keys, YARA rules, Diagnostics reinstalls and the Dynamic switch and images are now changed by the admin role only. Analysing, marking and reporting are still for everyone.
+- New passwords need 12 characters and cannot be an obvious one; the ones already set keep working. Somebody guessing passwords can no longer lock out a user in the browser they normally use.
+- The page only runs its own scripts and cannot be embedded by another site; the unused `/docs` page is gone.
+- Text in CSV exports that a spreadsheet would run as a formula gets a leading apostrophe.
+
 ## 1.428.0 — 2026-12-23 (#551)
 
 **Sturdier service: bounded analysis, protected first start, upload limit**

@@ -14,6 +14,7 @@ import io
 from pathlib import Path
 from typing import Any
 
+from . import csvsafe
 from . import marks as marks_service
 from .storage import CasePaths, read_json
 
@@ -105,7 +106,7 @@ def build_csv(analysis_id: str, cases_dir: Path | None = None) -> str:
     w = csv.DictWriter(buf, fieldnames=COLUMNS, quoting=csv.QUOTE_MINIMAL, lineterminator="\r\n")
     w.writeheader()
     for it in ml.get("items") or []:
-        w.writerow(_row(it, marks))
+        w.writerow(csvsafe.fields(_row(it, marks)))
     return buf.getvalue()
 
 
