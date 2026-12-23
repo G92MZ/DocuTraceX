@@ -237,6 +237,65 @@ a proxy: whoever connects from that address can claim any other.
 client must trust the CA too: installing it in the system is usually enough; for clients made
 with Node (Claude Code and others), set `NODE_EXTRA_CA_CERTS` to the path of `ca.crt`.
 
+On the same machine no certificate is needed: start it with `--host 127.0.0.1` and use
+`http://127.0.0.1:8001/mcp`.
+
+### Clients made with Python
+
+Many keep their own list of CAs and ignore the system's: they go on answering
+`CERTIFICATE_VERIFY_FAILED: self-signed certificate in certificate chain` with the CA installed. Give them a list with
+the public CAs **and** yours. It needs no administrator rights on the client's computer.
+
+**1.** On the machine that runs DocuTraceX, from its folder:
+
+=== "Windows (PowerShell)"
+
+    ```powershell
+    $c = & .\tools\python\python.exe -c "import certifi; print(certifi.where())"
+    cmd /c copy /b "$c"+"config\tls\ca.crt" docutracex-bundle.pem
+    ```
+
+=== "Linux / macOS"
+
+    ```bash
+    cat "$(tools/python/bin/python3 -c 'import certifi; print(certifi.where())')" config/tls/ca.crt > docutracex-bundle.pem
+    ```
+
+**2.** Copy `docutracex-bundle.pem` (it holds no key) to the client's computer and set the environment variable
+`SSL_CERT_FILE` to its path; for clients that use `requests`, `REQUESTS_CA_BUNDLE`. Close the client completely and
+open it again.
+
+The variable applies to every Python program of that user. Do not point it to `ca.crt` alone: they would stop trusting
+the public sites. On a network whose proxy inspects HTTPS, those programs may need the company's CA in the file too.
+
+### MCP without encryption
+
+When the client cannot be made to trust the CA, `DOCUTRACEX_TLS=off` serves the MCP over plain `http://`. `--http` in the
+command only means that it is served over the network: it does not turn HTTPS off.
+
+=== "Windows (PowerShell)"
+
+    ```powershell
+    $env:DOCUTRACEX_TLS="off"
+    $env:PYTHONPATH="<DocuTraceX>"; $env:DOCUTRACEX_CASES_DIR="<DocuTraceX>\cases"
+    & "<DocuTraceX>\tools\python\python.exe" -m docutracex.mcp_server --http --host 0.0.0.0 --port 8001
+    ```
+
+=== "Linux / macOS"
+
+    ```bash
+    DOCUTRACEX_TLS=off PYTHONPATH=<DocuTraceX> DOCUTRACEX_CASES_DIR=<DocuTraceX>/cases \
+      <DocuTraceX>/tools/python/bin/python3 -m docutracex.mcp_server --http --host 0.0.0.0 --port 8001
+    ```
+
+The client's URL is then `http://<IP>:8001/mcp`, with the same `Authorization` header. The variable lasts as long as that
+console: the web app, started in another one, stays on HTTPS.
+
+!!! warning "Only on a network you fully trust"
+    The token and what the client reads of your cases cross the network unencrypted: whoever sees that traffic can copy
+    the token and read every case. Limit the port to the client's address in the firewall (`remoteip=<client's IP>`), and
+    make a new token when you go back to HTTPS.
+
 ## Problems
 
 | | |
@@ -244,5 +303,6 @@ with Node (Claude Code and others), set `NODE_EXTRA_CA_CERTS` to the path of `ca
 | `ERR_CERT_AUTHORITY_INVALID` | the CA is not trusted on this computer, or the browser was not restarted |
 | `ERR_CERT_COMMON_NAME_INVALID` | the address typed is not in the certificate (a new IP or name): restart DocuTraceX |
 | `ERR_EMPTY_RESPONSE`, `ERR_CONNECTION_RESET` | the address says `http://`: use `https://` |
+| `CERTIFICATE_VERIFY_FAILED` in an MCP client | it does not trust the CA: [MCP over HTTP](#mcp-over-http) |
 | It does not answer from another computer | the [firewall](#4-open-the-firewall), or it started on `127.0.0.1` (the console says so) |
 | *no HTTPS certificate … listening on this computer only* | the portable Python is missing: run `python install.py` |

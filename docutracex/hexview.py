@@ -147,6 +147,7 @@ def search(target: Path, mode: str, query: str, start: int = 0, max_hits: int = 
     try:
         r = subprocess.run([sys.executable, "-c", code, str(target), rx.pattern.hex(),
                             str(int(rx.flags & (re.I | re.S | re.M))), str(max(0, start)), str(max_hits)],
+                           stdin=subprocess.DEVNULL,        # over MCP stdio, ours is the client's channel
                            capture_output=True, text=True, timeout=REGEX_TIMEOUT)
     except subprocess.TimeoutExpired:
         return {"hits": [], "truncated": False, "error": f"pattern took longer than {REGEX_TIMEOUT}s — simplify it"}

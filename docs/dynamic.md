@@ -265,7 +265,7 @@ Each finished run keeps, in `<case>/dynamic/<task id>/`:
 
 The **Trace** button in the Dynamic tab shows it (category filters, search over the calls, downloads). The
 Markdown export and the HTML / PDF report get a *Dynamic analysis* section with all of it, and the AI chat /
-MCP server a `get_dynamic` tool. `samples/windows-pe/sample_dynamic_inert.exe` exercises it end to end.
+MCP server a `get_dynamic` tool (what is too long for its first answer is asked for by name: `part=timeline`). `samples/windows-pe/sample_dynamic_inert.exe` exercises it end to end.
 
 ## Hardening checks
 

@@ -91,7 +91,9 @@ PYTHONPATH=<DocuTraceX> DOCUTRACEX_CASES_DIR=<DocuTraceX>/cases \
 `--host 0.0.0.0` listens on every interface and accepts connections by IP or host name;
 `--host 127.0.0.1` (the default) keeps it on this machine, over plain `http://`. On start it prints the
 URL and how to get a token. On the network it uses the web app's
-[HTTPS certificate](../https.md#mcp-over-http), whose CA the client has to trust.
+[HTTPS certificate](../https.md#mcp-over-http), whose CA the client has to trust: if it answers
+`CERTIFICATE_VERIFY_FAILED`, see [how to do it](../https.md#mcp-over-http), or serve it
+[without encryption](../https.md#mcp-without-encryption).
 
 !!! warning "Use `--http`, not your own script"
     The token is checked by `python -m docutracex.mcp_server --http`. A hand-written script that
@@ -136,14 +138,20 @@ with no restart, and nobody else's changes. It also stops when the user is disab
     The single token of the installation (`config/mcp_token.txt`) no longer works: each person makes
     theirs and puts it in their client.
 
-All of them use the same **read-only** tools: case summary, findings with your marks, IOCs, any
-analysis result, functions and their pseudocode, decrypted data, the nested tree, ML results,
-network checks, the registry, **C2** (`get_c2`: every configuration with all its fields, YARA rule
-names, provenance and marks, how each extractor did; `get_c2_raw`: each extractor's raw output per
-object) and **YARA** (`get_yara`: hits with matched strings, the bytes around them, the rule source
-and your mark; `list_yara_rules`: the ruleset and the C2 family rule sets). `list_modules` lists
-every result file of a case. None can modify a case or reach the network; the endpoint is only
-called when you ask, and its key stays in your browser.
+All of them use the same **read-only** tools. None can modify a case or reach the network; the endpoint is
+only called when you ask, and its key stays in your browser.
+
+| To read | Tools |
+|---|---|
+| The case | `list_cases`, `case_summary`, `get_findings` (with your marks), `get_iocs`, `list_modules` (everything the case has), `search_case` (a text in all of it: results, dynamic traces, code, scripts, tool outputs) |
+| Results of the analyses | `get_module` (any module's result; `child` for a Nested child's own), `get_nested_tree`, `get_decrypted`, `get_ml`, `get_network_checks` |
+| Binaries | `list_code_objects`, `get_code_overview` (imported APIs, strings, capabilities, crypto, Go types…), `list_functions`, `get_function`, `get_call_graph` (how it reaches its sensitive code), `get_program_source` (the whole program in C), `get_dotnet_source` (the C# of the methods you decompiled in the .NET tab) |
+| Dynamic runs | `get_dynamic`: summary, highlights and API calls; `part` gives a long part of the trace whole (timeline, strings in memory, registry…) |
+| Threat intelligence | `get_c2` (every configuration with all its fields), `get_c2_raw` (each extractor's raw output), `get_yara` (hits, matched strings, rule source), `list_yara_rules`, `get_reputation`, `get_own_reputation` (the indicators you looked up with no case) |
+| Registry | `query_registry`: SQL, search, browse |
+| Files | `read_case_text` (lists the files of the case and gives one whole: recovered scripts, complete tool outputs) and `read_case_bytes` (the Hex tab: bytes, search, decoding, structure) |
+
+The files a client can read are the evidence and what was taken out of it; nothing outside the case.
 
 **Over MCP nothing is cut.** Every answer comes whole — no text clipped, no list capped — in pages of
 about 40,000 characters (MCP clients refuse larger tool results): when `next_offset` is not null the
