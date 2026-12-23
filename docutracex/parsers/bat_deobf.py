@@ -24,6 +24,9 @@ import re
 from typing import Any
 
 _MAX_PASSES = 40
+# A variable whose value names itself (``set a=%a%…%a%``), or two that name each other, double the text at every
+# pass: gigabytes in a few of them. Past this size the text says nothing new, and the last sound one is kept.
+_MAX_GROWTH = 1 << 20
 _SET = re.compile(r'(?im)^[\s@]*set\s+(?:/a\s+)?"?([A-Za-z_][\w#@$]*)=([^"\r\n]*)"?\s*$')
 _VAR_PCT = re.compile(r"%([A-Za-z_][\w#@$]*)((?::~[\-\d, ]+|:[^%=]*=[^%]*)?)%")
 _VAR_BANG = re.compile(r"!([A-Za-z_][\w#@$]*)((?::~[\-\d, ]+|:[^!=]*=[^!]*)?)!")
@@ -183,15 +186,22 @@ def _quote_noise(code: str) -> tuple[str, int]:
     return re.subn(r'(?<=[A-Za-z0-9.\\])""(?=[A-Za-z0-9.\\])', "", code)
 
 
-def _substitute(code: str, env: dict[str, str]) -> tuple[str, int]:
-    n = 0
+class _TooBig(Exception):
+    pass
+
+
+def _substitute(code: str, env: dict[str, str], room: int = _MAX_GROWTH) -> tuple[str, int]:
+    n = grown = 0
 
     def repl(m: re.Match) -> str:
-        nonlocal n
+        nonlocal n, grown
         out = _expand_token(m.group(1), m.group(2), env)
         if out is None:
             return m.group(0)
         n += 1
+        grown += len(out) - len(m.group(0))
+        if grown > room:
+            raise _TooBig
         return out
 
     code = _VAR_PCT.sub(repl, code)
@@ -203,6 +213,7 @@ def deobfuscate(code: str) -> dict[str, Any]:
     original = code or ""
     cur = original
     methods: list[str] = []
+    limit = 2 * len(original) + _MAX_GROWTH
     for _ in range(_MAX_PASSES):
         before = cur
         new, c = _strip_carets(cur)
@@ -219,7 +230,10 @@ def deobfuscate(code: str) -> dict[str, Any]:
                     methods.append(name)
         env = _collect_env(cur)
         if env:
-            new, c = _substitute(cur, env)
+            try:
+                new, c = _substitute(cur, env, limit - len(cur))
+            except _TooBig:
+                break
             if c and new != cur:
                 cur = new
                 if "set-var expansion" not in methods:

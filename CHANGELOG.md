@@ -1,3 +1,11 @@
+## 1.439.1 — 2026-12-23 (#569)
+
+**Bundles with many binaries and large installers finish, in a fraction of the time and memory**
+
+- Cobalt Strike search: each clean DLL takes seconds instead of up to two minutes. The results are the same.
+- An installer that brings its own Python no longer spends the C2 step on thousands of compiled Python files, icons and time-zone tables.
+- Batch files whose variables name themselves no longer fill the memory: one 67 MB installer needed over 6 GB and now stays under 1 GB.
+
 ## 1.439.0 — 2026-12-23 (#568)
 
 **PyInstaller programs run in Dynamic, and the files hidden in them are analysed**
