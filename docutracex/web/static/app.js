@@ -40,8 +40,8 @@ const FORMATS = [
     exts: [".js", ".jse", ".vbs", ".vbe", ".ps1", ".psm1", ".bat", ".cmd", ".hta", ".wsf", ".sct", ".html", ".svg", ".mht", ".py", ".pyc"],
     title: "JavaScript, VBScript, PowerShell, batch, HTA/WSF/HTML and Python (.py/.pyc: decompiled/disassembled): deobfuscated and scanned for malicious behaviour" },
   { name: "Shortcuts", color: "#2aa198", glyph: "LNK",
-    exts: [".lnk", ".url", ".website"],
-    title: "Windows shortcuts: target, arguments and metadata parsed; the launched command runs through the scripting engine (LOLBins, hidden windows, UNC icon NTLM leaks, remote-file URLs)" },
+    exts: [".lnk", ".url", ".website", ".rdp", ".library-ms", ".settingcontent-ms", ".appinstaller", ".iqy"],
+    title: "Windows shortcuts: target, arguments and metadata parsed; the launched command runs through the scripting engine (LOLBins, hidden windows, UNC icon NTLM leaks, remote-file URLs). Also the small files that act like one: Remote Desktop, Explorer libraries and searches, themes, app installers, Excel web queries" },
   { name: "Java", color: "#e76f51", glyph: "JAR",
     exts: [".jar", ".war", ".ear", ".class", ".jsp"],
     title: "Java archives and classes: MANIFEST, web.xml, signing, nested jars, and .class/JSP scanned for malicious behaviour (constant pool, or decompiled with CFR); JSP webshells, JNDI/Log4Shell, deserialization" },
@@ -2679,9 +2679,12 @@ function paneShortcut(scm) {
         ["File", it.file], ["Target", it.target], ["Arguments", it.arguments],
         ["Command", it.command], ["Working dir", it.working_directory],
         ["Icon", it.icon_location], ["Show", it.show_command],
-        ["Size", it.file_size != null ? `${it.file_size} bytes` : ""],
+        ["Size of the shortcut", it.shortcut_size ? `${it.shortcut_size} bytes` : ""],
+        ["Size of its target", it.file_size ? `${it.file_size} bytes` : ""],
         ["Description", it.description], ["Creating machine ID", it.machine_id],
       ]);
+    } else if (it.kind === "bait") {
+      rows = kv([["File", it.file], ...(it.fields || [])]);
     } else {
       rows = kv([
         ["File", it.file], ["URL", it.url], ["Icon file", it.icon_file],
@@ -2689,7 +2692,7 @@ function paneShortcut(scm) {
       ]);
     }
     const err = it.error ? `<p class="bad-text">${escapeHtml(it.error)}</p>` : "";
-    return `<div class="sub-item"><div class="hint-line">${escapeHtml(it.kind === "lnk" ? "Shell Link (.lnk)" : "Internet shortcut (.url)")}</div>
+    return `<div class="sub-item"><div class="hint-line">${escapeHtml(it.kind === "lnk" ? "Shell Link (.lnk)" : it.kind === "bait" ? it.label : "Internet shortcut (.url)")}</div>
       ${rows}${err}${fingerprintsTable(it.fingerprints, "lnk fingerprint")}${netFindingsList(it.findings || [])}</div>`;
   }).join("");
   return `<p class="hint-line">Windows shortcut — target and metadata parsed; the launched command is run through the scripting engine.</p>${parts}`;

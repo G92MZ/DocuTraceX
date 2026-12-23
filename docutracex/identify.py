@@ -67,7 +67,8 @@ _EXT_FAMILY: dict[str, str] = {
     )},
     # Windows shortcuts: analysed by the shortcut engine (target + metadata,
     # command fed to the scripting engine)
-    **{e: "shortcut" for e in (".lnk", ".url", ".website")},
+    **{e: "shortcut" for e in (".lnk", ".url", ".website", ".rdp", ".library-ms", ".searchconnector-ms", ".search-ms", ".settingcontent-ms",
+                               ".scf", ".theme", ".appinstaller", ".application", ".iqy")},
     # Java archives and class/JSP files: ZIP containers extracted + recursed,
     # with Java-aware analysis (manifest, constant pool, JSP, signing).
     **{e: "java" for e in (".jar", ".war", ".ear", ".class", ".jsp", ".jspx", ".jspf")},
@@ -293,9 +294,9 @@ def classify_discrepancy(
         status = _INCONCLUSIVE
         detail = "Detected as a generic compound file consistent with the extension."
     elif exp == "shortcut" and det == "text":
-        # .url/.website are INI text files; libmagic sees text/* — a match.
+        # .url / .rdp / .library-ms… are INI or XML text; libmagic sees text/* — a match.
         status = _MATCH
-        detail = "Text-based internet shortcut consistent with the extension."
+        detail = "Text-based shortcut consistent with the extension."
     elif exp == "binary" and (det == "ole" or mime in _GENERIC):
         # .msi is an OLE/CFB compound file; the generic compound signature fits.
         status = _INCONCLUSIVE

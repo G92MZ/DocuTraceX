@@ -362,56 +362,141 @@ Beyond the static rules above, the scripting engine uses real analysis tools (pr
 
 Two families carry executable intent in structure rather than in a script body; they are parsed for that structure and **their embedded command line is fed to the scripting engine above** (deobfuscated and matched against the full catalogue), so a shortcut or MSI that launches PowerShell lights up the same `ps_*` rules as a standalone script.
 
-**Shortcuts** (`.lnk` via the own MS-SHLLINK reader; `.url`/`.website` as INI text), module `shortcut`:
+A rule with two severities chooses by what it finds. The installers' custom actions and the shortcuts' targets are judged by the command: a console or a program of the product is ordinary, a script host pointed at the temporary folder or at the internet is not.
 
-| Rule | Severity | ATT&CK | Behaviour |
+<!-- files:begin (python scripts/rules_doc.py) -->
+
+### Shortcuts and the files that act like one (31)
+
+| Rule | Severity | ATT&CK | What it says |
 |---|---|---|---|
-| `shortcut_double_extension` | high | T1036.007 | name disguised as a document (`invoice.pdf.lnk`) |
-| `lnk_lolbin_target` | high | T1204.002 | shortcut target is a LOLBin / shell |
-| `lnk_hidden_window` | medium | T1564.003 | hidden/minimised window |
+| `excel_web_query` | high / low | T1559.002 | Excel asks this address for the cells of the sheet (a SharePoint list) / , which can come with a command (DDE) |
+| `icon_leaks_credentials` | high | T1187 | takes an icon or picture from another computer: opening the folder is enough to send the user's Windows credentials (NTLM hash) |
+| `library_remote_location` | high | T1187 | shows a folder of another computer as if it were local; just seeing the file sends the user's Windows credentials (NTLM hash) |
+| `lnk_appended_data` | high | T1027.009 | … bytes after the shortcut's last block (offset …): a payload a command in the arguments can carve out |
+| `lnk_appended_payload` | high | T1027.009 | unusually large shortcut (… bytes): it may carry a payload |
+| `lnk_fake_description` | high | T1036 | its description imitates the box Explorer shows for a document (type, size, date) |
 | `lnk_icon_spoof` | high | T1036.008 | icon disguises the shortcut as a document |
-| `lnk_appended_payload` | high | T1027.009 | unusually large `.lnk` (possible appended payload) |
-| `url_remote_file_target` | high | T1105 | `.url` points to a remote file (WebDAV/SMB) |
-| `url_protocol_handler` | high | T1218 | abused protocol handler (`search-ms:`, `ms-…:`…) |
-| `url_unc_icon_ntlm` | high | T1187 | `IconFile` on a UNC path (forced SMB auth / NTLM theft) |
+| `lnk_lolbin_target` | high / low | T1204.002 | shortcut to a Windows shell (an ordinary console) / or program that runs other code, with a command |
+| `lnk_opens_folder_too` | high | T1091 | opens the folder or document the user expects and runs something else next to it (USB worm) |
+| `lnk_reads_itself` | high | T1027.012 | the command looks for the shortcut itself: a payload is hidden in it |
+| `lnk_remote_icon` | high | T1187 | takes its icon from another computer: seeing the folder is enough to send the user's Windows credentials (NTLM hash) |
+| `lnk_remote_target` | high / medium | T1105 | takes what it opens from another computer over WebDAV / (network share) |
+| `lnk_truncated_string` | high | T1027 | a text field longer than Windows reads: what follows it is taken as the next field (the arguments shown by Explorer are not the ones run) |
+| `rdp_shares_computer` | high | T1219 | connects to … and hands over … of this computer (malicious Remote Desktop file) |
+| `settingcontent_command` | high | T1204.002 | a settings shortcut that runs a command |
+| `shortcut_double_extension` | high | T1036.007 | double extension disguises the shortcut as a document |
+| `theme_screensaver` | high | T1546.002 | the theme installs a screen saver, which is a program |
 | `url_executable_target` | high | T1204.001 | points to an executable/script payload |
+| `url_protocol_handler` | high | T1218 | uses a protocol handler often abused for execution |
+| `url_remote_file_target` | high | T1105 | internet shortcut points to a remote file (WebDAV/SMB) |
+| `url_remote_workdir` | high | T1574 | works from a folder of another computer: the program it opens, even one of Windows, loads its parts from there |
+| `url_unc_icon_ntlm` | high | T1187 | IconFile on a UNC path — forces SMB auth (NTLM hash theft) |
+| `app_installer_remote` | medium | T1204.002 | installs the application '…' from the internet (publisher: …) |
+| `clickonce_remote` | medium | T1127.002 | installs and starts the application '…' from the internet (ClickOnce) |
+| `lnk_hidden_window` | medium | T1564.003 | runs with a hidden/minimized window |
+| `lnk_padded_arguments` | medium | T1027 | arguments start with … blank characters, which push the command out of view in the shortcut's Properties |
+| `lnk_script_target` | medium | T1204.002 | opens a script |
+| `rdp_outside_server` | medium | T1021.001 | Remote Desktop to a server outside the organisation: …, with … |
+| `rdp_remote_app` | medium | T1036 | shows only one window of the remote computer, called '…': it looks like a local program |
+| `url_archive_target` | medium | T1204.001 | points to a compressed file or disk image |
+| `url_odd_host` | medium | T1102 | leads to a bare address or a temporary tunnel |
 
-**Binaries / PE** (`.msi` via olefile; PE images triaged), module `msi`:
+### Installers (MSI) (14)
 
-| Rule | Severity | ATT&CK | Behaviour |
+| Rule | Severity | ATT&CK | What it says |
 |---|---|---|---|
-| `msi_custom_action` | high | T1218.007 | `CustomAction` table — runs code during install |
-| `msi_install_sequence` | medium | — | install-sequence tables schedule custom actions |
-| `msi_embedded_binary` | high | T1027.009 | embedded `Binary`/stream payload(s) |
-| `msi_embedded_cab` | medium | T1027 | embedded CAB archive(s) |
-| `msi_lolbin_string` | high | T1218.007 | installer string references a LOLBin / shell |
+| `msi_decoy_installer` | high | T1036 | installs another MSI as a decoy while it runs its own payload: … |
+| `msi_embedded_interpreter` | high | T1059 | embedded … interpreter (…) shipped and run by the installer on '…' (stream …) — a script in disguise, whatever its extension |
+| `msi_not_ole` | high | — | file is not a valid MSI/OLE compound file |
+| `msi_run_key` | high / medium | T1547.001 | writes a Run key: … :: … |
+| `msi_runs_from_user_folder` | high / medium | T1218.007 | puts … in … and starts it, and again at every sign-in (Run key): products are not installed this way |
+| `msi_shortcut_command` | high | T1547.009 | shortcut … runs a command |
+| `msi_custom_action` | medium | T1218.007 | … custom action(s); the riskiest: … / only the installer builder's own (folders, prerequisites, properties) |
+| `msi_lolbin_string` | medium | T1218.007 | string references a LOLBin / shell |
+| `msi_only_dll_in_user_folder` | medium | T1218.011 | all it installs is a DLL in …: … |
 | `msi_suspicious_api` | medium | T1059 | download/exec indicators in the installer strings |
-PE images (`.exe`/`.dll`/…) get static triage with **pefile** (header, sections/entropy, imports, resources, signing) — not disassembly or unpacking:
+| `msi_embedded_binary` | low | T1027.009 | embedded Binary/stream file(s) (where installers keep their helpers and pictures): … |
+| `msi_embedded_cab` | info | T1027 | embedded CAB archive(s): … |
+| `msi_install_sequence` | info | — | install sequence tables schedule custom actions |
+| `msi_dll_sideloading` | varies | T1574.002 | installs … (Windows system library name) in the same folder as …: the program loads it from there instead of System32 (HijackLibs: …); the installer then runs it (…) |
 
-| Rule | Severity | ATT&CK | Behaviour |
+### Windows programs (43)
+
+| Rule | Severity | ATT&CK | What it says |
 |---|---|---|---|
-| `pe_image` | info | T1204.002 | PE triaged (type, arch, subsystem, compile date) |
-| `pe_not_pe` | medium | T1036 | PE extension without an `MZ` header (masquerade) |
-| `pe_malformed` | medium | T1027 | PE header present but malformed (anti-analysis) |
-| `pe_packed` | high | T1027.002 | high-entropy sections — likely packed/encrypted |
-| `pe_packer_section` | high | T1027.002 | known packer section name (UPX/ASPack/…) |
-| `pe_section_wx` | medium | T1027 | section writable AND executable (self-modifying) |
-| `pe_entrypoint_section` | medium | T1027 | entry point outside `.text` (packer/anomaly) |
-| `pe_inject_imports` | high | T1055 | process-injection APIs (VirtualAlloc/WriteProcessMemory/…) |
-| `pe_net_imports` | high | T1105 | network/download APIs (URLDownloadToFile/WinHTTP/…) |
-| `pe_exec_imports` | high | T1106 | process/command execution APIs (WinExec/CreateProcess/…) |
-| `pe_dynamic_resolve` | medium | T1027 | dynamic API resolution (LoadLibrary+GetProcAddress) |
-| `pe_crypto_imports` | medium | T1027 | crypto APIs (payload decryption) |
-| `pe_antidebug_imports` | medium | T1622 | anti-debug APIs (IsDebuggerPresent/…) |
-| `pe_persist_imports` | medium | T1547.001 | registry/persistence APIs |
-| `pe_cred_imports` | high | T1555 | credential-access APIs (CryptUnprotectData/…) |
-| `pe_no_imports` | medium | T1027.002 | no readable imports (packed / shellcode stub) |
-| `pe_tls_callback` | medium | T1574 | TLS callback (runs before the entry point) |
-| `pe_embedded_pe` | high | T1027.009 | an embedded PE in resources (dropper carrying a payload) |
-| `pe_overlay` | low | — | overlay data appended after the last section |
-| `pe_signed` | info | — | carries an Authenticode signature (not verified) |
-| `pe_timestamp_anomaly` | low | — | zero / future / pre-2000 compile timestamp |
-| `pe_masquerade` | medium | T1036 | version-info OriginalFilename ≠ the file name |
+| `pe_crash_system` | high | T1529 | can bring the system down on purpose |
+| `pe_cred_imports` | high | T1003 | reads the secrets Windows keeps (LSA, SAM, the vault) |
+| `pe_download_run` | high | T1105 | downloads a file and runs programs |
+| `pe_driver_load` | high | T1543.003 | loads kernel drivers directly |
+| `pe_embedded_pe` | high / medium / low | T1027.009 | embedded PE in a resource of a binary with a valid Authenticode signature — normal for installers and bootstrappers; what it carries is analysed as a child |
+| `pe_inject_imports` | high | T1055 | can write into another process and run there (injection / hollowing) |
+| `pe_masquerade` | high / medium | T1036, T1036.005 | OriginalFilename '…' differs from the file name '…' |
+| `pe_packed` | high | T1027.002 | …/… sections have high entropy (≥7.2) — likely packed/encrypted |
+| `pe_pdb_words` | high | T1587.001 | the project it was built from says what it is ('…') |
+| `pe_antidebug_imports` | medium | T1622 | looks for a debugger |
+| `pe_data_after_signature` | medium | T1027 | … bytes appended after the Authenticode signature — outside what the signature covers (configuration stamped on a signed installer, or content added to a signed file) |
+| `pe_dpapi_imports` | medium | T1555 | decrypts data protected for the user (how browsers keep passwords) |
+| `pe_dump_imports` | medium | T1003.001 | can dump the memory of other processes |
+| `pe_encrypt_files_imports` | medium | T1486 | walks every drive, encrypts and renames or deletes |
+| `pe_encrypted_resource` | medium | T1027.009 | resource … (… KB) looks encrypted (entropy …): possibly a hidden payload |
+| `pe_entrypoint_section` | medium | T1027 | entry point is in section '…', not .text (packer/anomaly) |
+| `pe_few_imports` | medium | T1027.002 | only … imported functions, GetProcAddress among them: the real ones are found when it runs (packed or hidden) |
+| `pe_malformed` | medium | T1027 | PE header present but malformed (…) — possible anti-analysis |
+| `pe_memory_only_code` | medium | T1027.002 | section '…' is executable and empty in the file: its code is unpacked there when it runs |
+| `pe_no_imports` | medium | T1027.002 | no readable imports (packed, or imports resolved dynamically / shellcode stub) |
+| `pe_not_pe` | medium | T1036 | '…' is not a PE image (no MZ header) — possible masquerade |
+| `pe_odd_sections` | medium | T1027 | section names that no compiler gives (unreadable, blank or repeated): a packer or a protector changed them |
+| `pe_packer_section` | medium | T1027.002 | section '…' is named the way … does (packed or protected program) |
+| `pe_section_wx` | medium | T1027 | section '…' is writable AND executable (self-modifying / unpacking) |
+| `pe_service_imports` | medium | T1543.003 | creates services |
+| `pe_spy_imports` | medium | T1056.001 | records the keyboard and the window in use |
+| `pe_token_imports` | medium | T1134 | takes the identity of other users or processes (tokens) |
+| `pe_crypto_imports` | low | T1027 | encryption functions |
+| `pe_dynamic_resolve` | low | T1106 | finds functions at run time |
+| `pe_exec_imports` | low | T1106 | starts programs or commands |
+| `pe_memory_imports` | low | T1106 | asks for memory where code can run |
+| `pe_net_imports` | low | T1071 | network functions |
+| `pe_overlay` | low | — | overlay data appended after the last section (… bytes, not counting the Authenticode signature) |
+| `pe_persist_imports` | low | T1112 | writes the registry |
+| `pe_process_imports` | low | T1057 | lists the running processes |
+| `pe_screen_imports` | low | T1113 | can copy the screen |
+| `pe_timestamp_anomaly` | low | — | suspicious compile timestamp (…) |
+| `pe_tls_callback` | low | T1574 | TLS callback(s) present — code runs before the entry point (anti-debug/early exec) |
+| `pe_dll_export` | info | — | DLL exports a likely entry: … |
+| `pe_floss_strings` | info | — | FLOSS extracted … string(s): … static, … decoded, … stack, … tight |
+| `pe_image` | info | T1204.002 | PE … (…, …, … bytes, compiled …) |
+| `pe_signed` | info | — | carries an Authenticode signature (not verified here) |
+| `pe_capa_capability` | varies | — | capa: … […] |
+
+### Structure of programs (PE, ELF, Mach-O) with LIEF (22)
+
+| Rule | Severity | ATT&CK | What it says |
+|---|---|---|---|
+| `lief_elf_memfd_exec` | high | T1620 | ELF runs programs that only exist in memory (memfd_create) |
+| `lief_elf_preload_rootkit` | high | T1574.006 | library that replaces functions of the system (readdir…) and calls the real ones: it hides files or processes (LD_PRELOAD rootkit) |
+| `lief_elf_remote_shell` | high | T1059.004 | ELF ties a network connection to a program it starts (socket, dup2, exec): a remote shell |
+| `lief_forwarded_exports` | high / low | T1574.001 | … of its … functions are handed to '…': a proxy DLL (side-loading) / … forwarded export(s): … |
+| `lief_signature_invalid` | high | T1553.002 | Authenticode signature does NOT verify (…) — tampered, or a copied/forged signature |
+| `lief_elf_packed` | medium | T1027.002 | ELF looks packed (no section table, or high-entropy sections) |
+| `lief_elf_ptrace` | medium | T1055.008 | ptrace (injection / anti-debug) |
+| `lief_elf_rpath` | medium | T1574.006 | RPATH/RUNPATH points to a writable or relative location (library hijacking) |
+| `lief_manifest_autoelevate` | medium | T1548.002 | manifest sets autoElevate=true (UAC auto-elevation / bypass pattern) |
+| `lief_overlay_encrypted` | medium | T1027 | high-entropy overlay (… bytes, entropy …) — appended encrypted/compressed payload |
+| `lief_checksum_mismatch` | low | — | PE header checksum … does not match the file (…) — modified after linking (patched/packed) |
+| `lief_elf_exec` | low | T1059.004 | process execution |
+| `lief_elf_hide` | low | T1129 | dynamic loading |
+| `lief_elf_net` | low | T1071 | networking |
+| `lief_elf_privesc` | low | T1548.001 | set uid/gid |
+| `lief_macho_unsigned` | low | — | Mach-O has no code signature |
+| `lief_manifest_admin` | low | T1548 | manifest requests administrator rights (requireAdministrator) |
+| `lief_tls_callbacks` | low | T1574 | … TLS callback(s) run before the entry point: … |
+| `lief_elf` | info | — | ELF … (…, …), statically linked, stripped |
+| `lief_macho` | info | — | Mach-O … (…) |
+| `lief_pdb_path` | info | — | PDB debug path: … — build host/project names (attribution) |
+| `lief_signature_valid` | info | — | Authenticode signature verifies (integrity) — signer: … |
+
+<!-- files:end -->
 
 With **FLOSS** provisioned (optional) the obfuscated/stack strings it decodes are mined for IOCs (`pe_floss_strings`).
 

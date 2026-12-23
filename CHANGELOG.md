@@ -1,3 +1,12 @@
+## 1.456.0 — 2026-12-23 (#587)
+
+**Programs, installers and shortcuts: rules reviewed, and Remote Desktop files, Explorer libraries and others are now read**
+
+- New files read as shortcuts: `.rdp`, `.library-ms`, `.searchConnector-ms`, `.settingcontent-ms`, `.scf`, `.theme`, `.appinstaller`, `.application`, `.iqy` and `desktop.ini`. A Remote Desktop file that hands your disks to an outside server, or a library that leaks the Windows credentials, is a high finding.
+- Programs: the import rules work again (they were being lost) and say what the program can do; commands kept inside a program are found by the same rules as in a script; packers, code that only exists in memory, names that imitate a document and project paths that give the program away.
+- Installers: what each action runs is judged by its command. New: a product installed and started from the temporary or user folder, and a real installer used as a decoy.
+- Shortcuts: an ordinary console or a shortcut to a large program is no longer high. New: icon or target on another computer, a payload inside the shortcut itself, a false description.
+
 ## 1.455.0 — 2026-12-23 (#586)
 
 **Script rules reviewed one by one, and 110 new ones for commands**

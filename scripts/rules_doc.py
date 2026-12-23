@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import ast
+import re
 import sys
 from pathlib import Path
 
@@ -15,6 +17,11 @@ if str(ROOT) not in sys.path:
 
 DOC = ROOT / "docs" / "detection-rules.md"
 BEGIN, END = "<!-- rules:begin (python scripts/rules_doc.py) -->", "<!-- rules:end -->"
+F_BEGIN, F_END = "<!-- files:begin (python scripts/rules_doc.py) -->", "<!-- files:end -->"
+# the engines whose rules are written next to the code that finds them
+FILES = [("Shortcuts and the files that act like one", ["shortcut", "bait_files"]), ("Installers (MSI)", ["msi"]),
+         ("Windows programs", ["pe", "pe_rules"]), ("Structure of programs (PE, ELF, Mach-O) with LIEF", ["lief_info"])]
+_SEVERITIES = ("high", "medium", "low", "info")
 
 
 def tables() -> str:
@@ -40,10 +47,59 @@ def tables() -> str:
     return "\n".join(out).rstrip() + "\n"
 
 
+def _words(node: ast.AST) -> str:
+    """The text of a message, with … where the code puts a value."""
+    if isinstance(node, ast.Constant):
+        return node.value if isinstance(node.value, str) else ""
+    if isinstance(node, ast.JoinedStr):
+        return "".join(_words(v) if isinstance(v, ast.Constant) else "…" for v in node.values)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return _words(node.left) + _words(node.right)
+    if isinstance(node, ast.IfExp):
+        one, two = _words(node.body), _words(node.orelse)
+        return f"{one} /{'' if two[:1] == ' ' else ' '}{two}" if one.strip() and two.strip() else one or two
+    return "…"
+
+
+def written_in(module: str) -> list[tuple[str, str, str, str]]:
+    """(rule, severities, ATT&CK, message) of every finding a module writes: a call or a tuple that starts with the name of the
+    rule and its severity."""
+    out: dict[str, tuple[set[str], set[str], str]] = {}
+    for node in ast.walk(ast.parse((ROOT / "docutracex" / "parsers" / f"{module}.py").read_text(encoding="utf-8"))):
+        args = node.args if isinstance(node, ast.Call) else node.elts if isinstance(node, ast.Tuple) else []
+        if len(args) < 3 or not (isinstance(args[0], ast.Constant) and isinstance(args[0].value, str) and re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+", args[0].value)):
+            continue
+        found = {n.value for n in ast.walk(args[1]) if isinstance(n, ast.Constant) and n.value in _SEVERITIES} if not isinstance(args[1], ast.Compare) else set()
+        if not found and not isinstance(args[1], (ast.Name, ast.Subscript)):
+            continue
+        rest = list(args[2:]) + [k.value for k in getattr(node, "keywords", [])]
+        attack = {n.value for a in rest for n in ast.walk(a) if isinstance(n, ast.Constant) and isinstance(n.value, str)
+                  and re.fullmatch(r"T\d{4}(?:\.\d{3})?", n.value)}
+        said = next((w for w in map(_words, rest) if len(w.strip(" …")) > 6 and not re.fullmatch(r"T\d{4}(?:\.\d{3})?", w)), "")
+        if not said:
+            continue
+        old = out.get(args[0].value, (set(), set(), ""))
+        out[args[0].value] = (old[0] | found, old[1] | attack, old[2] or said)
+    return [(rid, " / ".join(s for s in _SEVERITIES if s in sev) or "varies", ", ".join(sorted(att)) or "—",
+             re.sub(r"\s+", " ", said).strip()[:220]) for rid, (sev, att, said) in out.items()]
+
+
+def file_tables() -> str:
+    out = []
+    for title, modules in FILES:
+        rows = sorted({r[0]: r for m in modules for r in written_in(m)}.values(), key=lambda r: (_SEVERITIES.index(r[1].split(" / ")[0])
+                                                                                            if r[1] != "varies" else 9, r[0]))
+        out += [f"### {title} ({len(rows)})", "", "| Rule | Severity | ATT&CK | What it says |", "|---|---|---|---|",
+                *("| `{}` | {} | {} | {} |".format(r[0], r[1], r[2], r[3].replace("|", chr(92) + "|")) for r in rows), ""]
+    return "\n".join(out).rstrip() + "\n"
+
+
 def render(text: str) -> str:
-    head, rest = text.split(BEGIN, 1)
-    _old, tail = rest.split(END, 1)
-    return f"{head}{BEGIN}\n\n{tables()}\n{END}{tail}"
+    for begin, end, made in ((BEGIN, END, tables), (F_BEGIN, F_END, file_tables)):
+        head, rest = text.split(begin, 1)
+        _old, tail = rest.split(end, 1)
+        text = f"{head}{begin}\n\n{made()}\n{end}{tail}"
+    return text
 
 
 def main() -> int:

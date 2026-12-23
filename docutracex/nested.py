@@ -264,7 +264,8 @@ def _kind(path: Path, name: str) -> str:
         return "pdf"
     if ext in _EMAIL_EXT:
         return "email"
-    if ext in (".lnk", ".url", ".website"):
+    from .parsers import bait_files
+    if ext in (".lnk", ".url", ".website") or bait_files.handles(name):
         return "shortcut"
     if ext in (".py", ".pyw", ".pyc", ".pyo"):
         return "python"
@@ -573,8 +574,7 @@ def _scan_node(abs_path: Path, name: str, paths: CasePaths, depth: int, chain: s
         elif kind == "shortcut":
             from .parsers import shortcut
             with timed("shortcut"):
-                it = (shortcut.analyze_lnk(abs_path, name) if _ext(name) == ".lnk"
-                      else shortcut.analyze_url(abs_path, name))
+                it = shortcut.analyze_any(abs_path, name)
             mods["shortcut"] = {"module": "shortcut", "items": [it],
                                 "findings": it.get("findings", [])}
             add_findings(it.get("findings"), "shortcut")

@@ -43,7 +43,8 @@ _LOLBIN = re.compile(
 _URL = re.compile(r"(?i)\b(?:https?|ftp)://[^\s\"'<>]{4,300}")
 _SUSP = re.compile(
     r"(?i)(?:DownloadString|DownloadFile|Invoke-Expression|\bIEX\b|FromBase64String|-enc(?:odedcommand)?\b|"
-    r"WScript\.Shell|Shell\.Application|cmd\s*/c|powershell\s|New-Object\s+Net|bypass|hidden|GetObject)")
+    r"WScript\.Shell|Shell\.Application|cmd\s*/c|powershell\s|New-Object\s+Net|"
+    r"-e(?:p|x\w*)\s+bypass|-w(?:in\w*)?\s+hid|GetObject\s*\(\s*[\"']script:)")
 
 # CustomAction type bits (low byte) → what runs. See MSI SDK.
 _CA_SOURCE = {0x00: "directory/property", 0x01: "Binary table", 0x02: "file key", 0x03: "installed file"}
@@ -126,7 +127,7 @@ def _scan_strings(strings: list[str], loc: str) -> list[dict[str, Any]]:
     seen_cmd = False
     for s in strings:
         if _LOLBIN.search(s) and not seen_cmd:
-            out.append(_finding("msi_lolbin_string", "high",
+            out.append(_finding("msi_lolbin_string", "medium",
                                 "string references a LOLBin / shell", loc, s[:400], "T1218.007"))
             # Treat the richest LOLBin string as a command for the scripting engine.
             lang = script_rules.PS if re.search(r"(?i)powershell|pwsh", s) else script_rules.BAT
@@ -180,6 +181,67 @@ _CA_BASE = {1: "DLL in the Binary table", 2: "EXE in the Binary table", 5: "JScr
 _STD_CA_DLL = re.compile(r"(?i)^(?:MSVBDPCADLL|VSDNETCFG|WixCA|WixUIWixca|Wix4.*|InstallShield|ISSetupAllLanguages|"
                          r"aicustact|AICustAct|viewer\.exe|ExternalUICleaner|SoftwareDetector|PowerShellScriptLauncher|"
                          r"ISChainerLauncher|ISBEW64|NetFxCA|UtilCA|IISCA|SqlCA|FirewallCA|DependencyCA|BalExtension)$")
+# a script host or loader pointed at a folder where the user can write, or at the internet
+_CA_LOOSE = re.compile(
+    r"(?i)\b(?:powershell|pwsh|mshta|rundll32|regsvr32|wscript|cscript|cmd|curl|bitsadmin|certutil)\b[^\n]{0,200}"
+    r"(?:\[(?:Local|Common)?AppDataFolder\]|\[TempFolder\]|[\\/](?:AppData|Temp|ProgramData|Users[\\/]Public)[\\/]|%(?:temp|tmp|appdata|localappdata|public|programdata)%|"
+    r"https?://)")
+
+
+_USER_DIRS = {"AppDataFolder": "the user's AppData", "LocalAppDataFolder": "the user's AppData", "TempFolder": "the temporary folder"}
+
+
+def _user_folder(t: dict[str, Any], files: dict[str, str], actions: list[dict[str, Any]], loc: str) -> list[dict[str, Any]]:
+    """Programs the package puts in a folder of the user and starts, and the real installer it runs next to them so that nothing
+    looks odd. A product is installed under Program Files, or under AppData and started from its shortcut."""
+    parent = {str(r.get("Directory") or ""): str(r.get("Directory_Parent") or "") for r in t.get("Directory") or []}
+
+    def root(d: str) -> str:
+        for _ in range(40):
+            if d in _USER_DIRS or not d:
+                return d
+            d = parent.get(d, "")
+        return ""
+    comp_dir = {str(r.get("Component") or ""): str(r.get("Directory_") or "") for r in t.get("Component") or []}
+    where = {str(r.get("File") or ""): comp_dir.get(str(r.get("Component_") or ""), "") for r in t.get("File") or []}
+    loose = {k: root(d) for k, d in where.items() if root(d) in _USER_DIRS}
+    if not loose:
+        return []
+    out: list[dict[str, Any]] = []
+    launched = {k: a for k in loose for a in actions if a["runs"] and files.get(k) and files[k].lower() in a["runs"].lower()
+                and re.search(r"(?i)\.(?:exe|dll|scr|com|js|vbs|ps1|bat|cmd|msi)$", files[k])}
+    runs_key = [str(r.get("Value") or "") for r in t.get("Registry") or []
+                if re.search(r"(?i)\\CurrentVersion\\Run(?:Once)?$", str(r.get("Key") or ""))]
+    kept = [k for k in loose if any(files.get(k, "?").lower() in v.lower() for v in runs_key)]
+    if launched:
+        temp = any(loose[k] == "TempFolder" for k in launched)
+        both = bool(set(kept) & set(launched))
+        what = ", ".join(sorted({files[k] for k in launched})[:4])
+        out.append(_finding("msi_runs_from_user_folder", "high" if temp or both else "medium",
+                            f"puts {what} in {_USER_DIRS[loose[next(iter(launched))]]} and starts it"
+                            + (", and again at every sign-in (Run key)" if both else "") + ": products are not installed this way", loc,
+                            "\n".join(f"{a['action']}: {a['runs'][:200]}" for a in launched.values()), "T1218.007"))
+        real = [k for k, a in launched.items() if re.search(r"(?i)\.msi$|setup|install", files[k])]
+        others = [k for k in launched if k not in real]
+        if real and others:
+            out.append(_finding("msi_decoy_installer", "high", f"runs a real installer ({files[real[0]]}) so that the user sees what they expect, and next to it "
+                                f"{', '.join(files[k] for k in others[:3])}", loc, "", "T1036"))
+    elif all(files.get(k, "").lower().endswith(".dll") for k in files):
+        out.append(_finding("msi_only_dll_in_user_folder", "medium", f"all it installs is a DLL in {_USER_DIRS[next(iter(loose.values()))]}: "
+                            f"{', '.join(files[k] for k in list(loose)[:4])}", loc, "", "T1218.011"))
+    return out
+
+
+def _bad_command(runs: str, base: int) -> bool:
+    """Whether what a custom action runs has hardly any place in an installer. Running a program, a console or a short script has."""
+    if _CA_LOOSE.search(runs):
+        return True
+    lang = (script_rules.PS if re.search(r"(?i)powershell|pwsh", runs) else script_rules.VBS if base in (38, 54) else
+            script_rules.JS if base in (37, 53) else script_rules.BAT)
+    from .vbscript import _CA_ORDINARY
+    return any(h["severity"] == "high" and h["rule"] not in _CA_ORDINARY | {"js_wscript_shell"} for h in script_rules.scan(runs, lang))
+
+
 _PROP = re.compile(r"\[([A-Za-z_][\w.]*)\]")
 
 
@@ -236,7 +298,7 @@ def _custom_actions(path: Path, item: dict[str, Any], loc: str) -> list[dict[str
     """Findings from the CustomAction table read as rows (None when the tables cannot be read)."""
     from . import msidb
     t = msidb.read_tables(path, ("CustomAction", "Property", "File", "Binary", "Shortcut", "Registry",
-                                 "InstallExecuteSequence", "Component"))
+                                 "InstallExecuteSequence", "Component", "Directory"))
     if not t or not (t.get("CustomAction") or t.get("File") or t.get("Property")):
         return None
     props = {str(r.get("Property") or ""): str(r.get("Value") or "") for r in t.get("Property") or []}
@@ -270,10 +332,10 @@ def _custom_actions(path: Path, item: dict[str, Any], loc: str) -> list[dict[str
         sev = "low"
         if base in (1, 2) and _STD_CA_DLL.match(src):
             sev = "info"
-        elif base in (37, 38, 53, 54) or _SUSP.search(runs) or (_LOLBIN.search(runs) and not re.search(
-                r"(?i)\bmsiexec(?:\.exe)?\W+/[ix]\s+\"?\[?[\w\\.:\[\] -]+\.msi", runs)):
+        elif _bad_command(runs, base):
             sev = "high"
-        elif base in (2, 18, 34, 50):
+        elif base in (2, 18, 34, 37, 38, 50, 53, 54) or _SUSP.search(runs) or (_LOLBIN.search(runs) and not re.search(
+                r"(?i)\bmsiexec(?:\.exe)?\W+/[ix]\s+\"?\[?[\w\\.:\[\] -]+\.msi", runs)):
             sev = "medium"
         actions.append({"action": r.get("Action"), "type": typ, "what": what, "runs": runs[:400], "severity": sev})
     item["custom_actions"] = actions[:200]
@@ -297,6 +359,7 @@ def _custom_actions(path: Path, item: dict[str, Any], loc: str) -> list[dict[str
                 {"interpreter": lang, "exe": m.group(1), "file": m.group(2).strip(), "stream": stream, "action": a["action"]})
     out.extend(_sideloading(t, files, actions, loc))
     nested_msi = [a for a in actions if re.search(r"(?i)msiexec(?:\.exe)?\W+/i", a["runs"] or "")]
+    out.extend(_user_folder(t, files, actions, loc))
     if nested_msi and item.get("embedded_interpreters"):
         out.append(_finding("msi_decoy_installer", "high",
                             "installs another MSI as a decoy while it runs its own payload: "
@@ -415,18 +478,18 @@ def analyze_msi(path: Path, rel: str) -> dict[str, Any]:
         item["_strings_sample"] = [s for s in pool_strings if _LOLBIN.search(s) or _URL.search(s)][:50]
         return item
     if "customaction" in low:
-        f.append(_finding("msi_custom_action", "high",
-                          "CustomAction table present — runs code during install", loc,
+        f.append(_finding("msi_custom_action", "medium",
+                          "CustomAction table present, but it cannot be read: something runs during the installation", loc,
                           "", "T1218.007"))
     if {"installexecutesequence", "installuisequence", "adminexecutesequence"} & low:
-        f.append(_finding("msi_install_sequence", "medium",
+        f.append(_finding("msi_install_sequence", "info",
                           "install sequence tables schedule custom actions", loc))
     if "binary" in low or bin_streams:
-        f.append(_finding("msi_embedded_binary", "high",
-                          f"embedded Binary/stream payload(s): {', '.join(bin_streams[:5]) or 'Binary table'}",
+        f.append(_finding("msi_embedded_binary", "low",
+                          f"embedded Binary/stream file(s) (where installers keep their helpers and pictures): {', '.join(bin_streams[:5]) or 'Binary table'}",
                           loc, "", "T1027.009"))
     if cabs:
-        f.append(_finding("msi_embedded_cab", "medium",
+        f.append(_finding("msi_embedded_cab", "info",
                           f"embedded CAB archive(s): {', '.join(cabs[:5])}", loc, "", "T1027"))
     f.extend(_scan_strings(pool_strings, loc))
     # Aggregate the mined strings for the IOC sweep and the UI command view.
