@@ -59,7 +59,8 @@ code is CIL: it is disassembled and read, never run.
       becomes the Nested child — a crypter stage's payload before it is injected.
     - **Resources**: `.resources` files opened entry by entry; encrypted entries decrypted with
       the keys the assembly holds (in the method, its class or the whole assembly), images
-      read pixel by pixel, and files stored from the last byte to the first.
+      read pixel by pixel, files stored from the last byte to the first, and data under AES or 3DES whose key is
+      written in base64 among the strings.
 
     None of this runs the program: the interpreter is DocuTraceX's own, works on a model of the runtime and
     cannot reach the files, the network or the processes of the computer. An assembly gets 150 seconds at

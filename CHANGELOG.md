@@ -1,3 +1,11 @@
+## 1.453.0 — 2026-12-23 (#584)
+
+**Three more loaders are opened, and the C2 behind them is read**
+
+- Programs that a native loader keeps one half byte per byte, a program disguised as a certificate and one whose sections are encrypted come out in Nested, with the key and how each one was opened.
+- .NET: a resource under AES or 3DES is opened when its key is written in base64 among the strings of the program.
+- Programs under a repeating XOR key are looked for in the data sections too.
+
 ## 1.452.0 — 2026-12-23 (#583)
 
 **PlugX: its servers are read from the DLL**

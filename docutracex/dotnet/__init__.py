@@ -551,6 +551,37 @@ def _backwards(raw: bytes) -> tuple[str, bytes, str] | None:
     return how, flip, "exe" if flip[:2] == b"MZ" else "bin"
 
 
+def _keyed(raw: bytes, strings: list[Any]) -> tuple[str, bytes, str] | None:
+    """(how, plain, ext) of a resource under AES or 3DES whose key and IV the program has written in base64 among its strings."""
+    import base64
+    import binascii
+
+    from .. import decrypted
+    keys: list[bytes] = []
+    for s in strings:
+        if isinstance(s, str) and 12 <= len(s) <= 44 and len(s) % 4 == 0:
+            try:
+                k = base64.b64decode(s, validate=True)
+            except (binascii.Error, ValueError):
+                continue
+            # (a word of the right length decodes too: a key has few repeated bytes and is not text)
+            if len(k) in (8, 16, 24, 32) and k not in keys and len(set(k)) >= len(k) * 3 // 4:
+                keys.append(k)
+    if len(raw) < 1024 or not any(len(k) > 8 for k in keys):
+        return None
+    got = decrypted.try_keys(raw, {"arrays": keys[:12], "strings": []})
+    if not got:
+        return None
+    plain, steps = got
+    if decrypted.sized_gzip(plain):
+        plain = plain[4:]
+    plain = decrypted._inflate(plain) or plain
+    ext = decrypted._magic_ext(plain)
+    if not ext:
+        return None
+    return f"{steps[0]}, key among the program's strings in base64", plain, (decrypted._pe_ext(plain) if ext == ".exe" else ext).lstrip(".")
+
+
 def _string_pool(data: bytes, strings: list[Any]) -> bool:
     """An assembly with (almost) no plain strings whose code calls one static method many times with
     constant arguments: the strings live in an encrypted pool that getter decodes (XWorm builds of 2025:
@@ -689,7 +720,7 @@ def analyze_case(root: Path, original: Path, nested_tree: list[dict[str, Any]]) 
             raw = x.pop("_data", b"")
             if meths and x.get("entropy", 0) >= 7.0 and not is_resources(raw) and not x["name"].lower().startswith("costura."):
                 from .strdec import decrypt_blob
-                got = decrypt_blob(raw, meths) or _backwards(raw)
+                got = decrypt_blob(raw, meths) or _backwards(raw) or _keyed(raw, r.get("strings") or [])
                 if got:
                     how, plain, ext = got
                     x["decrypted"] = {"how": how, "size": len(plain), "type": ext}

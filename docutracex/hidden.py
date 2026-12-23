@@ -138,6 +138,9 @@ def _pe_data(data: bytes) -> list[tuple[str, bytes]]:
                     if d is not None and 4096 <= d.struct.Size <= MAX_SIZE and len(out) < 64:
                         label = "/".join(str(x.id if x.id is not None else x.name) for x in (t, n))
                         out.append((f"the resource {label}", pe.get_data(d.struct.OffsetToData, d.struct.Size)))
+        for sec in pe.sections:                  # and its data sections
+            if not sec.Characteristics & 0x20000000 and sec.SizeOfRawData >= 1 << 16 and sec.Name[:5] not in (b".rsrc", b".relo"):
+                out.append((f"the section {sec.Name.rstrip(chr(0).encode()).decode('latin-1')}", sec.get_data()))
         end = pe.get_overlay_data_start_offset()
         if end and len(data) - end >= 4096:
             out.append(("the data after the last section", data[end:]))
@@ -295,6 +298,30 @@ def sweep(paths: Any, original: Path, tree: list[dict[str, Any]],
             for n, (at, size) in enumerate(got["programs"], 1):
                 pe = got["plain"][at:at + size]
                 add(f"{Path(name).stem}.arrays{n}", f"the data of {name}", how, pe, "dll" if _is_dll(pe) else "exe", "high")
+    # 5. programs sealed next to the key that opens them
+    from .resolve import sealed
+    for name, data in pes:
+        stem = Path(name).stem
+        try:
+            for n, box in enumerate(sealed.half_bytes(data), 1):
+                got = stego.identify(box["data"])
+                if got:
+                    kind = ("dll" if _is_dll(box["data"]) else "exe") if box["data"][:2] == b"MZ" else got[0]
+                    add(f"{stem}.sealed{n}", f"the data of {name}, one half byte per byte",
+                        f"ChaCha20-Poly1305, key from Argon2id over the 32 bytes before it ({box['key']})", box["data"], kind, "high")
+            cert = sealed.certificate(data)
+            if cert:
+                add(f"{stem}.certificate", f"a false certificate in {name}",
+                    f"base64 and AES-256-CTR, with the key after it ({cert['key']})", cert["data"],
+                    "dll" if _is_dll(cert["data"]) else "exe", "high")
+            for inner, label in ((data, stem), *(((cert["data"], f"{stem}.certificate"),) if cert else ())):
+                clear = sealed.sections(inner)
+                if clear:
+                    keys_shown = ", ".join(dict.fromkeys(x["key"] for x in clear["sections"]))
+                    add(f"{label}.sections", f"the sections of {label}", f"ChaCha20, {len(clear['sections'])} sections, keys split in its loader "
+                        f"code ({keys_shown})", clear["data"], "dll" if _is_dll(clear["data"]) else "exe", "high")
+        except Exception as exc:  # noqa: BLE001  (a damaged PE)
+            log.debug("hidden: sealed %s: %s", name, exc)
     return list(found.values())
 
 
