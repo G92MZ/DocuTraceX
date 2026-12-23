@@ -1,3 +1,11 @@
+## 1.426.0 — 2026-12-23 (#549)
+
+**pycdc retired: compiled Python is read by DocuTraceX alone**
+
+- The own bytecode reader recovered 99.7 % of the calls on 1,190 real modules (Python 3.8 to 3.14); pycdc, 26 %.
+- Installation is shorter: pycdc is no longer downloaded and compiled (no 100 MB toolchain on Windows). An existing `tools/pycdc` folder is no longer used and can be deleted.
+- In Dynamic, bytecode of a Python version the image does not have is not run any more from pycdc's source, which was rarely complete: the run says which version it needs.
+
 ## 1.425.0 — 2026-12-23 (#548)
 
 **Compiled Python: decorated, async and nested code no longer goes missing**

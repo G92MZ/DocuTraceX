@@ -239,20 +239,6 @@ def pyc_version(data: bytes) -> str:
         return ""
 
 
-def pyc_source(data: bytes, name: str) -> str:
-    """Complete source of a .pyc from pycdc (tools/pycdc), or "" (not provisioned, or it stopped early)."""
-    import tempfile
-    from ..parsers import python as pyparse
-    with tempfile.TemporaryDirectory(prefix="dtx-pyc-") as d:
-        p = Path(d) / (Path(name).stem + ".pyc")
-        p.write_bytes(data)
-        try:
-            src = pyparse._decompile(p)
-        except Exception:  # noqa: BLE001
-            return ""
-    return "" if not src or any(m in src.lower() for m in pyparse._INCOMPLETE_MARKERS) else src
-
-
 def pyinstaller_parts(data: bytes, name: str) -> dict | None:
     """A PyInstaller executable: its entry script (.pyc), its own top-level modules from the PYZ (not the standard
     library, the sandbox has it) and the Python version it was frozen with. Read here, nothing run."""
@@ -369,8 +355,7 @@ def _no_python(fname: str, what: str, ver: str, avail: dict[str, str], tail: str
 
 def _run_python_bytecode(data: bytes, name: str, image: dict | None, **kw) -> dict | None:
     """A .pyc or a PyInstaller / py2exe / cx_Freeze executable: the bytecode runs with winmock on the image's Python
-    of its version (picked by its magic number), else (a .pyc, PyInstaller) its pycdc source when complete;
-    otherwise a clear not_supported. None: not Python bytecode."""
+    of its version (picked by its magic number), otherwise a clear not_supported. None: not Python bytecode."""
     avail = image_pythons(image)
     fz = _frozen(data, name, list(kw.get("companions") or []))
     if fz:
@@ -396,36 +381,21 @@ def _run_python_bytecode(data: bytes, name: str, image: dict | None, **kw) -> di
         return None                               # no entry script found: emulate the loader as before
     ver, code, entry, mods = ((pyi["version"], pyi["data"], pyi["entry"], pyi["modules"]) if pyi
                               else (pyc_version(data), data, Path(name).name, []))
-    how = ""
-    if ver in avail:
-        run_data, run_name = code, entry
-        kw["python"] = avail[ver]
-        how = f"its bytecode runs as it is on the image's Python {ver}"
-    else:
-        src = pyc_source(code, entry)
-        if not src:
-            out = {"state": "not_supported", "kind": "py", "distro": "", "image": None, "result": None, "stderr": "",
-                   "error": _no_python(Path(name or "").name, "PyInstaller entry " + entry if pyi else "a .pyc", ver,
-                                       avail, "Its bytecode only runs on its own version, and the decompiler (tools/pycdc) "
-                                       + ("could not give complete source." if _pycdc() else "is not provisioned.")
-                                       + " The static analysis has the recovered code."),
-                   "log": ["not run: Python bytecode of a version the image does not have"], "warnings": []}
-            return out
-        run_data, run_name = src.encode("utf-8"), Path(entry).stem + ".py"
-        how = (f"its decompiled source runs (Python {ver} bytecode, the image has "
-               f"{', '.join(sorted(avail, key=_vkey)) or '?'})")
+    if ver not in avail:
+        return {"state": "not_supported", "kind": "py", "distro": "", "image": None, "result": None, "stderr": "",
+                "error": _no_python(Path(name or "").name, "PyInstaller entry " + entry if pyi else "a .pyc", ver,
+                                    avail, "Its bytecode only runs on its own version. The static analysis has the "
+                                    "recovered code."),
+                "log": ["not run: Python bytecode of a version the image does not have"], "warnings": []}
+    kw["python"] = avail[ver]
+    how = f"its bytecode runs as it is on the image's Python {ver}"
     kw["companions"] = list(kw.get("companions") or []) + mods
-    r = _execute(run_data, run_name, image=image, **kw)
+    r = _execute(code, entry, image=image, **kw)
     r.setdefault("warnings", []).insert(0, (f"PyInstaller executable: the entry script {entry} was extracted and "
                                            if pyi else f"{entry}: ") + how + (f", with {len(mods)} of its own "
                                            "module(s) next to it" if mods else "") + " (winmock).")
     r["python"] = {"version": ver, "entry": entry, "how": how, "modules": len(mods), "pyinstaller": bool(pyi)}
     return r
-
-
-def _pycdc() -> bool:
-    from ..config import settings
-    return settings.pycdc_executable() is not None
 
 
 def has_xlm(data: bytes) -> bool:

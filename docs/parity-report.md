@@ -1,7 +1,7 @@
 # Parity report: before retiring a third-party tool
 
 DocuTraceX is replacing several third-party tools with its own code (ViperMonkey,
-XLMMacroDeobfuscator, webcrack, peepdf, pycdc, de4dot,
+XLMMacroDeobfuscator, webcrack, peepdf, de4dot,
 box-js…). Until a replacement is proven, **both run side by side** and every
 analysis keeps what each one found. `scripts/parity_report.py` gathers those
 comparisons over a whole set of samples and says, tool by tool, whether the
@@ -13,7 +13,9 @@ report works. The decision is taken on **your real corpus**.
 Retired so far (the real corpus found nothing the own code missed): **LnkParse3**
 (own MS-SHLLINK reader), **pdfid / pdf-parser** (own PDF object parser), **innounp** (own
 Inno Setup extractor; checked on 24 real installers, setup data 5.5.7 to 7.2: every file
-matches its hash; innoextract stays only for what is older than 5.4.2) and
+matches its hash; innoextract stays only for what is older than 5.4.2), **pycdc** (own
+bytecode reader; compared on 1,190 standard-library modules of Python 3.8 to 3.14: 99.7 % of
+the calls against 26 %) and
 **OfficeMalScanner / RTFScan** (own shellcode / embedded-file scan; compared on
 `word/sample_shellcode_patterns.doc`, which carries every signature, and
 `word/sample_rtf_equation_xor_pe.rtf`). Their
@@ -58,7 +60,7 @@ saw is one of:
 
 What is compared depends on the tool: URLs and commands (ViperMonkey,
 XLMMacroDeobfuscator, webcrack, box-js), CVEs, triggers, actions and JavaScript
-objects (peepdf, pdf-parser), keyword counts (pdfid), calls (pycdc), macro
+objects (peepdf, pdf-parser), keyword counts (pdfid), macro
 formulas, sheets and names (pyxlsb2), setup header fields and compiled `[Code]`
 (innoextract / innounp), obfuscated names left (de4dot), Go metadata (GoReSym),
 C2 hosts and key settings (1768.py, dissect.cobaltstrike, rat-king-parser),

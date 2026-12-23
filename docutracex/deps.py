@@ -719,25 +719,6 @@ def run_checks() -> dict[str, Any]:
     except Exception:  # noqa: BLE001
         pass
 
-    # pycdc (.pyc decompiler) — optional; the Python engine degrades to
-    # disassembly + string mining when it is absent.
-    try:
-        from .config import settings as _s
-        pycdc = _s.pycdc_executable()
-        checks.append(Check(
-            category="External tools",
-            name="pycdc (.pyc decompiler)",
-            status="ok" if pycdc else "warn",
-            detail=f"pycdc at {pycdc}" if pycdc else "not provisioned (optional)",
-            remedy="" if pycdc else
-                   "press Retry (compiled from source; on Windows with a Zig toolchain fetched from PyPI, no Build Tools needed); "
-                   "without it .pyc is disassembled + string-mined, not decompiled",
-            purpose="Decompiles .pyc back to Python source (loose .pyc and unpacked PyInstaller)",
-            retry="pycdc",
-        ))
-    except Exception:  # noqa: BLE001
-        pass
-
     # C2 extractors: their dependencies are optional with a warning (registry.REQUIRES).
     # They run in the analysis, i.e. on the portable Python: that is where the Python
     # packages are looked for (the web app's Python does not carry them on purpose).
