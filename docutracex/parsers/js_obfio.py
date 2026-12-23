@@ -25,6 +25,7 @@ from __future__ import annotations
 import ast
 import math
 import re
+import threading
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import unquote_to_bytes
@@ -226,7 +227,7 @@ def _b64(s: str, alphabet: str) -> str:
     """obfuscator.io's ``atob``: its own alphabet, then decodeURIComponent."""
     bc = bs = 0
     out = bytearray()
-    for ch in s:
+    for ch in s.rstrip("="):         # "=" is in the alphabet too: read as a value, it adds garbage at the end
         idx = alphabet.find(ch)
         if idx < 0:
             continue
@@ -386,14 +387,18 @@ def _wrappers(code: str, names: set[str]) -> dict[str, tuple[list[str], list[str
     """``function w(a,b,c){return D(a - 0x12, c);}`` -> {w: (params, args, D)}."""
     out: dict[str, tuple[list[str], list[str], str]] = {}
     alt = "|".join(re.escape(n) for n in names)
-    rx = re.compile(r"function\s+(" + _ID + r")\s*\(([^()]*)\)\s*\{\s*return\s+(" + alt + r")\s*\(")
+    rx = re.compile(r"(?:function\s+(" + _ID + r")|(?<![\w$.])(" + _ID + r")\s*=\s*function)\s*\(([^()]*)\)\s*\{\s*return\s+("
+                    + alt + r")\s*\(")
     for m in rx.finditer(code):
         close = _match(code, m.end() - 1)
-        if close < 0 or not re.match(r"\s*;?\s*\}", code[close + 1:close + 6]):
+        if close < 0 or not re.match(r"\s*;?\s*\}", code[close + 1:close + 200]):
             continue
-        params = [p.strip() for p in m.group(2).split(",") if p.strip()]
-        out[m.group(1)] = (params, _split_top(code[m.end():close]), m.group(3))
+        params = [p.strip() for p in m.group(3).split(",") if p.strip()]
+        out[m.group(1) or m.group(2)] = (params, _split_top(code[m.end():close]), m.group(4))
     return out
+
+
+_MINUS_TEXT = re.compile(r"([-*/%]\s*)(['\"])(0[xX][0-9a-fA-F]+|\d+)\2")
 
 
 def _value(expr: str, env: dict[str, Any]) -> Any:
@@ -403,6 +408,7 @@ def _value(expr: str, env: dict[str, Any]) -> Any:
     e = expr.strip()
     if e in env:
         return env[e]
+    e = _MINUS_TEXT.sub(r"\1\3", e)     # c-'0x34a': "-" makes a number of it
     num_env = {k: v for k, v in env.items() if isinstance(v, (int, float))}
     if "+" not in e:                 # JS coerces numeric strings in - * / %
         num_env.update({k: n for k, v in env.items() if isinstance(v, str)
@@ -421,7 +427,7 @@ class _Resolver:
                 self.alias.setdefault(al, d.name)
         self.names = set(self.alias)
         self.wraps: dict[str, tuple[list[str], list[str], str]] = {}
-        for _ in range(4):           # wrappers of wrappers
+        for _ in range(12):          # wrappers of wrappers of…
             w = _wrappers(code, self.names | set(self.wraps))
             if set(w) <= set(self.wraps):
                 break
@@ -435,7 +441,7 @@ class _Resolver:
     def call(self, name: str, args: list[Any]) -> str:
         depth = 0
         name = self.alias.get(name, name)
-        while name in self.wraps and depth < 8:
+        while name in self.wraps and depth < 16:
             params, exprs, target = self.wraps[name]
             env = {p: (args[i] if i < len(args) else None) for i, p in enumerate(params)}
             args = [_value(e, env) for e in exprs]
@@ -450,9 +456,14 @@ class _Resolver:
         return re.compile(r"(?<![\w$.])(" + alt + r")\s*\(")
 
 
+UNSOLVED = (-1, -1)
+
+
 def _rotate(code: str, dec: _Decoder, res: _Resolver, arr_name: str) -> tuple[int, int] | None:
     """Find the rotator IIFE fed ``arr_name``, rotate ``dec.arr`` like it does.
-    Returns the IIFE span, or None."""
+    Returns the IIFE span, None when there is none, or UNSOLVED: there is one but the array
+    could not be put in order, so no string can be trusted."""
+    from .js_deobf import _unescape_js
     call_rx = re.compile(r"\(\s*" + re.escape(arr_name) + r"\s*,\s*([^()]*(?:\([^()]*\)[^()]*)*)\)\s*\)?\s*;?")
     for m in re.finditer(r"\(\s*function\s*\(\s*" + _ID + r"\s*,\s*" + _ID + r"\s*\)\s*\{", code):
         open_ = m.end() - 1
@@ -465,21 +476,22 @@ def _rotate(code: str, dec: _Decoder, res: _Resolver, arr_name: str) -> tuple[in
         if not cm:
             continue
         body = code[open_:end]
-        if "push" not in body or "shift" not in body:
+        plain = _unescape_js(body) if "\\" in body else body           # '\\x70\\x75\\x73\\x68'
+        if "push" not in plain or "shift" not in plain:
             continue
         span_end = end + 1 + (1 if code[end + 1:end + 2] == ")" else 0) + cm.end()
         target = arith(cm.group(1))
         if target is None:
-            continue
+            return UNSOLVED
         chk = re.search(r"=\s*([^;]*parseInt[^;]*);", body)
         if chk:
             if not self_check(chk.group(1), dec, res, target):
-                return None
+                return UNSOLVED
         elif re.search(r"while\s*\(\s*--", body):
             n = int(target) % max(1, len(dec.arr))
             dec.arr[:] = dec.arr[n:] + dec.arr[:n]
         else:
-            continue
+            return UNSOLVED
         return (m.start(), span_end)
     return None
 
@@ -558,7 +570,7 @@ def _drop_unused(code: str, names: list[str], spans: list[tuple[int, int]]) -> s
 
 def _drop_dead_aliases(code: str, names: set[str]) -> str:
     alt = "|".join(re.escape(n) for n in names)
-    for _ in range(3):
+    for _ in range(500):             # one alias per round
         changed = False
         for m in list(re.finditer(r"(?<![\w$.])(" + _ID + r")\s*=\s*(?:" + alt + r")\s*(?=[,;])", code)):
             al = m.group(1)
@@ -581,6 +593,72 @@ def _drop_dead_aliases(code: str, names: set[str]) -> str:
     return code
 
 
+_CONST = r"(?:-?\s*(?:0[xX][0-9a-fA-F]+|\d+)|'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\")"
+_CONST_KEY = r"(?:" + _ID + r"|'[\w$]+'|\"[\w$]+\")"
+_CONST_PAIR = re.compile(r"\s*(" + _CONST_KEY + r")\s*:\s*(" + _CONST + r")\s*(?:,|$)")
+_CONST_OBJ = re.compile(r"(?<![\w$.])(" + _ID + r")\s*=\s*\{((?:\s*" + _CONST_KEY + r"\s*:\s*" + _CONST + r"\s*,?)+)\s*\}")
+
+
+def _const_objects(code: str) -> str:
+    """``var o={_0x1a:0x307,_0x2b:'k9Q!'}`` … ``o._0x1a`` -> the value: where the wrappers of 2021 and later
+    keep their offsets, indexes and RC4 keys. Only objects set once and used for nothing but reading a key."""
+    found = [m for m in _CONST_OBJ.finditer(code)]
+    if not found:
+        return code
+    spans = _string_mask(code)
+    names = {m.group(1) for m in found}
+    uses: dict[str, list[int]] = {}
+    for m in re.finditer(r"(?<![\w$.])" + _ID, code):
+        if m.group(0) in names and not _in_spans(m.start(), spans):
+            uses.setdefault(m.group(0), []).append(m.start())
+    blocks = _blocks(code, [m.start() for m in found], spans)
+    read = re.compile(r"\.([\w$]+)\s*(?!\s|=(?!=)|[-+*/%&|^]=|\+\+|--|\()")
+    edits: list[tuple[int, int, str]] = []
+    dead: list[tuple[int, int]] = []
+    for m, (lo, hi) in zip(found, blocks):
+        if _in_spans(m.start(), spans):
+            continue
+        name, vals = m.group(1), {k.strip("'\""): v for k, v in _CONST_PAIR.findall(m.group(2))}
+        mine = []
+        for at in uses[name]:        # short names repeat: only the block that declares it counts
+            if at == m.start() or not lo <= at < hi:
+                continue
+            r = read.match(code, at + len(name))
+            if r is None or r.group(1) not in vals:
+                break
+            mine.append((at, r.end(1), vals[r.group(1)]))
+        else:
+            edits += mine
+            dead.append((m.start(), m.end()))
+    for a, b, new in sorted(edits + [(a, b, "") for a, b in dead], reverse=True):
+        code = code[:a] + new + code[b:] if new else _cut_binding(code, a, b)
+    return code
+
+
+def _blocks(code: str, points: list[int], spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """The innermost ``{…}`` around each point (the whole script when there is none)."""
+    out: dict[int, tuple[int, int]] = {}
+    opened: list[int] = []
+    todo = sorted(set(points))
+    waiting: list[tuple[int, int]] = []          # (depth, point)
+    i = 0
+    for m in re.finditer(r"[{}]", code):
+        while i < len(todo) and todo[i] < m.start():
+            waiting.append((len(opened), todo[i]))
+            i += 1
+        if _in_spans(m.start(), spans):
+            continue
+        if m.group(0) == "{":
+            opened.append(m.start())
+        elif opened:
+            for d, p in waiting:
+                if d == len(opened):
+                    out[p] = (opened[-1], m.start())
+            waiting = [(d, p) for d, p in waiting if d < len(opened)]
+            opened.pop()
+    return [out.get(p, (0, len(code))) for p in points]
+
+
 def t_string_array(code: str) -> tuple[str, int]:
     """String array + rotator + decoder -> literals in place of the calls."""
     if len(code) > _MAX_CODE or not re.search(r"\[\s*['\"]", code):
@@ -588,6 +666,8 @@ def t_string_array(code: str) -> tuple[str, int]:
     arrays = _arrays(code)
     if not arrays:
         return code, 0
+    code = _const_objects(code)
+    arrays = _arrays(code)
     decs = _decoders(code, arrays)
     for arr_name in dict.fromkeys(d.array for d in decs):
         group = [d for d in decs if d.array == arr_name]
@@ -596,31 +676,58 @@ def t_string_array(code: str) -> tuple[str, int]:
             d.arr = shared           # one array, rotated once for every decoder
         res = _Resolver(code, group)
         rot = _rotate(code, group[0], res, arr_name)
+        if rot == UNSOLVED:
+            continue
         work, skip = code, [d.span for d in group]
         if rot:
             # the rotator only matters while the decoders are called; once the
             # calls are inlined it is dead scaffolding (and would spin forever)
-            work = code[:rot[0]] + code[rot[1]:]
-            w = rot[1] - rot[0]
+            b, keep = rot[1], ""
+            comma = re.match(r"\s*,", code[b:])
+            if comma:                # "(rotator(…),(function(){…})());": the program follows in the same expression
+                b += comma.end()
+                keep = "(" if _match(code, rot[0]) >= b else ""     # its opening parenthesis went with the rotator
+            work = code[:rot[0]] + keep + code[b:]
+            rot = (rot[0], b)
+            w = b - rot[0] - len(keep)
             skip = [(a - w, b - w) if rot[1] <= a else (a, b) for a, b in skip]
         new, n = _inline_calls(work, res, skip)
         if not n:
             continue
         new = _drop_dead_aliases(new, res.names | set(res.wraps))
-        for w in res.wraps:
-            new = _drop_unused_named(new, w)
+        for _ in range(12):          # a wrapper goes once the wrappers that call it are gone
+            before = new
+            for w in res.wraps:
+                new = _drop_unused_named(new, w)
+            if new == before:
+                break
         new = _drop_dead_aliases(new, res.names)
         for d in group:
             new = _drop_unused_named(new, d.name)
         new = _drop_unused_named(new, arr_name)
+        if rot:
+            new = _store_array(new, arr_name, shared)
         return new, n                # spans moved: the cascade loops for the next array
     return code, 0
 
 
+def _store_array(code: str, name: str, values: list[str]) -> str:
+    """Calls that could not be resolved still need the array, and its rotator is gone: leave it in order."""
+    for rx in (_ARR_FN, _ARR_VAR):
+        for m in rx.finditer(code):
+            if m.group(1) == name and (got := _string_list(code, m.end() - 1)) and len(got[0]) == len(values):
+                return code[:m.end() - 1] + "[" + ",".join(map(_js, values)) + "]" + code[got[1] + 1:]
+    return code
+
+
 def _drop_unused_named(code: str, name: str) -> str:
     """Remove ``function name(){..}`` / ``var name=..;`` when nothing else uses it."""
+    for m in re.finditer(r"(?<![\w$.])" + re.escape(name) + r"\s*=\s*function\s*\([^()]*\)\s*\{", code):
+        end = _match(code, m.end() - 1)
+        if end > 0 and not re.search(r"(?<![\w$.])" + re.escape(name) + r"(?![\w$])", code[:m.start()] + " " + code[end + 1:]):
+            return _cut_binding(code, m.start(), end + 1)
     for m in _FN_HEAD.finditer(code):
-        if (m.group(1) or m.group(3)) != name:
+        if m.group(1) != name:
             continue
         end = _match(code, m.end() - 1)
         if end < 0:
@@ -640,7 +747,9 @@ def _drop_unused_named(code: str, name: str) -> str:
 
 # --- readability rewrites -----------------------------------------------------
 
-_BRACKET = re.compile(r"(?<=[\w$\)\]])\s*\[\s*(['\"])(" + _ID + r")\1\s*\]")
+_KEYWORD_END = re.compile(r"(?<![\w$.])(?:async|static|get|set|return|case|in|of|typeof|void|delete|else|do|yield|await|throw"
+                          r"|instanceof)$")
+_BRACKET = re.compile(r"(?<=[\w$\)\]'\"])\s*\[\s*(['\"])(" + _ID + r")\1\s*\]")
 
 
 def t_bracket_to_dot(code: str) -> tuple[str, int]:
@@ -652,10 +761,10 @@ def t_bracket_to_dot(code: str) -> tuple[str, int]:
 
     def rep(m: re.Match) -> str:
         nonlocal n
-        if _in_spans(m.start(), spans):
-            return m.group(0)
+        if _in_spans(m.start(), spans) or _KEYWORD_END.search(code, max(0, m.start() - 12), m.start()):
+            return m.group(0)        # "async['name'](){…}" is a method, "return['a']" an array
         n += 1
-        return "." + m.group(2)
+        return "." + m.group(2) + (" " if re.match(r"[\w$]", code[m.end():m.end() + 1]) else "")   # o['k']in x
 
     return _BRACKET.sub(rep, code), n
 
@@ -670,7 +779,10 @@ def t_booleans(code: str) -> tuple[str, int]:
         if _in_spans(m.start(), spans):
             return m.group(0)
         n += 1
-        return {"!![]": "true", "![]": "false"}.get(re.sub(r"\s", "", m.group(0)), "undefined")
+        word = {"!![]": "true", "![]": "false"}.get(re.sub(r"\s", "", m.group(0)), "undefined")
+        before, after = code[m.start() - 1:m.start()], code[m.end():m.end() + 1]
+        return ((" " if re.match(r"[\w$]", before) else "") + word          # return![] , ![]in x
+                + (" " if re.match(r"[\w$]", after) else ""))
 
     return re.sub(r"!\s*!\s*\[\s*\]|!\s*\[\s*\]|\bvoid\s+0\b", rep, code), n
 
@@ -771,7 +883,9 @@ def _proxy_pass(code: str) -> tuple[str, int]:
             body = re.sub(r"(?<![\w$.])(" + "|".join(re.escape(p) for p in params) + r")(?![\w$])",
                           lambda pm, sub=sub: sub[pm.group(1)], expr) if params else expr
             out.append(tail[i:rm.start()])
-            out.append(body if re.match(r"^" + _ID + r"\s*\(", expr) else f"({body})")
+            lead = tail[:rm.start()].rstrip()
+            alone = (lead[-1:] or ";") in "(,=[:;{}" and lead[-2:] not in ("==", "!=", ">=", "<=") and tail[close + 1:].lstrip()[:1] in ("", ")", ",", ";", "]", "}")
+            out.append(body if alone or re.match(r"^" + _ID + r"\s*\(", expr) else f"({body})")
             i = close + 1
             n += 1
         if n:
@@ -794,7 +908,12 @@ def _drop_object(code: str, name: str, at: int) -> str:
     ref = re.compile(r"(?<![\w$.])" + re.escape(name) + r"(?![\w$])")
     if ref.search(code[:at]) or ref.search(code[end + 1:]):
         return code
-    pre, post = code[:at], code[end + 1:]
+    return _cut_binding(code, at, end + 1)
+
+
+def _cut_binding(code: str, at: int, end: int) -> str:
+    """Take ``name=value`` (``code[at:end]``) out of its declaration."""
+    pre, post = code[:at], code[end:].lstrip()
     kw = re.search(r"(?:var|let|const)\s+$", pre)
     if post.startswith(","):
         return pre + post[1:].lstrip()
@@ -808,7 +927,7 @@ def _drop_object(code: str, name: str, at: int) -> str:
 # the name starts at a word boundary and takes the whole word (possessive): a long run of word
 # characters (a base64 / hex payload) otherwise costs a backtrack per position — minutes on a big file
 _CFF = re.compile(
-    r"(?<![\w$])([A-Za-z_$][\w$]*+)\s*=\s*(['\"])(\d+(?:\|\d+)+)\2\s*\.\s*split\s*\(\s*(['\"])\|\4\s*\)\s*,\s*("
+    r"(?<![\w$])([A-Za-z_$][\w$]*+)\s*=\s*\(?\s*(['\"])(\d+(?:\|\d+)+)\2\s*\)?\s*\.\s*split\s*\(\s*(['\"])\|\4\s*\)\s*(?:,|;\s*(?:var|let|const)\s)\s*("
     + _ID + r")\s*=\s*([^;,]+);\s*while\s*\(\s*(?:true|!!\s*\[\s*\]|1)\s*\)\s*\{\s*switch\s*\(\s*\1\s*\[\s*\5\s*\+\+\s*\]\s*\)\s*\{"
 )
 _CASE = re.compile(r"case\s*(['\"])(\d+)\1\s*:")
@@ -893,7 +1012,8 @@ def t_object_keys(code: str) -> tuple[str, int]:
         if not m:
             break
         name, i = m.group(1), m.end()
-        head = re.compile(r"\s*" + re.escape(name) + r"\.(" + _ID + r")\s*=(?!=)\s*")
+        head = re.compile(r"\s*" + re.escape(name) + r"(?:\.(" + _ID + r")|\[\s*('[^'\\\n]*'|\"[^\"\\\n]*\")\s*\])\s*=(?!=)\s*")
+        own = re.compile(r"(?<![\w$.])" + re.escape(name) + r"(?![\w$])")
         entries, ok = [], False
         while True:
             hm = head.match(code, i)
@@ -914,15 +1034,12 @@ def t_object_keys(code: str) -> tuple[str, int]:
                 elif c in ",;" and depth == 0:
                     break
                 j += 1
-            if j >= len(code) or code[j] not in ",;":
+            if j >= len(code) or code[j] not in ",;" or own.search(code, hm.end(), j):
                 break
-            entries.append((hm.group(1), code[hm.end():j].strip()))
-            i = j + 1
-            if code[j] == ";":
-                ok = True
-                break
+            entries.append((f"'{hm.group(1)}'" if hm.group(1) else hm.group(2), code[hm.end():j].strip()))
+            i, ok = j + 1, True      # after a comma, what is left is still a statement
         if entries and ok:
-            body = ",".join(f"'{k}':{v}" for k, v in entries)
+            body = ",".join(f"{k}:{v}" for k, v in entries)
             code = code[:m.start()] + f"{name}={{{body}}};" + code[i:]
             n += 1
         pos = m.start() + 1
@@ -964,10 +1081,20 @@ def t_numbers(code: str) -> tuple[str, int]:
 _OBF_ID = re.compile(r"\b_0x[0-9a-fA-F]{4,}\b")
 
 
+_SCRIPT = threading.local()
+_NOT_ARRAY = re.compile(r"!\s*\[\s*\]")
+
+
+def look(code: str) -> None:
+    """Once per script, before the cascade: obfuscator.io with short names (``a``, ``b``…) has no ``_0x``
+    to recognise it by, but it writes booleans as ``!![]`` and that goes with the first rewrite."""
+    _SCRIPT.short_names = len(code) <= _MAX_CODE and len(_NOT_ARRAY.findall(code)) >= 2
+
+
 def _obf(code: str) -> bool:
     """Readability rewrites only on obfuscator.io-style code, so ordinary
     scripts are not reported as 'deobfuscated' for a cosmetic change."""
-    return len(set(_OBF_ID.findall(code[:400_000]))) >= 5
+    return getattr(_SCRIPT, "short_names", False) or len(set(_OBF_ID.findall(code[:400_000]))) >= 5
 
 
 def _gated(fn: Callable[[str], tuple[str, int]]) -> Callable[[str], tuple[str, int]]:

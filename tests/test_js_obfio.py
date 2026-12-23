@@ -91,7 +91,7 @@ def test_proxy_objects_and_control_flow() -> None:
     out = js_deobf.deobfuscate(code)["code"]
     assert "switch" not in out and "_0x9f8e7d" not in out
     assert out.index("var _0xaaaa=") < out.index("var _0xbbbb=") < out.index("run(")
-    assert "(_0xaaaa+'.example')" in out and 'run(("cmd /c echo 2026-0187"+_0xbbbb))' in out
+    assert "_0xbbbb=_0xaaaa+'.example';" in out and 'run(("cmd /c echo 2026-0187"+_0xbbbb))' in out
 
 
 def test_ordinary_code_untouched() -> None:
@@ -105,3 +105,54 @@ def test_arith_and_numbers() -> None:
     assert js_obfio.arith("-parseInt") is None
     out, n = js_obfio.t_numbers("f(-0x1d3f+0x12e3*-0x1+-0x9e*-0x4e,'0x10');")
     assert out == "f(2,'0x10');" and n == 1
+
+
+def _valid_js(code: str) -> bool:
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    return not node or subprocess.run([node, "--check", "-"], input=code.encode(), capture_output=True).returncode == 0
+
+
+def test_oldest_and_newest_templates_come_back_whole() -> None:
+    for sample in (_ms().obf_obfuscatorio_old_js(), _ms().obf_obfuscatorio_wrappers_js()):
+        code = js_deobf.deobfuscate(sample.decode())["code"]
+        assert 'new ActiveXObject("ADODB.Stream")' in code and "ExpandEnvironmentStrings(\"%TEMP%\")" in code
+        assert '.open("GET",' in code and "https://factura-sync.example.net/pago.php" in code
+        assert "Run\\\\VisorFacturas" in code and '"cmd.exe /c start \\"\\" \\""' in code
+        assert "fromCharCode" not in code and "shift" not in code and "switch" not in code
+        assert _valid_js(code)
+
+
+def test_padding_is_not_decoded_as_data() -> None:
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/="
+    assert js_obfio._b64(base64.b64encode(b"Type").decode(), alphabet) == "Type"
+
+
+def test_reaching_the_global_object_is_not_a_layer() -> None:
+    code = "var g=Function('return this')();\nvar x=new ActiveXObject('WScript.Shell');x.Run('calc');"
+    out = js_deobf.deobfuscate(code)["code"]
+    assert "globalThis" in out and "x.Run('calc')" in out and "return" not in out
+
+
+def test_rewrites_keep_words_apart() -> None:
+    assert js_obfio.t_bracket_to_dot("Symbol['iterator']in o")[0] == "Symbol.iterator in o"
+    assert js_obfio.t_bracket_to_dot("class A{async['run'](){return['a'];}}")[0] == "class A{async['run'](){return['a'];}}"
+    assert js_obfio.t_booleans("function f(){return![];}")[0] == "function f(){return false;}"
+
+
+def test_rotator_that_cannot_be_solved_leaves_the_calls() -> None:
+    items = ",".join(f"'cadena{i}'" for i in range(8))
+    code = (f"function _0x1234(){{var _0x4444=[{items}];_0x1234=function(){{return _0x4444;}};return _0x1234();}}"
+            "function _0x5678(_0xeeee,_0xffff){_0xeeee=_0xeeee-0x0;var _0x3333=_0x1234();var _0x9999=_0x3333[_0xeeee];return _0x9999;}"
+            "(function(_0xaaaa,_0xbbbb){var _0xcccc=_0xaaaa();while(!![]){try{var _0xdddd=parseInt(_0x5678(0x1))/0x1;"
+            "if(_0xdddd===_0xbbbb)break;else _0xcccc['push'](_0xcccc['shift']());}catch(_0x7777){_0xcccc['push'](_0xcccc['shift']());}}}"
+            "(_0x1234,0x65));run(_0x5678(0x2));")
+    out = js_deobf.deobfuscate(code)["code"]
+    assert "run(_0x5678(" in out          # no string is better than the wrong one
+
+
+def test_objects_of_constants_are_inlined_only_when_just_read() -> None:
+    assert js_obfio._const_objects("var _0xa={_0xb:0x3,_0xc:'k'};f(_0xa._0xb,_0xa._0xc);").endswith("f(0x3,'k');")
+    for used in ("f(o.a);o.a=2;", "f(o.a,o);", "f(o.b);", "f(o.a++);", "o.a();"):
+        assert js_obfio._const_objects("var o={a:1};" + used) == "var o={a:1};" + used
