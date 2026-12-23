@@ -43,6 +43,12 @@ code is CIL: it is disassembled and read, never run.
       calls are caught as they return (*string decoder (CIL emulation)*), with `List` /
       `Dictionary`, `BinaryReader`, the manifest resources and the framework's AES / DES /
       3DES, MD5 / SHA and PBKDF2 modelled.
+    - **.NET Reactor**: its string decoder and the handler that brings back the resources it hides are
+      interpreted from their CIL, including the virtual machine it runs them on: every string, the
+      hidden assembly, the stage they open (3DES / AES with a key kept among the strings) and the
+      method bodies it took out of the program, as a Nested child with them back in place.
+    - **Babel .NET**: its encrypted resources (strings, hidden assemblies, methods that are built when
+      they are needed) are opened by its own routines, interpreted in the same way.
     - **Packers with the payload compiled in**: a large static array that reads as encrypted
       makes the emulation run the methods that pass static fields to the assembly's own code
       (`Main`, a `Decrypt(payload, key)`) with a large budget; an array that comes out as a PE
@@ -52,8 +58,12 @@ code is CIL: it is disassembled and read, never run.
       it run again with a large budget, and a PE handed to (or returned by) the assembly's own code
       becomes the Nested child — a crypter stage's payload before it is injected.
     - **Resources**: `.resources` files opened entry by entry; encrypted entries decrypted with
-      the keys the assembly holds (in the method, its class or the whole assembly), and images
-      read pixel by pixel.
+      the keys the assembly holds (in the method, its class or the whole assembly), images
+      read pixel by pixel, and files stored from the last byte to the first.
+
+    None of this runs the program: the interpreter is DocuTraceX's own, works on a model of the runtime and
+    cannot reach the files, the network or the processes of the computer. An assembly gets 150 seconds at
+    most, and a case 8 minutes.
 
     ![.NET tab of sample_dotnet_loader.exe](../assets/shots/dotnet/dotnet.webp){ .shot }
 
@@ -67,6 +77,6 @@ implant's configuration from the last one.
 ![The stages of sample_dotnet_crypter_chain.exe](../assets/shots/dotnet/stages.webp){ .shot }
 
 !!! note "When a stage cannot be decrypted statically"
-    Virtualised or heavily protected code (KoiVM, .NET Reactor with string encryption,
-    ConfuserEx's Dynamic / x86 constants modes, its anti-tamper) keeps its secrets until it runs. Dump the process in your lab VM and
+    Virtualised or heavily protected code (KoiVM, ConfuserEx's Dynamic / x86 constants modes, its
+    anti-tamper, a version of .NET Reactor or Babel that changes its virtual machine) keeps its secrets until it runs. Dump the process in your lab VM and
     analyse the [memory dump](memdump.md): the stage is there in clear.

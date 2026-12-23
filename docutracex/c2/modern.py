@@ -12,7 +12,10 @@
   hours, HTTP method, hosts and ports, TLS, user agent, headers, URIs, proxy.
 - **Pure family** (PureCrypter / PureLogs / PureHVNC / PureRAT): .NET; the settings
   are a protobuf message compressed with GZip and stored as base64 in the
-  assembly's strings — read here with a generic protobuf reader.
+  assembly's strings — read here with a generic protobuf reader. The builds that
+  report over HTTP keep the message as base64 only.
+- **IceXLoader**: a downloader in Nim; the addresses of its panel are one string
+  constant, separated by ``<|>``.
 
 Everything is read from the bytes; nothing runs. Layouts come from public
 analyses and are exercised by inert samples: real builds that differ give
@@ -479,16 +482,22 @@ _PURE_TRACES = ((b"ProtoBuf", "protobuf-net"), (b"ProtoContract", "ProtoContract
 def pure(data: bytes, strings: list[str] | None = None) -> dict[str, Any] | None:
     if data[:2] != b"MZ" or b"BSJB" not in data:
         return None
+    from ..dotnet.reactor import plain
     strings = strings if strings is not None else user_strings(data)
     for s in strings:
-        raw = _b64(s)
-        if not raw or raw[:2] != b"\x1f\x8b":
+        raw = _b64(plain(s) or s)
+        zipped = bool(raw) and raw[:2] == b"\x1f\x8b"
+        if not raw or not zipped and (len(raw) < 32 or b"\x0a" not in raw[:4] or b"://" not in raw):
             continue
         try:
-            msg = inflate.ungzip(raw, 16 * 1024 * 1024)
-            fields = protobuf(msg)
+            fields = protobuf(inflate.ungzip(raw, 16 * 1024 * 1024) if zipped else raw)
         except (OSError, EOFError, ValueError, zlib.error):
             continue
+        if not zipped:                          # the builds that report over HTTP: the message as it is, an address first
+            first = next((v for _, v in fields if isinstance(v, str)), "")
+            if not re.match(r"https?://[\w.\-]+/?$", first) or len(fields) < 4 or not {"/filesearch/req", "X-Api-Key", "/plugin"} & set(strings):
+                continue
+            fields = [(k, v.split("://", 1)[1].rstrip("/") if v == first else v) for k, v in fields]
         texts = [(k, v) for k, v in fields if isinstance(v, str) and v]
         hosts = [v for _, v in texts if _is_host(v.split(":")[0]) and "." in v]
         ports = [v for _, v in fields if isinstance(v, int) and 0 < v < 65536]
@@ -497,20 +506,63 @@ def pure(data: bytes, strings: list[str] | None = None) -> dict[str, Any] | None
         traces = list(dict.fromkeys(what for needle, what in _PURE_TRACES if needle in data))
         named = next((t for t in ("PureHVNC", "PureLogs", "PureCrypter", "PureRAT") if t.encode() in data), "")
         c2 = [h if ":" in h or not ports else f"{h}:{ports[0]}" for h in hosts]
-        summary: dict[str, Any] = {"C2": c2, "Settings (protobuf)": {f"field {k}": v for k, v in fields[:40]}}
+        shown: dict[str, Any] = {}
+        for k, v in fields[:60]:                 # a repeated field: all its values (the ports it tries)
+            old = shown.get(f"field {k}")
+            shown[f"field {k}"] = v if old is None else f"{old}, {v}"
+        same = [v for k, v in fields if isinstance(v, int) and k == next((n for n, w in fields if w == ports[0]), "")] if ports else []
+        summary: dict[str, Any] = {"C2": c2, **({"Ports": same} if len(same) > 1 else {}), "Settings (protobuf)": shown}
         if traces:
             summary["Traces"] = traces
         return {"family": f"Pure family ({named})" if named else "Pure family (PureLogs / PureHVNC / PureRAT)",
-                "kind": "RAT", "method": "base64 + GZip + protobuf settings",
+                "kind": "RAT", "method": "base64 + GZip + protobuf settings" if zipped else "base64 + protobuf settings (HTTP builds)",
                 "confidence": "high" if named else ("medium" if "protobuf-net" in traces else "low"),
                 "summary": summary, "c2": list(dict.fromkeys(h.split(":")[0] for h in hosts)),
-                "fields": {f"field {k}": v for k, v in fields[:60]}}
+                "fields": shown}
     return None
+
+
+# --- IceXLoader (Nim) ---------------------------------------------------------------------------
+_ICEX = ("[Uninstalling]", "Run In Disk", "Run Exe Module:\n", "Added To Exclusions", "PostReq - Exception!", "SetOn=On")
+
+
+def nim_strings(data: bytes) -> list[str]:
+    """The string constants of a Nim program: ``[size][size | 0x40000000][UTF-8]``, 0."""
+    out = []
+    for m in re.finditer(rb"(?=(..\0\0)(..\0@))", data, re.S):
+        if m[1][:2] == m[2][:2]:
+            n, at = struct.unpack("<I", m[1])[0], m.start() + 8
+            raw = data[at:at + n]
+            if n and len(raw) == n and data[at + n:at + n + 1] == b"\0":
+                try:
+                    out.append(raw.decode("utf-8"))
+                except UnicodeDecodeError:
+                    continue
+    return out
+
+
+def icexloader(data: bytes) -> dict[str, Any] | None:
+    if data[:2] != b"MZ" or b"<|>" not in data or b"Run In Disk" not in data:
+        return None
+    strings = nim_strings(data)
+    traces = [t.strip() for t in _ICEX if t in strings]
+    if len(traces) < 3:
+        return None
+    urls = [u for s in strings if s.endswith("<|>") for u in s.split("<|>") if re.match(r"https?://[^\s/]+\.?[^\s]*$", u)]
+    urls = list(dict.fromkeys(urls))
+    version = next((s for s in strings if re.fullmatch(r"v\d+\.\d+\.\d+", s)), "")
+    mutex = next((s for s in strings if s.lower().startswith("mutex_")), "")
+    summary: dict[str, Any] = {**({"C2": urls} if urls else {}), **({"Version": version} if version else {}),
+                               **({"Mutex": mutex} if mutex else {}), "Traces": traces}
+    return {"family": "IceXLoader", "kind": "loader" if urls else "indicators", "method": "the string constants of a Nim program",
+            "confidence": "high", "summary": summary,
+            "c2": list(dict.fromkeys(re.sub(r"^https?://|[:/].*$", "", u) for u in urls)),
+            "fields": {**{f"url {i}": u for i, u in enumerate(urls, 1)}, "version": version, "mutex": mutex}}
 
 
 def extract_all(data: bytes) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
-    for fn in (havoc, kharon, brute_ratel, lumma, pure):
+    for fn in (havoc, kharon, brute_ratel, lumma, pure, icexloader):
         try:
             r = fn(data)
         except Exception:  # noqa: BLE001  (one family never breaks the others)

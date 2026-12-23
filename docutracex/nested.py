@@ -1172,8 +1172,9 @@ def scan_children(items: list[dict[str, Any]], paths: CasePaths,
     return result
 
 
-def merge(base: dict[str, Any] | None, extra: dict[str, Any]) -> dict[str, Any]:
-    """Append the nodes of a second scan (e.g. decrypted stages) to a nested result."""
+def merge(base: dict[str, Any] | None, extra: dict[str, Any], *, next_stage: bool = False) -> dict[str, Any]:
+    """Append the nodes of a second scan (e.g. decrypted stages) to a nested result. ``next_stage``: what ``extra`` has
+    came out of the nodes of ``base`` in this same run, so none of them is replaced."""
     if not base or not base.get("tree"):
         return extra
     out = dict(base)
@@ -1184,7 +1185,7 @@ def merge(base: dict[str, Any] | None, extra: dict[str, Any]) -> dict[str, Any]:
     kinds = {n.get("source") or "" for n in extra.get("tree") or []}
 
     def replaced(n: dict[str, Any]) -> bool:
-        return bool(n.get("decrypted_from")) and (n.get("source") or "") in kinds
+        return not next_stage and bool(n.get("decrypted_from")) and (n.get("source") or "") in kinds
 
     old = [n for n in base.get("tree") or [] if not replaced(n)]
     out["tree"] = old + list(extra.get("tree") or [])

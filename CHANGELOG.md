@@ -1,3 +1,12 @@
+## 1.448.0 — 2026-12-23 (#579)
+
+**.NET Reactor and Babel .NET are undone, and the address behind them is read**
+
+- The .NET tab lists the strings they hide, and Nested has the hidden assemblies, the next stage and the program with its method bodies back in place. Nothing is run: their own routines are interpreted, up to 150 seconds per assembly.
+- C2: the settings of PureLogs, PureHVNC and PureCrypter are read behind them, also in the builds that report over HTTP, with every port they try. New family: IceXLoader, often labelled XLoader.
+- Resources stored backwards are opened.
+- Nested keeps every stage of a loader; the ones in the middle disappeared when the next one came out.
+
 ## 1.447.0 — 2026-12-23 (#577)
 
 **MCP clients that do not trust the certificate: the fix is in the app**

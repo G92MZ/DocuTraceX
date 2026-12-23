@@ -341,6 +341,18 @@ FAMILIES: list[dict[str, Any]] = [
         "limits": "A build with its name and its messages removed is not recognised.",
     },
     {
+        "id": "icexloader",
+        "name": "IceXLoader",
+        "match": ("IceXLoader",),
+        "what": "Commercial downloader, written in Nim since its version 3: it reports the computer to a web panel and downloads "
+                "and starts what the panel says (a RAT, a miner). Its name gets it mistaken for XLoader, which is another family.",
+        "arrives": "Phishing with a ZIP; one or two .NET loaders in front of it.",
+        "reads": ["the addresses of its panel, the version and the mutex"],
+        "next": "Look for its copy in the Startup folder and the Run key, for the Defender exclusions it adds, and for what it "
+                "downloaded.",
+        "limits": "The program has to be out of its loaders: it is recognised by its messages, which are plain text in it.",
+    },
+    {
         "id": "bumblebee",
         "name": "Bumblebee",
         "match": ("Bumblebee",),

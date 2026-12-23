@@ -1504,7 +1504,7 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
             if kres.get("tree"):
                 prev = read_json(paths.subresult("nested"))
                 had = bool(prev and prev.get("tree"))
-                merged = nested.merge(prev, kres)
+                merged = nested.merge(prev, kres, next_stage=stage_round > 0)
                 write_subresult(paths, "nested", merged)
                 if "nested" not in ran:
                     ran.append("nested")
