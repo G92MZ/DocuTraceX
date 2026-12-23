@@ -16,8 +16,7 @@ UPX                 ``upx -d`` (+ section-name repair retry)    GPL-2.0+
 AutoIt (compiled)   AutoIt-Ripper (portable Python)             MIT
 Inno Setup          own reader (inno_read, inno_extract:        zlib / GPL
                     script, [Code], files with their hashes);
-                    innoextract / innounp compared, and used
-                    when it cannot
+                    innoextract when it cannot (before 5.4.2)
 NSIS, 7z/RAR/ZIP    7-Zip (``7z x``)                            LGPL-2.1
 SFX
 Nuitka onefile      own reader (nuitka_read), then              MIT
@@ -33,7 +32,6 @@ Protectors with no static unpacker (Themida, VMProtect, ...) are only reported.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -41,8 +39,6 @@ import shutil
 import struct
 import subprocess
 import sys
-import tempfile
-import time
 import zlib
 from pathlib import Path
 from typing import Any
@@ -181,13 +177,6 @@ def innoextract_exe() -> Path | None:
                  ("innoextract.exe", "innoextract"), ("innoextract",))
 
 
-def innounp_exe() -> Path | None:
-    """innounp (Inno Setup Unpacker, J. Rathlev's branch): reads the Inno Setup 6.2+ / 7.x
-    installers innoextract 1.9 (2020) does not. Windows console tool."""
-    t = _tools_dir() / "innounp"
-    return _tool("DOCUTRACEX_INNOUNP", (t / "innounp.exe",), ("innounp.exe", "innounp"), ("innounp",))
-
-
 def sevenzip_exe() -> Path | None:
     """7-Zip's CLI. Needed for SFX archives and RAR (FLARE-VM: C:\\Program Files\\7-Zip\\7z.exe)."""
     t = _tools_dir() / "7zip"
@@ -230,7 +219,6 @@ def tool_status() -> dict[str, str]:
     if not (die and die_db.is_dir() and any(die_db.rglob("*"))):
         die = None
     return {"die": p(die), "upx": p(upx_exe()), "innoextract": p(innoextract_exe()),
-            "innounp": p(innounp_exe()),
             "7zip": p(sevenzip_exe()), "nuitka-extractor": p(nuitka_exe()),
             "autoit-ripper": "portable" if _has_module("autoit_ripper") else "bundled",
             "evbunpack": "portable" if _has_module("evbunpack") else ""}
@@ -752,7 +740,7 @@ def _innoextract(path: Path, out: Path) -> dict[str, Any]:
     exe = innoextract_exe()
     if exe is None:
         return {"status": "not_provisioned", "tool": "innoextract",
-                "detail": "innoextract not found (tools/innoextract/, DOCUTRACEX_INNOEXTRACT, PATH)"}
+                "detail": "innoextract not installed (Diagnostics → Retry innoextract)"}
     out.mkdir(parents=True, exist_ok=True)
     r = _run([str(exe), "--extract", "--quiet", "--output-dir", str(out), str(path)], UNPACK_TIMEOUT)
     rec = {"tool": "innoextract", "duration_s": r["duration_s"]}
@@ -765,28 +753,6 @@ def _innoextract(path: Path, out: Path) -> dict[str, Any]:
         return {**rec, "status": "unsupported", "detail": "Inno Setup newer than innoextract 1.9 reads (6.1 at most)",
                 "tool_output": err}
     return {**rec, "status": "error", "detail": f"innoextract failed: {err}"}
-
-
-_INNOUNP_EXIT = {1: "Inno Setup version not supported", 2: "corrupt or incompatible setup file", 3: "error"}
-
-
-def _innounp(path: Path, out: Path) -> dict[str, Any]:
-    exe = innounp_exe()
-    if exe is None:
-        return {"status": "not_provisioned", "tool": "innounp",
-                "detail": "innounp not found (tools/innounp/, DOCUTRACEX_INNOUNP, PATH)"}
-    out.mkdir(parents=True, exist_ok=True)
-    # -x extract · -m also the embedded files (install_script.iss: [Run] entries, Pascal code)
-    # -b batch: never prompts (a password-protected setup just fails) · -y overwrite · -q -h -o quiet
-    r = _run([str(exe), "-x", "-m", "-b", "-y", "-q", "-h", "-o", f"-d{out}", str(path)], UNPACK_TIMEOUT)
-    rec = {"tool": "innounp", "duration_s": r["duration_s"]}
-    if any(p.is_file() for p in out.rglob("*")):
-        return {**rec, "status": "ok", "detail": "Inno Setup payload extracted with innounp" + _inno_script_note(out)}
-    if r.get("timed_out"):
-        return {**rec, "status": "timeout", "detail": f"innounp timed out after {UNPACK_TIMEOUT}s"}
-    why = _INNOUNP_EXIT.get(r.get("rc"), "failed")
-    err = " ".join((r.get("err") or r.get("out") or r.get("error") or "").split())[-300:]
-    return {**rec, "status": "error", "detail": f"innounp: {why}" + (f" — {err}" if err else "")}
 
 
 _INNO_SECTIONS = ("Run", "UninstallRun", "Code", "Registry", "Files", "Icons", "Tasks", "INI", "InstallDelete",
@@ -841,35 +807,8 @@ def _inno_summary(own: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _inno_compare(own: dict[str, Any], out: Path, tool: str) -> dict[str, Any]:
-    """The own reader against what innoextract / innounp left in ``out``."""
-    cmp: dict[str, Any] = {"tool": tool}
-    script = next((p for p in out.rglob("install_script.iss")), None)
-    if script is not None:
-        try:
-            text = script.read_text(encoding="utf-8-sig", errors="replace")
-        except OSError:
-            text = ""
-        for key in ("AppName", "AppVersion", "AppPublisher", "DefaultDirName"):
-            m = re.search(rf"(?im)^{key}=(.*)$", text)
-            theirs, mine = (m.group(1).strip() if m else None), (own.get("header") or {}).get(key)
-            if theirs is not None or mine:
-                cmp[key] = {"docutracex": mine, tool: theirs, "same": (mine or "") == (theirs or "")}
-    code = next((p for p in out.rglob("CompiledCode.bin")), None)
-    mine_code = own.get("compiled_code") or b""
-    if code is not None or mine_code:
-        try:
-            theirs_code = code.read_bytes() if code is not None else b""
-        except OSError:
-            theirs_code = b""
-        cmp["compiled_code"] = ("same" if theirs_code == mine_code else
-                                "only_docutracex" if not theirs_code else
-                                f"only_{tool}" if not mine_code else "different")
-    return cmp
-
-
 def _inno_write_own(own: dict[str, Any], out: Path) -> list[str]:
-    """What the own reader recovered, laid out as innounp does (the [Setup] view and
+    """What the own reader recovered, laid out as an unpacked setup (its script and
     embedded/CompiledCode.bin), so Nested analyses the compiled [Code]."""
     from . import inno_read
     out.mkdir(parents=True, exist_ok=True)
@@ -895,98 +834,50 @@ def _inno_extract_own(path: Path, own: dict[str, Any], out: Path) -> dict[str, A
         return {"files": [], "skipped": [], "errors": [str(exc)[:300]], "encrypted": 0, "stored": 1}
 
 
-def _inno_compare_files(mine: dict[str, Any], theirs: Path, tool: str) -> dict[str, Any]:
-    """The files of both, by content: the names differ (``{app}`` / ``app``, ``name,1.exe``)."""
-    ours = {f["sha256"]: f["name"] for f in mine["files"]}
-    other: dict[str, str] = {}
-    for p in theirs.rglob("*"):
-        rel = p.relative_to(theirs).as_posix()
-        if p.is_file() and rel != "install_script.iss" and not rel.startswith("embedded/"):
-            h = hashlib.sha256()
-            with p.open("rb") as fh:
-                while piece := fh.read(1 << 20):
-                    h.update(piece)
-            other[h.hexdigest()] = rel
-    return {"both": len(ours.keys() & other.keys()),
-            f"only_{tool}": sorted(other[k] for k in other.keys() - ours.keys())[:100],
-            "only_docutracex": sorted(ours[k] for k in ours.keys() - other.keys())[:100]}
-
-
 def _unpack_inno(path: Path, out: Path) -> dict[str, Any]:
-    """DocuTraceX's own reader first: setup header, [Code], every entry and the files, checked against their
-    hashes. innoextract / innounp (when innoextract is missing or cannot read that version) are compared with it,
-    and give the files when it cannot. When nobody extracts, its script and compiled [Code] are what Nested gets."""
+    """DocuTraceX's own reader: setup header, [Code], every entry and the files, checked against their hashes.
+    innoextract only when it gives no file (Inno Setup before 5.4.2). When nobody extracts, the script and the
+    compiled [Code] are what Nested gets."""
     own = _inno_own(path)
     mine = _inno_extract_own(path, own, out) if own else None
     whole = bool(mine) and not mine["errors"] and not mine["encrypted"]
-    if not whole:
+    if whole or (mine and mine["files"]):
+        _inno_write_own(own, out)
+        n, bad = len(mine["files"]), mine["skipped"] + mine["errors"][:3]
+        res = {"status": "ok", "tool": "DocuTraceX Inno Setup reader",
+               "detail": f"Inno Setup {own.get('version')} read by DocuTraceX: "
+                         + (f"{n} file(s), every hash checked" if whole else f"{n} of {mine['stored']} file(s) "
+                            f"({'; '.join(bad)})") + _inno_script_note(out)}
+    else:
         if out.is_dir():
             shutil.rmtree(out, ignore_errors=True)
-        res = _unpack_inno_tools(path, out)
-    else:
-        with tempfile.TemporaryDirectory(prefix="dtx-inno-", ignore_cleanup_errors=True) as tmp:
-            t0 = time.monotonic()
-            tool = _unpack_inno_tools(path, Path(tmp) / "t")
-            _inno_write_own(own, out)
-            n = len(mine["files"])
-            res = {"status": "ok", "tool": "DocuTraceX Inno Setup reader", "tried": tool.get("tried") or [tool],
-                   "detail": f"Inno Setup {own.get('version')} read by DocuTraceX: {n} file(s), every hash checked"
-                             f"{_inno_script_note(out)}"}
-            if tool["status"] == "ok":
-                name = tool.get("tool", "innounp").split()[0]
-                res["compare"] = _inno_compare(own, Path(tmp) / "t", name)
-                res["compare"]["files"] = _inno_compare_files(mine, Path(tmp) / "t", name)
-                res["compare"]["seconds"] = round(time.monotonic() - t0, 1)
+        if mine and mine["encrypted"]:
+            res = {"status": "error", "tool": "DocuTraceX Inno Setup reader", "detail": "; ".join(mine["skipped"])}
+        else:
+            res = _innoextract(path, out)
     if own is None:
         return res
     res["own"] = _inno_summary(own)
     if mine:
         res["own"].update(files=len(mine["files"]), files_stored=mine["stored"], encrypted=mine["encrypted"])
         res["own"]["errors"] += mine["errors"][:20] + mine["skipped"]
-    if whole:
-        return res
-    if res["status"] == "ok":
-        res["compare"] = _inno_compare(own, out, res.get("tool", "innounp").split()[0])
+    if whole or (mine and mine["files"]):
         return res
     if own.get("header") or own.get("compiled_code"):
-        if out.is_dir():
+        done = res["status"] == "ok"
+        if not done and out.is_dir():
             shutil.rmtree(out, ignore_errors=True)
-        got = _inno_extract_own(path, own, out) if mine and mine["files"] else None      # what could be read
         written = _inno_write_own(own, out)
+        if done:                                             # innoextract's files, with the script it does not give
+            return res
         app = (own.get("header") or {}).get("AppName") or "?"
-        why = ("; ".join(mine["skipped"] + mine["errors"][:3]) + "; " if mine else "") + res.get("detail", "")
+        why = "; ".join(dict.fromkeys(x for x in [*(mine["skipped"] + mine["errors"][:3] if mine else []),
+                                                  res.get("detail", "")] if x))
         return {**res, "status": "ok", "tool": "DocuTraceX Inno Setup reader",
                 "detail": f"Inno Setup {own.get('version')} setup header read by DocuTraceX (AppName {app}; "
-                          f"{', '.join(written)}); "
-                          + (f"{len(got['files'])} of {got['stored']} file(s) extracted" if got else "files not extracted")
-                          + f" — {why}",
-                "tried": res.get("tried") or [res]}
+                          f"{', '.join(written)}); files not extracted — {why}",
+                "tried": [{k: v for k, v in res.items() if k != "own"}]}
     return res
-
-
-def _unpack_inno_tools(path: Path, out: Path) -> dict[str, Any]:
-    first = _innoextract(path, out)
-    if first["status"] in ("ok", "timeout"):
-        return first
-    if out.is_dir():
-        shutil.rmtree(out, ignore_errors=True)
-    second = _innounp(path, out)
-    if second["status"] == "ok":
-        note = ("innoextract 1.9 cannot read this Inno Setup version" if first["status"] == "unsupported"
-                else f"innoextract: {first['detail']}")
-        return {**second, "detail": f"{second['detail']} ({note})", "tried": [first, second]}
-    if first["status"] == "not_provisioned" and second["status"] == "not_provisioned":
-        return {"status": "not_provisioned", "tool": "innoextract / innounp",
-                "detail": "no Inno Setup unpacker (Diagnostics → Retry innoextract / innounp)"}
-    parts = []
-    for x in (first, second):
-        if x["status"] == "not_provisioned":
-            parts.append(f"{x['tool']} not installed (Diagnostics → Retry {x['tool']})")
-        else:
-            parts.append(f"{x['tool']}: {x['detail']}")
-    status = "unsupported" if first["status"] == "unsupported" and second["status"] == "not_provisioned" else "error"
-    return {"status": status, "tool": "innoextract / innounp", "detail": "; ".join(parts),
-            "tried": [first, second]}
 
 
 def _unpack_7z(path: Path, out: Path, label: str) -> dict[str, Any]:

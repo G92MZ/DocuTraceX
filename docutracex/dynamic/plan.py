@@ -12,7 +12,7 @@ run the DLL with that export. Where it comes from:
 * a shortcut (``.lnk``) inside a container (ISO / IMG / ZIP…) that launches a file shipped next to it — the
   usual delivery (``rundll32 payload.dll,Start``, ``cmd /c start x.exe``): the files are the shortcut's
   siblings, under their own names;
-* an installer unpacked statically: Inno Setup's ``[Run]`` entries (``install_script.iss`` from innounp) and
+* an installer unpacked statically: Inno Setup's ``[Run]`` entries (``install_script.iss``) and
   NSIS's ``Exec`` / ``ExecWait`` / ``ExecShell`` / ``nsExec::Exec`` (``[NSIS].nsi`` from 7-Zip), with the files
   it installs;
 * a shell script that writes a Linux program (ELF) and runs it (``writes and runs (…)``): the run goes to

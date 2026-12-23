@@ -1,4 +1,4 @@
-"""DocuTraceX's own Inno Setup reader (innounp replacement, step 1)."""
+"""DocuTraceX's own Inno Setup reader (setup header and [Code])."""
 
 from __future__ import annotations
 
@@ -109,7 +109,6 @@ def test_not_inno() -> None:
 
 def test_unpack_falls_back_to_own_reader(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(unpack, "innoextract_exe", lambda: None)
-    monkeypatch.setattr(unpack, "innounp_exe", lambda: None)
     exe = tmp_path / "setup.exe"
     exe.write_bytes(_sample())
     res = unpack._unpack_inno(exe, tmp_path / "out")
@@ -117,17 +116,6 @@ def test_unpack_falls_back_to_own_reader(tmp_path: Path, monkeypatch: pytest.Mon
     assert (tmp_path / "out" / "embedded" / "CompiledCode.bin").read_bytes().startswith(b"IFPS")
     assert "AppName=Visor de Facturas" in (tmp_path / "out" / "install_script.iss").read_text("utf-8")
     assert res["own"]["header"]["AppName"] == "Visor de Facturas"
-
-
-def test_compare_with_innounp_output(tmp_path: Path) -> None:
-    own = inno_read.read(_sample())
-    out = tmp_path / "innounp"
-    (out / "embedded").mkdir(parents=True)
-    (out / "embedded" / "CompiledCode.bin").write_bytes(own["compiled_code"])
-    (out / "install_script.iss").write_text("[Setup]\nAppName=Visor de Facturas\nAppVersion=2026.11\n", "utf-8")
-    cmp = unpack._inno_compare(own, out, "innounp")
-    assert cmp["compiled_code"] == "same"
-    assert cmp["AppName"]["same"] and not cmp["AppVersion"]["same"]
 
 
 def test_fuzzed_setups_never_raise() -> None:
