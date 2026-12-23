@@ -4460,7 +4460,7 @@ async function openComponents(analysisId, keepTab, viewId) {
 
     // Build only the sub-tabs that have content.
     const sections = [];
-    const headerHtml = lockBanner(mods) + (email ? hopsTable(email) : "");
+    const headerHtml = isolationLine(d.isolation) + lockBanner(mods) + (email ? hopsTable(email) : "");
     sections.push({ id: "findings", label: `Findings (${findings.length})`, render: () => paneFindings(findings) });
     sections.push({ id: "iocs", label: `IOCs (${ni})`, html: paneIocs(iocs, mods.netcheck) });
     const dsim = mods.domainsim || {};
@@ -6692,6 +6692,7 @@ async function loadAllowedCountries() {
 async function loadMailintel() {
   loadTenantLookup();
   loadRepSettings();
+  loadIsolation();
   loadYaraRules();
   loadAllowedCountries();
   try { renderMailintel(await (await fetch("/api/settings/mailintel")).json()); } catch (_) { /* optional */ }
@@ -6907,6 +6908,42 @@ document.getElementById("rep-stop")?.addEventListener("click", async () => {
   loadReputation();
 });
 const PROV_KINDS = { vt: ["file", "domain", "ip", "url"], mb: ["file"], abuseipdb: ["ip"] };
+
+// How the case was analysed: a hint when it was isolated, a warning when it should have been and was not
+function isolationLine(iso) {
+  if (!iso || iso.why === "only on Windows" || iso.why === "turned off in Settings") return "";
+  if (iso.used) return `<p class="hint-line">🔒 Analysed in an isolated container: no network, nothing but this case within its reach.</p>`;
+  return `<p class="warn-text">Analysed without isolation: ${escapeHtml(iso.why || "the container could not be used")} (<a href="#" data-settings-jump="set-security">Settings</a>)</p>`;
+}
+
+// --- Settings → Isolation: every case analysed in its own Windows container ---
+function showIsolation(d) {
+  const st = document.getElementById("iso-state"), msg = document.getElementById("iso-msg");
+  if (!st) return;
+  document.getElementById("iso-mode").value = d.isolation || "on";
+  document.getElementById("iso-mode").disabled = !d.isolation_supported;
+  const [text, cls] = !d.isolation_supported ? ["only on Windows", "badge-muted"] : d.isolation === "off" ? ["off", "badge-warn"]
+    : d.isolation_ok ? ["working", "badge-ok"] : d.isolation_ok === false ? ["not working here", "badge-bad"] : ["checking…", "badge-muted"];
+  st.className = `badge ${cls}`; st.textContent = text;
+  msg.className = "status" + (d.isolation_ok === false && d.isolation_supported ? " bad-text" : "");
+  msg.textContent = d.isolation_supported && d.isolation !== "off"
+    ? d.isolation_ok ? "Checked with a real container: it uses its case and the tools; your files, the configuration and the network are closed to it."
+      : d.isolation_ok === false ? `Why: ${d.isolation_why}` : "" : "";
+}
+
+async function loadIsolation() {
+  try { showIsolation(await (await fetch("/api/settings/analysis")).json()); } catch (_) { /* optional */ }
+}
+
+document.getElementById("iso-mode")?.addEventListener("change", async (e) => {
+  const msg = document.getElementById("iso-msg");
+  msg.className = "status"; msg.textContent = "Saving, and checking it with a real container…";
+  const r = await fetch("/api/settings/analysis", { method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ isolation: e.target.value }) });
+  const j = await r.json().catch(() => ({}));
+  if (r.ok) showIsolation(j);
+  else { msg.className = "status bad-text"; msg.textContent = j.detail || r.statusText; }
+});
 
 async function loadRepSettings() {
   try {

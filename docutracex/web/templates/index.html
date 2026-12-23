@@ -561,7 +561,7 @@
           <h2>Settings</h2>
           <span id="settings-status" class="status"></span>
         </div>
-        <nav class="settings-nav"><a href="#set-network" class="btn btn-ghost btn-sm" data-settings-jump="set-network">Network</a> <a href="#set-keys" class="btn btn-ghost btn-sm" data-settings-jump="set-keys">API keys</a> <a href="#set-org" class="btn btn-ghost btn-sm" data-settings-jump="set-org">Your organisation</a> <a href="#set-email" class="btn btn-ghost btn-sm" data-settings-jump="set-email">Email intelligence</a> <a href="#set-rules" class="btn btn-ghost btn-sm" data-settings-jump="set-rules">Detection rules</a> <a href="#set-data" class="btn btn-ghost btn-sm" data-settings-jump="set-data">Data</a></nav>
+        <nav class="settings-nav"><a href="#set-network" class="btn btn-ghost btn-sm" data-settings-jump="set-network">Network</a> <a href="#set-keys" class="btn btn-ghost btn-sm" data-settings-jump="set-keys">API keys</a> <a href="#set-org" class="btn btn-ghost btn-sm" data-settings-jump="set-org">Your organisation</a> <a href="#set-email" class="btn btn-ghost btn-sm" data-settings-jump="set-email">Email intelligence</a> <a href="#set-rules" class="btn btn-ghost btn-sm" data-settings-jump="set-rules">Detection rules</a> <a href="#set-data" class="btn btn-ghost btn-sm" data-settings-jump="set-data">Data</a> <a href="#set-security" class="btn btn-ghost btn-sm" data-settings-jump="set-security">Isolation</a></nav>
         <p class="admin-only-note hint-line">Only the admin can change these settings: they affect every user.</p>
         <fieldset class="plain" data-admin-only>
         <section class="settings-group" id="set-network">
@@ -830,6 +830,23 @@
                 <button type="submit" class="btn btn-ghost">Restore</button>
                 <span id="rs-msg" class="status"></span></div>
             </form>
+          </div>
+        </section>
+        <section class="settings-group" id="set-security">
+          <h3 class="settings-group-title">Isolation</h3>
+          <p class="hint-line">What a file made to attack its reader could reach, if one of the parsers had a flaw.</p>
+          <div class="settings-card" id="set-isolation">
+            <h4 class="settings-card-title">Isolated analysis <span id="iso-state" class="badge badge-muted">…</span></h4>
+            <p class="hint-line">On Windows every case is analysed in a container of its own (AppContainer): it reads DocuTraceX's tools and
+              its case, writes only there, and has <b>no network</b>. It cannot read your files, the other cases, your keys or the users. No
+              administrator rights and nothing to install.</p>
+            <div class="settings-grid">
+              <label>Analyse in the container<select id="iso-mode" data-admin-only>
+                <option value="on">On: if it cannot be used, analyse as before and say so in the case</option>
+                <option value="required">Required: if it cannot be used, do not analyse</option>
+                <option value="off">Off</option></select></label>
+            </div>
+            <span id="iso-msg" class="status"></span>
           </div>
         </section>
         </fieldset>

@@ -19,7 +19,11 @@ concurrency:
 jobs:
   compare:
     runs-on: windows-latest
-    timeout-minutes: 180
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,10 +32,10 @@ jobs:
         with:
           python-version: "3.13"
       - run: python install.py
-      - run: python scripts/isolation_compare.py --limit 6 --out isolation.md
+      - run: python scripts/isolation_compare.py --limit 6 --shard ${{ matrix.part }}/4 --out isolation.md
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: isolation
+          name: isolation-${{ matrix.part }}
           path: isolation.md
           if-no-files-found: ignore

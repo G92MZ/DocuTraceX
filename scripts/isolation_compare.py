@@ -91,6 +91,7 @@ def main() -> int:
     ap.add_argument("source", nargs="?", type=Path, default=ROOT / "samples" / "samples.zip")
     ap.add_argument("--limit", type=int, default=0, help="at most N files of each folder")
     ap.add_argument("--match", default="", help="only names that contain this")
+    ap.add_argument("--shard", default="1/1", help="only one part of them: 2/4 is the second of four")
     ap.add_argument("--out", type=Path)
     a = ap.parse_args()
     from docutracex import isolation
@@ -103,11 +104,15 @@ def main() -> int:
     if not st.get("ok"):
         return 1
     seen: dict[str, int] = {}
-    lines, bad, times = [], 0, [0.0, 0.0]
+    lines, bad, times, n = [], 0, [0.0, 0.0], 0
+    part, parts = map(int, a.shard.split("/"))
     for name, data in _files(a.source):
         d = os.path.dirname(name)
         seen[d] = seen.get(d, 0) + 1
         if a.match not in name or (a.limit and seen[d] > a.limit):
+            continue
+        n += 1
+        if n % parts != part % parts:
             continue
         import shutil
         shutil.rmtree(work / ".tools_cache", ignore_errors=True)                # the second one works as much as the first

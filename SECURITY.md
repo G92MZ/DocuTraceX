@@ -28,8 +28,10 @@ Only the latest version gets fixes. The app says when there is a new one; `pytho
 Known and by design:
 
 - Every signed-in user sees every case.
-- The analysis runs with the permissions of the account that starts DocuTraceX, in a process of its own with
-  limits, but not in a sandbox. Use a machine or a virtual machine set aside for analysis.
+- On Windows each case is analysed in a container of its own (AppContainer): no network, and nothing of the user's
+  within reach but that case. A way out of it counts. Outside it, with the permissions of the account that starts
+  DocuTraceX, still run: opening an archive with **Unwrap**, YARA scans and searches asked for from the page, network
+  checks, and everything on Linux and macOS. Use a machine or a virtual machine set aside for analysis.
 - `--http`, `DOCUTRACEX_ALLOW_INTERNAL` and the variables that lift limits do what they say.
 
 How to install it safely: [HTTPS](https://g92mz.github.io/DocuTraceX/https/) and

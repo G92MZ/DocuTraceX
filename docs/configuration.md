@@ -4,7 +4,7 @@ DocuTraceX works out of the box, but a few settings make it yours. Do them once 
 start: they live in `config/` (`config/settings.json`, your rules in `config/rules/`, the users,
 sessions, audit trail and MCP token) and survive updates.
 
-Settings is one page in six groups, each a set of cards, with an index at the top to jump
+Settings is one page in seven groups, each a set of cards, with an index at the top to jump
 between them (nothing is folded away):
 
 | Group | Cards |
@@ -15,6 +15,7 @@ between them (nothing is folded away):
 | **Email intelligence** | reputation lists, Microsoft 365 tenants, allowed countries |
 | **Detection rules** | YARA rules |
 | **Data** | old cases, backup of the configuration |
+| **Isolation** | the analysis of every case in a Windows container |
 
 !!! tip "Ready in five minutes"
     1. **First start**: set the admin password, then create your colleagues' accounts in **Users**
@@ -175,6 +176,33 @@ downloaded and refreshed weekly (C2 view → *Family YARA rules* → *Refresh no
 - **Cancel** in Tasks ends a running analysis at once, with every tool it had started.
 - `DOCUTRACEX_MAX_UPLOAD_MB` (default **2048**; 0 = no limit): the largest file that can be
   uploaded. A file that would leave the disk with less than 512 MB free is refused too.
+
+## Isolated analysis (Windows)
+
+The analysis never runs the sample, but dozens of parsers read it, and a file made to exploit a flaw in one of them
+would run code with your account. On Windows, every case is analysed in a container of its own (AppContainer, the one
+Windows uses for its Store apps):
+
+| Inside the container it can | and it cannot |
+|---|---|
+| read Windows, the installed programs and DocuTraceX's tools | read your files, the other cases, the users or the keys |
+| read and write its own case, and a temporary folder that is deleted at the end | write anywhere else |
+| start the analysis tools, which stay inside with it | use the network, touch other programs, or go on after the task |
+
+There is nothing to install and no administrator rights are needed. The first start after installing or updating takes
+a little longer: DocuTraceX adds to the permissions of its own folders an entry that lets the containers read them.
+
+**Settings → Isolation** says if it works on this computer (it starts a container and tries), and has three modes:
+
+- **On** (default): a case that cannot be isolated is analysed as before, and the case says so.
+- **Required**: a case that cannot be isolated is not analysed.
+- **Off**.
+
+`DOCUTRACEX_ISOLATION` (`on`, `required`, `off`) takes priority over the setting. `python scripts/isolation_compare.py`
+analyses the samples of the repository with and without the container and lists any difference.
+
+FLOSS and capa in the background, and Deep FLOSS, run in the container of their case too. Network checks and the
+Dynamic tab (which has its own sandbox) do not use it, nor do Unwrap and the YARA scans you start from the page.
 
 ## Memory-heavy tools
 
