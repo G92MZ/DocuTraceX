@@ -314,7 +314,9 @@ def rules(markup: str, st: dict[str, Any], victims: list[dict[str, str]], locati
     code = "\n".join(re.findall(r"<script\b[^>]*>(.*?)</script>", markup, re.I | re.S)) or markup
     for m in _EXFIL_JS.finditer(code):
         win = code[max(0, m.start() - 600):m.end() + 600]
-        if re.search(r"\.value\b|new\s+FormData|serialize\s*\(", win):
+        asks = re.search(r"""(?i)<input\b[^>]*(?:type\s*=\s*["']?(?:password|email|tel)\b|(?:name|id|placeholder)\s*=\s*["']?[^"'>]*(?:pass|user|mail|card|login|"""
+                         r"""clave|contrase|usuario|correo|phone|tarjeta))""", markup)
+        if asks and re.search(r"\.value\b|new\s+FormData|serialize\s*\(", win):
             out.append(_finding("html_typed_data_sent_by_script", "high",
                                 "A script sends what is typed in the page (fields read and posted by fetch / XHR / "
                                 "sendBeacon) — not by the form", location, win[:400].strip(), "T1056.003"))
@@ -330,7 +332,7 @@ def rules(markup: str, st: dict[str, Any], victims: list[dict[str, str]], locati
                             "The page is a loader: almost no visible content, built by script from an encoded blob"
                             + (f" — {len(layers)} layer(s) recovered statically" if layers else ""),
                             location, (layers[0]["how"] if layers else f"encoded literal of {big} characters"), "T1027"))
-    sends = {host(f["action"]) for f in st["forms"] if host(f["action"])}
+    sends = {host(f["action"]) for f in st["forms"] if host(f["action"]) and (f.get("method") or "get").lower() != "get"}
     sends |= {host(u) for u in re.findall(r"""(?:fetch|sendBeacon|open)\s*\(\s*['"](?:POST['"]\s*,\s*['"])?(https?://[^'"]+)""",
                                           markup) if host(u)}
     named = {d.lower() for d in _DOMAIN_IN_TEXT.findall(" ".join([st["title"], " ".join(st["headings"]),

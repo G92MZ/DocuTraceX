@@ -60,7 +60,7 @@ def _embedded(host: str, reg: str, ref_label: str, th: dict[str, int]) -> tuple[
         return None
     body = similarity.homoglyph_fold(host.removesuffix("." + reg.split(".", 1)[1]))
     words = [w for w in re.split(r"[.-]", body) if w]
-    if any(w == ref_label or w.startswith(ref_label) for w in words):   # microsoft-login; not pineapple
+    if any(similarity.name_inside(ref_label, w) for w in words):          # microsoft-login; not pineapple nor applecore
         return "word", 0
     if len(ref_label) < similarity.EMBED_LEN:
         return None
@@ -271,6 +271,13 @@ def run(iocs: dict[str, Any], own_domains: list[str], brands: list[str],
             continue
         sev, rule = {"own": ("high", "domain_lookalike_own"), "brand": ("high", "domain_lookalike_brand"),
                      "case": ("low", "domain_similar_in_case")}[m["reference_kind"]]
+        if m["reference_kind"] == "brand" and m["algorithm"] == "embedded name":
+            # outlook.provider.example: the brand in front of a domain with a name of its own is often the product it talks about
+            host = m["candidate"].lower()
+            front = host.removesuffix("." + registrable(host)) if host != registrable(host) else ""
+            ref = _label(registrable(m["reference"].lower()) or m["reference"].lower())
+            if front and not similarity.name_inside(ref, _label(registrable(host))) and not set(re.split(r"[-_.]", front)) & similarity.LURE_WORDS:
+                sev = "medium"
         what = {"own": "your domain", "brand": "the brand", "case": "another domain of this case"}[m["reference_kind"]]
         findings.append({
             "rule": rule, "severity": sev,

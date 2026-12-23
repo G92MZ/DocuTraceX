@@ -625,6 +625,154 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | `lief_pdb_path` | info | — | PDB debug path: … — build host/project names (attribution) |
 | `lief_signature_valid` | info | — | Authenticode signature verifies (integrity) — signer: … |
 
+### Web pages (5)
+
+| Rule | Severity | ATT&CK | What it says |
+|---|---|---|---|
+| `html_typed_data_sent_by_script` | high | T1056.003 | A script sends what is typed in the page (fields read and posted by fetch / XHR / sendBeacon) — not by the form |
+| `html_anti_analysis` | medium | T1497 | The page defends itself against analysts or scanners: … |
+| `html_identity_mismatch` | medium | T1566 | The page names … but sends what is typed to … |
+| `html_loader_page` | medium | T1027 | The page is a loader: almost no visible content, built by script from an encoded blob — … layer(s) recovered statically |
+| `html_victim_prefilled` | medium | T1566 | The page carries the victim's address prefilled (…) — made for that person |
+
+### E-mail and the HTML it brings (53)
+
+| Rule | Severity | ATT&CK | What it says |
+|---|---|---|---|
+| `dangerous_attachment` | high | — | Attachment '…' has an executable/script extension |
+| `data_uri_payload` | high | — | data: URI carrying non-image content (…) |
+| `device_code_phishing` | high / medium | — | asks to sign in on the real page for devices with the code …: whoever sent it gets into the account, password and second factor included |
+| `dkim_body_hash_mismatch` | high | — | DKIM body hash does not match (d=…): the body was modified after signing |
+| `double_extension` | high / medium | — | Attachment '…' uses a double extension (looks like .…, is …) |
+| `email_verdict` | high / medium / info | — | Email verdict: … (score …) |
+| `filename_spoofing` | high | — | Attachment '…' contains Unicode direction/invisible characters that can disguise its real extension |
+| `homoglyph_domain` | high | — | Domain mixes look-alike characters from several scripts: … |
+| `html_clickfix` | high | — | tells the reader to open the Run box or a console and paste something (ClickFix) |
+| `html_credential_form` | high / medium | — | HTML form asking for a password posted to … |
+| `html_dangerous_uri` | high | — | Link / form with a URI scheme that opens a local program or a file share (search-ms, ms-msdt, ms-appinstaller, Office ofe\|, file://, UNC…) |
+| `html_disguised_password` | high | — | a text box that hides what is typed without saying it is a password (so that filters do not see a sign-in form) |
+| `html_exfil_script` | high | — | The page sends what is typed to … / a server, from a script (credentials posted by script, not by the form) |
+| `html_fake_address_bar` | high | — | writes the address … as a text next to a password box: a false browser window (browser in the browser) |
+| `html_logo_by_domain` | high | — | puts the logo or the website of the victim's company next to a password box: a page made for any victim |
+| `html_payment_form` | high | — | HTML asks for payment-card / identity data (… field(s): card, CVV, expiry, SSN, PIN, IBAN) |
+| `html_smuggling` | high / medium | — | HTML smuggling: script builds a file in the browser and triggers its download / a script builds a file in the browser and offers it (web applications export this way) |
+| `not_ole` | high | — | Not a valid OLE/.msg container |
+| `oauth_consent_link` | high / medium | — | asks for access to the account for an application of … (…) |
+| `date_header_mismatch` | medium | — | Date header is more than a day away from the first Received hop |
+| `display_name_spoof` | medium | — | From display-name shows … but address is … |
+| `dkim_length_limit` | medium | — | DKIM l= tag: only the first … body bytes are signed (content can be appended) |
+| `dkim_not_aligned` | medium | — | DKIM signing domain … is not aligned with From … |
+| `from_returnpath_mismatch` | medium / info | — | From domain (…) != Return-Path domain (…) — the bounce domain of an email service provider (normal for newsletters) / — it came through a mailing list |
+| `html_attachment` | medium | — | Attachment '…' is HTML-like (credential phishing / HTML smuggling vehicle) |
+| `html_auto_submit` | medium | — | A script submits the form by itself (the data is sent without the reader pressing anything) |
+| `html_dynamic_script` | medium | — | A script writes / injects more script at run time (the real code is not in the message) |
+| `html_entity_obfuscation` | medium | — | Text or links written as runs of HTML character entities (hides words and URLs from filters) |
+| `html_external_form` | medium | — | HTML form posts data to … |
+| `html_form_mailto` | medium | — | HTML form sends what is typed by email to … |
+| `html_hidden_iframe` | medium | — | … invisible iframe(s): a page loads in the background |
+| `html_js_redirect` | medium | — | A script sends the reader to another page |
+| `html_script` | medium / info | — | … inline script(s), … external script(s) in HTML |
+| `html_script_obfuscated` | medium | — | Obfuscated script (…) |
+| `idn_domain` | medium | — | Internationalised (punycode) domain: … = … |
+| `javascript_link` | medium | — | … javascript: link(s) |
+| `macro_capable_attachment` | medium | — | Attachment '…' is a macro-capable Office type |
+| `meta_refresh_redirect` | medium | — | Meta refresh redirects the reader to … |
+| `parse_error` | medium | — | Email parse failed: … |
+| `unusual_archive_attachment` | medium | — | Attachment '…' is in a compressed format that is seldom sent by mail (many filters do not open it) |
+| `url_display_mismatch` | medium | — | Link text shows … but points to … |
+| `dkim_weak_coverage` | low | — | DKIM signature (d=…) does not cover: … |
+| `hidden_text` | low | — | … element(s) with zero-size/hidden/invisible text (filter evasion) |
+| `html_remote_iframe` | low | — | … iframe(s) loading a remote page |
+| `html_search_form` | low | — | HTML form that opens … with what is typed (a search box) |
+| `mass_mailer_client` | low | — | Sent with a scripting / mass-mailing client: … |
+| `messageid_domain_mismatch` | low / info | — | headers |
+| `missing_message_id` | low | — | No Message-ID header |
+| `received_chain_break` | low | — | Hop … was received by … but hop … claims to come from … |
+| `received_long_delay` | low | — | Hop … arrives …h after the previous one |
+| `received_private_after_public` | low | — | Hop … shows a private IP (…) after public hops |
+| `replyto_mismatch` | low | — | Reply-To domain (…) != From domain (…) |
+| `tracking_pixel` | low | — | … remote 1x1 tracking image(s) — … (opening the email tells the sender) |
+
+### E-mail engine: `rules/email/core.yml` (73)
+
+Their score adds to the verdict of the message.
+
+| Rule | Severity | Score | ATT&CK | What it says |
+|---|---|---|---|---|
+| `bec_bank_details_change` | high | 35 | T1566, T1657 | Payment request announcing new bank details (invoice / BEC fraud) |
+| `callback_phishing` | high | 35 | T1566.004 | Callback phishing (TOAD): fake charge / subscription with a phone number to call |
+| `freemail_business_request` | high | 25 | T1566, T1585.002 | Business / payment request from a free webmail address |
+| `gift_card_request` | high | 30 | T1657 | Gift-card purchase request |
+| `link_bad_reputation` | high | 60 | T1566.002 | Link to a domain / IP listed in a phishing / malware reputation feed |
+| `link_credential_harvest_pattern` | high | 20 | T1566.002, T1598.003 | Credential-harvesting link (personalised with the recipient and kit-shaped, or with a login lure) |
+| `ms_classified_malware` | high | 30 | T1566.001 | Microsoft 365 classified the message as malware |
+| `ms_classified_phishing` | high | 25 | T1566 | Microsoft 365 classified the message as phishing / spoofing / impersonation |
+| `ms_impersonation_tip` | high | 20 | T1566, T1656 | Microsoft 365 flagged impersonation of a protected domain or user |
+| `ms_own_domain_from_internet` | high | 30 | T1566, T1656 | Uses your organisation's domain but arrived anonymously from the Internet |
+| `own_domain_lookalike` | high | 45 | T1566, T1583.001 | Look-alike of one of the organisation's own domains |
+| `own_domain_spoofed` | high | 40 | T1566, T1656 | From uses one of the organisation's own domains but fails authentication |
+| `password_protected_attachment` | high | 30 | T1027.013, T1566.001 | Encrypted attachment with its password in the body (evades the gateway's scan) |
+| `payload_implant_configuration` | high | 80 | T1566.001 | An attachment / stage carries an implant configuration (C2) |
+| `payload_malicious_content` | high | 30 | T1566.001 | An attachment / stage has high-severity findings of its own |
+| `reply_to_bad_reputation` | high | 60 | T1566 | Reply-To domain listed in a phishing / malware reputation feed |
+| `reply_to_freemail_diversion` | high | 25 | T1566, T1656 | Replies diverted to a free webmail address |
+| `sender_bad_reputation` | high | 60 | T1566 | Sender domain listed in a phishing / malware reputation feed |
+| `svg_active_content` | high | 40 | T1566.001, T1027.006 | SVG attachment with script / embedded HTML / event handlers |
+| `tenant_holds_lookalikes` | high | 25 | T1583.001 | The sender's Microsoft 365 tenant holds other domains that imitate yours / a brand |
+| `tenant_sender_domain_unrelated` | high | 40 | T1566, T1586.002 | The sender's domain is not one of its Microsoft 365 tenant's domains |
+| `tenant_sender_lookalike` | high | 50 | T1566, T1583.001 | The sender's domain imitates yours / a brand and was sent from a Microsoft 365 tenant |
+| `thread_hijack_injected_participant` | high | 25 | T1566, T1534, T1656 | A participant added mid-thread from a new domain now writes as the sender (thread hijack pattern) |
+| `thread_hijack_newcomer` | high | 25 | T1566, T1534, T1656 | A sender who was not in the conversation replies inside the thread (possible thread hijack / injection) |
+| `thread_self_reference` | high | 25 | T1566, T1656 | The message references its own Message-ID (forged thread identifiers) |
+| `authentication_results_untrusted` | medium | 20 | T1036 | An Authentication-Results header below the receiving server claims a pass |
+| `bec_urgent_payment` | medium | 20 | T1657 | Urgent, confidential payment request |
+| `brand_display_name_mismatch` | medium | 20 | T1656 | Display name shows a brand the sending domain does not belong to |
+| `calendar_invite_links` | medium | 15 | T1566.002 | Calendar invitation (.ics) carrying links |
+| `executive_display_name_external` | medium | 15 | T1656 | Executive title in the display name of an external / webmail sender |
+| `fake_reply_thread` | medium | 12 | T1566 | Subject says RE: / FW: but the message belongs to no thread |
+| `image_only_lure` | medium | 15 | T1566, T1027 | Almost no text — an image (or QR code) carries the message and the link |
+| `invisible_characters` | medium | 15 | T1036 | Invisible / direction-override characters in the subject or sender name |
+| `link_deep_subdomain` | medium | 15 | T1566.002, T1036 | Link whose host buries a trusted-looking name in a long subdomain chain |
+| `link_direct_download` | medium | 20 | T1566.002, T1204.001 | Link to a direct download of an executable / script / disk image / archive |
+| `link_ip_address` | medium | 15 | T1566.002 | Link to a bare IP address |
+| `link_legit_hosting_abuse` | medium | 18 | T1566.002, T1583.006 | Lure pointing to a legitimate hosting / document service (abused to host phishing) |
+| `link_open_redirect` | medium | 12 | T1566.002 | Link through an open redirect to another site |
+| `link_phishing_kit_path` | medium | 20 | T1566.002, T1584.004 | Link with a phishing-kit style path (lure words glued together, kit page on a compromised site) |
+| `link_punycode_host` | medium | 12 | T1566.002, T1036 | Link to an internationalised (punycode) host — possible homograph |
+| `link_recipient_in_url` | medium | 25 | T1566.002, T1598.003 | Link personalised with the recipient's address (kits pre-fill the fake login with it) |
+| `link_userinfo_trick` | medium | 20 | T1566.002, T1036 | Link with user-info before the host (http://trusted.example@real-host/ trick) |
+| `mailto_freemail_in_body` | medium | 12 | T1566 | The body asks to write to a free webmail address |
+| `ms_compauth_fail` | medium | 10 | T1566, T1656 | Microsoft composite authentication failed (compauth=fail) |
+| `ms_date_vs_arrival` | medium | 8 | T1566, T1070.006 | The Date header disagrees with when Exchange received the message (forged or replayed date) |
+| `password_with_archive` | medium | 12 | T1027.013 | Password given in the body next to an archive / document attachment |
+| `sender_disposable` | medium | 15 | T1585.002 | Sender on a disposable (throw-away) email domain |
+| `tenant_domain_sprawl` | medium | 10 | T1583.001 | The sender's Microsoft 365 tenant rotates many domains unrelated to its name |
+| `thread_chronology_inverted` | medium | 10 | T1566, T1070.006 | Messages of the thread are dated out of order (anomalous sequence) |
+| `thread_index_after_date` | medium | 8 | T1566, T1070.006 | Outlook's Thread-Index says the conversation started after this message was written |
+| `thread_irt_not_in_references` | medium | 10 | T1566 | In-Reply-To is not among References (headers that contradict each other) |
+| `credential_lure` | low | 6 | T1566.002 | Credential / account lure with a link |
+| `dmarc_fail_policy_none` | low | 6 | — | DMARC fails and the domain's policy is none (nothing stops spoofing it) |
+| `link_abused_tld` | low | 8 | — | Link under a TLD frequently abused for phishing |
+| `link_ftp` | low | 6 | T1566.002, T1105 | FTP link (rare in legitimate mail; files served outside the web filters) |
+| `link_shortener` | low | 6 | T1566.002 | Link through a URL shortener (the destination is hidden until the click) |
+| `link_unfilled_placeholder` | low | 10 | T1566.002 | Link with an unfilled campaign merge tag ([[-Email-], {{email}}, %EMAIL%…) |
+| `ms_bulk_high` | low | 3 | — | High bulk complaint level (BCL 7+) |
+| `ms_country_not_allowed` | low | 4 | T1566 | The connecting server is in a country outside your allowed list (Settings) |
+| `ms_filter_bypassed` | low | 0 | — | Microsoft 365 spam filtering was bypassed (allow list / transport rule) — the verdict says nothing |
+| `ms_originator_org_mismatch` | low | 4 | T1566, T1656 | X-OriginatorOrg (the sending organisation) is not the From domain (attribution clue) |
+| `ms_spam_verdict` | low | 5 | — | Microsoft 365 spam filter marked it as spam |
+| `phishing_wording_stack` | low | 8 | T1566 | Classic phishing wording — urgency, a lure (account, document, payment, security) and a call to action with a link |
+| `recipient_in_subject` | low | 4 | — | The recipient's address or name is pasted into the subject |
+| `refund_lure` | low | 6 | T1566.002 | Refund / money-back lure with a link |
+| `sender_abused_tld` | low | 8 | — | Sender domain under a TLD frequently abused for phishing / spam |
+| `sender_freemail` | low | 5 | T1585.002 | Sender on a free webmail provider |
+| `thread_duplicate_references` | low | 2 | — | References repeats identifiers |
+| `thread_index_new_conversation_reply` | low | 4 | T1566 | Subject says RE: / FW: but Outlook's Thread-Index starts a new conversation |
+| `thread_irt_not_last_reference` | low | 4 | T1566 | In-Reply-To is not the last element of References (unexpected order) |
+| `undisclosed_recipients` | low | 4 | — | No visible recipients (BCC / undisclosed-recipients) |
+| `ms_first_contact` | info | 0 | — | First contact — the recipient never received mail from this sender (Microsoft safety tip) |
+| `thread_orphan_reply` | info | 0 | — | Reply to a message that is neither attached nor quoted (orphan reply) |
+
 <!-- files:end -->
 
 With **FLOSS** provisioned (optional) the obfuscated/stack strings it decodes are mined for IOCs (`pe_floss_strings`).

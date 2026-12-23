@@ -21,7 +21,8 @@ F_BEGIN, F_END = "<!-- files:begin (python scripts/rules_doc.py) -->", "<!-- fil
 # the engines whose rules are written next to the code that finds them
 FILES = [("PDF", ["pdf", "pdf_tools", "pdf_rules"]), ("Office documents", ["office", "office_rules", "ole_legacy", "vba_tools", "oletools_suite", "embedscan"]), ("RTF", ["rtf"]), ("OneNote", ["onenote"]),
          ("Shortcuts and the files that act like one", ["shortcut", "bait_files"]), ("Installers (MSI)", ["msi"]),
-         ("Windows programs", ["pe", "pe_rules"]), ("Structure of programs (PE, ELF, Mach-O) with LIEF", ["lief_info"])]
+         ("Windows programs", ["pe", "pe_rules"]), ("Structure of programs (PE, ELF, Mach-O) with LIEF", ["lief_info"]),
+         ("Web pages", ["../htmlpage"]), ("E-mail and the HTML it brings", ["mail", "mail_rules"])]
 _SEVERITIES = ("high", "medium", "low", "info")
 
 
@@ -107,6 +108,13 @@ def file_tables() -> str:
                                                                                             if r[1] != "varies" else 9, r[0]))
         out += [f"### {title} ({len(rows)})", "", "| Rule | Severity | ATT&CK | What it says |", "|---|---|---|---|",
                 *("| `{}` | {} | {} | {} |".format(r[0], r[1], r[2], r[3].replace("|", chr(92) + "|")) for r in rows), ""]
+    import yaml
+    rows = yaml.safe_load((ROOT / "docutracex" / "rules" / "email" / "core.yml").read_text(encoding="utf-8"))["rules"]
+    rows = sorted((r for r in rows if r.get("score", 0) >= 0), key=lambda r: (_SEVERITIES.index(r.get("severity", "info")), r["id"]))
+    out += [f"### E-mail engine: `rules/email/core.yml` ({len(rows)})", "", "Their score adds to the verdict of the message.", "",
+            "| Rule | Severity | Score | ATT&CK | What it says |", "|---|---|---|---|---|",
+            *(f"| `{r['id']}` | {r.get('severity', 'info')} | {r.get('score', 0)} | {', '.join(r.get('attack') or []) or '—'} | "
+              + str(r.get("title", "")).replace("|", chr(92) + "|") + " |" for r in rows), ""]
     return "\n".join(out).rstrip() + "\n"
 
 

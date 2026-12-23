@@ -21,7 +21,7 @@ from __future__ import annotations
 import hashlib
 import re
 from html.parser import HTMLParser
-from datetime import datetime
+from datetime import datetime, timezone
 from email import message_from_bytes, message_from_string
 from email.message import Message
 from email.policy import default as _POLICY
@@ -95,14 +95,17 @@ def _parse_received(values: list[str]) -> list[dict[str, Any]]:
             "timestamp": ts or "",
             "_dt": dt,
         })
-    # Inter-hop delta (seconds), from the previous hop's time.
+    # Inter-hop delta (seconds), from the previous hop's time. A date with no zone is read as UTC: mixed with the others it made
+    # the whole message unreadable.
     prev = None
     for h in hops:
         dt = h.pop("_dt", None)
+        if isinstance(dt, datetime) and dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
         if isinstance(dt, datetime) and isinstance(prev, datetime):
             try:
                 h["delta_seconds"] = int((dt - prev).total_seconds())
-            except (OverflowError, ValueError):
+            except (OverflowError, ValueError, TypeError):
                 h["delta_seconds"] = None
         else:
             h["delta_seconds"] = None
@@ -194,11 +197,12 @@ def _analyze_message(msg: Message, result: dict[str, Any]) -> None:
         fd, rd = _domain(from_addr), _domain(return_path)
         same_org = _reg(fd) == _reg(rd)                     # bounce.corp.example for corp.example
         esp_bounce = rd.endswith(_ESP_BOUNCE)
+        listed = any(msg.get(h) for h in ("List-Id", "List-Post", "X-BeenThere", "X-Mailman-Version"))
         if not same_org:
             result["findings"].append(_finding(
-                "from_returnpath_mismatch", "info" if esp_bounce else "medium",
+                "from_returnpath_mismatch", "info" if esp_bounce or listed else "medium",
                 f"From domain ({fd}) != Return-Path domain ({rd})"
-                + (" — the bounce domain of an email service provider (normal for newsletters)" if esp_bounce else "")))
+                + (" — the bounce domain of an email service provider (normal for newsletters)" if esp_bounce else " — it came through a mailing list" if listed else "")))
     if from_addr and reply_to and _domain(from_addr) != _domain(reply_to):
         result["findings"].append(_finding("replyto_mismatch", "low",
             f"Reply-To domain ({_domain(reply_to)}) != From domain ({_domain(from_addr)})"))
@@ -215,8 +219,11 @@ _DANGEROUS_EXT = {
     ".exe", ".scr", ".com", ".pif", ".bat", ".cmd", ".js", ".jse", ".vbs", ".vbe",
     ".wsf", ".wsh", ".hta", ".jar", ".ps1", ".lnk", ".iso", ".img", ".msi", ".reg",
     ".vhd", ".vhdx", ".cpl", ".scf", ".chm", ".xll", ".iqy", ".slk", ".one", ".url",
-    ".appx", ".msix", ".appinstaller", ".application", ".library-ms", ".settingcontent-ms",
+    ".appx", ".msix", ".appinstaller", ".application", ".library-ms", ".settingcontent-ms", ".rdp", ".searchconnector-ms", ".search-ms",
+    ".msc", ".wsc", ".sct", ".theme", ".themepack", ".diagcab", ".dll", ".apk", ".dmg", ".pkg", ".ps1xml", ".psc1", ".au3", ".ahk", ".gadget",
 }
+# compressed formats that nobody uses at work and many filters do not open
+_ODD_ARCHIVE = {".ace", ".arj", ".uue", ".uu", ".z", ".lzh", ".lha", ".r00", ".r01", ".xz", ".lz", ".zpaq", ".cab", ".wim", ".xar"}
 # HTML-like attachments: typical vehicle for credential phishing and HTML smuggling.
 _HTML_EXT = {".html", ".htm", ".shtml", ".xhtml", ".svg", ".mht", ".mhtml"}
 _MACRO_EXT = {".docm", ".dotm", ".xlsm", ".xltm", ".xlam", ".pptm", ".potm", ".ppam",
@@ -254,6 +261,9 @@ def _flag_attachment(name: str, result: dict[str, Any]) -> None:
         result["findings"].append(_finding("html_attachment", "medium",
             f"Attachment '{name}' is HTML-like (credential phishing / HTML smuggling vehicle)",
             "attachment"))
+    if ext in _ODD_ARCHIVE:
+        result["findings"].append(_finding("unusual_archive_attachment", "medium",
+            f"Attachment '{name}' is in a compressed format that is seldom sent by mail (many filters do not open it)", "attachment"))
     risky = ext in _DANGEROUS_EXT or ext in _HTML_EXT
     m = _RE_DOUBLE_EXT.search(low)
     # A dot always separates a decoy extension; a space/dash/underscore

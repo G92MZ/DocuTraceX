@@ -1,3 +1,12 @@
+## 1.459.0 — 2026-12-23 (#590)
+
+**E-mail and web pages: fewer false alarms, and ClickFix, device codes and false browser windows are recognised**
+
+- A message with a date without time zone in its headers was not analysed at all: now it is read whole (12 of 119 ordinary messages had it).
+- New: pages that ask to paste a command (ClickFix), phishing with Microsoft's or Google's own page for devices, links that give an application access to the account, false browser windows, pages that take the logo of the victim's company, disguised password boxes, odd compressed formats and `.rdp` or `.msc` attachments.
+- A brand is looked for as a word: `applecore` or `pineapple` are not Apple. A wrong clock is not a forged header, and a new person in a mailing list is not a hijacked thread.
+- Pages of their own: a sign-in form or a script is no longer high just for being there. Of 214 ordinary pages, 13 had a high finding and now 1 does, which is a test of an attack.
+
 ## 1.458.0 — 2026-12-23 (#589)
 
 **Office, RTF and OneNote: what loads by itself is told apart from an ordinary link**
