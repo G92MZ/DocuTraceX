@@ -42,6 +42,7 @@
       <form id="login-form"><div class="settings-grid login-grid">
         <label>User<input type="text" id="user" autocomplete="username" required autofocus></label>
         <label>Password<input type="password" id="pw1" autocomplete="current-password" required></label>
+        <label id="code-row" hidden>Code of your authenticator app, or a recovery code<input type="text" id="otp" class="mono" inputmode="text" autocomplete="one-time-code" spellcheck="false" maxlength="20"></label>
         </div><div class="row" style="margin-top:16px"><button class="btn btn-primary" type="submit">Sign in</button></div>
       </form>
       {% endif %}

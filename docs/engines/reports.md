@@ -66,12 +66,11 @@ The server over HTTP answers at `https://<this machine>:8001/mcp` (MCP *streamab
 **every request needs a token** in the header `Authorization: Bearer <token>`; without it, or with an
 old one, it answers **401**.
 
-**1. Get the token.** It is created the first time it is needed and kept in `config/mcp_token.txt`
-(git-ignored, kept across updates). Read it in **AI → MCP** (any signed-in user; **Copy token**), or
-on the console of the machine:
+**1. Make your token** in **AI → MCP → Make my token**. Each user has their own; it is shown only
+then (DocuTraceX keeps just its hash), so copy it. On the console of the machine:
 
 ```bash
-python -m docutracex.users mcp-token
+python -m docutracex.users mcp-token NAME
 ```
 
 **2. Start the server** and leave it running (the **AI → MCP** tab has this command with your
@@ -91,7 +90,7 @@ PYTHONPATH=<DocuTraceX> DOCUTRACEX_CASES_DIR=<DocuTraceX>/cases \
 
 `--host 0.0.0.0` listens on every interface and accepts connections by IP or host name;
 `--host 127.0.0.1` (the default) keeps it on this machine, over plain `http://`. On start it prints the
-URL and where to find the token. On the network it uses the web app's
+URL and how to get a token. On the network it uses the web app's
 [HTTPS certificate](../https.md#mcp-over-http), whose CA the client has to trust.
 
 !!! warning "Use `--http`, not your own script"
@@ -130,14 +129,12 @@ with your URL and token:
     Add a *remote* / *HTTP* MCP server with the URL `https://<this machine>:8001/mcp` and the header
     `Authorization: Bearer <token>`.
 
-**Regenerate the token** when it may have leaked or someone should lose access: **AI → MCP →
-Regenerate** (admin), or `python -m docutracex.users mcp-token --regenerate`. The new token works at
-once and the old one stops — no restart — so update every client with it.
+**Make a new one** or **Revoke** it in the same tab when it may have leaked: the old one stops at once,
+with no restart, and nobody else's changes. It also stops when the user is disabled or deleted.
 
-!!! note "One token for the installation"
-    Anyone with the token reads the cases (read-only), like any signed-in user. Give it only to
-    people with an account, keep the port on a trusted network, and regenerate it when someone
-    leaves.
+!!! warning "Coming from a version before 1.434.0"
+    The single token of the installation (`config/mcp_token.txt`) no longer works: each person makes
+    theirs and puts it in their client.
 
 All of them use the same **read-only** tools: case summary, findings with your marks, IOCs, any
 analysis result, functions and their pseudocode, decrypted data, the nested tree, ML results,

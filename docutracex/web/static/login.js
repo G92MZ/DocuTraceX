@@ -17,12 +17,18 @@
       }
       url = "/api/auth/setup"; body = { password: pw, code: document.getElementById("code").value };
     } else {
-      body = { username: document.getElementById("user").value, password: pw };
+      body = { username: document.getElementById("user").value, password: pw, code: document.getElementById("otp").value };
     }
     try {
       const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "X-DTX": "1" },
                                    body: JSON.stringify(body) });
       const j = await r.json().catch(() => ({}));
+      if (j.need_code) {                       // the password is right: the second step
+        document.getElementById("code-row").hidden = false;
+        document.getElementById("otp").focus();
+        msg.textContent = j.detail;
+        return;
+      }
       if (!r.ok) throw new Error(j.detail || j.error || r.statusText);
       location.href = "/";
     } catch (e) {

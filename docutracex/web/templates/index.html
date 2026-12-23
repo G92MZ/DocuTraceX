@@ -514,6 +514,19 @@
             <button id="logout-all" class="btn btn-ghost" type="button" title="Signs you out here and in every other browser">Close all my sessions</button>
             <span id="own-pw-msg" class="status"></span></div>
         </form>
+        <h3 class="formats-title">Two-step sign-in</h3>
+        <p class="hint-line">Besides the password, a code of an authenticator app (Aegis, Microsoft or Google Authenticator, 1Password…):
+          a stolen password is not enough. It is <b id="tfa-state">off</b> for you.</p>
+        <div id="tfa-box">
+          <div class="settings-grid">
+            <label>Current password<input type="password" id="tfa-pw" autocomplete="current-password"></label>
+            <label id="tfa-code-row" hidden>Code<input type="text" id="tfa-code" class="mono" autocomplete="one-time-code" maxlength="20" spellcheck="false"></label>
+          </div>
+          <div id="tfa-qr" hidden></div>
+          <div class="row" style="margin-top:12px;gap:8px"><button id="tfa-go" class="btn btn-ghost" type="button">Turn on…</button>
+            <span id="tfa-msg" class="status"></span></div>
+          <div id="tfa-codes" hidden></div>
+        </div>
         <div id="users-admin" hidden>
           <h3 class="formats-title">Users</h3>
           <div id="users-table"></div>

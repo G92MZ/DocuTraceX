@@ -72,7 +72,9 @@ def test_http_app_mcp2_and_mcp1_behind_token(tmp_path: Path, monkeypatch: pytest
         return out[0]["status"]
     assert call([]) == 401
     assert call([(b"authorization", b"Bearer wrong")]) == 401
-    assert call([(b"authorization", f"Bearer {users.mcp_token()}".encode())]) == 200
+    if users.needs_setup():
+        users.setup_admin("Clave-prueba-77x")
+    assert call([(b"authorization", f"Bearer {users.mcp_token_new('admin')}".encode())]) == 200
 
 
 def test_own_domains_not_capped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

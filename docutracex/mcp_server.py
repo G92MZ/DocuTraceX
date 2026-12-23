@@ -9,9 +9,8 @@ language without going through the web app:
     python -m docutracex.mcp_server --http --host 0.0.0.0 --port 8001  # https, from other machines
 
 Over HTTP (MCP "streamable HTTP") the endpoint is ``/mcp`` and every request
-needs ``Authorization: Bearer <token>``: the token is generated on first use
-(``config/mcp_token.txt``), shown in the app's AI -> MCP tab (where the admin
-regenerates it) and printed by ``python -m docutracex.users mcp-token``. Bound
+needs ``Authorization: Bearer <token>``: each user makes theirs in the app's AI -> MCP tab, or
+``python -m docutracex.users mcp-token NAME`` on the console. Bound
 to a non-loopback address it serves HTTPS with the web app's certificate (``certs.py``; clients must trust its CA), and the SDK's DNS-rebinding protection is turned off so
 clients can reach it by IP or host name.
 
@@ -205,8 +204,8 @@ _LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
 class BearerToken:
     """ASGI wrapper: every HTTP request needs ``Authorization: Bearer <token>``
-    (the token of ``config/mcp_token.txt``, read on each request so a token
-    regenerated in the app works at once and the old one stops)."""
+    (a user's token, checked on each request: one renewed or revoked in the app, or of
+    a user disabled or deleted, stops at once)."""
 
     def __init__(self, app) -> None:
         self.app = app
@@ -219,7 +218,7 @@ class BearerToken:
                 if k == b"authorization":
                     auth = v.decode("latin-1")
             token = auth[7:].strip() if auth[:7].lower() == "bearer " else ""
-            if not users.mcp_token_ok(token):
+            if not users.mcp_token_user(token):
                 body = b'{"error": "DocuTraceX MCP: missing or wrong token (Authorization: Bearer <token>; see AI -> MCP)"}'
                 await send({"type": "http.response.start", "status": 401,
                             "headers": [(b"content-type", b"application/json"),
@@ -256,8 +255,6 @@ def run_http(server, host: str = "127.0.0.1", port: int = 8001) -> None:
     """Serve over MCP streamable HTTP (endpoint ``/mcp``); clients must send the token."""
     import uvicorn
 
-    from . import users
-    users.mcp_token()                                # created on first use
     from . import certs
     try:
         plan = certs.plan(host)                      # the same certificate as the web app
@@ -268,8 +265,8 @@ def run_http(server, host: str = "127.0.0.1", port: int = 8001) -> None:
     host = plan.host
     shown = "127.0.0.1" if host in ("0.0.0.0", "::") else host
     print(f"DocuTraceX MCP over HTTP: {plan.scheme}://{shown}:{port}/mcp\n"
-          "Clients must send 'Authorization: Bearer <token>'. The token is in AI -> MCP (web app), in\n"
-          "config/mcp_token.txt, or: python -m docutracex.users mcp-token", file=sys.stderr, flush=True)
+          "Clients must send 'Authorization: Bearer <token>'. Each user makes theirs in AI -> MCP (web app), or:\n"
+          "python -m docutracex.users mcp-token NAME", file=sys.stderr, flush=True)
     from .winloop import uvicorn_loop
     uvicorn.run(http_app(server, host), port=port, log_level="info", loop=uvicorn_loop(), **plan.uvicorn())
 

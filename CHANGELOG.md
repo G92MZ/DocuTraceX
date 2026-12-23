@@ -1,3 +1,10 @@
+## 1.434.0 — 2026-12-23 (#557)
+
+**Two-step sign-in, and an MCP token for each person**
+
+- **Users → Two-step sign-in**: a code of an authenticator app besides the password. Optional, recommended for the admin, with recovery codes for a lost phone.
+- **MCP over HTTP: the shared token no longer works.** Each user makes their own in AI → MCP and can revoke it; it also stops when the account is disabled.
+
 ## 1.433.0 — 2026-12-23 (#556)
 
 **Sessions end: seven days at most, and a button to close them all**
