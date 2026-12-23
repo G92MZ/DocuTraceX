@@ -547,6 +547,19 @@ have, and the trace would end there. For Python:
 | the Windows API through `ctypes` | the same ordinary computer: screen, memory, user, folders; the mouse moves |
 | paths, `os.environ`, `winreg`, DPAPI | a private drive C:, names without case, the usual registry values; DPAPI gives back what it was given (only the victim's Windows can open it) |
 
+For PowerShell the script runs in the image's PowerShell 7, which on Linux has no drive C:, no registry, no WMI and
+throws in every class that is only for Windows. It finds instead a Windows PowerShell 5.1:
+
+| It asks for | It gets |
+|---|---|
+| `C:\…`, `HKCU:` / `HKLM:`, `$PSVersionTable`, `$env:…`, `[Text.Encoding]::Default` | a private drive and a registry with the usual values: what it writes can be read, copied and listed later. Names without case, 5.1 *Desktop*, the ANSI encoding |
+| `[IO.File]`, `[IO.Path]`, `[Environment]`, `[Microsoft.Win32.Registry]`, `WindowsPrincipal`, `ProtectedData`… | the same names, answering as Windows does. It is told it runs as administrator, so what comes after that check is seen |
+| `WebClient`, `WebRequest`, `HttpClient`, `TcpClient`, `Invoke-WebRequest`, BITS, `MSXML2.XMLHTTP` | *200, empty*, with the address, the headers and the body recorded; a download leaves an empty file, so the script goes on |
+| `[Reflection.Assembly]::Load` | the program is kept as a dump and **not run**; its classes and methods exist, and calling them is recorded |
+| `Get-WmiObject` / `Get-CimInstance`, services, tasks, Defender, COM objects, forms, screenshots | an ordinary office computer; what would change something is recorded |
+| a program (`schtasks`, `reg`, `rundll32`…) or a cmdlet that is not here | recorded, with an answer when it only looks at the machine. A `powershell -enc …` or `-Command` it starts is run here too, as one more layer |
+| jobs and runspaces | run in place, where they are recorded |
+
 Lua gets the same drive, environment and commands, and LuaSocket / LuaSec answered in the same way. Two limits: what
 the server would have sent is not known, so a script that runs it goes no further than recording the request; and a
 script protected with PyArmor needs its own Windows DLL, so the trace says it is protected and nothing else.

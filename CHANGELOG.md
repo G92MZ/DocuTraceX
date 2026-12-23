@@ -1,3 +1,11 @@
+## 1.442.0 — 2026-12-23 (#572)
+
+**Dynamic: PowerShell scripts find a real Windows PowerShell**
+
+- The drive C:, the registry, WMI, COM objects, scheduled tasks, services and the .NET classes that only exist on Windows answer as on an ordinary computer: scripts that stopped at the first of them now go on to their end.
+- Programs loaded from memory are kept as dumps, without running them; the PowerShell commands a script starts (`-enc`, `-Command`) are followed as one more layer.
+- The Processes, Registry, Files and Network tabs are filled for PowerShell too, and a script that stops says why and in which line. No new image needed.
+
 ## 1.441.0 — 2026-12-23 (#571)
 
 **Dynamic: Python and Lua scripts no longer stop at what the sandbox lacks**

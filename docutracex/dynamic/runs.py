@@ -48,6 +48,7 @@ PYTHON = {"pe": "/opt/dtx/speakeasy/bin/python", "shellcode": "/opt/dtx/speakeas
                                               "inf", "msc", "chm", "msica")}}
 WINMOCK = Path(__file__).with_name("winmock.py")
 PYCOMPAT = Path(__file__).with_name("pycompat.py")       # what a script imports and the sandbox lacks
+PSMOCK = Path(__file__).with_name("psmock.py")           # the Windows a PowerShell script expects
 WINMOCK27 = Path(__file__).with_name("winmock27.py")     # Python 2.7 bytecode: winmock's recorders in Python 2
 JS_SANDBOX = Path(__file__).resolve().parents[1] / "js_sandbox.py"
 EVALRUN = Path(__file__).with_name("evalrun.py")
@@ -614,8 +615,10 @@ def payload(sample: bytes, cfg: dict, companions: list[tuple[str, bytes]] | None
     if cfg.get("kind") in ("lua", "py", "ps", "js"):   # winmock goes with the runner (it has no file in the image):
         # Lua / Python always, PowerShell with P/Invoke and Node with an FFI package too
         code = b"WINMOCK_SRC = " + repr(WINMOCK.read_text(encoding="utf-8")).encode() + b"\n" + code
-        if cfg["kind"] in ("lua", "py"):
+        if cfg["kind"] in ("lua", "py", "ps"):
             code = b"PYCOMPAT_SRC = " + repr(PYCOMPAT.read_text(encoding="utf-8")).encode() + b"\n" + code
+        if cfg["kind"] == "ps":
+            code = b"PSMOCK_SRC = " + repr(PSMOCK.read_text(encoding="utf-8")).encode() + b"\n" + code
     if cfg.get("kind") == "py" and cfg.get("python") == "2.7":
         code = b"WINMOCK27_SRC = " + repr(WINMOCK27.read_text(encoding="utf-8")).encode() + b"\n" + code
     if cfg.get("kind") == "java":                 # the Java agent (compiled with javac in the sandbox)
