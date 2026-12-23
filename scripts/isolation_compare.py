@@ -109,6 +109,8 @@ def main() -> int:
     a = ap.parse_args()
     from docutracex import isolation
     from docutracex.config import settings
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")          # a Windows console may not have what a sample says
     work = Path(tempfile.mkdtemp(prefix="dtx-compare-")).resolve()
     settings.cases_dir = work
     os.environ["DOCUTRACEX_CODE_CACHE"] = "0"

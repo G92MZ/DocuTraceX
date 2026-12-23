@@ -32,6 +32,8 @@ jobs:
         with:
           python-version: "3.13"
       - run: python install.py
+      - if: matrix.part == 1
+        run: python scripts/isolation_probe.py
       - run: python scripts/isolation_compare.py --limit 6 --shard ${{ matrix.part }}/4 --out isolation.md
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
