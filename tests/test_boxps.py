@@ -73,3 +73,14 @@ def test_a_script_with_no_layers_leaves_no_stage(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr("docutracex.appsettings.sandbox_wanted", lambda *a: True)
     assert ran() == [] and ran(code.replace("\n", "\r\n\r\n")) == []
     assert ran("Get-Date", "Get-Process") == ["Get-Date", "Get-Process"]
+
+
+def test_what_it_had_done_when_its_time_was_over(tmp_path) -> None:
+    d = tmp_path / "working_7"
+    d.mkdir()
+    (d / "layers.ps1").write_text(_written("IEX 'Get-Date'", "Get-Date"), encoding="utf-8")
+    one = json.dumps({"Behaviors": ["network"], "Line": "Invoke-WebRequest https://descargas.example/f.txt"})
+    (d / "actions.json").write_text(f'{one},\n{one},\n{one[:30]}', encoding="utf-8")
+    r = boxps._unfinished(tmp_path)
+    assert r["layers"] == ["Get-Date"] and [a["Behaviors"] for a in r["actions"]] == [["network"]] * 2
+    assert boxps._unfinished(tmp_path / "none")["actions"] == []

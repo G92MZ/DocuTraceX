@@ -1,9 +1,11 @@
 ## 1.454.0 — 2026-12-23 (#585)
 
-**PowerShell with the sandbox (box-ps): minutes and repeated stages less**
+**PowerShell with the sandbox (box-ps): analyses of minutes that take seconds, and none that never ends**
 
 - A script run in the sandbox no longer appears again as a new stage inside itself, over and over: those cases took minutes, with hundreds of repeated findings and stages in Nested.
-- What the script really runs in a second step is now kept as one stage each, instead of all in one text.
+- On Windows, a script that never ends (one that waits for its server, for example) held the whole analysis until its own limit. The sandbox is now stopped on time, with all it started, and what it had seen until then is kept. The same for every other tool with a time limit.
+- What the script really runs in a second step is kept as one stage each, instead of all in one text.
+- PowerShell no longer sends its usage statistics to Microsoft from the sandbox.
 
 ## 1.447.0 — 2026-12-23 (#577)
 
