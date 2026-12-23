@@ -11,6 +11,7 @@
   bounded in size and time. The server's TLS certificate is recorded; an
   invalid certificate does not stop the fetch (it is reported instead).
 - Everything goes through the proxy configured in Settings, if any.
+- Never to the internal network, whatever the page redirects to (``netguard.py``).
 """
 
 from __future__ import annotations
@@ -133,7 +134,9 @@ def session(proxy: str | None, strict_tls: bool | None = None):
         s.verify = ca
     if proxy:
         s.proxies = {"http": proxy, "https": proxy}
-    return s
+        return s
+    from .. import netguard
+    return netguard.guard_session(s)
 
 
 def _cert_info(resp) -> dict[str, Any] | None:
@@ -184,6 +187,8 @@ def fetch(s, url: str, headers: dict[str, str], method: str = "GET",
     """Navigate to ``url`` like a browser would (without JavaScript)."""
     import requests
 
+    from .. import netguard
+
     hops: list[dict[str, Any]] = []
     cur, body_data = url, data
     out: dict[str, Any] = {"requested_url": url, "hops": hops, "error": None}
@@ -193,6 +198,12 @@ def fetch(s, url: str, headers: dict[str, str], method: str = "GET",
             out["error"] = f"gave up after {DEADLINE} s (slow redirect chain)"
             break
         tls_error = None
+        try:
+            netguard.check_url(cur)
+        except (netguard.InternalAddress, ValueError) as exc:
+            out["error"] = str(exc)
+            out["internal"] = True
+            break
         try:
             try:
                 r = s.request(method, cur, headers=headers, data=body_data, allow_redirects=False,
@@ -209,6 +220,9 @@ def fetch(s, url: str, headers: dict[str, str], method: str = "GET",
                               stream=True, timeout=TIMEOUT, verify=False)
         except requests.RequestException as exc:
             out["error"] = f"{exc.__class__.__name__}: {str(exc)[:300]}"
+            if "of the internal network" in str(exc):
+                out["error"] = "not requested: " + str(exc).split("not requested: ", 1)[-1].split("')", 1)[0].rstrip(")")
+                out["internal"] = True
             break
         hop = {"url": cur, "method": method, "status": r.status_code,
                "headers": {k: v[:500] for k, v in list(r.headers.items())[:60]},

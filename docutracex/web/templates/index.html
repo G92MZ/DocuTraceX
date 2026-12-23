@@ -598,6 +598,14 @@
           <li>Files served by the URL are analysed as nested children of the case.</li>
         </ul>
           </div>
+          <div class="settings-card" id="set-ai">
+            <h4 class="settings-card-title">AI endpoints on the internal network</h4>
+            <div class="hint-line">The AI tab reaches any public API. An address on the internal network (your company's LiteLLM,
+              a model on this machine) has to be here, one per line: <span class="mono">https://litellm.corp.example</span>.</div>
+            <textarea id="ai-endpoints" rows="5" spellcheck="false" class="mono" style="width:100%"></textarea>
+            <div class="hint-line"><button id="ai-endpoints-save" class="btn btn-ghost btn-sm" type="button">Save</button>
+              <span id="ai-endpoints-msg" class="status"></span></div>
+          </div>
           <div class="settings-card" id="set-tls">
             <h4 class="settings-card-title">HTTPS certificate</h4>
             <div id="tls-line" class="hint-line">…</div>

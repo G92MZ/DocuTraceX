@@ -9004,6 +9004,20 @@ function setupTabs() {
   });
 }
 
+// Settings → Network → AI endpoints on the internal network
+async function setupAiEndpoints() {
+  const box = document.getElementById("ai-endpoints"), msg = document.getElementById("ai-endpoints-msg");
+  if (!box) return;
+  try { box.value = (await (await fetch("/api/settings/ai-endpoints")).json()).endpoints.join("\n"); } catch (_) { /* optional */ }
+  document.getElementById("ai-endpoints-save").addEventListener("click", async () => {
+    try {
+      const j = await jsonOrError(await fetch("/api/settings/ai-endpoints", { method: "PUT",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoints: box.value }) }));
+      box.value = j.endpoints.join("\n"); msg.className = "status ok-text"; msg.textContent = "saved";
+    } catch (e) { msg.className = "status bad-text"; msg.textContent = e.message; }
+  });
+}
+
 // Settings → Network → HTTPS certificate
 async function loadTls() {
   const el = document.getElementById("tls-line");
@@ -9043,6 +9057,7 @@ setupTabs();
 setupYara();
 setupSettings();
 loadTls();
+setupAiEndpoints();
 setupAi();
 setupMlHex();
 setupCases();

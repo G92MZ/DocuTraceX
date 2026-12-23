@@ -47,7 +47,23 @@ PY_DIR = TOOLS / "python"
 LIBMAGIC_DIR = TOOLS / "libmagic"
 DIDIER_DIR = TOOLS / "didier"
 
-DIDIER_BASE = "https://raw.githubusercontent.com/DidierStevens/DidierStevensSuite/master/"
+# Pinned: these scripts are run, so a change upstream has to be looked at first.
+DIDIER_COMMIT = "6ed6567ae89e11ebea82d3673b6461b1378d986a"
+DIDIER_BASE = f"https://raw.githubusercontent.com/DidierStevens/DidierStevensSuite/{DIDIER_COMMIT}/"
+DIDIER_SHA256 = {
+    "oledump.py": "9a18a2b5ab877be8d86d218b8933933ce2be9dfd3cdcb1d971da5e27765b73eb",
+    "zipdump.py": "d283209f3953cff908b1ebb35db30a6197bf35173b916335a3667aaeba33f448",
+    "emldump.py": "02b218d7e8f2ab2000970d0c443dbac7e6449651abc8fc84db4640ecdac41baf",
+    "rtfdump.py": "3c57fa8192bc0d3179ae750b8d79240173ec6c68fcb50df7a29762e03cac875d",
+    "decode-vbe.py": "1c2287db4df125814ae6f547af0c943deb2b9a282cbec5f55723b8e13285c85e",
+    "1768.py": "38aed900f5fe0c9272e66451266ab6888401b95c50920eff268bbbba4db4b040",
+    "plugin_biff.py": "4073d1edbff47cb33fed7bdd7bb104b5f1729bd6f28a2f2b10165a9c77857230",
+    "plugin_vba_summary.py": "d3b2b804a5992de17935dc43bd38c4cf371789c90c81f359eb61495b208ec071",
+    "plugin_vba_dco.py": "0c31fb48a51da8d712e55f8d8f115e5e257c90107c51c8ded421e6da3316d5f7",
+    "plugin_vba_routines.py": "766e89a98c22207a9c10892525d42b2577edc50040152da073ce3964c4064d8f",
+    "plugin_http_heuristics.py": "d750895bec1d57bc786db545b767f5c5064412ab86848ae744e8c60b4648aa15",
+    "plugin_stream_o.py": "76a8c36e232fd6246ea28a792ad48f6b99377276553f4cef8e866715174b1309",
+}
 DIDIER_FILES = [
     "oledump.py", "zipdump.py", "emldump.py", "rtfdump.py",
     "decode-vbe.py",  # decodes Script Encoder (.jse/.vbe) payloads
@@ -97,14 +113,73 @@ def _asset_suffix() -> str:
     return f"{arch}-unknown-linux-gnu-install_only.tar.gz"
 
 
+# SHA-256 of what is downloaded and run, as each project publishes it for that version
+# (python.org / pypy.org, nodejs.org release notes, PowerShell's hashes.sha256; CFR: of the released jar).
+PINNED_SHA256 = {
+    "pypy2.7-v7.3.17-win64.zip": "2ce2f4c205819902ee3ea2e80f8fc9ae9b18647bcfc8046ba83fe46b4139f734",
+    "pypy2.7-v7.3.17-linux64.tar.bz2": "9f3497f87b3372d17e447369e0016a4bec99a6b4d2a59aba774a25bfe4353474",
+    "pypy2.7-v7.3.17-aarch64.tar.bz2": "a8df5ce1650f4756933f8780870c91a0a40e7c9870d74629bf241392bcb5c2e3",
+    "pypy2.7-v7.3.17-macos_arm64.tar.bz2": "8573172db377ee0831bf20492cdee9bac4e0b194e3dfe8bf7c44ee257a824766",
+    "pypy2.7-v7.3.17-macos_x86_64.tar.bz2": "e3e1af1d6ad15e51d8d19ea36e1ac65c4c792314cc8b8dc5cf771ec4353b50f8",
+    "node-v22.11.0-win-x64.zip": "905373a059aecaf7f48c1ce10ffbd5334457ca00f678747f19db5ea7d256c236",
+    "node-v22.11.0-win-arm64.zip": "b9ff5a6b6ffb68a0ffec82cc5664ed48247dabbd25ee6d129facd2f65a8ca80d",
+    "node-v22.11.0-darwin-x64.tar.gz": "668d30b9512137b5f5baeef6c1bb4c46efff9a761ba990a034fb6b28b9da2465",
+    "node-v22.11.0-darwin-arm64.tar.gz": "2e89afe6f4e3aa6c7e21c560d8a0453d84807e97850bbb819b998531a22bdfde",
+    "node-v22.11.0-linux-x64.tar.xz": "83bf07dd343002a26211cf1fcd46a9d9534219aad42ee02847816940bf610a72",
+    "node-v22.11.0-linux-arm64.tar.xz": "6031d04b98f59ff0f7cb98566f65b115ecd893d3b7870821171708cdbaf7ae6e",
+    "PowerShell-7.4.6-win-x64.zip": "ed49ce5adb2162cc4a835d740486be729ba904627cca71fcb6c2b95be11b993d",
+    "PowerShell-7.4.6-win-arm64.zip": "875af8ae039abb583976129b8508c7cc39f0371ae790db096561e44019da0165",
+    "powershell-7.4.6-osx-x64.tar.gz": "7a18daed105b7cfc80bf8cc00762fe7990105dd23f951cc32ceb744651650e3d",
+    "powershell-7.4.6-osx-arm64.tar.gz": "a482d668787ef98c37f0a5a7696107dffdb3dc340c5be3d1c153ec9d239072a8",
+    "powershell-7.4.6-linux-x64.tar.gz": "6f6015203c47806c5cc444c19d8ed019695e610fbd948154264bf9ca8e157561",
+    "powershell-7.4.6-linux-arm64.tar.gz": "c0159b03e85f44ae1e7697818a011558da6c813d0aae848bf5ac13bf435d8624",
+    "cfr-0.152.jar": "f686e8f3ded377d7bc87d216a90e9e9512df4156e75b06c655a16648ae8765b2",
+}
+# Source archives GitHub builds on the fly: the ZIP's bytes may change, its files may not.
+PINNED_TREES = {
+    "ViperMonkey": "ccb6c873c2d0e7231d559161db33ffcf8b187d2062ad14a1c04febb38a3148f9",
+    "box-ps": "555c8c2f9a898a59b7aa8dcc26ab489236c5f40eaad40ace4b7d46529dd92903",
+}
+
+
+def _checked(name: str, data: bytes, want: str | None = None) -> bytes:
+    """``data`` when its SHA-256 is the expected one; it is never written or run otherwise."""
+    import hashlib
+    want = (want or PINNED_SHA256.get(name) or "").lower()
+    if not want:
+        raise ValueError(f"no known SHA-256 for {name}: not installed")
+    got = hashlib.sha256(data).hexdigest()
+    if got != want:
+        raise ValueError(f"{name}: SHA-256 mismatch ({got}, expected {want}): not installed")
+    return data
+
+
+def _tree_sha256(data: bytes) -> str:
+    """One hash of the files in a source ZIP (names without its top folder, and contents)."""
+    import hashlib
+    import io
+    h = hashlib.sha256()
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        for n, d in sorted((i.filename.split("/", 1)[1], hashlib.sha256(z.read(i)).hexdigest())
+                           for i in z.infolist() if not i.is_dir()):
+            h.update(f"{n}\0{d}\n".encode())
+    return h.hexdigest()
+
+
+def _checked_tree(name: str, data: bytes) -> bytes:
+    if _tree_sha256(data) != PINNED_TREES[name]:
+        raise ValueError(f"{name}: its files are not the ones of the pinned commit: not installed")
+    return data
+
+
 def _get(url: str) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": "DocuTraceX-setup"})
     with urllib.request.urlopen(req, timeout=120) as resp:
         return resp.read()
 
 
-def _find_asset(version: str) -> tuple[str, str]:
-    """Return (asset_name, download_url) for the best matching build."""
+def _find_asset(version: str) -> tuple[str, str, str]:
+    """Return (asset_name, download_url, SHA-256 the release declares) for the best matching build."""
     data = json.loads(_get(PBS_API))
     suffix = _asset_suffix()
     prefix = f"cpython-{version}."
@@ -118,13 +193,13 @@ def _find_asset(version: str) -> tuple[str, str]:
             except ValueError:
                 patch = -1
             if best is None or patch > best[0]:
-                best = (patch, name, asset["browser_download_url"])
+                best = (patch, name, asset["browser_download_url"], str(asset.get("digest") or ""))
     if best is None:
         raise SystemExit(
             f"No python-build-standalone asset for {version} / {suffix} in the "
             f"latest release. Check https://github.com/astral-sh/python-build-standalone/releases"
         )
-    return best[1], best[2]
+    return best[1], best[2], best[3].removeprefix("sha256:")
 
 
 def _portable_python() -> Path:
@@ -148,11 +223,15 @@ def install_python(version: str, force: bool) -> None:
             return
         shutil.rmtree(PY_DIR)
 
-    name, url = _find_asset(version)
+    name, url, digest = _find_asset(version)
     print(f"[>] Downloading {name}")
     TOOLS.mkdir(parents=True, exist_ok=True)
+    try:
+        data = _checked(name, _get(url), digest)
+    except ValueError as exc:
+        raise SystemExit(f"[!] {exc}") from exc
     with tempfile.NamedTemporaryFile(suffix=".tar.gz", delete=False) as tmp:
-        tmp.write(_get(url))
+        tmp.write(data)
         archive = Path(tmp.name)
     print("[>] Extracting to tools/python/")
     with tarfile.open(archive, "r:gz") as tar:
@@ -214,7 +293,7 @@ def install_didier() -> None:
     got = []
     for name in DIDIER_FILES:
         try:
-            data = _get(DIDIER_BASE + name)
+            data = _checked(name, _get(DIDIER_BASE + name), DIDIER_SHA256.get(name))
             (DIDIER_DIR / name).write_bytes(data)
             got.append(name)
         except Exception as exc:  # noqa: BLE001
@@ -251,7 +330,7 @@ def install_pypy() -> bool:
     name = _pypy_asset()
     print(f"[>] Provisioning PyPy 2.7 (for ViperMonkey) into tools/pypy/: {name}")
     try:
-        data = _get(PYPY_BASE + name)
+        data = _checked(name, _get(PYPY_BASE + name))
     except Exception as exc:  # noqa: BLE001
         print(f"[!] Could not download PyPy ({exc}); ViperMonkey stays disabled.")
         return False
@@ -321,7 +400,16 @@ def install_vipermonkey(source: str | None = None) -> bool:
         return False
     sources = [source or os.environ.get("DOCUTRACEX_VIPERMONKEY_SRC") or ""]
     sources = [x for x in sources if x] or list(VIPERMONKEY_URLS)
+    work = Path(tempfile.mkdtemp(prefix="dtx-vmonkey-"))
     for src in sources:
+        if src in VIPERMONKEY_URLS:                      # downloaded here, to look at it before pip runs it
+            try:
+                data = _checked_tree("ViperMonkey", _get(src))
+            except Exception as exc:  # noqa: BLE001
+                print(f"[!] Could not download ViperMonkey from {src}: {exc}")
+                continue
+            (work / "ViperMonkey.zip").write_bytes(data)
+            src = str(work / "ViperMonkey.zip")
         r = subprocess.run(pip + ["install", "--no-deps", src], capture_output=True, text=True)
         if r.returncode == 0 and _vipermonkey_ok():
             print("[+] ViperMonkey installed")
@@ -518,7 +606,7 @@ def install_node() -> bool:
     name, url = _node_asset()
     print(f"[>] Provisioning portable Node.js (for box-js) into tools/node/: {name}")
     try:
-        data = _get(url)
+        data = _checked(name, _get(url))
     except Exception as exc:  # noqa: BLE001
         print(f"[!] Could not download Node ({exc}); box-js stays disabled.")
         return False
@@ -596,7 +684,7 @@ PWSH_DIR = TOOLS / "pwsh"
 PWSH_VERSION = "7.4.6"                          # LTS; MIT
 PWSH_BASE = "https://github.com/PowerShell/PowerShell/releases/download/"
 BOXPS_DIR = TOOLS / "boxps"
-BOXPS_ZIP = "https://github.com/ConnorShride/box-ps/archive/refs/heads/master.zip"  # GPL-3.0
+BOXPS_ZIP = "https://github.com/ConnorShride/box-ps/archive/f9d9498b98976b026e7ba13ec3e8404fa0e19557.zip"  # GPL-3.0
 
 
 def _pwsh_asset() -> str:
@@ -623,7 +711,7 @@ def install_pwsh() -> bool:
     url = f"{PWSH_BASE}v{PWSH_VERSION}/{name}"
     print(f"[>] Provisioning PowerShell Core (for box-ps) into tools/pwsh/: {name}")
     try:
-        data = _get(url)
+        data = _checked(name, _get(url))
     except Exception as exc:  # noqa: BLE001
         print(f"[!] Could not download PowerShell ({exc}); box-ps stays disabled.")
         return False
@@ -668,7 +756,7 @@ def install_boxps() -> bool:
         return False
     print("[>] Provisioning box-ps (PowerShell sandbox) into tools/boxps/")
     try:
-        data = _get(BOXPS_ZIP)
+        data = _checked_tree("box-ps", _get(BOXPS_ZIP))
     except Exception as exc:  # noqa: BLE001
         print(f"[!] Could not download box-ps ({exc}); the PowerShell sandbox stays disabled.")
         return False
@@ -796,7 +884,7 @@ def install_cfr() -> bool:
     if not _cfr_jar_ok():
         print("[>] Downloading the CFR Java decompiler into tools/cfr/")
         try:
-            data = _get(CFR_URL)
+            data = _checked(f"cfr-{CFR_VERSION}.jar", _get(CFR_URL))
         except Exception as exc:  # noqa: BLE001
             print(f"[!] Could not download CFR ({exc}); .class decompilation stays disabled.")
             return False
