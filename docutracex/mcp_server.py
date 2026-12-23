@@ -15,7 +15,7 @@ to a non-loopback address it serves HTTPS with the web app's certificate (``cert
 clients can reach it by IP or host name.
 
 It reads the same ``cases/`` folder as the web app (``DOCUTRACEX_CASES_DIR``
-overrides it). Tools (see ``ai_tools``): list_cases, case_summary,
+overrides it). Tools (see ``ai_tools``): list_cases, get_case_overview, case_summary,
 get_findings, get_iocs, get_module, get_reputation, get_network_checks, search_case,
 list_code_objects, list_functions, get_function, get_program_source, get_decrypted, get_nested_tree, get_ml,
 query_registry, list_modules, get_c2, get_c2_raw, get_yara, list_yara_rules, get_dynamic, get_code_overview,
@@ -40,8 +40,9 @@ if os.environ.get("DOCUTRACEX_CASES_DIR"):
 NAME = "docutracex"
 INSTRUCTIONS = (
     "Read-only access to DocuTraceX forensic cases (documents, e-mail, scripts, installers, binaries, registry "
-    "hives). Start with list_cases, then case_summary / get_findings / get_iocs; list_modules says what else the "
-    "case has and search_case looks for a text in all of it.\n"
+    "hives). Start with list_cases, then get_case_overview: the essentials of every analysis, what has not been run "
+    "and the tool for each part. Go deeper with case_summary, get_findings and get_iocs; list_modules says what else "
+    "the case has and search_case looks for a text in all of it.\n"
     "- Raw results: get_module (child= for one Nested child's own); get_nested_tree for the chain of stages; "
     "get_decrypted for what was decrypted statically.\n"
     "- Binaries: list_code_objects, then get_code_overview (APIs, strings, crypto, Go types…), list_functions, "
@@ -89,6 +90,14 @@ def build_server():
         # trace: gmzpt
         """List the analysed cases, newest first (id, file, detected type, state, counts)."""
         return call(ai_tools.list_cases)
+
+    @server.tool()
+    def get_case_overview(case_id: str) -> dict:
+        """Start here: the essentials of every analysis of a case in one short answer (up to ~20,000 characters) —
+        gravest findings grouped by rule, ATT&CK, C2, IOCs, downloads, stages, decrypted data, code, dynamic runs,
+        reputation, network checks, YARA, ML, registry — plus what has not been run, what failed and which tool gives
+        each part whole. Lists say how many they leave out (…_not_shown)."""
+        return call(ai_tools.get_case_overview, case_id)
 
     @server.tool()
     def case_summary(case_id: str) -> dict:
