@@ -6751,8 +6751,11 @@ const REP_VERDICT = { malicious: ["Malicious", "badge-bad"], suspicious: ["Suspi
   clean: ["Clean", "badge-ok"], unknown: ["Not known", "badge-muted"] };
 let _repFilter = "all", _repTimer = null;
 
-function repCell(prov, r) {
-  if (!r) return `<span class="hint-line">—</span>`;
+// a service with no key was never asked: that is not the same as an empty answer
+const repNoKey = () => `<a class="hint-line" href="#" data-settings-jump="set-keys" title="this service is not asked: add its key in Settings">no key</a>`;
+
+function repCell(prov, r, noKey) {
+  if (!r) return noKey ? repNoKey() : `<span class="hint-line">—</span>`;
   if (r.error) return `<span class="bad-text">error</span><br><span class="hint-line">${escapeHtml(r.error)}</span>`;
   const link = (t) => r.link ? `<a href="${escapeHtml(r.link)}" target="_blank" rel="noopener noreferrer">${t}</a>` : t;
   if (!r.found) return link(`<span class="hint-line">not found</span>`);
@@ -6818,7 +6821,8 @@ async function loadReputation() {
     d = await fetch(repUrl()).then((r) => r.json());
   } catch (err) { body.innerHTML = `<p class="bad-text">${escapeHtml(String(err))}</p>`; return; }
   const st = d.settings || {};
-  const keysSet = ["vt", "mb", "abuseipdb"].filter((k) => (st[k] || {}).configured);
+  const keysSet = Object.keys(REP_PROV).filter((k) => (st[k] || {}).configured);
+  const noKey = Object.keys(REP_PROV).filter((k) => !keysSet.includes(k));
   const running = d.state === "running";
   document.getElementById("rep-run").hidden = running;
   document.getElementById("rep-run").disabled = !keysSet.length;
@@ -6827,6 +6831,7 @@ async function loadReputation() {
   const lk = Object.entries(est.lookups || {}).filter(([, n]) => n).map(([p, n]) => `${n} in ${REP_PROV[p]}`);
   const mine = repMineLines().length;
   caseLine.innerHTML = `Keys: ` + (keysSet.length ? keysSet.map((k) => REP_PROV[k]).join(", ") : `<span class="bad-text">none</span>`)
+    + (keysSet.length && noKey.length ? ` · <span class="warn-text">no key: ${noKey.map((k) => REP_PROV[k]).join(", ")}</span>` : "")
     + ` (<a href="#" data-settings-jump="set-keys">Settings</a>)`
     + (lk.length && !running ? ` · ${_repCase ? "this case" : "last run"}: ${lk.join(", ")}`
       + (est.minutes >= 1 ? ` — about ${Math.ceil(est.minutes)} min at a gentle pace (below each service's quota)` : "") : "")
@@ -6856,16 +6861,16 @@ async function loadReputation() {
     const pick = (chips.find(([id]) => id === _repFilter) || chips[0])[2];
     const rank = { malicious: 0, suspicious: 1, clean: 3, unknown: 2 };
     const shown = items.filter(pick).sort((a, b) => (a.skip ? 9 : rank[a.verdict] ?? 5) - (b.skip ? 9 : rank[b.verdict] ?? 5));
-    const provs = d.providers && d.providers.length ? d.providers : keysSet;
+    const provs = Object.keys(REP_PROV);          // every service, asked or not
     const notes = Object.entries(d.notes || {}).map(([k, v]) => `<p class="warn-text">${escapeHtml(REP_PROV[k] || k)}: ${escapeHtml(v)}</p>`).join("");
     body.innerHTML = notes + `<table class="cases rep"><thead><tr><th>Type</th><th>Indicator</th><th>Where</th><th>Verdict</th>`
-      + provs.map((p) => `<th>${REP_PROV[p]}</th>`).join("") + `</tr></thead><tbody>`
+      + provs.map((p) => `<th>${REP_PROV[p]}${noKey.includes(p) ? `<br>${repNoKey()}` : ""}</th>`).join("") + `</tr></thead><tbody>`
       + shown.map((i) => {
         const v = i.skip ? `<span class="badge badge-muted" title="${escapeHtml(i.skip)}">Skipped</span><br><span class="hint-line">${escapeHtml(i.skip)}</span>`
           : i.verdict ? `<span class="badge ${REP_VERDICT[i.verdict][1]}">${REP_VERDICT[i.verdict][0]}</span>`
           : i.new ? `<span class="badge badge-warn" title="found after the last lookup (C2, Dynamic or a re-run): press Look up">New</span>`
           : `<span class="hint-line">${running ? "pending…" : "to look up"}</span>`;
-        const cells = provs.map((p) => `<td class="prov">${i.skip || !PROV_KINDS[p].includes(i.kind) ? `<span class="hint-line">—</span>` : repCell(p, (i.results || {})[p])}</td>`).join("");
+        const cells = provs.map((p) => `<td class="prov">${i.skip || !PROV_KINDS[p].includes(i.kind) ? `<span class="hint-line">—</span>` : repCell(p, (i.results || {})[p], noKey.includes(p))}</td>`).join("");
         return `<tr><td>${REP_KIND[i.kind] || escapeHtml(i.kind)}</td><td class="mono">${escapeHtml(i.value)}</td>`
           + `<td class="where">${escapeHtml(i.where || "")}</td><td>${v}</td>${cells}</tr>`;
       }).join("") + `</tbody></table>`;

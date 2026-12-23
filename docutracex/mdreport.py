@@ -103,6 +103,8 @@ def _reputation(cid: str) -> str:
     out += [f"Looked up {r.get('looked_up_utc') or ''} (nothing uploaded): {c.get('malicious', 0)} malicious, "
             f"{c.get('suspicious', 0)} suspicious, {c.get('clean', 0)} clean, {c.get('unknown', 0)} not known, "
             f"{c.get('skipped', 0)} skipped, {c.get('new', 0)} found since.", ""]
+    if r.get("no_key"):
+        out += [f"Not asked, no key: {', '.join(r['no_key'])}.", ""]
     rows = [[i["kind"], i["value"], i.get("verdict") or ("new" if i.get("new") else ""),
              "; ".join(i.get("said") or []) or i.get("skipped") or "", i.get("where") or ""] for i in r["items"]]
     return "\n".join(out) + _table(["Type", "Indicator", "Verdict", "What they say / why skipped", "Where"], rows)
