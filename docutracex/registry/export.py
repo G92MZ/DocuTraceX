@@ -8,6 +8,8 @@ import datetime as dt
 import io
 from typing import Any, Iterator
 
+from .. import csvsafe
+
 _HEXN = {"REG_NONE": "hex(0)", "REG_BINARY": "hex", "REG_EXPAND_SZ": "hex(2)", "REG_DWORD_BIG_ENDIAN": "hex(5)",
          "REG_LINK": "hex(6)", "REG_MULTI_SZ": "hex(7)", "REG_RESOURCE_LIST": "hex(8)",
          "REG_FULL_RESOURCE_DESCRIPTOR": "hex(9)", "REG_RESOURCE_REQUIREMENTS_LIST": "hex(a)", "REG_QWORD": "hex(b)"}
@@ -116,7 +118,7 @@ def timeline_chunks(fetch, fmt: str = "bodyfile", chunk: int = 50_000) -> Iterat
         w = csv.writer(buf) if fmt == "csv" else None
         for ts, src, what, key, detail in page["rows"]:
             if w:
-                w.writerow([ts, src, what, key, detail])
+                w.writerow(csvsafe.row([ts, src, what, key, detail]))
             else:
                 name = f"[registry src {src}] {key}" if what == "key written" else f"[registry {what}] {key} {detail}".strip()
                 name = name.replace("|", "/").replace("\r", " ").replace("\n", " ")

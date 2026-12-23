@@ -219,7 +219,7 @@ def _webp(png: bytes, path: Path) -> None:
     Image.open(io.BytesIO(png)).convert("RGB").save(path, "WEBP", quality=80, method=6)
 
 
-_ADMIN_PW = "docs-screenshots-only"
+_ADMIN_PW = "only-for-screenshots"
 
 
 def _sign_in(page, base: str, first_start_shot: bool) -> None:
@@ -240,7 +240,7 @@ def _sign_in(page, base: str, first_start_shot: bool) -> None:
         print(f"  {(OUT / 'access' / 'first-start.webp').relative_to(ROOT)}")
     page.request.post(base + "/api/auth/setup", data={"password": _ADMIN_PW, "code": code}, headers=hdr)
     for name in ("analista.uno", "analista.dos"):
-        page.request.post(base + "/api/users", data={"username": name, "password": "example-pass-1"}, headers=hdr)
+        page.request.post(base + "/api/users", data={"username": name, "password": "Ejemplo-largo-1"}, headers=hdr)
     page.request.put(base + "/api/settings/email", headers=hdr,
                      data={"own_domains": ["grupoejemplo.example"], "brands": ["grupoejemplo"]})
 

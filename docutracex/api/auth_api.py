@@ -1,7 +1,7 @@
 """Sign-in, first start, the user list, the audit trail and the MCP token.
 
-Everyone signed in uses every feature; only the admin role manages users,
-reads the audit trail and regenerates the MCP token.
+Everyone signed in analyses, marks and reports; only the admin role changes the settings
+(authmw.py), manages users, reads the audit trail and regenerates the MCP token.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import io
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 
-from .. import audit, users
+from .. import audit, csvsafe, users
 
 router = APIRouter(prefix="/api", tags=["auth"])
 
@@ -32,9 +32,12 @@ def _admin(request: Request) -> str:
     return me
 
 
-def _cookie(resp: Response, token: str) -> None:
+def _cookie(resp: Response, token: str, device: str = "") -> None:
     resp.set_cookie(users.COOKIE, token, httponly=True, samesite="strict", path="/",
                     max_age=users.SESSION_IDLE_HOURS * 3600 * 14)
+    if device:                                         # this browser signed in as this user
+        resp.set_cookie(users.DEVICE_COOKIE, users.device_cookie(device), httponly=True, samesite="strict",
+                        path="/api/auth", max_age=users.DEVICE_DAYS * 86400)
 
 
 # --- sign-in --------------------------------------------------------------------
@@ -65,7 +68,7 @@ async def setup(request: Request, payload: dict = Body(...)) -> JSONResponse:
     audit.record(users.ADMIN, "set the admin password (first start)", addr=_addr(request),
                  request="POST /api/auth/setup", status=200)
     resp = JSONResponse({"user": users.ADMIN, "role": "admin"})
-    _cookie(resp, users.create_session(users.ADMIN))
+    _cookie(resp, users.create_session(users.ADMIN), device=users.ADMIN)
     return resp
 
 
@@ -73,19 +76,20 @@ async def setup(request: Request, payload: dict = Body(...)) -> JSONResponse:
 async def login(request: Request, payload: dict = Body(...)) -> JSONResponse:
     name = str(payload.get("username") or "").strip()
     addr = _addr(request)
-    wait = users.locked_out(addr)
+    device = request.cookies.get(users.DEVICE_COOKIE)
+    wait = users.locked_out(addr, name or "-", device)
     if wait:
         audit.record(name, "sign-in refused (too many failures)", addr=addr, request="POST /api/auth/login",
                      status=429, anonymous=True)
         raise HTTPException(status_code=429,
                             detail=f"Too many failed attempts: try again in {max(1, wait // 60)} minute(s).")
-    if not users.authenticate(name, str(payload.get("password") or ""), addr):
+    if not users.authenticate(name, str(payload.get("password") or ""), addr, device):
         audit.record(name, "failed sign-in", addr=addr, request="POST /api/auth/login", status=401,
                      anonymous=True)
         raise HTTPException(status_code=401, detail="Wrong user name or password.")
     audit.record(name, "signed in", addr=addr, request="POST /api/auth/login", status=200)
     resp = JSONResponse({"user": name, "role": users.role(name)})
-    _cookie(resp, users.create_session(name))
+    _cookie(resp, users.create_session(name), device=name)
     return resp
 
 
@@ -108,7 +112,7 @@ async def own_password(request: Request, payload: dict = Body(...)) -> JSONRespo
     except users.AuthError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     resp = JSONResponse({"ok": True})
-    _cookie(resp, users.create_session(me))            # the other sessions were closed
+    _cookie(resp, users.create_session(me), device=me)  # the other sessions were closed
     return resp
 
 
@@ -166,7 +170,7 @@ async def audit_csv(request: Request, user: str = Query(""), action: str = Query
     cols = ["time", "user", "action", "case", "detail", "addr", "request", "status"]
     w.writerow(cols)
     for e in audit.read(user=user, action=action, case=case, limit=1_000_000):
-        w.writerow([e.get(c, "") for c in cols])
+        w.writerow(csvsafe.row(e.get(c, "") for c in cols))
     return Response(buf.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": 'attachment; filename="docutracex_audit.csv"'})
 

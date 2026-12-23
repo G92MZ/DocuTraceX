@@ -26,8 +26,8 @@
       </div>
       {% if setup %}
       <h2>First start</h2>
-      <p class="hint-line">Set the password of the <b>admin</b> user. The admin uses every feature and is the only one who
-        creates users and reads the audit trail. At least {{ min_password }} characters.</p>
+      <p class="hint-line">Set the password of the <b>admin</b> user. The admin changes the settings, creates the users
+        and reads the audit trail. At least {{ min_password }} characters.</p>
       <p class="hint-line">The <b>setup code</b> is printed on the console where DocuTraceX was started.</p>
       <form id="login-form" autocomplete="off"><div class="settings-grid login-grid">
         <label>User<input type="text" value="admin" disabled></label>
@@ -48,36 +48,6 @@
       <p id="login-msg" class="status login-msg"></p>
     </section>
   </div>
-  <script>
-    (() => {
-      const setup = {{ "true" if setup else "false" }};
-      const form = document.getElementById("login-form");
-      const msg = document.getElementById("login-msg");
-      form.addEventListener("submit", async (ev) => {
-        ev.preventDefault();
-        msg.className = "status login-msg";
-        msg.textContent = "…";
-        const pw = document.getElementById("pw1").value;
-        let url = "/api/auth/login", body;
-        if (setup) {
-          if (pw !== document.getElementById("pw2").value) {
-            msg.className = "status login-msg bad-text"; msg.textContent = "The two passwords differ."; return;
-          }
-          url = "/api/auth/setup"; body = { password: pw, code: document.getElementById("code").value };
-        } else {
-          body = { username: document.getElementById("user").value, password: pw };
-        }
-        try {
-          const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "X-DTX": "1" },
-                                       body: JSON.stringify(body) });
-          const j = await r.json().catch(() => ({}));
-          if (!r.ok) throw new Error(j.detail || j.error || r.statusText);
-          location.href = "/";
-        } catch (e) {
-          msg.className = "status login-msg bad-text"; msg.textContent = e.message;
-        }
-      });
-    })();
-  </script>
+  <script src="/static/login.js?v={{ asset_version }}"></script>
 </body>
 </html>

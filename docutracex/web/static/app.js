@@ -929,8 +929,8 @@ function paneFindings(findings, ids, ctx) {
   ctx = ctx || {};
   const toggle = `<div class="findings-toolbar">
       <span class="seg"><button type="button" class="btn btn-ghost btn-sm${_findingsView === "source" ? " is-on" : ""}" data-fview="source">By source</button><button type="button" class="btn btn-ghost btn-sm${_findingsView === "tree" ? " is-on" : ""}" data-fview="tree">By file</button><button type="button" class="btn btn-ghost btn-sm${_findingsView === "list" ? " is-on" : ""}" data-fview="list">List</button></span>
-      ${_findingsView === "tree" ? `<button class="btn btn-ghost btn-sm" type="button" onclick="this.closest('.subpane').querySelectorAll('details.ftree-findings').forEach(e=>e.open=true)">Expand all</button>
-      <button class="btn btn-ghost btn-sm" type="button" onclick="this.closest('.subpane').querySelectorAll('details.ftree-findings').forEach(e=>e.open=false)">Collapse all</button>` : ""}
+      ${_findingsView === "tree" ? `<button class="btn btn-ghost btn-sm" type="button" data-details-open="details.ftree-findings" data-within=".subpane">Expand all</button>
+      <button class="btn btn-ghost btn-sm" type="button" data-details-close="details.ftree-findings" data-within=".subpane">Collapse all</button>` : ""}
     </div>`;
   if (_findingsView === "source") return toggle + paneFindingsBySource(findings, ids);
   if (_findingsView !== "tree" || !(ctx.tree || []).length) {
@@ -2016,7 +2016,7 @@ function panePdf(pdf) {
   if (objs.length) {
     const sus = objs.filter((o) => (o.dangerous || []).length).length;
     html += `<h3 class="formats-title">Objects (${objs.length}${sus ? ` · ${sus} suspicious` : ""})</h3>`;
-    html += '<div class="row" style="margin:4px 0 8px"><button class="btn btn-ghost btn-sm" onclick="document.querySelectorAll(\'#comp-body .pdf-obj\').forEach(e=>e.open=true)">Expand all</button> <button class="btn btn-ghost btn-sm" onclick="document.querySelectorAll(\'#comp-body .pdf-obj\').forEach(e=>e.open=false)">Collapse all</button></div>';
+    html += '<div class="row" style="margin:4px 0 8px"><button class="btn btn-ghost btn-sm" data-details-open="#comp-body .pdf-obj">Expand all</button> <button class="btn btn-ghost btn-sm" data-details-close="#comp-body .pdf-obj">Collapse all</button></div>';
     objs.forEach((o) => {
       const bad = (o.dangerous || []).length > 0;
       const tags = (o.dangerous || []).map((d) => `<span class="badge badge-bad">${escapeHtml(d)}</span>`).join(" ");
@@ -2110,7 +2110,7 @@ function paneJavascript(js) {
   const scripts = js.scripts || [];
   if (!scripts.length) return `<p class="hint-line">No JavaScript found.</p>`;
   let html = `<p class="hint-line">${scripts.length} script(s). Evaluated statically (nothing runs: what it runs, writes or downloads, with its recipe) and run in an isolated V8 sandbox (no file system, network or processes; only recording stubs).</p>`;
-  html += '<div class="row" style="margin:4px 0 10px"><button class="btn btn-ghost btn-sm" type="button" onclick="this.closest(\'.subpane\').querySelectorAll(\'details.js-card\').forEach(e=>e.open=true)">Expand all</button> <button class="btn btn-ghost btn-sm" type="button" onclick="this.closest(\'.subpane\').querySelectorAll(\'details.js-card\').forEach(e=>e.open=false)">Collapse all</button></div>';
+  html += '<div class="row" style="margin:4px 0 10px"><button class="btn btn-ghost btn-sm" type="button" data-details-open="details.js-card" data-within=".subpane">Expand all</button> <button class="btn btn-ghost btn-sm" type="button" data-details-close="details.js-card" data-within=".subpane">Collapse all</button></div>';
   scripts.forEach((sc) => {
     const hits = sc.hits || [];
     const sev = hits.some((h) => h.severity === "high") ? "bad" : (hits.length ? "warn" : "ok");
@@ -2303,7 +2303,7 @@ function paneCodeLanguage(mod, opts) {
   const noun = opts.noun || "command";
   if (!scripts.length) return `<p class="hint-line">No ${escapeHtml(opts.label || "code")} found.</p>`;
   let html = `<p class="hint-line">${scripts.length} ${escapeHtml(noun)}(s). Collected from the case and deobfuscated statically (nothing is executed).</p>`;
-  html += '<div class="row" style="margin:4px 0 10px"><button class="btn btn-ghost btn-sm" type="button" onclick="this.closest(\'.subpane\').querySelectorAll(\'details.js-card\').forEach(e=>e.open=true)">Expand all</button> <button class="btn btn-ghost btn-sm" type="button" onclick="this.closest(\'.subpane\').querySelectorAll(\'details.js-card\').forEach(e=>e.open=false)">Collapse all</button></div>';
+  html += '<div class="row" style="margin:4px 0 10px"><button class="btn btn-ghost btn-sm" type="button" data-details-open="details.js-card" data-within=".subpane">Expand all</button> <button class="btn btn-ghost btn-sm" type="button" data-details-close="details.js-card" data-within=".subpane">Collapse all</button></div>';
   scripts.forEach((sc) => {
     const hits = sc.hits || [];
     const sev = hits.some((h) => h.severity === "high") ? "bad" : (hits.length ? "warn" : "ok");
@@ -3743,8 +3743,8 @@ function paneNested(nested, opts) {
   const list = `<div class="nested-tree">${tree.map(nestedNode).join("")}</div>`;
   const head = (extra) => `<p class="hint-line">${c.nodes || tree.length} extracted item(s) scanned recursively · ${c.findings || 0} finding(s)
       ${extra}
-      <button class="btn btn-ghost btn-sm" type="button" onclick="this.closest('.nested-content').querySelectorAll('details.nested-findings').forEach(e=>e.open=true)">Expand findings</button>
-      <button class="btn btn-ghost btn-sm" type="button" onclick="this.closest('.nested-content').querySelectorAll('details.nested-findings').forEach(e=>e.open=false)">Collapse findings</button></p>`;
+      <button class="btn btn-ghost btn-sm" type="button" data-details-open="details.nested-findings" data-within=".nested-content">Expand findings</button>
+      <button class="btn btn-ghost btn-sm" type="button" data-details-close="details.nested-findings" data-within=".nested-content">Collapse findings</button></p>`;
   if (!(opts && opts.tree)) return head("") + list;
   const id = `nt${++_ntreeSeq}`;
   _ntreeData[id] = tree;
@@ -5602,7 +5602,7 @@ function paneYara(yara, findings, analysisId) {
   const exportBtn = analysisId
     ? ` <a class="btn btn-ghost btn-sm" href="/api/cases/${encodeURIComponent(analysisId)}/yara.csv">Export CSV</a>`
     : "";
-  html += '<div class="row" style="margin:4px 0 10px"><button class="btn btn-ghost btn-sm" type="button" onclick="this.closest(\'.yara-pane\').querySelectorAll(\'details\').forEach(e=>e.open=true)">Expand all</button> <button class="btn btn-ghost btn-sm" type="button" onclick="this.closest(\'.yara-pane\').querySelectorAll(\'details.yara-card\').forEach(e=>e.open=false)">Collapse all</button>' + exportBtn + '</div>';
+  html += '<div class="row" style="margin:4px 0 10px"><button class="btn btn-ghost btn-sm" type="button" data-details-open="details" data-within=".yara-pane">Expand all</button> <button class="btn btn-ghost btn-sm" type="button" data-details-close="details.yara-card" data-within=".yara-pane">Collapse all</button>' + exportBtn + '</div>';
   Object.values(byRule).forEach((g) => {
     const tags = g.tags.length ? ` · ${escapeHtml(g.tags.join(" "))}` : "";
     const states = g.hits.map((h) => (h.finding && h.finding.mark && h.finding.mark.state) || "unreviewed");
@@ -5742,7 +5742,8 @@ function wireMlFamily(root, caseId) {
     started = true;
     btn.disabled = true;
     out.textContent = "starting…";
-    await fetch("/api/settings/ml/family", { method: "POST" });
+    const r = await fetch("/api/settings/ml/family", { method: "POST" });
+    if (!r.ok) { started = false; out.textContent = (await r.json().catch(() => ({}))).detail || r.statusText; return; }
     poll();
   });
   poll();
@@ -9003,6 +9004,16 @@ function setupTabs() {
   });
 }
 
+// "Expand all" / "Collapse all": data-details-open|close = the <details> to act on, data-within =
+// the block around the button (the page allows no inline handlers)
+document.addEventListener("click", (ev) => {
+  const b = ev.target.closest && ev.target.closest("[data-details-open], [data-details-close]");
+  if (!b) return;
+  const open = b.hasAttribute("data-details-open");
+  const root = b.dataset.within ? b.closest(b.dataset.within) : document;
+  if (root) root.querySelectorAll(open ? b.dataset.detailsOpen : b.dataset.detailsClose).forEach((d) => { d.open = open; });
+});
+
 const diagRefresh = document.getElementById("diag-refresh");
 if (diagRefresh) diagRefresh.addEventListener("click", loadDiagnostics);
 document.getElementById("diag-retry-close")?.addEventListener("click", () => {
@@ -9040,6 +9051,17 @@ async function loadMe() {
   } catch (_e) { /* the page redirects on 401 */ }
   const n = document.getElementById("me-name");
   if (n) n.textContent = _me.user ? `${_me.user}${_me.role === "admin" ? " · admin" : ""}` : "";
+  lockAdminControls(!!_me.user && _me.role !== "admin");
+}
+
+// What every user shares is changed by the admin only (the server refuses it too, authmw.py)
+function lockAdminControls(locked) {
+  document.body.classList.toggle("not-admin", locked);
+  document.querySelectorAll("fieldset[data-admin-only]").forEach((f) => { f.disabled = locked; });
+  document.querySelectorAll("input[data-admin-only], select[data-admin-only], button[data-admin-only], textarea[data-admin-only]").forEach((c) => {
+    c.disabled = locked;
+    if (locked) c.title = "Only the admin can change this";
+  });
 }
 
 async function jsonOrError(r) {

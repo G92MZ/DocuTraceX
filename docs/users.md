@@ -1,7 +1,7 @@
 # Users, sign-in and audit
 
-DocuTraceX is always behind a sign-in. Everyone signed in sees the same cases and uses every
-feature; the **admin** also creates users, changes their passwords and reads the **audit trail**
+DocuTraceX is always behind a sign-in. Everyone signed in sees the same cases, analyses, marks and
+reports; the **admin** also changes what every user shares (settings, detection rules, tools), creates users, changes their passwords and reads the **audit trail**
 of who did what.
 
 ## First start
@@ -35,7 +35,8 @@ list and the audit trail.
 | | admin | user |
 |---|:-:|:-:|
 | Upload, analyse, run any module, mark findings and IOCs, comment, report | ✓ | ✓ |
-| Settings, YARA rules, Diagnostics, delete cases | ✓ | ✓ |
+| Read the settings, the YARA rules and Diagnostics | ✓ | ✓ |
+| Change them: Settings, API keys, YARA rules, Diagnostics reinstalls, the Dynamic switch and its images, updates | ✓ | |
 | Change their own password | ✓ | ✓ |
 | Create users, set their password, change their role, disable or delete them | ✓ | |
 | Read and export the audit trail | ✓ | |
@@ -73,7 +74,11 @@ never push the users' history out.
 ## Sessions and safety
 
 - A session lasts **12 hours without activity** and survives restarts of the app.
-- **Five wrong passwords** from one address lock sign-in from it for five minutes.
+- **New passwords** need at least **12 characters**, without the user name and not an obvious one
+  (`Password12345`). Passwords set before keep working until they are changed.
+- **Five wrong passwords** for a user from one address lock that user *from that address* for five
+  minutes. A browser where the user signed in before counts apart, so somebody guessing from
+  elsewhere cannot lock them out.
 - Passwords are stored as salted **scrypt** hashes (`config/users.json`); sessions are stored by the
   hash of their token (`config/sessions.json`), so neither file signs anybody in.
 - Every change sent to the app must come from its own page (a header the page adds, plus a

@@ -110,7 +110,8 @@ def create_app() -> FastAPI:
     except Exception as exc:  # noqa: BLE001
         log.warning("interrupted background jobs not checked: %s", exc)
 
-    app = FastAPI(title="DocuTraceX", version=__version__)
+    # no /docs, /redoc: they load scripts from other sites
+    app = FastAPI(title="DocuTraceX", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
 
     static_dir = _WEB_DIR / "static"
     if static_dir.is_dir():
@@ -191,7 +192,9 @@ def create_app() -> FastAPI:
     from .authmw import AuthAudit
     from .bodylimit import BodyLimit
     app.add_middleware(AuthAudit)
-    app.add_middleware(BodyLimit)                     # outermost: a request too large is never read whole
+    app.add_middleware(BodyLimit)                     # a request too large is never read whole
+    from .headers import SecurityHeaders
+    app.add_middleware(SecurityHeaders)               # outermost: refusals carry them too
 
     from . import users as _users
     if "pytest" not in sys.modules and _users.needs_setup():

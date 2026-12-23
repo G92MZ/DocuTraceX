@@ -96,11 +96,11 @@
         </form>
         <div class="upload-conc">
           <label for="conc-input">Analyze at a time:</label>
-          <input type="number" id="conc-input" min="1" max="8" step="1" class="conc-input"
+          <input type="number" id="conc-input" data-admin-only min="1" max="8" step="1" class="conc-input"
                  title="How many files are analysed at once; the rest wait in the queue. Higher = faster but more CPU/RAM." />
           <span id="conc-status" class="status"></span>
           <label for="sandbox-mode" style="margin-left:14px">Script emulation:</label>
-          <select id="sandbox-mode" class="conc-input" style="width:auto"
+          <select id="sandbox-mode" data-admin-only class="conc-input" style="width:auto"
                   title="Scripts only (JavaScript, PowerShell, VBA / VBScript). The sample is NOT executed on this machine or in any VM: its code is interpreted inside an emulator with every Windows / network API faked (V8 isolate with box-js, box-ps, ViperMonkey) — no network, no real disk, no real processes. Binaries (PE, shellcode, ELF) are never run here; that is the Dynamic tab (WSL), only when you start it there.">
             <option value="always">always (emulate obfuscated scripts)</option>
             <option value="fallback">only when static evaluation stops</option>
@@ -293,20 +293,20 @@
         <details class="disclose" id="c2-families"><summary>Families: what each is and what is read</summary><div class="c2-fam-list"></div></details>
         <details class="disclose obj-picker" id="c2-objs"><summary>Objects to scan: all</summary><div class="obj-list"></div></details>
         <div class="hint-line">RMM / remote-access list: <span id="lolrmm-line"></span>
-          <button id="lolrmm-refresh" class="btn btn-ghost btn-sm" type="button">Refresh now</button>
+          <button id="lolrmm-refresh" data-admin-only class="btn btn-ghost btn-sm" type="button">Refresh now</button>
           <span id="lolrmm-msg" class="status"></span></div>
         <div class="hint-line">Family YARA rules: <span id="c2rules-line"></span>
-          <button id="c2rules-refresh" class="btn btn-ghost btn-sm" type="button">Refresh now</button>
+          <button id="c2rules-refresh" data-admin-only class="btn btn-ghost btn-sm" type="button">Refresh now</button>
           <span id="c2rules-msg" class="status"></span></div>
         <div class="hint-line">DLL side-loading list: <span id="hijacklibs-line"></span>
-          <button id="hijacklibs-refresh" class="btn btn-ghost btn-sm" type="button">Refresh now</button>
+          <button id="hijacklibs-refresh" data-admin-only class="btn btn-ghost btn-sm" type="button">Refresh now</button>
           <span id="hijacklibs-msg" class="status"></span></div>
         <details class="disclose" id="c2-shared"><summary>Shared watermarks and keys</summary>
           <div class="hint-line">Cobalt Strike watermarks (licence IDs) and public-key SHA-256 known to be <b>shared</b> —
             leaked or cracked builds used by unrelated people. They are shown with your note and never link cases.
             One per line: <span class="mono">value note</span>. Built in: <span id="c2-shared-builtin" class="mono"></span></div>
-          <textarea id="c2-shared-text" rows="5" spellcheck="false" class="mono" style="width:100%"></textarea>
-          <button id="c2-shared-save" class="btn btn-ghost btn-sm" type="button">Save</button>
+          <textarea id="c2-shared-text" data-admin-only rows="5" spellcheck="false" class="mono" style="width:100%"></textarea>
+          <button id="c2-shared-save" data-admin-only class="btn btn-ghost btn-sm" type="button">Save</button>
           <span id="c2-shared-msg" class="status"></span></details>
         <div id="c2-body"></div>
       </section>
@@ -329,7 +329,7 @@
     <div class="view" data-view="dynamic" hidden>
       <section class="panel">
         <div class="diag-head"><h2>Dynamic analysis (WSL)</h2>
-          <label class="dyn-switch"><input type="checkbox" id="dyn-enabled"> <span>Enabled</span></label></div>
+          <label class="dyn-switch"><input type="checkbox" id="dyn-enabled" data-admin-only> <span>Enabled</span></label></div>
         <details class="dyn-about"><summary class="hint-line">What runs where (read once)</summary>
           <p class="hint-line">Samples run only inside a disposable copy of a hardened WSL 2 distro, as a non-root user, with speakeasy (PE / shellcode) or Qiling (ELF). JScript (<span class="mono">.js</span>, <span class="mono">.jse</span>) and PowerShell (<span class="mono">.ps1</span>) run in <b>extended mode</b>, with box-js and box-ps: there the script <b>really runs</b>, inside the same isolated copy (downloads are only pretended). The copy is deleted after each run and WSL is shut down (<b>this closes every WSL distro you have open</b>). All WSL 2 distros share one kernel: while the sandbox is up, the others also get its hardening (for example, no user namespaces, so rootless containers stop) until that shutdown. Nothing runs from New analysis.</p></details>
         <div id="dyn-off" class="hint-line">Dynamic analysis is off. Turn it on to prepare a sandbox and run samples.</div>
@@ -350,7 +350,7 @@
             <div class="dyn-card"><h3>Image</h3>
               <p class="hint-line">A frozen copy of the checked distro. Every run starts from a fresh copy of it.</p>
               <div class="dyn-actions"><button id="dyn-image" class="btn btn-primary" type="button" disabled title="Pick a distro that passes every check">Crear imagen</button>
-                <span class="hint-line">kept in</span><input id="dyn-dir" class="dyn-dir" type="text"><button id="dyn-dir-save" class="btn btn-ghost btn-sm" type="button">Save folder</button></div>
+                <span class="hint-line">kept in</span><input id="dyn-dir" data-admin-only class="dyn-dir" type="text"><button id="dyn-dir-save" data-admin-only class="btn btn-ghost btn-sm" type="button">Save folder</button></div>
               <div id="dyn-job" class="hint-line"></div>
               <div id="dyn-images"></div>
               <div id="dyn-pynote" class="hint-line" hidden></div></div>
@@ -503,7 +503,7 @@
         <div class="diag-head"><h2>Users</h2><span id="users-status" class="status"></span></div>
         <h3 class="formats-title">Your account</h3>
         <p class="hint-line">Signed in as <b id="acct-name"></b> (<span id="acct-role"></span>). Everyone sees the same
-          cases and uses every feature; the admin also manages users and reads the audit trail.</p>
+          cases and analyses, marks and reports; the admin also changes the settings, manages users and reads the audit trail.</p>
         <form id="own-pw-form" class="settings-form" autocomplete="off">
           <div class="settings-grid">
             <label>Current password<input type="password" id="own-pw-cur" autocomplete="current-password"></label>
@@ -546,6 +546,8 @@
           <span id="settings-status" class="status"></span>
         </div>
         <nav class="settings-nav"><a href="#set-network" class="btn btn-ghost btn-sm" data-settings-jump="set-network">Network</a> <a href="#set-org" class="btn btn-ghost btn-sm" data-settings-jump="set-org">Your organisation</a> <a href="#set-intel" class="btn btn-ghost btn-sm" data-settings-jump="set-intel">Threat intelligence</a> <a href="#set-email" class="btn btn-ghost btn-sm" data-settings-jump="set-email">Email intelligence</a> <a href="#set-rules" class="btn btn-ghost btn-sm" data-settings-jump="set-rules">Detection rules</a></nav>
+        <p class="admin-only-note hint-line">Only the admin can change these settings: they affect every user.</p>
+        <fieldset class="plain" data-admin-only>
         <section class="settings-group" id="set-network">
           <h3 class="settings-group-title">Network</h3>
           <p class="hint-line">How the network checks reach the internet. Nothing goes out unless you press <b>Check</b>.</p>
@@ -755,6 +757,7 @@
             <div id="yara-body"></div>
           </div>
         </section>
+        </fieldset>
       </section>
     </div>
 
