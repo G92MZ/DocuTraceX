@@ -288,3 +288,16 @@ def test_powershell_says_where_it_stopped(tmp_path: Path) -> None:
         pytest.skip("pwsh not available")
     d = _mock(tmp_path, "ps1", "$a = 1\nif ($n -or $kv -or $Script -or $Root) { throw 'a variable of the model' }\nthrow \"sin datos en $PSCommandPath\"\n")
     assert d["events"][-1]["args"][0].endswith("sin datos en C:\\Users\\user\\Downloads\\s.ps1 (line 3)"), d["said"]
+
+
+def test_powershell_through_the_runner(wm, monkeypatch) -> None:  # noqa: F811
+    """The whole way: the files the model needs go with the run, and the tabs of the trace are filled."""
+    if not _pwsh():
+        pytest.skip("pwsh not available")
+    monkeypatch.setattr(runs, "XTOOLS", dict(runs.XTOOLS, pwsh=_pwsh(), boxps=str(wm / "missing.ps1")))
+    r, t = _run(wm, _sample("powershell/sample_ps_windows_only.ps1"), "sincronizador.ps1")
+    assert r["result"]["tool"] == "winmock" and not t["errors"], t["errors"]
+    assert any(p["command_line"].startswith("powershell -NoProfile") for p in t["processes"])
+    assert any(n["url"] == "http://cdn-update.example.net/lote/2026-0187" for n in t["network"])
+    assert any(x["op"] == "reg_write_value" and x["path"].endswith("Facturas") for x in t["registry"])
+    assert any(f["path"].endswith(r"Facturas\factura.txt") for f in t["files"])
