@@ -535,6 +535,22 @@ done. A decoder that needs hours instruction by instruction in the emulator fini
 every language: a language adds an adapter for its bridge. Needs `prepare_dtx.sh` from this version (it installs
 lupa in `/opt/dtx/winmock`) and a new image; the checks show *winmock installed*.
 
+**What a script finds missing (winmock).** A script written for Windows stops at the first thing this Linux does not
+have, and the trace would end there. For Python:
+
+| It asks for | It gets |
+|---|---|
+| a module that is not installed (`psutil`, `pynput`, `PIL`, `discord`, `win32com`, `cv2`, `tkinter`…) | a stand-in that accepts everything: its calls are recorded, not done; a comparison such as *memory over 4 GB* is true, a list is empty |
+| `Crypto`, `Cryptodome`, `cryptography` | real ciphers in Python (AES in every usual mode, ChaCha20, RC4, Fernet, PBKDF2, scrypt): what it decrypts is what it would decrypt on the victim's machine, and the key and the IV are in the trace. RSA, elliptic curves and DES are stand-ins |
+| the network (`requests`, `urllib`, `http.client`, `socket`, `asyncio`, `smtplib`, `ftplib`, `imaplib`) | there is none: a request is answered *200, empty*, an address service answers `203.0.113.25`, a connection is accepted and closed. Requests with their body, mails and what is sent through a socket are recorded |
+| a command that looks at the machine (`whoami`, `systeminfo`, `wmic`, `tasklist`, `ipconfig`…) | the answer of an ordinary office computer; nothing is started |
+| the Windows API through `ctypes` | the same ordinary computer: screen, memory, user, folders; the mouse moves |
+| paths, `os.environ`, `winreg`, DPAPI | a private drive C:, names without case, the usual registry values; DPAPI gives back what it was given (only the victim's Windows can open it) |
+
+Lua gets the same drive, environment and commands, and LuaSocket / LuaSec answered in the same way. Two limits: what
+the server would have sent is not known, so a script that runs it goes no further than recording the request; and a
+script protected with PyArmor needs its own Windows DLL, so the trace says it is protected and nothing else.
+
 **PowerShell on P/Invoke (extended mode: winmock).** A `.ps1` that declares `[DllImport]` externs through `Add-Type`
 or calls through `Marshal.GetDelegateForFunctionPointer` goes to winmock's PowerShell adapter instead of box-ps: the
 script runs in the image's PowerShell, `Add-Type` is shadowed so every extern becomes a method that asks the same

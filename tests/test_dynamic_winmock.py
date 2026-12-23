@@ -96,7 +96,7 @@ def test_scripts_cannot_reach_the_system(tmp_path) -> None:
                    capture_output=True)
     ev = json.loads((tmp_path / "o2" / "events.json").read_text())
     assert [e["api"] for e in ev["events"]][:3] == ["os.execute", "io.popen", "io.open"]
-    assert ev["files"][0]["origin"] == "file written by the script: C:/x.vbs"
+    assert ev["files"][0]["origin"] == "file written by the script: C:\\x.vbs"
 
 
 def test_checks_report_winmock() -> None:

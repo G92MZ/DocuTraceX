@@ -1845,6 +1845,8 @@ def run_script():
         wm = os.path.join(work, "winmock.py")
         with open(wm, "w", encoding="utf-8") as f:
             f.write(globals().get("WINMOCK_SRC") or "")
+        with open(os.path.join(work, "pycompat.py"), "w", encoding="utf-8") as f:
+            f.write(globals().get("PYCOMPAT_SRC") or "")
         # the script's companions (its data files) next to it, as the host would find them
         for cname, cdata in COMPANIONS:
             cp = os.path.join(work, _re.sub(r"[^A-Za-z0-9._ -]+", "_", cname).strip(" .")[:100] or "file")

@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shlex
 import shutil
 import subprocess
@@ -46,6 +47,7 @@ PYTHON = {"pe": "/opt/dtx/speakeasy/bin/python", "shellcode": "/opt/dtx/speakeas
           **{k: "/usr/bin/python3" for k in ("au3", "sh", "tcl", "applescript", "php", "pl", "rb", "ahk", "reg", "url", "wsh",
                                               "inf", "msc", "chm", "msica")}}
 WINMOCK = Path(__file__).with_name("winmock.py")
+PYCOMPAT = Path(__file__).with_name("pycompat.py")       # what a script imports and the sandbox lacks
 WINMOCK27 = Path(__file__).with_name("winmock27.py")     # Python 2.7 bytecode: winmock's recorders in Python 2
 JS_SANDBOX = Path(__file__).resolve().parents[1] / "js_sandbox.py"
 EVALRUN = Path(__file__).with_name("evalrun.py")
@@ -276,22 +278,28 @@ def pyinstaller_parts(data: bytes, name: str) -> dict | None:
                 continue
             mods.append((mod.replace(".", "/") + ("/__init__.pyc" if mod in packages else ".pyc"), b))
             total += len(b)
+        # which modules it carries: any other one is missing on the victim's machine too (fewer than these: not all read)
+        native = {re.split(r"[\\/.]", e["name"])[0] for e in res.get("entries") or [] if e["name"].lower().endswith((".pyd", ".dll", ".so"))}
+        has = sorted({n.split(".")[0] for n in names} | native) if len(names) > 20 else []
         data_files = [(rel[5:], p.read_bytes()) for rel, p in files.items() if rel.startswith("DATA/")]
         return {"version": res.get("python_version") or "", "entry": f"{safe}.pyc",
-                "data": files[f"{safe}.pyc"].read_bytes(), "modules": mods, "files": data_files,
+                "data": files[f"{safe}.pyc"].read_bytes(), "modules": mods, "files": data_files, "has": has,
                 "left": left + int(res.get("bundled_left_out") or 0)}
 
 
 MEIPASS_ZIP = "dtx_meipass.zip"                       # the same name as in winmock.py / winmock27.py
 
 
-def meipass_zip(exe: str, files: list[tuple[str, bytes]], modules: list[tuple[str, bytes]]) -> bytes:
+def meipass_zip(exe: str, files: list[tuple[str, bytes]], modules: list[tuple[str, bytes]], itself: bytes = b"",
+                has: list[str] | None = None) -> bytes:
     """What the program finds unpacked when it starts (``sys._MEIPASS``), and its modules, in one file for the sandbox."""
     import io
     import zipfile
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("dtx.json", json.dumps({"exe": Path(exe).name}))
+        z.writestr("dtx.json", json.dumps({"exe": Path(exe).name, "has": has or []}))
+        if 0 < len(itself) <= 64 << 20:
+            z.writestr("dtx.exe", itself)              # it may read what is appended to itself, or copy itself
         for kind, items in (("data", files), ("pyz", modules)):
             for n, b in items:
                 z.writestr(f"{kind}/{n}", b)
@@ -411,7 +419,7 @@ def _run_python_bytecode(data: bytes, name: str, image: dict | None, **kw) -> di
     kw["python"] = avail[ver]
     how = f"its bytecode runs as it is on the image's Python {ver}"
     if pyi:
-        kw["companions"] = list(kw.get("companions") or []) + [(MEIPASS_ZIP, meipass_zip(name, pyi["files"], mods))]
+        kw["companions"] = list(kw.get("companions") or []) + [(MEIPASS_ZIP, meipass_zip(name, pyi["files"], mods, data, pyi.get("has")))]
     r = _execute(code, entry, image=image, **kw)
     with_ = " and ".join(x for x in (f"{len(mods)} of its own module(s)" if mods else "",
                                      f"the {len(pyi['files'])} file(s) bundled in it (sys._MEIPASS)" if pyi and pyi["files"] else "") if x)
@@ -606,6 +614,8 @@ def payload(sample: bytes, cfg: dict, companions: list[tuple[str, bytes]] | None
     if cfg.get("kind") in ("lua", "py", "ps", "js"):   # winmock goes with the runner (it has no file in the image):
         # Lua / Python always, PowerShell with P/Invoke and Node with an FFI package too
         code = b"WINMOCK_SRC = " + repr(WINMOCK.read_text(encoding="utf-8")).encode() + b"\n" + code
+        if cfg["kind"] in ("lua", "py"):
+            code = b"PYCOMPAT_SRC = " + repr(PYCOMPAT.read_text(encoding="utf-8")).encode() + b"\n" + code
     if cfg.get("kind") == "py" and cfg.get("python") == "2.7":
         code = b"WINMOCK27_SRC = " + repr(WINMOCK27.read_text(encoding="utf-8")).encode() + b"\n" + code
     if cfg.get("kind") == "java":                 # the Java agent (compiled with javac in the sandbox)
