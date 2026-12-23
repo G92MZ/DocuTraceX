@@ -7,6 +7,15 @@
 - PowerShell: string decoders inside a `for (;;)` run to their end, short pieces of code run once per string instead of once, and `New-Object -Com` shows the URL it asks for. A wait that never ends here is skipped.
 - Very large PowerShell files with nested parentheses are read in seconds instead of minutes.
 
+## 1.418.0 — 2026-12-22 (#541)
+
+**innounp retired: DocuTraceX's own Inno Setup extractor covers it**
+
+- innounp is no longer downloaded or run, and Diagnostics no longer asks for it. The own extractor was checked on 24 real installers (Inno Setup, Git, Audacity, VSCodium), data versions 5.5.7 to 7.2: every file matches its hash.
+- innoextract only runs for installers the own extractor cannot open (before Inno Setup 5.4.2, 2011): the others are no longer unpacked twice (Git for Windows: 7 s instead of 11).
+- An installer with a damaged file keeps all the others, and says which one failed.
+- You can delete the `tools/innounp/` folder. Older analyses still show their comparison.
+
 ## 1.417.0 — 2026-12-22 (#540)
 
 **Inno Setup installers extracted with DocuTraceX's own code**
@@ -870,7 +879,6 @@
 What changed in each version of DocuTraceX, newest first. After an update, the app shows
 the entries between the version you had and the new one.
 
-
 ## 1.328.0 — 2026-12-09 (#425)
 
 **Inno Setup installers read by DocuTraceX itself (first step to replace innounp)**
@@ -1225,6 +1233,7 @@ the entries between the version you had and the new one.
 - If you leave it empty, the likely exports run first (DllRegisterServer, DllInstall, ServiceMain, Start…), up to 20, and the trace shows how many were left out. DLLs built for side-loading copy many exports, and the one that matters is no longer missed.
 - A .NET sample now gets a warning: the emulator does not run .NET code, so the static analysis is what covers it.
 - New inert sample `windows-pe/sample_dynamic_sideload.dll`.
+
 ## 1.291.1 — 2026-12-02 (#380)
 
 **Files written by scripts keep their real name, and no false "masquerade"**
@@ -1241,6 +1250,7 @@ the entries between the version you had and the new one.
 - Code unpacked in memory, PE images, written files and memory regions now appear in **Nested** with their recipe (run, image, region) and get the full static analysis. The case is re-analysed after the run.
 - In-memory strings no longer include the emulator's fake environment (`speakeasy_user`…). The Markdown and PDF reports add the memory dump, memory events, strings and warnings, and the Markdown header says the case includes dynamic runs.
 - New inert sample `windows-pe/sample_dynamic_unpack.exe`, which unpacks a fake config in memory.
+
 ## 1.290.2 — 2026-12-02 (#378)
 
 **Dynamic analysis: fewer, correctly labelled warnings on runs**
