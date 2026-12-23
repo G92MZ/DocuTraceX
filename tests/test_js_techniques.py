@@ -202,12 +202,9 @@ def test_decrypted_payloads_and_sniffing(tmp_path: Path) -> None:
     assert (tmp_path / "decrypted" / names[1]).read_bytes() == pe
 
 
-def test_timeout_factor_and_webcrack_gate() -> None:
+def test_timeout_factor() -> None:
     from docutracex import config
-    from docutracex.parsers.js_webcrack import needs_webcrack
     assert config.tmo(15) == round(15 * config.TIMEOUT_FACTOR)
-    assert needs_webcrack(_ms().obf_obfuscatorio_js().decode("utf-8", "replace"))
-    assert not needs_webcrack(_sample()) and not needs_webcrack("var a = 1; WScript.Echo(a);")
 
 
 def test_js_scripts_report_progress(tmp_path: Path) -> None:

@@ -125,6 +125,25 @@ def _lit_value(lit: str) -> str:
 # Each returns (new_code, number_of_rewrites). A 0 count means "did nothing".
 
 
+_MARK = re.compile(r"[\"'`/]")
+
+
+def _sub_strings(rx: re.Pattern, repl: Callable[[re.Match], str], code: str) -> str:
+    """``rx.sub`` for a pattern that starts at a quote. Regular expressions and comments with a quote in them
+    are left alone: taken for a string, that quote shifts every string after it."""
+    if "/" not in code:
+        return rx.sub(repl, code)
+    out, i, start = [], 0, 0
+    while m := _MARK.search(code, i):
+        a = m.start()
+        i = _obfio_slash(code, a) if m.group(0) == "/" else _obfio_skip(code, a)
+        if m.group(0) == "/" and i > a + 1 and re.search(r"[\"'`]", code[a:i]):
+            out += [rx.sub(repl, code[start:a]), code[a:i]]
+            start = i
+    out.append(rx.sub(repl, code[start:]))
+    return "".join(out)
+
+
 def _t_decode_escapes(code: str) -> tuple[str, int]:
     """Resolve \\xNN / \\uNNNN / octal escapes inside every string literal."""
     n = 0
@@ -139,7 +158,7 @@ def _t_decode_escapes(code: str) -> tuple[str, int]:
             n += 1
         return new
 
-    return _STR.sub(repl, code), n
+    return _sub_strings(_STR, repl, code), n
 
 
 def _t_unescape_calls(code: str) -> tuple[str, int]:
@@ -210,7 +229,7 @@ def _t_concat_strings(code: str) -> tuple[str, int]:
             n += 1
             return _as_js_literal(_lit_value(m.group("a")) + _lit_value(m.group("b")))
 
-        new = rx.sub(repl, code)
+        new = _sub_strings(rx, repl, code)
         if new == code:
             break
         code = new
@@ -432,7 +451,9 @@ def detect_schemes(code: str) -> list[str]:
 
 # --- driver -------------------------------------------------------------------
 
-from .js_obfio import look as _obfio_look  # noqa: E402
+from .js_obfio import _skip_str as _obfio_skip  # noqa: E402
+from .js_obfio import _slash as _obfio_slash
+from .js_obfio import look as _obfio_look
 from .js_obfio import transforms as _obfio_transforms
 
 # javascriptobfuscator.com "shuffle" strings: ``var _$_ab12=(_$af123)("<shuffled>",<seed>);`` and a

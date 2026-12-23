@@ -1,3 +1,12 @@
+## 1.427.0 — 2026-12-23 (#550)
+
+**webcrack retired: obfuscated JavaScript is unpacked by DocuTraceX alone**
+
+- The own unpacker loses no string in the 516 obfuscator.io scripts where both were compared (webcrack does, mostly with older versions), nor in 12 webpack / browserify bundles. It used to run after webcrack and only see what that left.
+- Large scripts no longer stall: 790 KB takes 3 seconds (it did not finish in 100) and 2.6 MB about 12.
+- Fixed: scripts with a quote or a bracket inside a regular expression could come out with their strings shifted or half unpacked.
+- Installation is shorter. An existing `tools/webcrack` folder is no longer used and can be deleted; Node stays, for box-js.
+
 ## 1.426.0 — 2026-12-23 (#549)
 
 **pycdc retired: compiled Python is read by DocuTraceX alone**

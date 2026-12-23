@@ -43,7 +43,7 @@ _MAX_TECH = 8_000_000      # technique detectors are linear; bound only patholog
 _KEEP_CODE = 60_000
 _SANDBOX_TIMEOUT = tmo(15)
 _SANDBOX_OUTPUT = 64 * 1024 * 1024
-_PARALLEL_SCRIPTS = 3        # scripts analysed at once (sandbox/webcrack are separate processes)
+_PARALLEL_SCRIPTS = 3        # scripts analysed at once (the sandbox is a separate process)
 _SCRIPT_EXT = {".js", ".mjs", ".jse", ".wsf", ".hta", ".html", ".htm", ".shtml", ".xhtml", ".svg",
                ".mht", ".mhtml", ".xsl", ".sct", ".wsc"}
 
@@ -486,20 +486,10 @@ def _compare_wsh(boxjs_events: list[dict[str, Any]], sandbox_log: list[dict[str,
     return {"both": sorted(theirs & ours), "only_boxjs": sorted(theirs - ours), "only_docutracex": sorted(ours - theirs)}
 
 
-def _compare_deob(theirs: str, ours: str) -> dict[str, list[str]]:
-    """URLs, paths and ProgIDs as string literals in webcrack's output vs ours."""
-    def grab(code: str) -> set[str]:
-        out = set(re.findall(r"https?://[^\s'\"<>`]+", code or ""))
-        out |= set(re.findall(r"""ActiveXObject\s*\(\s*["']([^"']+)""", code or ""))
-        return out
-    a, b = grab(theirs), grab(ours)
-    return {"both": sorted(a & b), "only_webcrack": sorted(a - b), "only_docutracex": sorted(b - a)}
-
-
 def analyze(original: Path, extracted_dir: Path, modules: dict[str, Any],
             run_sandbox: bool = True, fallback: bool = False,
             fallback_text: str | None = None) -> dict[str, Any]:
-    from . import boxjs, js_deobf, js_techniques, js_webcrack
+    from . import boxjs, js_deobf, js_techniques
 
     res: dict[str, Any] = {"module": "javascript", "status": "ok", "scripts": [], "findings": []}
     items = list(enumerate(collect(original, extracted_dir, modules, fallback=fallback, fallback_text=fallback_text), 1))
@@ -512,18 +502,11 @@ def analyze(original: Path, extracted_dir: Path, modules: dict[str, Any],
         loc = it["location"]
 
         # --- deobfuscation FIRST: everything below analyses the clean artifact.
-        # webcrack (Node) flattens obfuscator.io string-array/rotator and bundle
-        # obfuscation when provisioned; the pure-Python cascade then peels any
-        # remaining decode/eval layers. webcrack runs top-level only (one Node
-        # process per child would be heavy) and degrades gracefully when absent.
-        # webcrack (Node) only for obfuscator.io / bundles: all it adds there.
-        wc = (js_webcrack.deobfuscate(full) if run_sandbox and js_webcrack.needs_webcrack(full)
-              else {"changed": False, "code": full})
-        base = wc["code"] if wc.get("changed") else full
-        deob = js_deobf.deobfuscate(base)
+        # the pure-Python cascade unpacks obfuscator.io (js_obfio) and peels the decode/eval layers.
+        deob = js_deobf.deobfuscate(full)
         deob_full = deob["code"]
-        changed = bool(wc.get("changed")) or deob["changed"]
-        deob_methods = (["webcrack"] if wc.get("changed") else []) + deob["methods"]
+        changed = deob["changed"]
+        deob_methods = deob["methods"]
         code = deob_full[:_MAX_CODE] if changed else orig_code
 
         # static resolution: the script's values and operations followed (never run) to what it
@@ -564,14 +547,6 @@ def analyze(original: Path, extracted_dir: Path, modules: dict[str, Any],
             script["note"] = ((script.get("note") or "") + f" · compared with decode-vbe: {len(c['both'])} line(s) "
                               f"in both, {len(c['only_decode-vbe'])} only in decode-vbe, "
                               f"{len(c['only_docutracex'])} only here")
-        if wc.get("changed"):
-            # webcrack and the own obfuscator.io unpacker live side by side until
-            # the own one is validated on real samples: compare what each recovers
-            script["webcrack_compare"] = _compare_deob(wc["code"], js_deobf.deobfuscate(full)["code"])
-            c = script["webcrack_compare"]
-            script["note"] = ((script.get("note") or "") + (" · " if script.get("note") else "")
-                              + f"compared with webcrack: {len(c['both'])} string(s) in both, "
-                                f"{len(c['only_webcrack'])} only in webcrack, {len(c['only_docutracex'])} only here")
         if changed:
             script["_full_deob"] = deob_full
         if resolved:
@@ -653,8 +628,8 @@ def analyze(original: Path, extracted_dir: Path, modules: dict[str, Any],
                                             f"[{it['origin']}] {t['name']} ({where})", loc, t["evidence"]))
         return out_scripts, out_findings
 
-    # Scripts are analysed in parallel (webcrack and the STPyV8 sandbox are
-    # separate processes), results kept in their original order; each finished
+    # Scripts are analysed in parallel (the STPyV8 sandbox is
+    # a separate process), results kept in their original order; each finished
     # script is reported to the Tasks tab as "script N/M".
     from ..analyze import step_progress_reporter
     progress = step_progress_reporter()
