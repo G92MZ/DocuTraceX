@@ -1,4 +1,4 @@
-"""Entries and files of an Inno Setup installer, read by DocuTraceX itself (innounp / innoextract replacement).
+"""Entries and files of an Inno Setup installer, read by DocuTraceX itself (it replaced innounp).
 
 Static, nothing runs. After the setup header (:mod:`inno_read`):
 
@@ -338,7 +338,7 @@ def extract(data: Any, offset1: int, ents: dict[str, Any], out: Path, *, timeout
 
 
 def _unique(rel: str, used: dict[str, str]) -> str:
-    """Two files for the same path (one per architecture, say): the second is ``name,1.ext``, as innounp does."""
+    """Two files for the same path (one per architecture, say): the second is ``name,1.ext``."""
     cand, n = rel, 0
     stem, dot, ext = rel.rpartition(".")
     if not dot or "/" in ext:

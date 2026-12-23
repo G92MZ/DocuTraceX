@@ -19,7 +19,7 @@ SETUP = ROOT / "scripts" / "setup_portable_python.py"
 # Must match COMPONENTS in scripts/setup_portable_python.py.
 COMPONENTS = ("portable", "tool-deps", "didier", "ipdb", "chromium",
               "vipermonkey", "webcrack", "boxjs", "boxps", "pycdc", "cfr", "floss", "capa",
-              "upx", "7zip", "die", "innoextract", "innounp", "nuitka-extractor",
+              "upx", "7zip", "die", "innoextract", "nuitka-extractor",
               "autoit-ripper", "evbunpack", "ember", "goresym", "rizin", "kuna", "kuna-latest", "ilspy", "de4dot")
 APP_DEP_PREFIX = "app-dep:"
 _LOG_LINES = 400
