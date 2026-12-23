@@ -1,4 +1,4 @@
-## 1.446.0 — 2026-12-23 (#576)
+## 1.446.0 — 2026-12-23 (#577)
 
 **MCP clients that do not trust the certificate: the fix is in the app**
 
