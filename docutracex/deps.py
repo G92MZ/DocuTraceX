@@ -133,6 +133,11 @@ TOOL_DEPS: list[Dependency] = [
         install_hint="run scripts/setup_portable_python.py (installed into the portable)",
     ),
     Dependency(
+        "capstone", "capstone", "C2: strings built in the code of macOS stealers (disassembly)",
+        required=False,
+        install_hint="run scripts/setup_portable_python.py (installed into the portable)",
+    ),
+    Dependency(
         "unicorn", "unicorn", "Go: Garble string recovery (emulates only the decoding routines, in a separate process)",
         required=False,
         install_hint="run scripts/setup_portable_python.py (installed into the portable)",

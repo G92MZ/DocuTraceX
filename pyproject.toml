@@ -64,6 +64,8 @@ tools = [
     # in docutracex/ml; sklearn's FeatureHasher replaced by mmh3). signify is pinned: 0.8+ changed the API the features use.
     "lightgbm>=4.5",
     "mmh3>=4.0",
+    # C2: strings that the C++ macOS stealers build in their code (disassembly only, BSD-3)
+    "capstone>=5.0",
     # Go: Garble string recovery — emulates only the decoding closures, in a separate process (GPL-2)
     "unicorn>=2.0",
     # .NET analysis: CLR metadata and CIL (MIT, pure Python)
