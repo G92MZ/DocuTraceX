@@ -66,7 +66,7 @@ def test_bundle_zip_bundles_every_script_engine() -> None:
 
 def test_obfuscatorio_sample_is_obfuscated_js() -> None:
     # The committed obfuscator.io sample decodes to real JS and looks obfuscated
-    # (hex identifiers, a string array) — the case webcrack flattens.
+    # (hex identifiers, a string array) — what the obfuscator.io unpacker flattens.
     code = ms.obf_obfuscatorio_js().decode("utf-8", "replace")
     assert "_0x" in code and ("function" in code or "var " in code)
 

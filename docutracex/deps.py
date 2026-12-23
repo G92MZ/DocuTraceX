@@ -668,23 +668,6 @@ def run_checks() -> dict[str, Any]:
     except Exception:  # noqa: BLE001
         pass
 
-    # webcrack (JS deobfuscation) on the portable Node.
-    try:
-        from .parsers.js_webcrack import status as webcrack_status
-        wc = webcrack_status()
-        checks.append(Check(
-            category="External tools",
-            name="webcrack (Node)",
-            status="ok" if wc["available"] else "warn",
-            detail=wc["detail"],
-            remedy="" if wc["available"] else
-                   "run scripts/setup_portable_python.py (portable Node + webcrack; isolated-vm needs build tools)",
-            purpose="JS deobfuscation: flattens obfuscator.io string-array/rotator and bundles",
-            retry="webcrack",
-        ))
-    except Exception:  # noqa: BLE001
-        pass
-
     # box-js (JScript / WSH emulator) on the portable Node.
     try:
         from .parsers.boxjs import status as boxjs_status

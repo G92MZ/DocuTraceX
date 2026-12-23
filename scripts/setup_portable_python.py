@@ -473,12 +473,10 @@ def _chromium_ok() -> bool:
     return PLAYWRIGHT_DIR.is_dir() and any(PLAYWRIGHT_DIR.glob("chromium*"))
 
 
-# --- Node.js + webcrack (JS deobfuscation) ----------------------------------
+# --- Node.js (for box-js) ---------------------------------------------------
 NODE_DIR = TOOLS / "node"
 NODE_VERSION = "22.11.0"                       # LTS; MIT
 NODE_BASE = "https://nodejs.org/dist/"
-WEBCRACK_DIR = TOOLS / "webcrack"
-WEBCRACK_VERSION = "2.16.0"                     # MIT
 
 
 def _node_asset() -> tuple[str, str]:
@@ -518,11 +516,11 @@ def install_node() -> bool:
     if node_executable():
         return True
     name, url = _node_asset()
-    print(f"[>] Provisioning portable Node.js (for webcrack) into tools/node/: {name}")
+    print(f"[>] Provisioning portable Node.js (for box-js) into tools/node/: {name}")
     try:
         data = _get(url)
     except Exception as exc:  # noqa: BLE001
-        print(f"[!] Could not download Node ({exc}); webcrack stays disabled.")
+        print(f"[!] Could not download Node ({exc}); box-js stays disabled.")
         return False
     import io
     with tempfile.TemporaryDirectory() as td:
@@ -554,90 +552,6 @@ def install_node() -> bool:
         return False
     print(f"[+] Node at {exe}")
     return True
-
-
-def _webcrack_ok() -> bool:
-    return (WEBCRACK_DIR / "node_modules" / "webcrack").is_dir()
-
-
-def _node_version(node: Path) -> str:
-    """The portable Node's version string (e.g. '22.11.0'), for node-gyp target."""
-    try:
-        r = subprocess.run([str(node), "-p", "process.versions.node"],
-                           capture_output=True, text=True, timeout=30)
-        return r.stdout.strip() if r.returncode == 0 else ""
-    except Exception:  # noqa: BLE001
-        return ""
-
-
-def _webcrack_build_env(node: Path) -> dict:
-    """Pin node-gyp to the portable Node's version and a local, fresh header
-    cache. Without this, node-gyp can reuse a stale header cache from another
-    Node (e.g. AppData\\...\\node-gyp\\Cache\\20.7.0) and compile isolated-vm
-    against the wrong V8 API — the 'v8::SourceLocation is not a member' /
-    'PostTaskImpl did not override' errors. Building against headers that match
-    the running Node 22 fixes it."""
-    import os
-
-    env = dict(os.environ)
-    # Drop any inherited node-gyp pins that would point elsewhere.
-    for k in list(env):
-        if k.lower().startswith("npm_config_") and k.lower() in (
-                "npm_config_target", "npm_config_nodedir", "npm_config_devdir",
-                "npm_config_target_arch", "npm_config_runtime", "npm_config_arch"):
-            env.pop(k, None)
-    ver = _node_version(node)
-    if ver:
-        env["npm_config_target"] = ver            # build headers for THIS Node
-    env["npm_config_runtime"] = "node"
-    env["npm_config_arch"] = "arm64" if _arch() == "aarch64" else "x64"
-    env["npm_config_target_arch"] = env["npm_config_arch"]
-    # A fresh, project-local header cache, never the user's shared one.
-    env["npm_config_devdir"] = str((TOOLS / ".node-gyp").resolve())
-    # isolated-vm's install script runs `node-gyp-build`, which calls plain
-    # `node`: with the portable Node first on PATH it picks the bundled
-    # prebuilt binary (no compiler needed) instead of failing with
-    # '"node" is not recognized' and falling back to a source build.
-    env["PATH"] = str(node.parent.resolve()) + os.pathsep + env.get("PATH", "")
-    return env
-
-
-def install_webcrack() -> bool:
-    """npm-install webcrack (MIT) into tools/webcrack/. It pulls isolated-vm,
-    which builds from source — needs Node build tools on the host; on failure
-    webcrack stays disabled and the pure-Python JS cascade is the fallback.
-
-    node-gyp is pinned (``_webcrack_build_env``) to the portable Node's version
-    and a local header cache so isolated-vm compiles against the matching V8."""
-    if _webcrack_ok():
-        return True
-    node = node_executable()
-    if node is None and not install_node():
-        return False
-    node = node_executable()
-    WEBCRACK_DIR.mkdir(parents=True, exist_ok=True)
-    (WEBCRACK_DIR / "package.json").write_text('{"private":true}\n', encoding="utf-8")
-    ver = _node_version(node)
-    print(f"[>] Installing webcrack into tools/webcrack/ (npm; builds isolated-vm "
-          f"against Node {ver or '?'} headers)")
-    try:
-        r = subprocess.run(_npm_cmd(node) + ["install", "--no-audit", "--no-fund",
-                                             "--prefix", str(WEBCRACK_DIR),
-                                             f"webcrack@{WEBCRACK_VERSION}"],
-                           capture_output=True, text=True, timeout=900,
-                           env=_webcrack_build_env(node))
-    except Exception as exc:  # noqa: BLE001
-        print(f"[!] webcrack install failed ({exc}); JS falls back to the Python cascade.")
-        return False
-    if r.returncode == 0 and _webcrack_ok():
-        print("[+] webcrack installed")
-        return True
-    # node-gyp writes the real cause to stdout as often as stderr; show both tails.
-    tail = ((r.stdout or "")[-800:] + "\n" + (r.stderr or "")[-800:]).strip()
-    print(f"[!] webcrack install failed. isolated-vm builds from source and needs "
-          f"the Visual Studio C++ Build Tools (and network access to fetch the Node "
-          f"headers). Last output:\n{tail}")
-    return False
 
 
 # --- box-js (optional JScript / WSH emulator) --------------------------------
@@ -2020,8 +1934,7 @@ def provision(version: str = DEFAULT_VERSION, force: bool = False) -> None:
     install_lolrmm()
     install_recmd_batches()
     install_chromium()
-    _clear_mark("webcrack")   # an explicit full setup always retries these
-    _clear_mark("boxps")
+    _clear_mark("boxps")      # an explicit full setup always retries these
     _clear_mark("boxjs")
     _clear_mark("cfr")
     _clear_mark("floss")
@@ -2030,7 +1943,6 @@ def provision(version: str = DEFAULT_VERSION, force: bool = False) -> None:
     _clear_mark("rizin")
     _clear_mark("ilspy")
     _clear_mark("de4dot")
-    install_webcrack()   # portable Node + webcrack (JS deobfuscation)
     install_boxps()      # PowerShell Core + box-ps (PowerShell sandbox)
     install_boxjs()      # box-js on the portable Node (JScript / WSH emulator)
     install_cfr()        # CFR (.class decompiler jar; run with the host JVM)
@@ -2255,7 +2167,7 @@ def install_de4dot() -> bool:
     return ok
 
 
-# Optional runtimes healed on start (webcrack, box-ps). A failed attempt writes
+# Optional runtimes healed on start (box-ps, box-js…). A failed attempt writes
 # a marker so the (slow) install is not retried on every start — a full
 # ``setup_portable_python.py`` run clears the markers and retries.
 def _mark_path(name: str) -> Path:
@@ -2301,8 +2213,7 @@ def _ensure_optional() -> None:
     """Heal optional runtimes and PE unpackers on start, once per app version
     after a failed attempt (marker-guarded), so updates pick them up without
     hammering a failing download or build on every start."""
-    for name, ok, install in (("webcrack", _webcrack_ok, install_webcrack),
-                              ("boxps", _boxps_ok, install_boxps),
+    for name, ok, install in (("boxps", _boxps_ok, install_boxps),
                               ("boxjs", _boxjs_ok, install_boxjs),
                               ("cfr", _cfr_ok, install_cfr),
                               ("floss", _floss_ok, install_floss),
@@ -2352,7 +2263,7 @@ def ensure(version: str = DEFAULT_VERSION) -> bool:
             vm_ok = _vipermonkey_ok()
             ipdb_ok = _ipdb_ok()
             chromium_ok = _chromium_ok()
-            _ensure_optional()   # webcrack + box-ps + box-js (optional; marker-guarded)
+            _ensure_optional()   # box-ps + box-js (optional; marker-guarded)
             install_tlds()       # no-op while the cached IANA list is fresh
             install_lolrmm()     # no-op while the cached LOLRMM catalogue is fresh
             install_recmd_batches()  # no-op while the RECmd batch files are fresh
@@ -2422,7 +2333,6 @@ COMPONENTS: dict = {
     "ipdb": _install_ipdb,
     "chromium": lambda: bool(install_chromium()) and _chromium_ok(),
     "vipermonkey": lambda: bool(install_vipermonkey()) and _vipermonkey_ok(),
-    "webcrack": lambda: bool(install_webcrack()) and _webcrack_ok(),
     "boxps": lambda: bool(install_boxps()) and _boxps_ok(),
     "boxjs": lambda: bool(install_boxjs()) and _boxjs_ok(),
     "cfr": lambda: bool(install_cfr()) and _cfr_ok(),

@@ -162,24 +162,14 @@ def test_setup_never_uses_a_user_site() -> None:
     assert os.environ.get("PYTHONNOUSERSITE") == "1"
 
 
-def test_webcrack_build_puts_portable_node_first_on_path(tmp_path: Path) -> None:
-    import os
-    mod = _setup_module()
-    node = tmp_path / "node" / "node.exe"
-    node.parent.mkdir()
-    node.write_text("")
-    env = mod._webcrack_build_env(node)
-    assert env["PATH"].split(os.pathsep)[0] == str(node.parent.resolve())
-
-
 def test_failed_marker_is_retried_after_an_update(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     mod = _setup_module()
     monkeypatch.setattr(mod, "TOOLS", tmp_path)
     monkeypatch.setattr(mod, "_app_version", lambda: "1.0.0")
-    mod._mark_failed("webcrack")
-    assert mod._marked("webcrack")
+    mod._mark_failed("boxjs")
+    assert mod._marked("boxjs")
     monkeypatch.setattr(mod, "_app_version", lambda: "1.0.1")
-    assert not mod._marked("webcrack")                    # new version → try again
+    assert not mod._marked("boxjs")                    # new version → try again
     (tmp_path / ".boxps_provision_failed").write_text("Provisioning failed.\n")
     assert not mod._marked("boxps")                       # legacy marker → try again
 

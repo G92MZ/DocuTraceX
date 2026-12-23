@@ -82,8 +82,8 @@ class Settings:
         return None
 
     def node_executable(self) -> Path | None:
-        """Portable Node.js under ``tools/node/`` (for webcrack — JS
-        deobfuscation). ``DOCUTRACEX_NODE`` overrides the location; a Node on
+        """Portable Node.js under ``tools/node/`` (for box-js — WSH
+        emulation). ``DOCUTRACEX_NODE`` overrides the location; a Node on
         PATH is a last resort (handled by the caller, not here)."""
         env = os.environ.get("DOCUTRACEX_NODE")
         if env and Path(env).is_file():
@@ -97,13 +97,6 @@ class Settings:
                 if p.is_file():
                     return p
         return None
-
-    def webcrack_dir(self) -> Path | None:
-        """The webcrack install under ``tools/webcrack/`` (its node_modules).
-        ``DOCUTRACEX_WEBCRACK`` overrides the location."""
-        env = os.environ.get("DOCUTRACEX_WEBCRACK")
-        base = Path(env) if env else self.tools_dir / "webcrack"
-        return base if (base / "node_modules" / "webcrack").is_dir() else None
 
     def boxjs_dir(self) -> Path | None:
         """The optional box-js install under ``tools/boxjs/`` (JScript / WSH emulator).

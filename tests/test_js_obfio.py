@@ -120,7 +120,7 @@ def test_oldest_and_newest_templates_come_back_whole() -> None:
         assert 'new ActiveXObject("ADODB.Stream")' in code and "ExpandEnvironmentStrings(\"%TEMP%\")" in code
         assert '.open("GET",' in code and "https://factura-sync.example.net/pago.php" in code
         assert "Run\\\\VisorFacturas" in code and '"cmd.exe /c start \\"\\" \\""' in code
-        assert "fromCharCode" not in code and "shift" not in code and "switch" not in code
+        assert _valid_js(code) and "fromCharCode" not in code and "shift" not in code and "switch" not in code
         assert _valid_js(code)
 
 
@@ -156,3 +156,36 @@ def test_objects_of_constants_are_inlined_only_when_just_read() -> None:
     assert js_obfio._const_objects("var _0xa={_0xb:0x3,_0xc:'k'};f(_0xa._0xb,_0xa._0xc);").endswith("f(0x3,'k');")
     for used in ("f(o.a);o.a=2;", "f(o.a,o);", "f(o.b);", "f(o.a++);", "o.a();"):
         assert js_obfio._const_objects("var o={a:1};" + used) == "var o={a:1};" + used
+
+
+def test_what_follows_a_removed_part_is_still_a_statement() -> None:
+    out = js_obfio.t_object_keys("var o={};o.a={},function(m){run(m);}(o,1);")[0]
+    assert out == "var o={'a':{}};!function(m){run(m);}(o,1);" and _valid_js(out)
+
+
+def test_regular_expressions_and_comments_are_text() -> None:
+    code = "(function(){x.replace(/['\"(\\/]/g,''); /* ( ' */ return a/b; // it's (\n})()"
+    assert js_obfio._match(code, 0) == len(code) - 3
+    assert js_obfio._split_top("/[,(]/.test(a),b/2,c") == ["/[,(]/.test(a)", "b/2", "c"]
+
+
+def test_a_quote_inside_a_regular_expression_does_not_shift_the_strings() -> None:
+    code = "x=s.replace(/['(]/g,'');y='\\x41'+'b';// it's\nz='\\x43';"
+    out = js_deobf.deobfuscate(code)["code"]
+    assert out == """x=s.replace(/['(]/g,'');y="Ab";// it's\nz="C";"""
+
+
+def test_big_scripts_take_seconds() -> None:
+    """Thousands of wrappers and aliases (a big bundle at the highest settings): one scan, not one per name."""
+    import time
+    n = 6000
+    strings = ",".join(f"'cadena{i}'" for i in range(n))
+    code = (f"function _0x1111(){{var _0x2222=[{strings}];_0x1111=function(){{return _0x2222;}};return _0x1111();}}"
+            "function _0x3333(_0xaaaa,_0xbbbb){_0xaaaa=_0xaaaa-0x10;var _0xcccc=_0x1111();return _0xcccc[_0xaaaa];}")
+    for i in range(n):
+        code += (f"function _0xf{i:05x}(){{var _0xa{i:05x}=_0x3333;function _0xb{i:05x}(_0x1,_0x2){{return _0xa{i:05x}(_0x2- -0x5,_0x1);}}"
+                 f"var _0xc{i:05x}={{'abcde':function(_0x5,_0x6){{return _0x5+_0x6;}}}};return _0xc{i:05x}['abcde'](_0xb{i:05x}(0x0,{i + 11}),'!');}}")
+    t = time.monotonic()
+    out = js_deobf.deobfuscate(code)["code"]
+    assert time.monotonic() - t < 30 and len(code) > 1_000_000
+    assert 'return ("cadena5999!")' in out and "_0x3333" not in out and "abcde" not in out
