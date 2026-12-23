@@ -39,7 +39,7 @@ on your Python; the analysis runs on a portable toolchain that `install.py` down
 
 ```bash
 python install.py             # once: sets everything up (first start then asks for the admin password)
-python run.py                 # every time: checks for updates (asks y/N), then starts → https://127.0.0.1:8000
+python run.py                 # every time: checks for updates (asks y/N), starts and opens https://127.0.0.1:8000
 ```
 
 <!-- rev: gmzpt -->

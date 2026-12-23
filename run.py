@@ -13,6 +13,7 @@ the app starts.
     python run.py --cert c.pem --key k.pem   # HTTPS with a certificate of yours
     python run.py --no-update           # skip the update check (offline / CI)
     python run.py --update              # update without asking, then start
+    python run.py --no-browser          # do not open the app in the browser
 
 The app's **Update** button runs ``run.py --update --wait-port HOST:PORT``: it waits
 until the running app has freed its port, updates, re-provisions and starts again.
@@ -104,7 +105,11 @@ if __name__ == "__main__":
                     help="update without asking (if there is a newer version), then start")
     ap.add_argument("--wait-port", metavar="HOST:PORT", default=None,
                     help="first wait until nothing listens there (the app's Update button)")
+    ap.add_argument("--no-browser", action="store_true",
+                    help="do not open the app in the browser once it is up")
     args = ap.parse_args()
+    if args.no_browser or args.wait_port:     # after the Update button, the page that is open reloads itself
+        os.environ["DOCUTRACEX_NO_BROWSER"] = "1"
     if args.wait_port:
         print(f"[run] waiting for the running DocuTraceX to stop ({args.wait_port})...")
         if not _wait_port(args.wait_port):
@@ -134,7 +139,7 @@ if __name__ == "__main__":
     try:                                    # first start: say where the admin password is set
         from docutracex import users
         if users.needs_setup():
-            print("\n[run] First start: open the app in a browser and set the password of the "
+            print("\n[run] First start: in the browser, set the password of the "
                   "'admin' user.\n      Forgot it later? python -m docutracex.users reset-admin\n"
                   "      (the setup code is printed below, once the app is up)\n")
     except Exception:  # noqa: BLE001
