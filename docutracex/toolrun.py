@@ -133,6 +133,25 @@ def env() -> dict[str, str]:
     return e
 
 
+def _run_tree(cmd: list[str], timeout: float, input_text: Any, **kw: Any) -> subprocess.CompletedProcess:
+    """``subprocess.run`` whose time limit also ends what the tool started: ``subprocess.run`` ends only the first
+    process, and on Windows it then waits, without limit, for the others to close the output they share."""
+    from . import proctools
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          stdin=subprocess.PIPE if input_text is not None else subprocess.DEVNULL, **proctools.group(), **kw) as proc:
+        try:
+            out, err = proc.communicate(input_text, timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            proctools.kill_tree(proc)
+            with contextlib.suppress(subprocess.TimeoutExpired, OSError, ValueError):
+                exc.stdout, exc.stderr = proc.communicate(timeout=10)
+            raise
+        except BaseException:
+            proctools.kill_tree(proc)
+            raise
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+
+
 def run(cmd: list[str], shown: str, timeout: int = tmo(180), cwd: Path | None = None,
         bound: int = OUTPUT_BOUND, extra_env: dict[str, str] | None = None,
         input_text: str | None = None, limits: Any = None) -> dict[str, Any]:
@@ -151,10 +170,8 @@ def run(cmd: list[str], shown: str, timeout: int = tmo(180), cwd: Path | None = 
     if limits is not None:
         return _run_limited(cmd, shown, timeout, cwd, bound, e, input_text, limits, rec, t0)
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=timeout, env=e,
-                              cwd=str(cwd) if cwd else None, input=input_text,
-                              stdin=None if input_text is not None else subprocess.DEVNULL)
+        proc = _run_tree(cmd, timeout, input_text, text=True, encoding="utf-8", errors="replace", env=e,
+                         cwd=str(cwd) if cwd else None)
         rec["returncode"] = proc.returncode
         bounded(rec, proc.stdout, shown, bound, proc.stderr)
     except subprocess.TimeoutExpired as exc:

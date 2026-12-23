@@ -15,6 +15,7 @@ Degrades gracefully: when pwsh/box-ps are not provisioned it returns
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shutil
@@ -124,6 +125,19 @@ def _load_report(out: Path) -> dict[str, Any]:
     return report
 
 
+def _unfinished(work: Path) -> dict[str, Any]:
+    """What box-ps had written of a script that never ends (one that waits for a server, say), before its report."""
+    report: dict[str, Any] = {"actions": [], "layers": [], "raw": None}
+    for d in work.glob("working_*"):
+        with contextlib.suppress(OSError):
+            report["layers"] = split_layers((d / "layers.ps1").read_text(encoding="utf-8", errors="replace")[:_MAX_LAYERS_FILE])
+        with contextlib.suppress(OSError, ValueError):
+            text = (d / "actions.json").read_text(encoding="utf-8", errors="replace")
+            text = text[:text.rfind("},") + 1] if "}," in text else ""      # one after another, with a comma each
+            report["actions"] = [a for a in json.loads(f"[{text}]") if isinstance(a, dict)][:_MAX_ACTIONS]
+    return report
+
+
 def analyze(code: str, location: str = "powershell") -> dict[str, Any]:
     result: dict[str, Any] = {"available": False, "actions": [], "iocs": [],
                               "artifacts": [], "layers": [], "findings": [], "error": None}
@@ -144,9 +158,12 @@ def analyze(code: str, location: str = "powershell") -> dict[str, Any]:
         rec = toolrun.run(
             [str(pwsh), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(box),
              "-InFile", str(infile), "-OutDir", str(outdir)],
-            f"box-ps {location}", timeout=PROCESS_TIMEOUT, cwd=box.parent)
+            f"box-ps {location}", timeout=PROCESS_TIMEOUT, cwd=work,          # it writes where it is started
+            extra_env={"POWERSHELL_TELEMETRY_OPTOUT": "1", "POWERSHELL_UPDATECHECK": "Off"})
         result["tool"] = rec
-        report = _load_report(outdir) if outdir.is_dir() else {"actions": [], "layers": []}
+        report = _load_report(outdir) if outdir.is_dir() else _unfinished(work)
+        if rec.get("timed_out"):
+            result["error"] = f"the script did not end in {PROCESS_TIMEOUT} s: this is what it had done until then"
         result["layers"] = report.get("layers") or []
         for a in report.get("actions") or []:
             if not isinstance(a, dict):

@@ -191,7 +191,11 @@ def communicate(lp: Limited, timeout: float | None = None, input: Any = None) ->
         return out, err, False
     except subprocess.TimeoutExpired:
         lp.proc.kill()
-        out, err = lp.proc.communicate()
+        lp.close()                                     # Windows: with its job goes whatever it started, that shares its output
+        try:
+            out, err = lp.proc.communicate(timeout=10)
+        except (subprocess.TimeoutExpired, OSError, ValueError) as exc:
+            out, err = getattr(exc, "stdout", None), getattr(exc, "stderr", None)
         return out, err, True
     finally:
         lp.close()
