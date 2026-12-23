@@ -353,7 +353,7 @@ def _own_route() -> str:
 
 
 def _routes(proxy: str | None) -> list[tuple[str, Any]]:
-    """How to reach a catalogue, in order: like the updater (direct, honouring the
+    """How to reach a public service, in order: like the updater (direct, honouring the
     system proxy settings), then the proxy configured in Settings (HTTP/HTTPS;
     a free public proxy is tried last — they die often)."""
     tls = urllib.request.HTTPSHandler(context=_ssl_context())

@@ -129,11 +129,11 @@ async def free_proxy(payload: dict = Body(default={})) -> dict:
 
 @router.post("/tlds/refresh")
 async def refresh_tlds() -> dict:
-    """Download the IANA TLD list again (through the HTTP proxy if one is set)."""
+    """Download the IANA TLD list again (never through the proxy of Settings)."""
     from .. import tlds
 
     try:
-        return await asyncio.to_thread(tlds.download, appsettings.proxy_url())
+        return await asyncio.to_thread(tlds.download)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"Could not download the IANA list: {exc}") from exc
 
@@ -228,11 +228,11 @@ async def lolrmm_status() -> dict:
 
 @router.post("/lolrmm/refresh")
 async def lolrmm_refresh() -> dict:
-    """Download the LOLRMM catalogue again (through the HTTP proxy if one is set)."""
+    """Download the LOLRMM catalogue again (never through the proxy of Settings)."""
     from .. import lolrmm
     from ..c2 import registry
     try:
-        st = await asyncio.to_thread(lolrmm.download, appsettings.proxy_url())
+        st = await asyncio.to_thread(lolrmm.download)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"Could not download the LOLRMM catalogue: {exc}") from exc
     registry.dependency_status("rmm", refresh=True)
@@ -248,10 +248,10 @@ async def c2rules_status() -> dict:
 
 @router.post("/c2rules/refresh")
 async def c2rules_refresh() -> dict:
-    """Download the family YARA rule sets again (through the HTTP proxy if one is set)."""
+    """Download the family YARA rule sets again (never through the proxy of Settings)."""
     from ..c2 import familyrules
     try:
-        return await asyncio.to_thread(familyrules.download, appsettings.proxy_url())
+        return await asyncio.to_thread(familyrules.download)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"Could not download the family YARA rules: {exc}") from exc
 
@@ -265,10 +265,10 @@ async def hijacklibs_status() -> dict:
 
 @router.post("/hijacklibs/refresh")
 async def hijacklibs_refresh() -> dict:
-    """Download the HijackLibs catalogue again (through the HTTP proxy if one is set)."""
+    """Download the HijackLibs catalogue again (never through the proxy of Settings)."""
     from .. import hijacklibs
     try:
-        return await asyncio.to_thread(hijacklibs.download, appsettings.proxy_url())
+        return await asyncio.to_thread(hijacklibs.download)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"Could not download the HijackLibs catalogue: {exc}") from exc
 
@@ -448,4 +448,4 @@ async def ml_family_status() -> dict:
 async def ml_family_download() -> dict:
     """Start downloading the EMBER2024 family model (459 MB, SHA-256 pinned)."""
     from ..ml import family_download
-    return family_download.start(appsettings.proxy_url())
+    return family_download.start()

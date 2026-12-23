@@ -150,13 +150,13 @@ def status() -> dict[str, Any]:
             "url": SITE}
 
 
-def download(proxy: str | None = None, timeout: int = 60) -> dict[str, Any]:
+def download(timeout: int = 60) -> dict[str, Any]:
     """Fetch the catalogue (lolrmm.io, then its GitHub copy) and store it. Raises on
     failure; the old copy is kept."""
     from .mailintel import _routes, _short
     body, errors = None, []
     for url in URLS:
-        for label, opener in _routes(proxy):
+        for label, opener in _routes(None):
             req = urllib.request.Request(url, headers={"User-Agent": "DocuTraceX"})
             try:
                 with opener.open(req, timeout=timeout) as r:
@@ -187,13 +187,13 @@ def stale() -> bool:
         return True
 
 
-def refresh_in_background(proxy: str | None = None) -> None:
+def refresh_in_background() -> None:
     if not stale():
         return
 
     def run() -> None:
         try:
-            download(proxy)
+            download()
             log.info("LOLRMM catalogue updated")
         except Exception as exc:  # noqa: BLE001  (offline: the previous copy or the built-in list)
             log.warning("LOLRMM catalogue not updated: %s", exc)

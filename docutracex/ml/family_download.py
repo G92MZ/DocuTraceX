@@ -2,8 +2,8 @@
 
 Runs in a background thread of the web service (plain urllib, no LightGBM
 needed): streams to ``tools/ember/EMBER2024_family.model.part``, checks the
-pinned SHA-256 while downloading and only then moves it into place. Uses the
-app proxy when one is configured (like the IANA TLD refresh)."""
+pinned SHA-256 while downloading and only then moves it into place. Never through
+the proxy of Settings, as every catalogue."""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ def status() -> dict[str, Any]:
     return st
 
 
-def start(proxy: str | None = None) -> dict[str, Any]:
+def start() -> dict[str, Any]:
     with _lock:
         if _state.get("state") == "downloading":
             return dict(_state)
@@ -49,21 +49,18 @@ def start(proxy: str | None = None) -> dict[str, Any]:
             return {"state": "done", "installed": True}
         _state.clear()
         _state.update(state="downloading", done=0, total=_meta().get("size") or 0, started=time.time())
-    threading.Thread(target=_run, args=(proxy,), daemon=True).start()
+    threading.Thread(target=_run, daemon=True).start()
     return status()
 
 
-def _run(proxy: str | None) -> None:
+def _run() -> None:
     meta = _meta()
     dest = target()
     part = dest.with_suffix(".model.part")
     try:
         if not meta.get("sha256"):
             raise RuntimeError("pinned SHA-256 missing (docutracex/ml/ember_thresholds.json)")
-        handlers = []
-        if proxy and proxy.startswith(("http://", "https://")):
-            handlers.append(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
-        opener = urllib.request.build_opener(*handlers)
+        opener = urllib.request.build_opener()          # never the proxy of Settings
         req = urllib.request.Request(URL, headers={"User-Agent": "DocuTraceX"})
         dest.parent.mkdir(parents=True, exist_ok=True)
         h = hashlib.sha256()

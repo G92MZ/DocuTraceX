@@ -122,7 +122,7 @@ def _token() -> str:
     return os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
 
 
-def _get(url: str, proxy: str | None, timeout: int = 60, api: bool = False) -> bytes:
+def _get(url: str, timeout: int = 60, api: bool = False) -> bytes:
     from ..mailintel import _routes, _short
     headers = {"User-Agent": "DocuTraceX"}
     if api:
@@ -130,7 +130,7 @@ def _get(url: str, proxy: str | None, timeout: int = 60, api: bool = False) -> b
         if _token():
             headers["Authorization"] = f"Bearer {_token()}"
     errors = []
-    for label, opener in _routes(proxy):
+    for label, opener in _routes(None):
         try:
             with opener.open(urllib.request.Request(url, headers=headers), timeout=timeout) as r:
                 return r.read(32 * 1024 * 1024)
@@ -139,12 +139,12 @@ def _get(url: str, proxy: str | None, timeout: int = 60, api: bool = False) -> b
     raise ConnectionError(f"{url.split('/')[2]}: " + "; ".join(errors))
 
 
-def _files_of(src: dict[str, Any], proxy: str | None) -> list[str]:
+def _files_of(src: dict[str, Any]) -> list[str]:
     if "files" in src:
         return list(src["files"])
     api = f"https://api.github.com/repos/{src['repo']}/contents/{src['dir']}?ref={src['branch']}"
     try:
-        listing = json.loads(_get(api, proxy, api=True))
+        listing = json.loads(_get(api, api=True))
     except ConnectionError as exc:
         hint = "" if _token() else " (GitHub API limit? set GITHUB_TOKEN)"
         raise ConnectionError(f"{exc}{hint}") from exc
@@ -152,7 +152,7 @@ def _files_of(src: dict[str, Any], proxy: str | None) -> list[str]:
             if isinstance(e, dict) and e.get("type") == "file" and e.get("name", "").lower().endswith(_RULE_EXT)]
 
 
-def download(proxy: str | None = None, only: str | None = None) -> dict[str, Any]:
+def download(only: str | None = None) -> dict[str, Any]:
     """Fetch the rule sets (all, or ``only`` one) into ``tools/c2rules/<source>/``.
     A source that fails keeps its previous copy; the compiled set is rebuilt on next use."""
     meta = _read(_meta())
@@ -161,13 +161,13 @@ def download(proxy: str | None = None, only: str | None = None) -> dict[str, Any
         if only and key != only:
             continue
         try:
-            names = _files_of(src, proxy)
+            names = _files_of(src)
             if not names:
                 raise ValueError("no rule files listed")
             got: dict[str, bytes] = {}
             for rel in names:
                 url = f"https://raw.githubusercontent.com/{src['repo']}/{src['branch']}/{rel}"
-                got[Path(rel).name] = _get(url, proxy)
+                got[Path(rel).name] = _get(url)
             d = base() / key
             tmp = base() / f".{key}.tmp"
             tmp.mkdir(parents=True, exist_ok=True)
@@ -202,13 +202,13 @@ def stale() -> bool:
     return time.time() - newest > MAX_AGE or not meta
 
 
-def refresh_in_background(proxy: str | None = None) -> None:
+def refresh_in_background() -> None:
     if not stale():
         return
 
     def run() -> None:
         try:
-            download(proxy)
+            download()
             log.info("family YARA rules updated")
         except Exception as exc:  # noqa: BLE001
             log.warning("family YARA rules not updated: %s", exc)

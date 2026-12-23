@@ -120,13 +120,13 @@ def _from_repo_zip(body: bytes) -> list[dict[str, Any]]:
     return out
 
 
-def download(proxy: str | None = None, timeout: int = 60) -> dict[str, Any]:
+def download(timeout: int = 60) -> dict[str, Any]:
     """Fetch the catalogue (hijacklibs.net JSON, then the GitHub repository) and store it
     as JSON. Raises on failure; the old copy is kept."""
     from .mailintel import _routes, _short
     entries, errors = None, []
     for url in (JSON_URL, ZIP_URL):
-        for label, opener in _routes(proxy):
+        for label, opener in _routes(None):
             req = urllib.request.Request(url, headers={"User-Agent": "DocuTraceX"})
             try:
                 with opener.open(req, timeout=timeout) as r:
@@ -157,13 +157,13 @@ def stale() -> bool:
         return True
 
 
-def refresh_in_background(proxy: str | None = None) -> None:
+def refresh_in_background() -> None:
     if not stale():
         return
 
     def run() -> None:
         try:
-            download(proxy)
+            download()
             log.info("HijackLibs catalogue updated")
         except Exception as exc:  # noqa: BLE001  (offline: the previous copy or the built-in list)
             log.warning("HijackLibs catalogue not updated: %s", exc)

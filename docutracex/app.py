@@ -81,25 +81,23 @@ def create_app() -> FastAPI:
         except Exception as exc:  # noqa: BLE001
             log.warning("email reputation lists not refreshed: %s", exc)
         try:                                       # RMM catalogue: weekly, in the background
-            from . import appsettings, lolrmm
-            lolrmm.refresh_in_background(appsettings.proxy_url())
+            from . import lolrmm
+            lolrmm.refresh_in_background()
         except Exception as exc:  # noqa: BLE001
             log.warning("LOLRMM catalogue not refreshed: %s", exc)
         try:                                       # family YARA (CAPE / ditekSHen) for the C2 view: weekly
-            from . import appsettings
             from .c2 import familyrules
-            familyrules.refresh_in_background(appsettings.proxy_url())
+            familyrules.refresh_in_background()
         except Exception as exc:  # noqa: BLE001
             log.warning("family YARA rules not refreshed: %s", exc)
         try:                                       # HijackLibs (DLL side-loading catalogue): weekly
-            from . import appsettings, hijacklibs
-            hijacklibs.refresh_in_background(appsettings.proxy_url())
+            from . import hijacklibs
+            hijacklibs.refresh_in_background()
         except Exception as exc:  # noqa: BLE001
             log.warning("HijackLibs catalogue not refreshed: %s", exc)
         try:                                       # RECmd batch files (registry catalogue): weekly
-            from . import appsettings
             from .registry import catalog as reg_catalog
-            reg_catalog.refresh_in_background(appsettings.proxy_url())
+            reg_catalog.refresh_in_background()
         except Exception as exc:  # noqa: BLE001
             log.warning("RECmd batch files not refreshed: %s", exc)
 
