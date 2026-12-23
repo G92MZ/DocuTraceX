@@ -1,3 +1,11 @@
+## 1.432.0 — 2026-12-23 (#555)
+
+**Cancel really stops an analysis, and one file cannot take the whole machine**
+
+- **Cancel** in Tasks now ends a running analysis or network check at once, with every tool it had started. Before, it kept working until it finished.
+- Each analysis has a limit of memory and CPU time for all its tools together: a file made to exhaust the machine only fails its own task. `DOCUTRACEX_ANALYSIS_MEM_MB` and `DOCUTRACEX_ANALYSIS_CPU_S` change them.
+- Analyses run at a lower priority, so the page keeps answering while they work.
+
 ## 1.431.0 — 2026-12-23 (#554)
 
 **Checks stay out of your network; downloads are verified**

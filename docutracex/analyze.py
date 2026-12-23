@@ -406,6 +406,11 @@ def set_step_listener(fn) -> None:  # noqa: ANN001
     _step_local.fn = fn
 
 
+def set_cancel(ev: Any) -> None:
+    """``threading.Event`` that ends the analysis this thread runs (Tasks → Cancel); None clears."""
+    _step_local.cancel = ev
+
+
 def _notify_step(event: str, rec: dict[str, Any]) -> None:
     if event == "start":
         _step_local.current = rec.get("step")
@@ -2203,13 +2208,14 @@ def _run_portable(cmd: list[str], timeout: float | None, listener) -> "subproces
     import subprocess
     import threading
 
-    from . import native
+    from . import native, proctree
 
     env = dict(native.subprocess_env() or os.environ)
     env["DOCUTRACEX_STEP_EVENTS"] = "stderr"
     env["DOCUTRACEX_DEFER_BACKGROUND"] = "1"   # background jobs: started here when the child ends
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                            encoding="utf-8", errors="replace", env=env)
+                            encoding="utf-8", errors="replace", env=env, stdin=subprocess.DEVNULL, **proctree.popen_flags())
+    tree = proctree.Tree(proc, proctree.memory_limit_mb(), proctree.cpu_limit_s(timeout))
     out_buf: list[str] = []
     err_buf: list[str] = []
 
@@ -2233,12 +2239,9 @@ def _run_portable(cmd: list[str], timeout: float | None, listener) -> "subproces
     for t in readers:
         t.start()
     try:
-        proc.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.wait()
-        raise
+        tree.wait(timeout, getattr(_step_local, "cancel", None))     # the tools it started end with it
     finally:
+        tree.close()
         for t in readers:
             t.join(timeout=5)
     return subprocess.CompletedProcess(cmd, proc.returncode, "".join(out_buf), "".join(err_buf))
@@ -2252,7 +2255,7 @@ def run_analysis(case_root: Path, module: str | None = None) -> None:
     """
     import subprocess
 
-    from . import native
+    from . import native, proctree
     from .config import settings
 
     case_root = Path(case_root)
@@ -2285,6 +2288,10 @@ def run_analysis(case_root: Path, module: str | None = None) -> None:
             msg = f"The analysis was stopped after {int(exc.timeout)} s without finishing (time limit)."
             log.warning("%s: %s", case_root.name, msg)
             raise RuntimeError(msg) from exc
+        except proctree.Stopped as exc:
+            flossbg.clear_requests(case_root)
+            log.warning("%s: %s", case_root.name, exc)
+            raise
         except OSError as exc:
             # The portable could not be launched at all (nothing was analysed yet): in-process.
             log.warning("Could not run analysis on portable: %s", exc)
@@ -2303,6 +2310,9 @@ def run_analysis(case_root: Path, module: str | None = None) -> None:
             # would crash it too and close the whole app. Fail only this task.
             msg = (f"Analysis on portable failed (exit {proc.returncode} / "
                    f"0x{proc.returncode & 0xFFFFFFFF:08X}): {proc.stderr.strip()[-300:]}")
+            if "MemoryError" in proc.stderr[-2000:] and (cap := proctree.memory_limit_mb()):
+                msg = (f"The analysis ran out of memory (its limit is {cap} MB, all its tools together: "
+                       "DOCUTRACEX_ANALYSIS_MEM_MB): the file may be crafted to exhaust it, or very large.")
             log.warning(msg)
             raise RuntimeError(msg)
         # fall through to in-process

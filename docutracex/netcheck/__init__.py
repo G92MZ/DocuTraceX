@@ -31,6 +31,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -442,9 +443,9 @@ def run(case_root: Path, params: dict[str, Any]) -> dict[str, Any]:
     return {"id": rec["id"], "kind": rec["kind"], "findings": len(rec.get("findings", []))}
 
 
-def run_task(case_root: Path, params: dict[str, Any]) -> None:
+def run_task(case_root: Path, params: dict[str, Any], cancel: Any = None) -> None:
     """Run a check on the portable interpreter (like the analysis), else in-process."""
-    from .. import native
+    from .. import native, proctree
     from ..config import settings
 
     portable = settings.portable_python()
@@ -455,11 +456,18 @@ def run_task(case_root: Path, params: dict[str, Any]) -> None:
     if portable and not same:
         cmd = [str(portable), "-m", "docutracex.netcheck", str(case_root), json.dumps(params)]
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                                  timeout=TASK_TIMEOUT, env=native.subprocess_env())
-            if proc.returncode == 0:
-                return
-            raise RuntimeError(proc.stderr.strip()[-500:] or f"exit {proc.returncode}")
+            with tempfile.TemporaryFile() as err:
+                proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=err, stdin=subprocess.DEVNULL,
+                                        env=native.subprocess_env(), **proctree.popen_flags())
+                tree = proctree.Tree(proc, proctree.memory_limit_mb(), proctree.cpu_limit_s(TASK_TIMEOUT))
+                try:
+                    rc = tree.wait(TASK_TIMEOUT, cancel)
+                finally:
+                    tree.close()
+                if rc == 0:
+                    return
+                err.seek(0)
+                raise RuntimeError(err.read().decode("utf-8", "replace").strip()[-500:] or f"exit {rc}")
         except subprocess.TimeoutExpired as exc:
             raise RuntimeError("network check timed out") from exc
     run(case_root, params)
