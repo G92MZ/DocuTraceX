@@ -41,8 +41,9 @@ installer and the updater never use it.
 - **Without a proxy**, the first check asks once whether to go out from this machine's IP; **Ask
   again** (in this section) undoes that choice.
 
-!!! warning "Credentials"
-    The proxy password is stored in plain text in `config/settings.json` on this machine.
+!!! note "Credentials"
+    The proxy password and the API keys are kept in `config/settings.json`. On Windows they are encrypted (DPAPI) for the
+    account that runs DocuTraceX: copied to another machine they are useless. On Linux the file can be read by that account only.
 
 ## What is on your internal network
 
@@ -55,6 +56,31 @@ which also happens when your DNS answers a blocked domain with an internal *sink
   names separated by commas (`10.9.0.0/16, lab.corp`), or `*`.
 - **Settings → Network → AI endpoints on the internal network**: where the AI tab may connect inside (your company's LiteLLM,
   Ollama or LM Studio, already listed on this machine). Public APIs need no listing.
+
+## Old cases
+
+**Settings → Data → Old cases** deletes by themselves the cases where nothing has changed for the days you set: no new
+analysis, mark or comment. It is **off (0) by default**. Before saving, it says how many would go today. A
+case with a task running is never touched, a deleted one cannot be recovered, and each deletion is in the audit trail.
+
+## Backup of the configuration
+
+**Settings → Data → Backup** (admin) downloads one encrypted file with the users, settings, API keys, MCP tokens, own email rules, the audit
+trail and the HTTPS certificate with its CA. It asks for your password again, and for another one that encrypts the file
+(AES-256, 12 characters or more). **Nobody can open it without that password**: keep it somewhere else.
+
+- **Not included**: the cases (copy the `cases` folder), the tools (`python install.py`) and the YARA rules.
+- **Restoring** replaces all of it, closes every session and keeps what there was in `config/before-restore-<date>/`. Delete that
+  folder once all is well: it holds keys too. Restart DocuTraceX to serve the restored certificate; computers that
+  trusted its CA go on trusting it.
+- It works on **another machine**: the keys are encrypted again for the account there.
+
+On a new machine, or without the web page:
+
+```
+python -m docutracex.backup create  docutracex.dtxbackup
+python -m docutracex.backup restore docutracex.dtxbackup
+```
 
 ## Your organisation: own domains and brands
 

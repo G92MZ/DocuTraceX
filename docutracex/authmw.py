@@ -34,7 +34,7 @@ _SELF_AUDITED = ("/api/auth/", "/api/cases/quick")
 _MAX_BODY = 64 * 1024
 # bodies never looked at (they hold passwords, keys or proxy credentials)
 _SECRET_BODIES = ("/api/auth/", "/api/users", "/api/settings/network", "/api/settings/abusech",
-                  "/api/settings/reputation", "/api/ai/")
+                  "/api/settings/reputation", "/api/settings/backup", "/api/settings/restore", "/api/ai/")
 
 
 # changes only the admin makes: they affect every user and every analysis

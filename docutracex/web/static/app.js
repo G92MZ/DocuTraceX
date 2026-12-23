@@ -9024,6 +9024,59 @@ async function setupAiEndpoints() {
   });
 }
 
+// Settings → Data: old cases, backup and restore of the configuration
+function setupDataSettings() {
+  const days = document.getElementById("ret-days");
+  if (!days) return;
+  const say = (id, ok, text) => { const m = document.getElementById(id); m.className = `status ${ok ? "ok-text" : "bad-text"}`; m.textContent = text; };
+  const val = (id) => document.getElementById(id).value;
+  fetch("/api/settings/retention").then((r) => r.json()).then((j) => { days.value = j.days || 0; }).catch(() => {});
+  document.getElementById("ret-save").addEventListener("click", async () => {
+    try {
+      const n = Number(days.value);
+      if (n > 0) {
+        const j = await jsonOrError(await fetch(`/api/settings/retention?days=${encodeURIComponent(n)}`));
+        if (!confirm(`Cases with no change in ${n} days will be deleted for good, now and from now on.\n\nToday that is ${j.old_now} case(s). Continue?`)) return;
+      }
+      const j = await jsonOrError(await fetch("/api/settings/retention", { method: "PUT",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ days: n }) }));
+      say("ret-msg", true, j.days ? `saved: deleted after ${j.days} days` : "saved: never deleted");
+    } catch (e) { say("ret-msg", false, e.message); }
+  });
+  document.getElementById("backup-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    if (val("bk-pass") !== val("bk-pass2")) { say("bk-msg", false, "The two passwords differ."); return; }
+    say("bk-msg", true, "encrypting…");
+    try {
+      const r = await fetch("/api/settings/backup", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ current: val("bk-current"), password: val("bk-pass") }) });
+      if (!r.ok) { await jsonOrError(r); return; }
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(await r.blob());
+      a.download = (/filename="([^"]+)"/.exec(r.headers.get("content-disposition") || "") || [])[1] || "docutracex.dtxbackup";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      ev.target.reset();
+      say("bk-msg", true, "Downloaded. Keep its password: it cannot be recovered.");
+    } catch (e) { say("bk-msg", false, e.message); }
+  });
+  document.getElementById("restore-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    if (!confirm("Replace the users, settings and keys with those of the backup? Everybody has to sign in again.")) return;
+    const f = new FormData();
+    f.append("file", document.getElementById("rs-file").files[0]);
+    f.append("password", val("rs-pass"));
+    f.append("current", val("rs-current"));
+    say("rs-msg", true, "restoring…");
+    try {
+      const j = await jsonOrError(await fetch("/api/settings/restore", { method: "POST", body: f }));
+      ev.target.reset();
+      alert(`Configuration of ${(j.created || "").slice(0, 10)} restored. Restart DocuTraceX to use its certificate too, then sign in with the passwords of the backup.`);
+      location.href = "/login";
+    } catch (e) { say("rs-msg", false, e.message); }
+  });
+}
+
 // Settings → Network → HTTPS certificate
 async function loadTls() {
   const el = document.getElementById("tls-line");
@@ -9063,7 +9116,7 @@ setupTabs();
 setupYara();
 setupSettings();
 loadTls();
-setupAiEndpoints();
+setupAiEndpoints(); setupDataSettings();
 setupAi();
 setupMlHex();
 setupCases();
