@@ -143,7 +143,7 @@ only called when you ask, and its key stays in your browser.
 
 | To read | Tools |
 |---|---|
-| The case | `list_cases`, `case_summary`, `get_findings` (with your marks), `get_iocs`, `list_modules` (everything the case has), `search_case` (a text in all of it: results, dynamic traces, code, scripts, tool outputs) |
+| The case | `list_cases`, **`get_case_overview`** (start here: the essentials of every analysis in one short answer), `case_summary`, `get_findings` (with your marks), `get_iocs`, `list_modules` (everything the case has), `search_case` (a text in all of it: results, dynamic traces, code, scripts, tool outputs) |
 | Results of the analyses | `get_module` (any module's result; `child` for a Nested child's own), `get_nested_tree`, `get_decrypted`, `get_ml`, `get_network_checks` |
 | Binaries | `list_code_objects`, `get_code_overview` (imported APIs, strings, capabilities, crypto, Go types…), `list_functions`, `get_function`, `get_call_graph` (how it reaches its sensitive code), `get_program_source` (the whole program in C), `get_dotnet_source` (the C# of the methods you decompiled in the .NET tab) |
 | Dynamic runs | `get_dynamic`: summary, highlights and API calls; `part` gives a long part of the trace whole (timeline, strings in memory, registry…) |
@@ -153,7 +153,13 @@ only called when you ask, and its key stays in your browser.
 
 The files a client can read are the evidence and what was taken out of it; nothing outside the case.
 
-**Over MCP nothing is cut.** Every answer comes whole — no text clipped, no list capped — in pages of
+**To ask about a whole case**, `get_case_overview` is enough to begin with: the gravest findings grouped by
+rule (without your false positives), C2, indicators, what the scripts download, stages, decrypted data, code,
+dynamic runs, reputation, network checks, YARA, Machine Learning and registry. It also says **what has not been
+run**, what failed and which tool gives each part whole. It never goes over some 20,000 characters: each list
+says how many it leaves out (`…_not_shown`).
+
+**Over MCP nothing else is cut.** Every answer comes whole — no text clipped, no list capped — in pages of
 about 40,000 characters (MCP clients refuse larger tool results): when `next_offset` is not null the
 client calls the same tool again with `offset=next_offset`. `get_module` returns the raw JSON of any
 module as text slices to join. The AI chat keeps its short answers (they fill the model's context).

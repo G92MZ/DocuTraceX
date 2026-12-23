@@ -1,3 +1,11 @@
+## 1.445.0 — 2026-12-23 (#575)
+
+**One question for a whole case: `get_case_overview` in the AI chat and MCP**
+
+- The essentials of every analysis in one short answer: gravest findings, C2, indicators, downloads, stages, code, dynamic runs, reputation, YARA and Machine Learning.
+- It says what has not been run yet, what failed, and which tool gives each part whole. Your false positives are left out.
+- It stays short however big the case is, so the model does not need a dozen calls to begin.
+
 ## 1.444.0 — 2026-12-23 (#574)
 
 **The AI chat and MCP can read everything a case keeps**

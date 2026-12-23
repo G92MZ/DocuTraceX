@@ -7,6 +7,7 @@ network. Outputs are bounded so they fit in a model's context.
 
 Tools:
   - list_cases()                                   cases, newest first
+  - get_case_overview(case_id)                     a little of everything (``ai_overview``)
   - case_summary(case_id)                          file, type, hashes, counts, modules
   - get_findings(case_id, severity?, source?, mark?, contains?, limit?)
   - get_iocs(case_id, type?, contains?, limit?)
@@ -61,6 +62,7 @@ _SEV_ORDER = {"high": 0, "medium": 1, "low": 2, "info": 3}
 
 TOOLS_DOC = [
     ("list_cases()", "cases, newest first (id, file, type, state, counts)"),
+    ("get_case_overview(case_id)", "start here: the essentials of every analysis in one short answer, what has not been run, and the tool for each part"),
     ("case_summary(case_id)", "file, detected type, hashes, counts, modules run, steps"),
     ("get_findings(case_id, severity?, source?, mark?, contains?, limit?)", "consolidated findings with evidence and analyst marks"),
     ("get_iocs(case_id, type?, contains?, limit?)", "URLs, domains, IPs, hashes with provenance"),
@@ -111,11 +113,12 @@ _FULL: ContextVar[bool] = ContextVar("dtx_ai_tools_full", default=False)
 
 @contextmanager
 def no_limits():  # noqa: ANN201
-    tok = _FULL.set(True)
+    t1, t2 = _FULL.set(True), _PAGED.set(False)          # also inside an MCP call: whole, not its first page
     try:
         yield
     finally:
-        _FULL.reset(tok)
+        _PAGED.reset(t2)
+        _FULL.reset(t1)
 
 
 # The MCP server reads in pages: nothing clipped, nothing capped, each answer split into
@@ -207,6 +210,12 @@ def case_summary(case_id: str) -> dict[str, Any]:
                          "match": (fmt.get("discrepancy") or {}).get("status")},
             "state": m.get("state"), "counts": s.get("counts", {}), "modules_run": s.get("modules_run", []),
             "steps": [{k: st.get(k) for k in ("step", "status", "findings", "note")} for st in s.get("steps", [])][:_n(60)]}
+
+
+def get_case_overview(case_id: str) -> dict[str, Any]:
+    """The essentials of every analysis of the case in one bounded answer (see ``ai_overview``)."""
+    from . import ai_overview
+    return ai_overview.build(case_id)
 
 
 def get_findings(case_id: str, severity: str | None = None, source: str | None = None, mark: str | None = None,
@@ -1244,7 +1253,7 @@ def read_case_bytes(case_id: str, path: str, offset: int = 0, length: int = 512,
 
 
 TOOLS = {
-    "list_cases": list_cases, "case_summary": case_summary, "get_findings": get_findings, "get_iocs": get_iocs,
+    "list_cases": list_cases, "get_case_overview": get_case_overview, "case_summary": case_summary, "get_findings": get_findings, "get_iocs": get_iocs,
     "get_reputation": get_reputation,
     "get_module": get_module, "get_network_checks": get_network_checks, "search_case": search_case,
     "list_code_objects": list_code_objects, "list_functions": list_functions, "get_function": get_function,
@@ -1279,6 +1288,9 @@ _CASE = {"case_id": {"type": "string", "description": "Case id (e.g. 20261016-00
 SCHEMAS = [
     {"type": "function", "function": {"name": "list_cases", "description": "List the cases (newest first).",
                                       "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {"name": "get_case_overview",
+                                      "description": "Start here for a question about a whole case: the essentials of every analysis in one short answer (gravest findings, C2, IOCs, downloads, stages, code, dynamic runs, reputation, YARA, ML…), what has not been run, what failed, and which tool gives each part whole.",
+                                      "parameters": {"type": "object", "properties": _CASE, "required": ["case_id"]}}},
     {"type": "function", "function": {"name": "case_summary", "description": "Summary of a case: file, detected type, hashes, counts, modules and steps.",
                                       "parameters": {"type": "object", "properties": _CASE, "required": ["case_id"]}}},
     {"type": "function", "function": {"name": "get_findings",
