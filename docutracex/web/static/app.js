@@ -7435,6 +7435,22 @@ function mcpBlock(title, text) {
   return `<h3 class="formats-title">${title}</h3><div class="mcp-block"><button class="btn btn-ghost btn-sm mcp-copy" type="button" data-copy="${escapeHtml(text)}">Copy</button><pre class="text-sample">${escapeHtml(text)}</pre></div>`;
 }
 
+// The client answers CERTIFICATE_VERIFY_FAILED: give it the CA or, as a last resort, no encryption
+function mcpNoTrust(j) {
+  const doc = (anchor, text) => `<a href="https://g92mz.github.io/DocuTraceX/https/#${anchor}" target="_blank" rel="noopener noreferrer">${text}</a>`;
+  return `<details class="disclose" id="mcp-no-trust"><summary>The client answers <span class="mono">CERTIFICATE_VERIFY_FAILED</span></summary>
+    <p class="hint-line">It does not trust the CA of this installation.</p>
+    ${j.local_ca ? `<p class="hint-line"><b>Clients made with Python</b> usually ignore the system's certificates. Copy this file to the client's
+      computer and set the variable <span class="mono">SSL_CERT_FILE</span> (or <span class="mono">REQUESTS_CA_BUNDLE</span>) to its path; it needs no administrator.
+      <a class="btn btn-ghost btn-sm" href="/api/settings/tls/bundle.pem">Download docutracex-bundle.pem</a> ${doc("clients-made-with-python", "How to use it")}</p>
+    <p class="hint-line"><b>Any other client</b>: ${doc("mcp-over-http", "trust ca.crt")} on its computer.</p>` : ""}
+    <p class="hint-line"><b>As a last resort, without encryption.</b> <span class="bad-text">Your token and what the client reads of your cases cross the network in
+      clear: only on a network you fully trust.</span> Limit the port to the client's address in the firewall, and make a new token when you go back
+      to HTTPS. Start it in a console of its own: the variable lasts as long as the console. ${doc("mcp-without-encryption", "More")}</p>
+    ${mcpBlock("Start the server without encryption", j.plain_run)}
+    ${mcpBlock("URL for the client", j.plain_url)}</details>`;
+}
+
 async function loadMcpInfo() {
   const el = document.getElementById("ai-mcp-body");
   try {
@@ -7462,6 +7478,7 @@ async function loadMcpInfo() {
       h += mcpBlock("OpenCode (opencode.json)", JSON.stringify({ mcp: { docutracex: { type: "remote", url: j.http_url,
         headers: { Authorization: `Bearer ${t}` }, enabled: true } } }, null, 2));
       h += mcpBlock("Any other client: a remote / HTTP MCP server with this header", `Authorization: Bearer ${t}`);
+      if (j.plain_run) h += mcpNoTrust(j);
     }
     h += `<h3 class="formats-title">3 · Available tools</h3><ul class="hint-list">${(j.tools || []).map((t) => `<li><span class="mono">${escapeHtml(t.signature)}</span> — ${escapeHtml(t.description)}</li>`).join("")}</ul>`;
     h += `<p class="hint-line">All read-only. Paths above are this installation's (portable Python ${escapeHtml(j.mcp_version ? "· mcp " + j.mcp_version : "")}).</p>`;
@@ -9110,6 +9127,9 @@ async function loadTls() {
     ? `${now} DocuTraceX serves a certificate of its own, issued by a CA made on this installation: a computer warns
        until it trusts that CA. <a class="btn btn-ghost btn-sm" href="/api/settings/tls/ca.crt">Download ca.crt</a>
        <a href="https://g92mz.github.io/DocuTraceX/https/" target="_blank" rel="noopener noreferrer">How to trust it</a>
+       <br>For MCP clients and scripts made with Python, the public CAs and this one in one file:
+       <a class="btn btn-ghost btn-sm" href="/api/settings/tls/bundle.pem">Download docutracex-bundle.pem</a>
+       <a href="https://g92mz.github.io/DocuTraceX/https/#clients-made-with-python" target="_blank" rel="noopener noreferrer">How to use it</a>
        <br>SHA-256 of the CA (compare it with the console's before trusting it):
        <br><span class="mono">${escapeHtml(t.fingerprint)}</span>
        <br>Certificate for ${escapeHtml([...t.names, ...t.ips].join(", "))}, until ${escapeHtml((t.until || "").slice(0, 10))} (renewed on start).`
