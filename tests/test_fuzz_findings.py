@@ -24,9 +24,24 @@ ROOT = Path(__file__).resolve().parent.parent
     "from docutracex.resolve import ps_eval; ps_eval.resolve('If ($a) { start-job { param(')",
     "from docutracex.resolve import py_eval; py_eval.resolve('x = ' + '(' * 5000)",
     "from docutracex.resolve import au3_eval; au3_eval.resolve('$a = ' + '9' * 9000 + '\\n')",
+    "from docutracex.resolve import au3_eval; au3_eval.resolve('For $i = 1 5\\n$a=1\\nNext\\n')",
 ])
 def test_these_end(code: str) -> None:
     subprocess.run([sys.executable, "-c", code], cwd=ROOT, check=True, timeout=60, capture_output=True)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the limit of this test is RLIMIT_AS")
+@pytest.mark.parametrize(("module", "code"), [
+    ("sh_eval", "X=ab\n" + "X=$X$X\n" * 60), ("ps_eval", '$a="ab"\n' + '$a="$a$a"\n' * 60),
+    ("ps_eval", '$a="ab".PadLeft(2147483647)\n'), ("ps_eval", "$a=1,2\n" + "$a=$a+$a\n" * 60),
+    ("js_eval", "var a=[1,2];" + "a=a.concat(a);" * 60), ("js_eval", 'var a="a".padStart(4e9)'),
+    ("PHP", "<?php $a=[1];" + "$a=array_merge($a,$a);" * 60 + "eval($a);"),
+])
+def test_what_doubles_has_a_ceiling(module: str, code: str) -> None:
+    run = ("import resource, sys; resource.setrlimit(resource.RLIMIT_AS, (2 << 30, 2 << 30))\n"
+           + (f"from docutracex.resolve import dyn_eval; dyn_eval.resolver({module!r})({code!r}, 't')" if module[0].isupper()
+              else f"from docutracex.resolve import {module}; {module}.resolve({code!r})"))
+    subprocess.run([sys.executable, "-c", run], cwd=ROOT, check=True, timeout=90, capture_output=True)
 
 
 def test_a_lone_dollar_is_text() -> None:

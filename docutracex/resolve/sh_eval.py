@@ -35,6 +35,7 @@ MAX_STEPS = 400_000
 MAX_SECONDS = 20.0
 MAX_LOOP = 100_000
 MAX_DEPTH = 12
+MAX_STR = 64 * 1024 * 1024
 MAX_NESTED = 40       # $( ... $( ... ) ... ) inside one another
 MAX_OUT = 64 * 1024 * 1024
 
@@ -888,6 +889,8 @@ class Interp:
 
         def push() -> None:
             nonlocal cur, recipe, unk, has, unk_name
+            if sum(map(len, cur)) > MAX_STR:
+                raise Limit("string size")
             if has:
                 w = Word("".join(cur), recipe, unk)
                 w.unk_name = unk_name  # type: ignore[attr-defined]
