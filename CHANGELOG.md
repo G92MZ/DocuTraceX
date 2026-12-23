@@ -1,3 +1,12 @@
+## 1.444.0 — 2026-12-23 (#574)
+
+**The AI chat and MCP can read everything a case keeps**
+
+- Six new read-only tools: a binary's APIs, strings and crypto; its call graph; the C# of the .NET tab; any file of the case as text or as hex; and the reputation of your own indicators.
+- Dynamic runs come whole: the strings found in memory are included, and very long traces arrive in pages instead of one answer the client could refuse.
+- Search also looks in dynamic traces, code, decompiled C#, complete tool outputs and recovered scripts.
+- When a tool fails, the model is told why; and listing the YARA rules from the AI chat works again.
+
 ## 1.443.0 — 2026-12-23 (#573)
 
 **JScript: code hidden in conditional comments is read, and fewer scripts stop half-way**

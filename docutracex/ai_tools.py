@@ -27,6 +27,14 @@ Tools:
   - list_modules(case_id)                          every result file of the case
   - get_c2(case_id, family?) / get_c2_raw(case_id, object?, run_id?)   C2 configurations / RAW records
   - get_yara(case_id, rule?, object?) / list_yara_rules(contains?)     YARA hits / the ruleset
+  - get_dynamic(case_id, run_id?, category?, part?)                    dynamic runs, their trace in parts
+  - get_program_source / get_dotnet_source                             whole C (Kuna) / the C# ILSpy wrote
+  - get_code_overview / get_call_graph                                 APIs, strings, crypto, types… / call paths
+  - read_case_text / read_case_bytes                                   any file of the case: text, or hex
+  - get_own_reputation(verdict?)                                       indicators looked up with no case
+
+A new kind of result needs a way out here: ``tests/test_mcp_coverage.py`` fails when something a
+case keeps cannot be read by any tool.
 
 The MCP server calls them inside ``paged()``: nothing clipped or capped, every answer in
 pages of ~40,000 characters with ``offset`` / ``next_offset``.
@@ -37,6 +45,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar
 
+import inspect
 import json
 import re
 from pathlib import Path
@@ -56,22 +65,28 @@ TOOLS_DOC = [
     ("get_findings(case_id, severity?, source?, mark?, contains?, limit?)", "consolidated findings with evidence and analyst marks"),
     ("get_iocs(case_id, type?, contains?, limit?)", "URLs, domains, IPs, hashes with provenance"),
     ("get_reputation(case_id, verdict?, limit?)", "VirusTotal / MalwareBazaar / AbuseIPDB verdicts of the case's indicators"),
-    ("get_module(case_id, module, max_chars?)", "raw result of one module (olevba, pdf, email, rtf…), trimmed"),
+    ("get_module(case_id, module, max_chars?, child?)", "raw result of one module (olevba, pdf, email, rtf…), of the case or of one Nested child"),
     ("get_network_checks(case_id)", "URL/domain/IP checks: redirects, forms, cloaking, WHOIS age, ASN…"),
     ("search_case(case_id, q, limit?)", "text search across findings, IOCs and every module result"),
     ("list_code_objects(case_id)", "binaries analysed as code: native (Rizin + Kuna / rz-ghidra), Go, .NET (CIL)"),
     ("list_functions(case_id, object, category?, name?, limit?)", "functions / .NET methods sorted by priority, with behaviour"),
     ("get_function(case_id, object, function, max_chars?)", "one function: pseudocode or IL calls, disassembly, callers, callees, strings"),
     ("get_program_source(case_id, object, offset?)", "the whole native program decompiled to one C file (Kuna), in pages"),
+    ("get_code_overview(case_id, object, part?)", "a binary beyond its functions: full summary, imported APIs, strings, capabilities, crypto, Garble, resources, dependencies, Go types"),
+    ("get_call_graph(case_id, object, function?, part?)", "how the program reaches its sensitive code: call paths from the entry points, edges, or one function's neighbours"),
+    ("get_dotnet_source(case_id, object, method?)", "the C# written by ILSpy for the methods decompiled in the .NET tab"),
     ("get_decrypted(case_id, limit?)", "strings / configs / resources / stages decrypted statically, with the routine and method"),
     ("get_nested_tree(case_id, max_depth?)", "extracted, unpacked, hidden and decrypted stages with how each was obtained"),
     ("get_ml(case_id)", "ML scores, unusual-for-the-model flags, similar objects in other cases, highest score of the chain"),
     ("list_modules(case_id)", "every result file of the case and its size, C2 runs, code results"),
     ("get_c2(case_id, family?)", "C2 configurations with every field, YARA names, provenance, marks; extractor status"),
     ("get_c2_raw(case_id, object?, run_id?)", "RAW per-object records of a C2 run (each extractor's output)"),
-    ("get_dynamic(case_id, run_id?, category?)", "dynamic (WSL emulation) runs: summary, highlights, every API call with args / return, files, registry, network, dumps with YARA / C2, IOCs seen"),
+    ("get_dynamic(case_id, run_id?, category?, part?)", "dynamic (WSL emulation) runs: summary, highlights, every API call with args / return, files, registry, network, dumps with YARA / C2, IOCs seen"),
     ("get_yara(case_id, rule?, object?)", "YARA hits with matched strings, bytes around them, rule source and mark"),
     ("list_yara_rules(contains?)", "compiled YARA rules, their sources and compile errors; the C2 family rule sets"),
+    ("read_case_text(case_id, path?, find?)", "the files of the case; one of them as text, whole: recovered scripts, complete tool outputs, notes"),
+    ("read_case_bytes(case_id, path, offset?, length?, find?, mode?, decode?, info?)", "hex of any file: bytes, search, decoding (base64, xor, zlib…), structure and entropy"),
+    ("get_own_reputation(verdict?)", "verdicts of the analyst's own indicators, looked up with no case"),
     ("query_registry(case_id, sql?, q?, key?, src?, limit?)", "registry hives / .reg of the case: read-only SQL over sources, keys, vals; text search; one key's subkeys and values"),
 ]
 
@@ -120,13 +135,15 @@ def paged():  # noqa: ANN201
         _FULL.reset(t1)
 
 
-def _page(items: list[Any], offset: int | None = 0, limit: int | None = None) -> tuple[list[Any], dict[str, Any]]:
+def _page(items: list[Any], offset: int | None = 0, limit: int | None = None,
+          budget: int | None = None) -> tuple[list[Any], dict[str, Any]]:
     """One page of ``items`` from ``offset``: up to ``limit`` (the chat) or, when paged (MCP),
-    as many as fit in PAGE_CHARS (at least one). Returns (page, {total, offset, returned, next_offset})."""
+    as many as fit in ``budget`` characters (PAGE_CHARS; at least one item). Returns (page, {total, offset, returned, next_offset})."""
     off = max(0, int(offset or 0))
     out: list[Any] = []
     size, i = 0, off
-    budget = PAGE_CHARS if _PAGED.get() else None
+    if budget is None and _PAGED.get():
+        budget = PAGE_CHARS
     cap = None if _FULL.get() else limit
     while i < len(items) and (cap is None or len(out) < cap):
         n = len(json.dumps(items[i], ensure_ascii=False, default=str)) if budget else 0
@@ -238,8 +255,19 @@ def get_reputation(case_id: str, verdict: str | None = None, limit: int = 100, o
     """What VirusTotal / MalwareBazaar / AbuseIPDB said about the case's hashes, domains, IPs and URLs (the
     analyst's last lookup in the Reputation tab), malicious first; indicators found since are flagged new."""
     from . import reputation
-    paths = _paths(case_id)
-    st = reputation.state(paths.root)
+    return _reputation(reputation.state(_paths(case_id).root), verdict, limit, offset,
+                       "never looked up: the analyst presses Look up in the Reputation tab")
+
+
+def get_own_reputation(verdict: str | None = None, limit: int = 100, offset: int = 0) -> dict[str, Any]:
+    """The same for the analyst's own indicators, looked up on their own with no case (the last lookup)."""
+    from . import reputation
+    return _reputation(reputation.state(None), verdict, limit, offset,
+                       "no indicator was looked up outside a case")
+
+
+def _reputation(st: dict[str, Any], verdict: str | None, limit: int, offset: int, never: str) -> dict[str, Any]:
+    from . import reputation
     items = st.get("items") or []
     if verdict:
         items = [i for i in items if i.get("verdict") == verdict]
@@ -251,16 +279,36 @@ def get_reputation(case_id: str, verdict: str | None = None, limit: int = 100, o
                                   for p in reputation.PROVIDERS) if t]} for i in items]
     page, meta = _page(rows, offset, max(1, min(int(limit or 100), MAX_ITEMS * 2)))
     return {**meta, "state": st.get("state"), "looked_up_utc": st.get("finished_utc"),
-            "counts": st.get("counts"), "items": page,
-            **({"note": "never looked up: the analyst presses Look up in the Reputation tab"}
-               if st.get("state") == "never" else {})}
+            "counts": st.get("counts"), "items": page, **({"note": never} if st.get("state") == "never" else {})}
 
 
-def get_module(case_id: str, module: str, max_chars: int = MAX_CHARS, offset: int = 0) -> dict[str, Any]:
+def _child_view(paths: CasePaths, child: str) -> dict[str, Any]:
+    """The own analysis of one Nested child, by its ``view_id`` or the start of its SHA-256."""
+    q = (child or "").lower().strip()
+    d = paths.results_dir / "nested_views"
+    files = sorted(d.glob("*.json")) if d.is_dir() else []
+    hit = next((f for f in files if f.stem == q), None)
+    if hit is None and len(q) >= 8:
+        hit = next((f for f in files if f.stem.split("-")[0].startswith(q[:16])
+                    and str((read_json(f) or {}).get("sha256") or f.stem).startswith(q)), None)
+    if hit is None:
+        raise ValueError(f"no Nested child {child!r} (view_id or sha256, see get_nested_tree)")
+    return read_json(hit) or {}
+
+
+def get_module(case_id: str, module: str, max_chars: int = MAX_CHARS, offset: int = 0,
+               child: str | None = None) -> dict[str, Any]:
     paths = _paths(case_id)
     if not _ID.match(module or ""):
         raise ValueError("invalid module name")
-    data = read_json(paths.subresult(module))
+    if child:
+        view = _child_view(paths, child)
+        own = {**(view.get("modules") or {}), "findings": view.get("findings"), "iocs": view.get("iocs")}
+        data = own.get(module)
+        if data is None:
+            return {"error": f"module {module!r} has no result for that child", "available": sorted(own)}
+    else:
+        data = read_json(paths.subresult(module))
     if data is None:
         available = sorted(p.stem for p in paths.results_dir.glob("*.json"))
         return {"error": f"module {module!r} has no result in this case", "available": available}
@@ -285,8 +333,14 @@ def list_modules(case_id: str) -> dict[str, Any]:
             continue
     runs_dir = paths.results_dir / "c2_runs"
     runs = sorted(d.name for d in runs_dir.iterdir() if d.is_dir()) if runs_dir.is_dir() else []
-    return {"modules": mods, "c2_runs": runs, "code_objects": len(_code_files(paths)),
-            "hint": "get_module(case_id, module) for any of them (paged); get_c2_raw for the C2 records"}
+    dyn = sorted(f.parent.name for f in (paths.root / "dynamic").glob("*/trace.json"))
+    return {"modules": mods, "c2_runs": runs, "code_objects": len(_code_files(paths)), "dynamic_runs": dyn,
+            "nested_children": len(list((paths.results_dir / "nested_views").glob("*.json"))),
+            "dotnet_decompiled": len(list((paths.root / "dotnet_decompiled").glob("*.json"))),
+            "registry_database": _has_registry(paths),
+            "hint": "get_module(case_id, module) for any of them (paged; child= for a Nested child's own); get_c2_raw "
+                    "for the C2 records, get_dynamic for the runs, get_dotnet_source for the C#, query_registry for "
+                    "the database, read_case_text for the files"}
 
 
 def get_network_checks(case_id: str, offset: int = 0) -> dict[str, Any]:
@@ -324,33 +378,65 @@ def get_network_checks(case_id: str, offset: int = 0) -> dict[str, Any]:
     return {"checks": out, "count": len(out)}
 
 
+def _needles(q: str) -> list[str]:
+    """``q`` as it is written inside a JSON file (backslashes, quotes and accents escaped), in lower case."""
+    return list(dict.fromkeys(json.dumps(q, ensure_ascii=a)[1:-1].lower() for a in (False, True)))
+
+
+def _search_places(paths: CasePaths) -> list[tuple[str, Path, str]]:
+    """(label, file, covered by) of everything the case keeps that can be searched. ``covered by``: a module that
+    already carries most of it, so the file is only searched when that module had no hit."""
+    root = paths.root
+    out = [(p.stem, p, "") for p in sorted(paths.results_dir.glob("*.json"))]
+    out += [(f"dynamic/{p.parent.name}", p, "") for p in sorted((root / "dynamic").glob("*/trace.json"))]
+    out += [(f"code/{p.name[:16]}", p, "") for p in sorted((root / "code").glob("*.json"))]
+    out += [(f"dotnet_source/{p.stem[:16]}", p, "") for p in sorted((root / "dotnet_decompiled").glob("*.json"))]
+    out += [(f"nested/{p.stem}", p, "nested") for p in sorted((paths.results_dir / "nested_views").glob("*.json"))]
+    out += [(f"c2_raw/{p.parent.name}/{p.stem}", p, "c2") for p in sorted((paths.results_dir / "c2_runs").glob("*/*.json"))]
+    for d in (paths.results_dir / "tool_output", paths.extracted_dir / "code"):
+        out += [(p.relative_to(root).as_posix(), p, "") for p in sorted(d.rglob("*")) if p.is_file()]
+    return out
+
+
 def search_case(case_id: str, q: str, limit: int = 40, offset: int = 0) -> dict[str, Any]:
-    """Case-insensitive substring search over every JSON result of the case."""
+    """Case-insensitive substring search over everything the case keeps: module results, dynamic traces, code
+    (functions, pseudocode, strings), decompiled C#, complete tool outputs and recovered scripts."""
     paths = _paths(case_id)
     if not q or len(q) < 2:
         raise ValueError("q must have at least 2 characters")
-    needle = q.lower()
+    in_json, plain = _needles(q), q.lower()
     hits: list[dict[str, Any]] = []
     lim = max(1, min(int(limit or 40), MAX_ITEMS)) if not _FULL.get() else 10 ** 9
-    for p in sorted(paths.results_dir.glob("*.json")):
+    found: dict[str, int] = {}
+    for label, p, covered in _search_places(paths):
         if len(hits) >= lim:
             break
+        if covered and found.get(covered):
+            continue
         try:
             text = p.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
         low = text.lower()
-        start = 0
-        while len(hits) < lim:
-            i = low.find(needle, start)
-            if i < 0:
-                break
-            hits.append({"module": p.stem, "context": text[max(0, i - 160): i + len(q) + 160].replace("\\n", " ")})
-            start = i + len(needle)
+        for needle in (in_json if p.suffix == ".json" else [plain]):
+            start = 0
+            while len(hits) < lim:
+                i = low.find(needle, start)
+                if i < 0:
+                    break
+                hits.append({"module": label, "context": text[max(0, i - 160): i + len(needle) + 160].replace("\\n", " ")})
+                found[label] = found.get(label, 0) + 1
+                start = i + len(needle)
+    extra = {"hint": "registry hives are in a database: query_registry(q=…)"} if _has_registry(paths) else {}
     if _PAGED.get():
         page, meta = _page(hits, offset)
-        return {"q": q, **meta, "hits": page}
-    return {"q": q, "hits": hits, "returned": len(hits)}
+        return {"q": q, **meta, "hits_by_place": found, "hits": page, **extra}
+    return {"q": q, "hits": hits, "returned": len(hits), **extra}
+
+
+def _has_registry(paths: CasePaths) -> bool:
+    from .registry import store
+    return store.db_path(paths.root).is_file()
 
 
 # --- code, stages, decryption, ML ---------------------------------------------------
@@ -398,7 +484,16 @@ def list_code_objects(case_id: str) -> dict[str, Any]:
                      "methods_of_interest": len(cil.get("interesting") or []),
                      "decrypted_strings": len(cil.get("decrypted") or []),
                      "obfuscators": [x.get("name") for x in r.get("obfuscators") or []]})
-    return {"objects": objs, "hint": "pass 'object' (the sha256 prefix shown) to list_functions / get_function"}
+    return {"objects": objs, "hint": "pass 'object' (the sha256 prefix shown) to list_functions / get_function; get_code_overview for "
+                                     "its APIs, strings, crypto…, get_call_graph for the call paths"}
+
+
+def _code_file(paths: CasePaths, obj: str) -> tuple[str, str, Path] | None:
+    """(sha256, mode, file) of the native / Go code object ``obj`` (an id prefix or label)."""
+    q = (obj or "").lower().strip()
+    lab = _labels(paths)
+    return next((x for x in _code_files(paths)
+                 if x[0].startswith(q) or (len(q) >= 3 and q in lab.get(x[0], "").lower())), None) if q else None
 
 
 def _pick(paths: CasePaths, obj: str) -> tuple[str, Any]:
@@ -406,10 +501,9 @@ def _pick(paths: CasePaths, obj: str) -> tuple[str, Any]:
     q = (obj or "").lower().strip()
     if not q:
         raise ValueError("object is required (see list_code_objects)")
-    lab = _labels(paths)
-    for sha, mode, f in _code_files(paths):
-        if sha.startswith(q) or (len(q) >= 3 and q in lab.get(sha, "").lower()):
-            return "code", read_json(f) or {}
+    hit = _code_file(paths, obj)
+    if hit:
+        return "code", read_json(hit[2]) or {}
     for o in (read_json(paths.subresult("dotnet")) or {}).get("objects") or []:
         if (o.get("sha256") or "").startswith(q) or (len(q) >= 3 and q in (o.get("label") or "").lower()):
             if o.get("result"):
@@ -517,7 +611,7 @@ def get_function(case_id: str, object: str, function: str, max_chars: int = 1200
             "calls": m.get("calls"), "strings": m.get("strings"), "static_arrays": m.get("arrays"),
             "decrypted": [{"plain": _clip(d["output"], 400), "encrypted": _clip(d["input"], 120), "how": d["how"],
                            "decryptor": d["decryptor"], "caller": d["caller"]} for d in dec[:30]],
-            "note": "IL is summarised (calls and literals), not decompiled to C#"}
+            "note": "IL is summarised (calls and literals); get_dotnet_source has the C# of the methods decompiled in the .NET tab"}
 
 
 def _code_binary(paths: CasePaths, obj: str) -> tuple[str, Path] | None:
@@ -655,7 +749,7 @@ def get_nested_tree(case_id: str, max_depth: int = 6, offset: int = 0) -> dict[s
                 rec.update(path=" › ".join(here), depth=len(here), children=len(n.get("children") or []),
                            findings_detail=[{"severity": f.get("severity"), "rule": f.get("rule"),
                                              "detail": f.get("detail")} for f in n.get("findings") or []],
-                           view_modules=n.get("view_modules"), origin=n.get("origin"))
+                           view_id=n.get("view_id"), view_modules=n.get("view_modules"), origin=n.get("origin"))
                 rec["sha256"] = n.get("sha256")
                 flat.append(rec)
                 walk(n.get("children") or [], here)
@@ -854,22 +948,289 @@ def list_yara_rules(contains: str | None = None, offset: int = 0) -> dict[str, A
             **meta, "rules": page, "c2_family_rules": fam}
 
 
-def get_dynamic(case_id: str, run_id: str | None = None, category: str | None = None, offset: int = 0) -> dict[str, Any]:
+# The parts of a trace in the order they matter: those that fit go with the first answer, the rest on request.
+_TRACE_ORDER = ("summary", "highlights", "network", "processes", "registry", "files", "iocs", "dumps", "errors",
+                "exceptions", "resolved", "categories", "memdump")
+_TRACE_LAST = ("strings", "timeline", "memory", "modules")
+
+
+def get_dynamic(case_id: str, run_id: str | None = None, category: str | None = None, offset: int = 0,
+                part: str | None = None) -> dict[str, Any]:
     """Dynamic runs of the case (speakeasy / Qiling in a disposable WSL copy). Without run_id: each run's state
     and summary. With run_id: its trace — highlights, categories, files, registry, network, processes, modules,
     resolved APIs, dumps (YARA / C2), IOCs seen in emulation, errors — and the API calls (``category`` filters
-    them), paged."""
+    them), paged. A part too long for the first page is named in ``more``: ``part`` gives it whole, in pages
+    (``strings``: the ones found in memory)."""
     from .dynamic import queue
     paths = _paths(case_id)
     if not run_id:
-        return {"runs": queue.listing(case_id)}
+        page, meta = _page(queue.listing(case_id), offset)
+        return {**meta, "runs": page}
     tr = dict(queue.traces(paths)).get(run_id)
     if tr is None:
         return {"error": f"no dynamic run {run_id} in this case"}
-    calls = [c for c in tr.get("calls") or [] if not category or c.get("cat") == category]
-    page, meta = _page(calls, offset)
-    head = {k: v for k, v in tr.items() if k not in ("calls", "strings")} if not offset else {}
+    if "timeline" not in tr:                              # a run traced before the timeline existed
+        from .dynamic import timeline
+        tr["timeline"] = timeline.build(tr)
+    strs = tr.pop("strings", None) or {}
+    tr["strings"] = list(dict.fromkeys((strs.get("ansi") or []) + (strs.get("unicode") or [])))
+    calls = [c for c in tr.pop("calls", None) or [] if not category or c.get("cat") == category]
+    if part and part != "calls":
+        if part not in tr:
+            return {"error": f"no part {part!r} in this run", "available": ["calls", *sorted(tr)]}
+        return {"run_id": run_id, **_part(tr[part], part, offset)}
+    budget = (PAGE_CHARS if _PAGED.get() else MAX_CHARS) if _PAGED.get() or not _FULL.get() else None
+    head: dict[str, Any] = {}
+    more: dict[str, Any] = {}
+    used = 0
+    if not offset and not part:
+        def rank(k: str) -> int:
+            return _TRACE_ORDER.index(k) if k in _TRACE_ORDER else 90 + (k in _TRACE_LAST)
+        for k in sorted(tr, key=rank):
+            n = len(json.dumps(tr[k], ensure_ascii=False, default=str))
+            if budget and used + n > budget * 0.6 and n > 200:
+                more[k] = {"total": len(tr[k]) if isinstance(tr[k], (list, dict)) else 1, "chars": n}
+                continue
+            head[k] = tr[k]
+            used += n
+        if more:
+            head["more"] = more
+            head["more_hint"] = "not included here, too long: get_dynamic(case_id, run_id, part=<name>)"
+    page, meta = _page(calls, offset, None, max(1000, budget - used) if budget else None)
     return {**head, "calls": page, **meta}
+
+
+def _part(value: Any, name: str, offset: int | None) -> dict[str, Any]:
+    """One part of a result, whole: a list in pages of items, anything else as slices of its JSON text."""
+    if isinstance(value, list):
+        page, meta = _page(value, offset, MAX_ITEMS)
+        return {"part": name, **meta, "items": page}
+    pg = _text_page(json.dumps(value, ensure_ascii=False, default=str), offset)
+    return {"part": name, "size_chars": pg["size_chars"], "offset": pg["offset"], "next_offset": pg["next_offset"],
+            "json": pg["text"]}
+
+
+# --- a binary beyond its functions ------------------------------------------------------
+_NOT_PARTS = ("functions", "summary", "decompiled", "disasm", "floss")   # list_functions / get_function, or in strings
+
+
+def get_code_overview(case_id: str, object: str, part: str | None = None, offset: int = 0) -> dict[str, Any]:
+    """Everything the code analysis knows of a binary besides its functions. Without ``part``: the full summary
+    and the parts there are; with it, that part whole (imported APIs, strings, capabilities, crypto, Garble,
+    resources, dependencies, Go types…), in pages. For .NET, the parts of its analysis."""
+    paths = _paths(case_id)
+    kind, data = _pick(paths, object)
+    if kind == "code":
+        from .codeanalysis import case as code_case
+        ov = code_case.overview(data)
+        parts = {k: v for k, v in data.items() if k not in _NOT_PARTS}
+        parts.update({k: v for k, v in ov.items() if k not in ("functions", "summary")})
+        summary = data.get("summary") or {}
+        sha = (_code_file(paths, object) or ("",))[0]
+        types = read_json(paths.root / "code" / f"{sha}.types.json")
+        if types:
+            parts["go_types"] = types
+    else:
+        res = data.get("result") or {}
+        parts = {k: v for k, v in res.items() if isinstance(v, (list, dict))}
+        summary = {k: v for k, v in res.items() if k not in parts}
+        sha = str(data.get("sha256") or "")
+    parts = {k: v for k, v in parts.items() if v not in (None, "", [], {})}
+    if part:
+        if part not in parts:
+            return {"error": f"no part {part!r} for this object", "available": sorted(parts)}
+        return {"object": sha[:16] or object, **_part(parts[part], part, offset)}
+    return {"object": sha[:16] or object, "kind": kind, "summary": summary,
+            "parts": {k: len(v) if isinstance(v, (list, dict)) else 1 for k, v in sorted(parts.items())},
+            "hint": "get_code_overview(case_id, object, part=<name>) for one of them; list_functions for the functions"}
+
+
+def get_call_graph(case_id: str, object: str, function: str | None = None, part: str = "paths",
+                   offset: int = 0) -> dict[str, Any]:
+    """The call graph of a native / Go binary, by names. ``paths``: the shortest way from an entry point to each
+    sensitive function (or why there is none); ``edges`` / ``nodes``: the whole graph. With ``function``: its
+    callers, its callees and the paths that go through it."""
+    from .codeanalysis import case as code_case
+    paths = _paths(case_id)
+    kind, data = _pick(paths, object)
+    if kind != "code":
+        raise ValueError("no call graph for .NET assemblies: list_functions gives the calls of each method")
+    g = code_case.graph(data, max_paths=10_000 if _FULL.get() else 25)
+    names = {n["id"]: n["name"] for n in g["nodes"]}
+    cats = {n["id"]: n["categories"] for n in g["nodes"]}
+
+    def way(p: dict[str, Any]) -> dict[str, Any]:
+        return {"target": names.get(p["target"]), "categories": cats.get(p["target"]),
+                "path": [names.get(x) for x in p["path"]] if p.get("path") else None,
+                **({"note": p["note"]} if p.get("note") else {})}
+
+    def edge(e: dict[str, Any]) -> dict[str, Any]:
+        return {"from": names.get(e["from"]), "to": names.get(e["to"]), "kind": e["kind"]}
+    head = {"object": object, "functions": len(g["nodes"]), "calls": len(g["edges"]),
+            "roots": [names.get(r) for r in g["roots"]][:50], "unresolved_indirect_calls": g["unresolved"]}
+    if function:
+        q = function.strip().lower()
+        ids = [i for i, n in names.items() if n.lower() == q or (not isinstance(i, str) and hex(i) == q)] or \
+            [i for i, n in names.items() if q in n.lower()]
+        if not ids:
+            raise ValueError(f"no function {function!r} in {object} (see list_functions)")
+        me = ids[0]
+        near = [edge(e) for e in g["edges"] if me in (e["from"], e["to"])]
+        page, meta = _page(near, offset, MAX_ITEMS)
+        return {**head, "function": names[me], "categories": cats[me], **meta, "edges": page,
+                "paths": [way(p) for p in g["paths"] if me in (p.get("path") or [])][:20],
+                **({"other_matches": [names[i] for i in ids[1:20]]} if len(ids) > 1 else {})}
+    if part not in ("paths", "edges", "nodes"):
+        raise ValueError("part must be paths, edges or nodes")
+    rows = ([way(p) for p in g["paths"]] if part == "paths" else [edge(e) for e in g["edges"]] if part == "edges" else
+            [{"name": n["name"], "addr": None if isinstance(n["id"], str) else hex(n["id"]), "score": n["score"],
+              "categories": n["categories"], "traits": n["traits"]} for n in g["nodes"]])
+    page, meta = _page(rows, offset, MAX_ITEMS)
+    return {**head, **meta, part: page}
+
+
+def get_dotnet_source(case_id: str, object: str, method: str | None = None, offset: int = 0) -> dict[str, Any]:
+    """The C# ILSpy wrote for a .NET assembly (.NET tab → Decompile), kept in the case. Without ``method``: what
+    was decompiled, what is pending and how the assembly was cleaned; with it (name, part of it or ``all``), the
+    code. It reads: decompiling is the analyst's button."""
+    from .dotnet import decompile as dn
+    paths = _paths(case_id)
+    kind, obj = _pick(paths, object)
+    if kind != "dotnet":
+        raise ValueError("not a .NET assembly: get_function / get_program_source have its code")
+    sha = str(obj.get("sha256") or "")
+    data = dn.load(paths.root, sha)
+    done = data.get("methods") or {}
+    if method:
+        q = method.strip().lower()
+        picked = {k: v for k, v in done.items()
+                  if q == "all" or q in k.lower() or q in str(v.get("renamed") or "").lower()}
+        exact = {k: v for k, v in picked.items() if k.lower() == q}
+        picked = exact or picked
+        if not picked:
+            return {"error": f"{method!r} has not been decompiled (.NET tab → Decompile)", "decompiled": sorted(done)}
+        text = "\n\n".join(f"// {k}" + (f"  (renamed: {v['renamed']})" if v.get("renamed") else "")
+                           + (f"  [{v.get('status')}: {v['detail']}]" if v.get("detail") else "")
+                           + "\n" + str(v.get("code") or "") for k, v in picked.items())
+        pg = _text_page(text, offset)
+        return {"object": sha[:16], "methods": len(picked), "size_chars": pg["size_chars"], "offset": pg["offset"],
+                "next_offset": pg["next_offset"], "source": pg["text"]}
+    names = [{"method": k, "status": v.get("status"), "renamed": v.get("renamed") or None, "detail": v.get("detail"),
+              "chars": len(v.get("code") or "")} for k, v in done.items()]
+    names += [{"method": k, "status": "not decompiled"} for k in dn.priority_methods(obj) if k not in done]
+    page, meta = _page(names, offset, MAX_ITEMS)
+    how = {k: v for k, v in data.items() if k != "methods"} if not offset else {}
+    return {"object": sha[:16], "assembly": ((obj.get("result") or {}).get("assembly") or {}).get("name"),
+            "decompiled": len(done), **({"how": how} if how else {}), **meta, "methods": page,
+            "hint": "method=<name or part, or all> for the C#; the analyst decompiles more from the .NET tab"}
+
+
+# --- the files of the case ---------------------------------------------------------------
+# What a client may read: evidence and what was taken out of it; never password.json, the marks' or the app's files.
+_READABLE = ("original", "extracted", "companions", "dynamic", "results/tool_output", "dotnet_decompiled", "raw", "code")
+MAX_TEXT_FILE = 64 << 20
+MAX_HEX = 8192
+
+
+def _case_file(paths: CasePaths, rel: str) -> Path:
+    rel = (rel or "").replace("\\", "/").strip().lstrip("/")
+    root = paths.root.resolve()
+    p = (root / rel).resolve()
+    ok = any((root / r).resolve() in p.parents for r in _READABLE) and root in p.parents
+    if not ok or not p.is_file():
+        raise ValueError(f"no such file in the case: {rel!r} (read_case_text without path lists them)")
+    return p
+
+
+def _decoded(data: bytes) -> str | None:
+    """A text file's text (UTF-8, or UTF-16 with or without its mark); None for a binary."""
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return data.decode("utf-16", "replace")
+    head = data[:4096]
+    if b"\x00" in head:
+        odd = head[1::2]
+        if len(head) >= 8 and odd.count(0) > len(odd) * 0.9 and head[::2].count(0) < len(head) * 0.05:
+            return data.decode("utf-16-le", "replace")
+        return None
+    return data.decode("utf-8-sig", "replace")
+
+
+def read_case_text(case_id: str, path: str | None = None, find: str | None = None, offset: int = 0) -> dict[str, Any]:
+    """Without ``path``: the files of the case (``find`` filters the names). With it: that file's whole text in
+    slices — a recovered script, a tool's complete output, a note the sample carried — or, with ``find``,
+    every place where it appears."""
+    paths = _paths(case_id)
+    root = paths.root.resolve()
+    if not path:
+        rows = []
+        for r in _READABLE:
+            for p in sorted((root / r).rglob("*")) if (root / r).is_dir() else []:
+                rel = p.relative_to(root).as_posix()
+                if p.is_file() and not p.is_symlink() and (not find or find.lower() in rel.lower()):
+                    rows.append({"path": rel, "size": p.stat().st_size})
+        page, meta = _page(rows, offset, MAX_ITEMS * 2)
+        return {**meta, "files": page, "hint": "path=<one of them> for its text; read_case_bytes for a binary"}
+    p = _case_file(paths, path)
+    size = p.stat().st_size
+    if size > MAX_TEXT_FILE:
+        raise ValueError(f"{size} bytes: too large to read as text, use read_case_bytes")
+    text = _decoded(p.read_bytes())
+    if text is None:
+        raise ValueError("a binary file: use read_case_bytes")
+    if find:
+        low, q = text.lower(), find.lower()
+        hits, i = [], low.find(q)
+        while i >= 0:
+            hits.append({"offset": i, "context": text[max(0, i - 160): i + len(q) + 160]})
+            i = low.find(q, i + len(q))
+        page, meta = _page(hits, offset, 40)
+        return {"path": path, **meta, "hits": page}
+    pg = _text_page(text, offset)
+    return {"path": path, "size_chars": pg["size_chars"], "offset": pg["offset"], "next_offset": pg["next_offset"],
+            "text": pg["text"]}
+
+
+def _hexdump(data: bytes, base: int = 0) -> str:
+    return "\n".join(f"{base + i:08x}  {data[i:i + 16].hex(' '):<47}  "
+                     + "".join(chr(c) if 32 <= c < 127 else "." for c in data[i:i + 16]) for i in range(0, len(data), 16))
+
+
+def read_case_bytes(case_id: str, path: str, offset: int = 0, length: int = 512, find: str | None = None,
+                    mode: str = "ascii", decode: str | None = None, info: bool = False) -> dict[str, Any]:
+    """The Hex tab: a hex dump of ``length`` bytes from ``offset``; ``find`` (``mode`` ascii / utf16 / hex with ??
+    / regex) searches from there; ``decode`` runs a recipe over the range and shows the result; ``info`` gives the
+    type, the structure and the entropy of the file."""
+    import base64
+
+    from . import hexview
+    target = _case_file(_paths(case_id), path)
+    size = target.stat().st_size
+    off = max(0, min(int(offset or 0), size))
+    if info:
+        with target.open("rb") as fh:
+            head = fh.read(4096)
+        ent = hexview.entropy(target, 64)
+        return {"path": path, "size": size, "type": hexview._magic_name(head), "entropy_block": ent["block"],
+                "entropy": ent["values"], "structure": hexview.structures(target)[:200], "hex": _hexdump(head[:64])}
+    if find:
+        r = hexview.search(target, mode, find, off, 100)
+        rows = []
+        for at, n in r.get("hits") or []:
+            got = base64.b64decode(hexview.read(target, max(0, at - 16), 64)["data"])
+            rows.append({"offset": at, "length": n, "hex": _hexdump(got, max(0, at - 16))})
+        return {"path": path, "size": size, "hits": rows, **({"error": r["error"]} if r.get("error") else {}),
+                "next_offset": rows[-1]["offset"] + 1 if r.get("truncated") and rows else None}
+    if decode:
+        r = hexview.decode_preview(target, off, int(length or 0), decode)
+        got = base64.b64decode(r["data"])
+        return {"path": path, "offset": off, "length": min(int(length or 0), size - off), "steps": r["recipe"],
+                "decoded_size": r["size"], "type": r["type"], "entropy": r["entropy"],
+                "hex": _hexdump(got[:1024]), "text": got.decode("utf-8", "replace") if r["type"] == "text" else None}
+    n = max(1, min(int(length or 512), MAX_HEX if _FULL.get() else MAX_HEX // 4))
+    got = base64.b64decode(hexview.read(target, off, n)["data"])
+    end = off + len(got)
+    return {"path": path, "size": size, "offset": off, "length": len(got), "hex": _hexdump(got, off),
+            "next_offset": end if end < size else None}
 
 
 TOOLS = {
@@ -881,7 +1242,14 @@ TOOLS = {
     "get_decrypted": get_decrypted, "get_nested_tree": get_nested_tree, "get_ml": get_ml,
     "query_registry": query_registry, "list_modules": list_modules, "get_c2": get_c2, "get_c2_raw": get_c2_raw,
     "get_yara": get_yara, "list_yara_rules": list_yara_rules, "get_dynamic": get_dynamic,
+    "get_code_overview": get_code_overview, "get_call_graph": get_call_graph, "get_dotnet_source": get_dotnet_source,
+    "read_case_text": read_case_text, "read_case_bytes": read_case_bytes, "get_own_reputation": get_own_reputation,
 }
+
+
+def needs_case(name: str) -> bool:
+    """Whether the tool takes a ``case_id`` (the chat fills in the one on screen)."""
+    return "case_id" in inspect.signature(TOOLS[name]).parameters if name in TOOLS else False
 
 
 def run_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -924,11 +1292,12 @@ SCHEMAS = [
     {"type": "function", "function": {"name": "get_module",
                                       "description": "Raw JSON result of one module (ooxml, word, excel, oletools, vbatools, vipermonkey, officerules, pdf, pdftools, email, mailrules, javascript, rtf, nested, netcheck, yara, ml, c2…), trimmed.",
                                       "parameters": {"type": "object", "properties": {
-                                          **_CASE, "module": {"type": "string"}, "max_chars": {"type": "integer"}},
+                                          **_CASE, "module": {"type": "string"}, "max_chars": {"type": "integer"}, "offset": {"type": "integer"},
+                                          "child": {"type": "string", "description": "A Nested child's own result: its sha256 (or prefix) from get_nested_tree."}},
                                           "required": ["case_id", "module"]}}},
     {"type": "function", "function": {"name": "get_network_checks", "description": "Results of the URL/domain/IP network checks of a case.",
                                       "parameters": {"type": "object", "properties": _CASE, "required": ["case_id"]}}},
-    {"type": "function", "function": {"name": "search_case", "description": "Text search across every result of a case (findings, IOCs, module outputs).",
+    {"type": "function", "function": {"name": "search_case", "description": "Text search across everything a case keeps: findings, IOCs, module outputs, dynamic traces, code, decompiled C#, complete tool outputs and recovered scripts.",
                                       "parameters": {"type": "object", "properties": {
                                           **_CASE, "q": {"type": "string"}, "limit": {"type": "integer"}},
                                           "required": ["case_id", "q"]}}},
@@ -966,9 +1335,10 @@ SCHEMAS = [
                                       "description": "Every result file of the case (module and size), the C2 runs and the number of code results.",
                                       "parameters": {"type": "object", "properties": _CASE, "required": ["case_id"]}}},
     {"type": "function", "function": {"name": "get_dynamic",
-                                      "description": "Dynamic (WSL emulation) runs: without run_id the runs and their summary; with run_id the trace (highlights, files, registry, network, dumps with YARA / C2, IOCs seen in emulation) and the API calls, optionally of one category.",
+                                      "description": "Dynamic (WSL emulation) runs: without run_id the runs and their summary; with run_id the trace (highlights, files, registry, network, dumps with YARA / C2, IOCs seen in emulation) and the API calls, optionally of one category. What does not fit is listed in 'more': ask for it with part (timeline, strings, registry, memory…).",
                                       "parameters": {"type": "object", "properties": {
                                           **_CASE, "run_id": {"type": "string"}, "category": {"type": "string"},
+                                          "part": {"type": "string", "description": "One part of the trace, whole and in pages: strings, timeline, files, registry, network, processes, memory, dumps…"},
                                           "offset": {"type": "integer"}}, "required": ["case_id"]}}},
     {"type": "function", "function": {"name": "get_c2",
                                       "description": "C2 / implant configurations (family, C2, normalized fields, summary, YARA rule names, provenance, mark), how each extractor did, packed objects, family-YARA rule sets.",
@@ -1000,4 +1370,41 @@ SCHEMAS = [
                                           "key": {"type": "string", "description": "Full key path, e.g. HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run."},
                                           "src": {"type": "integer", "description": "Source id (from the sources list)."},
                                           "limit": {"type": "integer"}}, "required": ["case_id"]}}},
+    {"type": "function", "function": {"name": "get_code_overview",
+                                      "description": "One binary beyond its functions: the full summary and, with part, its imported APIs, strings (code, FLOSS, decrypted), capabilities, crypto, Garble, resources, dependencies or Go types; for .NET, the parts of its analysis.",
+                                      "parameters": {"type": "object", "properties": {
+                                          **_CASE, "object": {"type": "string", "description": "sha256 prefix or label from list_code_objects."},
+                                          "part": {"type": "string", "description": "One of the parts listed when called without it, e.g. apis, strings, crypto."},
+                                          "offset": {"type": "integer"}}, "required": ["case_id", "object"]}}},
+    {"type": "function", "function": {"name": "get_call_graph",
+                                      "description": "Call graph of a native / Go binary: the shortest call path from an entry point to each sensitive function (network, crypto, injection…), or part=edges / nodes; with function, who calls it, what it calls and the paths through it.",
+                                      "parameters": {"type": "object", "properties": {
+                                          **_CASE, "object": {"type": "string"},
+                                          "function": {"type": "string", "description": "Name (or part) or address like 0x401000."},
+                                          "part": {"type": "string", "enum": ["paths", "edges", "nodes"]},
+                                          "offset": {"type": "integer"}}, "required": ["case_id", "object"]}}},
+    {"type": "function", "function": {"name": "get_dotnet_source",
+                                      "description": "C# written by ILSpy for a .NET assembly: without method, the methods decompiled so far and the ones still pending; with method (name or part, or 'all'), their code.",
+                                      "parameters": {"type": "object", "properties": {
+                                          **_CASE, "object": {"type": "string"}, "method": {"type": "string"},
+                                          "offset": {"type": "integer"}}, "required": ["case_id", "object"]}}},
+    {"type": "function", "function": {"name": "read_case_text",
+                                      "description": "Files of the case as text. Without path: the list (original, extracted files, recovered scripts under extracted/code, complete tool outputs, what dynamic runs left), filtered by find. With path: the whole text in pages, or with find the places where it appears.",
+                                      "parameters": {"type": "object", "properties": {
+                                          **_CASE, "path": {"type": "string", "description": "As listed, e.g. extracted/code/vba/vba_macros.vba."},
+                                          "find": {"type": "string"}, "offset": {"type": "integer"}}, "required": ["case_id"]}}},
+    {"type": "function", "function": {"name": "read_case_bytes",
+                                      "description": "Bytes of any file of the case as a hex dump. find + mode searches from offset; decode applies a recipe to the range (e.g. 'base64 | xor 41 | zlib'; steps: base64, hex, xor KEY or auto, zlib, reverse); info gives type, structure (PE / ELF headers, sections, overlay) and entropy.",
+                                      "parameters": {"type": "object", "properties": {
+                                          **_CASE, "path": {"type": "string", "description": "As listed by read_case_text."},
+                                          "offset": {"type": "integer"}, "length": {"type": "integer"},
+                                          "find": {"type": "string"},
+                                          "mode": {"type": "string", "enum": ["ascii", "utf16", "hex", "regex"]},
+                                          "decode": {"type": "string"}, "info": {"type": "boolean"}},
+                                          "required": ["case_id", "path"]}}},
+    {"type": "function", "function": {"name": "get_own_reputation",
+                                      "description": "What VirusTotal, MalwareBazaar and AbuseIPDB said about the analyst's own indicators, looked up with no case (the last lookup).",
+                                      "parameters": {"type": "object", "properties": {
+                                          "verdict": {"type": "string", "enum": ["malicious", "suspicious", "clean", "unknown"]},
+                                          "limit": {"type": "integer"}, "offset": {"type": "integer"}}}}},
 ]

@@ -11,3 +11,4 @@ tests/test_fuzz_findings.py
 tests/test_open_browser.py
 tests/test_pins.py
 tests/test_catalogues_direct.py
+tests/test_mcp_coverage.py

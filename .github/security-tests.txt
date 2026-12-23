@@ -9,3 +9,4 @@ oletools>=0.60
 pefile
 pylnk3>=0.4.2
 esprima
+mcp>=1.2
