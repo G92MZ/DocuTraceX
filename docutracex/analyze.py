@@ -2278,8 +2278,15 @@ def run_analysis(case_root: Path, module: str | None = None) -> None:
                 timeout=None if case_wordlist(CasePaths(case_root.name, cases_dir=case_root.parent)) else tmo(3600),
                 listener=getattr(_step_local, "fn", None),
             )
-        except Exception as exc:  # noqa: BLE001
-            # The portable could not be launched at all: fall back to in-process.
+        except subprocess.TimeoutExpired as exc:
+            # The file held the separate process past its limit: never again inside the web
+            # server, which the same file would hold too. Only this task fails.
+            flossbg.clear_requests(case_root)
+            msg = f"The analysis was stopped after {int(exc.timeout)} s without finishing (time limit)."
+            log.warning("%s: %s", case_root.name, msg)
+            raise RuntimeError(msg) from exc
+        except OSError as exc:
+            # The portable could not be launched at all (nothing was analysed yet): in-process.
             log.warning("Could not run analysis on portable: %s", exc)
         else:
             if proc.returncode == 0:

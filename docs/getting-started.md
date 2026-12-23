@@ -65,7 +65,8 @@ checks, your own domains and brands, and, under **Detection rules**, your
 
 ## Your first case
 
-1. **First start**: the app asks for the password of the **admin** user (see
+1. **First start**: the app asks for the **setup code** printed on its console and the password of
+   the **admin** user (see
    [Users, sign-in and audit](users.md)); then create accounts for your colleagues in **Users**.
 2. Extract a sample from `samples/samples.zip` (password **`infected`**) — for example
    `email/sample.eml` — or run `python scripts/samplegen.py --extract`.

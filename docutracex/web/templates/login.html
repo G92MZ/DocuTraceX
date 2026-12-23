@@ -28,9 +28,11 @@
       <h2>First start</h2>
       <p class="hint-line">Set the password of the <b>admin</b> user. The admin uses every feature and is the only one who
         creates users and reads the audit trail. At least {{ min_password }} characters.</p>
+      <p class="hint-line">The <b>setup code</b> is printed on the console where DocuTraceX was started.</p>
       <form id="login-form" autocomplete="off"><div class="settings-grid login-grid">
         <label>User<input type="text" value="admin" disabled></label>
-        <label>New password<input type="password" id="pw1" autocomplete="new-password" required autofocus></label>
+        <label>Setup code<input type="text" id="code" class="mono" placeholder="XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" required autofocus></label>
+        <label>New password<input type="password" id="pw1" autocomplete="new-password" required></label>
         <label>Repeat it<input type="password" id="pw2" autocomplete="new-password" required></label>
         </div><div class="row" style="margin-top:16px"><button class="btn btn-primary" type="submit">Set password and enter</button></div>
       </form>
@@ -61,7 +63,7 @@
           if (pw !== document.getElementById("pw2").value) {
             msg.className = "status login-msg bad-text"; msg.textContent = "The two passwords differ."; return;
           }
-          url = "/api/auth/setup"; body = { password: pw };
+          url = "/api/auth/setup"; body = { password: pw, code: document.getElementById("code").value };
         } else {
           body = { username: document.getElementById("user").value, password: pw };
         }

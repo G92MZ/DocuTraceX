@@ -25,6 +25,7 @@ import time
 from typing import Any
 
 from . import commands
+from . import arith
 from . import transforms as T
 from .js_eval import rec, tag
 from .sinks import Sinks
@@ -1087,8 +1088,13 @@ class Interp:
                 return None
             cur = int(str(self.vars.get(m.group(1), "0")) or "0") if str(self.vars.get(m.group(1), "0")).lstrip("-").isdigit() else 0
             op = m.group(2)[0]
-            val = {"=": val, "+": cur + val, "-": cur - val, "*": cur * val, "/": cur // val if val else 0,
-                   "%": cur % val if val else 0, "^": cur ^ val, "|": cur | val, "&": cur & val}[op]
+            try:
+                val = {"=": lambda: val, "+": lambda: arith.plus(cur, val), "-": lambda: arith.check(cur - val),
+                       "*": lambda: arith.times(cur, val), "/": lambda: cur // val if val else 0,
+                       "%": lambda: cur % val if val else 0, "^": lambda: cur ^ val, "|": lambda: cur | val,
+                       "&": lambda: cur & val}[op]()
+            except OverflowError:
+                return None
             self.vars[m.group(1)] = str(val)
             return val
         m = re.match(r"^([A-Za-z_]\w*)(\+\+|--)$", e) or re.match(r"^(\+\+|--)([A-Za-z_]\w*)$", e)
@@ -1108,7 +1114,7 @@ class Interp:
             return None
         x = x.replace("/", "//").replace("&&", " and ").replace("||", " or ")
         try:
-            return int(eval(x, {"__builtins__": {}}, {}))  # noqa: S307  (digits and operators only, checked above)
+            return int(arith.evaluate(x))
         except Exception:  # noqa: BLE001
             return None
 

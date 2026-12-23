@@ -37,6 +37,7 @@ import urllib.parse
 from typing import Any, Callable
 
 from . import commands
+from . import arith
 from . import transforms as T
 from .js_eval import JSStr, rec, step, tag
 from .sinks import Sinks
@@ -2581,7 +2582,10 @@ class Interp:  # noqa: PLR0904
         if op == "-":
             return _norm(x - y)
         if op == "*":
-            return _norm(x * y)
+            try:
+                return _norm(arith.times(x, y))
+            except OverflowError:
+                return Unk("a number out of range")
         if op == "/":
             if y == 0:
                 return Unk("a division by zero")
@@ -2600,7 +2604,7 @@ class Interp:  # noqa: PLR0904
             return _norm(x % y)
         if op == "**":
             try:
-                return _norm(x ** y)
+                return _norm(arith.power(x, y))
             except (OverflowError, ZeroDivisionError):
                 return 0
         if op == "^" and p == "lua":
@@ -2627,7 +2631,10 @@ class Interp:  # noqa: PLR0904
                     a.append(b)
                     return a
                 return self.value_bin(".", a, b)
-            return int(x) << (int(y) & 63)
+            try:
+                return arith.shift_left(int(x), int(y) & 63)
+            except OverflowError:
+                return Unk("a number out of range")
         if op == ">>":
             return int(x) >> (int(y) & 63)
         raise TypeError(op)

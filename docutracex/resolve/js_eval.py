@@ -39,6 +39,7 @@ import urllib.parse
 from typing import Any, Callable
 
 from . import commands
+from . import arith
 from . import transforms as T
 from .sinks import Sinks
 from .value import Value
@@ -1377,7 +1378,10 @@ class Interp:  # noqa: PLR0904
         if op == "-":
             return norm(x - y)
         if op == "*":
-            return norm(x * y)
+            try:
+                return norm(arith.times(x, y))
+            except OverflowError:                 # past what a double holds
+                return math.inf if (x > 0) == (y > 0) else -math.inf
         if op == "/":
             if y == 0:
                 return math.nan if x == 0 or x != x else math.copysign(math.inf, x) * (1 if str(y)[0] != "-" else -1)
@@ -1388,7 +1392,7 @@ class Interp:  # noqa: PLR0904
             return norm(math.fmod(x, y))
         if op == "**":
             try:
-                return norm(x ** y)
+                return norm(arith.power(x, y))
             except (OverflowError, ZeroDivisionError):
                 return math.inf
         if op == "&":

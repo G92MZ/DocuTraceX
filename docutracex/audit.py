@@ -8,6 +8,10 @@ and comments, settings, users) and every sign-in; reading pages is not
 recorded. Passwords and request bodies are never written.
 
 The file rotates at MAX_BYTES (``audit.log.1`` … ``.KEEP``).
+
+What somebody who is not signed in can cause (failed and refused sign-ins) goes to its own
+file, ``signin_failures.log``, with its own rotation: however many there are, they never push
+the history of the users out. :func:`read` shows both together.
 """
 
 from __future__ import annotations
@@ -16,6 +20,8 @@ import json
 import re
 import threading
 import time
+from collections.abc import Iterator
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +29,9 @@ from .appsettings import config_dir
 
 MAX_BYTES = 20 * 1024 * 1024
 KEEP = 5
+MAX_FIELD = 300              # characters kept of any field
+FAILURES_MAX_BYTES = 2 * 1024 * 1024
+FAILURES_KEEP = 3
 _lock = threading.Lock()
 
 _CASE = re.compile(r"^/api/cases/([0-9A-Za-z_-]{6,})(?:/|$)")
@@ -77,6 +86,10 @@ def _path() -> Path:
     return config_dir() / "audit.log"
 
 
+def _failures_path() -> Path:
+    return config_dir() / "signin_failures.log"
+
+
 def describe(method: str, path: str) -> str:
     for m, rx, words in _COMPILED:
         if m == method:
@@ -97,47 +110,70 @@ def case_of(path: str) -> str:
 
 
 def record(user: str, action: str, *, case: str = "", addr: str = "", request: str = "",
-           status: int | None = None, detail: str = "") -> None:
-    entry = {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "user": user or "-", "action": action,
-             "case": case, "addr": addr, "request": request}
+           status: int | None = None, detail: str = "", anonymous: bool = False) -> None:
+    """``anonymous``: nobody was signed in (a failed sign-in) — kept apart, see the module."""
+    entry: dict[str, Any] = {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "user": _short(user, 64) or "-",
+                             "action": _short(action), "case": _short(case), "addr": _short(addr),
+                             "request": _short(request)}
     if status is not None:
         entry["status"] = status
     if detail:
-        entry["detail"] = detail[:300]
+        entry["detail"] = _short(detail)
     line = json.dumps(entry, ensure_ascii=False) + "\n"
     with _lock:
-        p = _path()
+        p, limit, keep = (_failures_path(), FAILURES_MAX_BYTES, FAILURES_KEEP) if anonymous else (_path(), MAX_BYTES, KEEP)
         p.parent.mkdir(parents=True, exist_ok=True)
         try:
-            if p.stat().st_size > MAX_BYTES:
-                _rotate(p)
+            if p.stat().st_size > limit:
+                _rotate(p, keep)
         except OSError:
             pass
         with p.open("a", encoding="utf-8") as fh:
             fh.write(line)
 
 
-def _rotate(p: Path) -> None:
-    """audit.log → .1 → .2 … → .KEEP (the oldest is dropped)."""
-    for i in range(KEEP - 1, 0, -1):
+def _short(v: Any, n: int = MAX_FIELD) -> str:
+    """One line of at most ``n`` characters."""
+    s = "".join(c if c.isprintable() else " " for c in str(v or "")[:n + 1])
+    return s if len(s) <= n else s[:n - 1] + "…"
+
+
+def _rotate(p: Path, keep: int = KEEP) -> None:
+    """audit.log → .1 → .2 … → .keep (the oldest is dropped)."""
+    for i in range(keep - 1, 0, -1):
         src = p.with_name(f"{p.name}.{i}")
         if src.exists():
             src.replace(p.with_name(f"{p.name}.{i + 1}"))
     p.replace(p.with_name(f"{p.name}.1"))
 
 
-def read(*, user: str = "", action: str = "", case: str = "", limit: int = 500) -> list[dict[str, Any]]:
-    """Newest first, filtered (substring, case-insensitive) — the current file only."""
+def _newest_first(p: Path) -> Iterator[dict[str, Any]]:
     try:
-        lines = _path().read_text(encoding="utf-8").splitlines()
+        lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
-        return []
-    out: list[dict[str, Any]] = []
+        return
     for ln in reversed(lines):
         try:
             e = json.loads(ln)
         except ValueError:
             continue
+        if isinstance(e, dict):
+            yield e
+
+
+def _when(e: dict[str, Any]) -> float:
+    try:
+        return datetime.strptime(str(e.get("time")), "%Y-%m-%dT%H:%M:%S%z").timestamp()
+    except ValueError:
+        return 0.0
+
+
+def read(*, user: str = "", action: str = "", case: str = "", limit: int = 500) -> list[dict[str, Any]]:
+    """Newest first, filtered (substring, case-insensitive) — the current files only."""
+    from heapq import merge
+    out: list[dict[str, Any]] = []
+    for e in merge(_newest_first(_path()), _newest_first(_failures_path()),
+                   key=lambda e: _when(e), reverse=True):
         if user and user.lower() not in str(e.get("user", "")).lower():
             continue
         if action and action.lower() not in str(e.get("action", "")).lower():

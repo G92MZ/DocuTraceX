@@ -1,3 +1,12 @@
+## 1.428.0 — 2026-12-23 (#551)
+
+**Sturdier service: bounded analysis, protected first start, upload limit**
+
+- **First start asks for a setup code** printed on the console where DocuTraceX was started: only who runs it can create the admin. Installations that already have an admin are not affected.
+- Scripts whose arithmetic never ends no longer hold an analysis, and a file that runs out of time only fails its own task.
+- Failed sign-ins are logged apart, so they can never push the users' history out of the audit trail.
+- Uploads have a limit (2 GB; `DOCUTRACEX_MAX_UPLOAD_MB` changes it) and are refused when the disk is nearly full.
+
 ## 1.427.0 — 2026-12-23 (#550)
 
 **webcrack retired: obfuscated JavaScript is unpacked by DocuTraceX alone**
