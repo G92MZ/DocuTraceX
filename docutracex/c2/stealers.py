@@ -723,6 +723,11 @@ def discord_webhook(data: bytes) -> dict[str, Any] | None:
 
 def extract_all(data: bytes) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
+    if data[:2] != b"MZ":
+        from . import macos
+        mac = macos.extract(data)
+        if mac:
+            return [mac]
     if data[:2] == b"MZ" and b"BSJB" in data:
         strings = user_strings(data)
         found = [r for fn in (redline, snake) for r in [fn(data, strings) if strings else None] if r]
