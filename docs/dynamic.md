@@ -560,6 +560,12 @@ throws in every class that is only for Windows. It finds instead a Windows Power
 | a program (`schtasks`, `reg`, `rundll32`…) or a cmdlet that is not here | recorded, with an answer when it only looks at the machine. A `powershell -enc …` or `-Command` it starts is run here too, as one more layer |
 | jobs and runspaces | run in place, where they are recorded |
 
+A `.js` of Windows Script Host is JScript, which is not quite JavaScript. What only JScript understands is rewritten
+before it runs: `/*@cc_on … @*/` and `@if` (code that any other engine takes for a comment: a place to hide it), and
+values given to a property with arguments (`http.Option(4) = 13056`). `VBArray`, named arguments, `SpecialFolders.Item`,
+environment variables, usual registry values and the output of `whoami` and the like answer as on an ordinary computer.
+The same model runs in the static analysis.
+
 Lua gets the same drive, environment and commands, and LuaSocket / LuaSec answered in the same way. Two limits: what
 the server would have sent is not known, so a script that runs it goes no further than recording the request; and a
 script protected with PyArmor needs its own Windows DLL, so the trace says it is protected and nothing else.

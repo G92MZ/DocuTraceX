@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import sys
 
 MAX_LOG = 5000                 # events kept (every file written is kept, whatever the count)
@@ -71,12 +72,11 @@ class Recorder:
             # string coercion (``fso.GetSpecialFolder(2) + "\\x.vbs"``) must
             # yield a primitive, or V8 throws and the script stops there
             return lambda *a: str(self)
-        name = f"{self._name}.{attr}"
+        return Recorder(f"{self._name}.{attr}")        # a property (x.Workbooks.Add) or a method: what it is used as
 
-        def call(*args):
-            _rec("call", name, list(args))
-            return Recorder(name + "()")
-        return call
+    def __call__(self, *args):
+        _rec("call", self._name, list(args))
+        return Recorder(self._name if self._name.endswith("()") else self._name + "()")
 
     def __str__(self) -> str:  # used when scripts concatenate objects
         return f"[{self._name}]"
@@ -93,13 +93,31 @@ SELF_PATH = "C:\\Users\\user\\Downloads\\invoice.js"   # where the emulated scri
 _SELF = {"path": SELF_PATH, "code": ""}
 _ENV = {"temp": "C:\\Users\\user\\AppData\\Local\\Temp", "tmp": "C:\\Users\\user\\AppData\\Local\\Temp",
         "appdata": "C:\\Users\\user\\AppData\\Roaming", "localappdata": "C:\\Users\\user\\AppData\\Local",
-        "userprofile": "C:\\Users\\user", "username": "user", "computername": "DESKTOP-7F3K2Q",
+        "userprofile": "C:\\Users\\user", "username": "user", "computername": "DESKTOP-DTX01",
         "public": "C:\\Users\\Public", "programdata": "C:\\ProgramData", "windir": "C:\\Windows",
         "systemroot": "C:\\Windows", "systemdrive": "C:", "homedrive": "C:", "homepath": "\\Users\\user",
         "userdomain": "WORKGROUP", "os": "Windows_NT", "processor_architecture": "AMD64",
         "comspec": "C:\\Windows\\System32\\cmd.exe"}
 _SPECIAL = {0: "C:\\Windows", 1: "C:\\Windows\\System32", 2: _ENV["temp"]}
 _FILES: dict[str, str] = {}          # files written during the run (lower-case path -> text)
+
+
+def _output(cmd) -> str:
+    """What a command that only looks at the machine prints (whoami, systeminfo…): the same answers as in the rest of
+    Dynamic. The file is next to this one in the sandbox, in dynamic/ in the app."""
+    import importlib.util
+    import os
+    here = os.path.dirname(os.path.abspath(__file__))
+    for p in (os.path.join(here, "pycompat.py"), os.path.join(here, "dynamic", "pycompat.py")):
+        if os.path.isfile(p):
+            try:
+                spec = importlib.util.spec_from_file_location("dtx_pycompat", p)
+                m = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(m)
+                return m.command_output(str(cmd), {k.upper(): v for k, v in _ENV.items()})
+            except Exception:  # noqa: BLE001
+                return ""
+    return ""
 
 
 def _expand(s) -> str:
@@ -273,6 +291,25 @@ class _FSO(Recorder):
         _rec("call", "Scripting.FileSystemObject.DeleteFile", [p])
 
 
+class _Lookup:
+    """A collection read by name, as a call or with Item: ``env("TEMP")``, ``folders.Item("Startup")``."""
+
+    def __init__(self, get, put=None) -> None:
+        self._get, self._put = get, put
+        self.length = self.Count = 0
+
+    def Item(self, k, *v):  # noqa: N802
+        if v:
+            _rec("call", "WScript.Shell.Environment.Item", [k, v[0]])
+            return self._put(str(k).lower(), v[0]) if self._put else None
+        return self._get(str(k).lower())
+
+    __call__ = Item
+
+    def Remove(self, *a):  # noqa: N802
+        return None
+
+
 class _Shell(Recorder):
     def __init__(self) -> None:
         super().__init__("WScript.Shell")
@@ -282,25 +319,22 @@ class _Shell(Recorder):
         _rec("call", "WScript.Shell.ExpandEnvironmentStrings", [s])
         return _expand(s)
 
-    def SpecialFolders(self, name):  # noqa: N802
-        n = str(name).lower()
-        return {"desktop": "C:\\Users\\user\\Desktop", "startup":
-                "C:\\Users\\user\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup",
-                "appdata": _ENV["appdata"], "mydocuments": "C:\\Users\\user\\Documents"}.get(n, _ENV["userprofile"])
+    SpecialFolders = _Lookup(lambda k: {
+        "desktop": "C:\\Users\\user\\Desktop",
+        "startup": "C:\\Users\\user\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup",
+        "allusersstartup": "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Startup",
+        "appdata": _ENV["appdata"], "mydocuments": "C:\\Users\\user\\Documents"}.get(k, _ENV["userprofile"]))
 
     def Environment(self, *a):  # noqa: N802
-        class _Env:
-            def Item(self, k):  # noqa: N802
-                return _ENV.get(str(k).lower(), "")
-        return _Env()
+        return _Lookup(lambda k: _ENV.get(k, ""), lambda k, v: _ENV.__setitem__(k, str(v)))
 
     def RegRead(self, k):  # noqa: N802
         _rec("call", "WScript.Shell.RegRead", [k])
-        return _REG.get(str(k).lower(), "")
+        return _REG.get(_regkey(k), "")
 
     def RegWrite(self, k, v="", *a):  # noqa: N802
         _rec("call", "WScript.Shell.RegWrite", [k, v])
-        _REG[str(k).lower()] = v
+        _REG[_regkey(k)] = v
 
     def RegDelete(self, k):  # noqa: N802
         _rec("call", "WScript.Shell.RegDelete", [k])
@@ -311,7 +345,7 @@ class _Shell(Recorder):
 
     def Exec(self, cmd):  # noqa: N802
         _rec("call", "WScript.Shell.Exec", [cmd])
-        return _ExecObj()
+        return _ExecObj(_output(cmd))
 
     def Popup(self, *a):  # noqa: N802
         _rec("call", "WScript.Shell.Popup", list(a))
@@ -332,13 +366,14 @@ class _Shell(Recorder):
 
 
 class _ExecObj:
-    """WScript.Shell.Exec(): finished, empty output (scripts poll Status / read StdOut)."""
+    """WScript.Shell.Exec(): finished (scripts poll Status); its output, when it only looks at the machine."""
 
-    def __init__(self) -> None:
+    def __init__(self, said: str = "") -> None:
         self.Status = 1
         self.ExitCode = 0
         self.ProcessID = 4242
         self.StdOut = _TextStream("<stdout>", False)
+        self.StdOut._data, self.StdOut.AtEndOfStream = said, not said
         self.StdErr = _TextStream("<stderr>", False)
         self.StdIn = _TextStream("<stdin>", True)
 
@@ -361,7 +396,17 @@ class _Shortcut:
 
 
 # --- more ActiveX objects (parity with box-js) --------------------------------
-_REG: dict = {}
+_CV = "hklm\\software\\microsoft\\windows nt\\currentversion\\"
+_REG: dict = {_CV + "productname": "Windows 10 Pro", _CV + "currentbuild": "19045", _CV + "currentbuildnumber": "19045", _CV + "currentversion": "6.3",
+              _CV + "registeredowner": "user", "hklm\\software\\microsoft\\cryptography\\machineguid": "7d1f0c52-9a3b-4e0c-8f55-2b6a1c9e4d70",
+              "hklm\\hardware\\description\\system\\bios\\systemmanufacturer": "Dell Inc.",
+              "hklm\\hardware\\description\\system\\bios\\systemproductname": "OptiPlex 7090"}
+
+
+def _regkey(k) -> str:
+    return str(k).lower().replace("hkey_local_machine\\", "hklm\\").replace("hkey_current_user\\", "hkcu\\").replace("hkey_classes_root\\", "hkcr\\")
+
+
 # A request never leaves the sandbox: it is recorded and answered with this inert body,
 # so droppers carry on to the write / run step and those are recorded too.
 SIMULATED_BODY = b"DocuTraceX sandbox: simulated download (nothing was fetched)\r\n"
@@ -395,7 +440,7 @@ class _Http(Recorder):
     def setOption(self, *a):  # noqa: N802
         pass
 
-    SetOption = setOption
+    SetOption = Option = setOption
     SetTimeouts = setOption
     setTimeouts = setOption
     SetProxy = setOption
@@ -516,6 +561,12 @@ class _Dictionary:
             self._d[_key(k)] = (k, v[0])
             return None
         return self._d.get(_key(k), (k, None))[1]
+
+    __call__ = Item
+
+    def Key(self, k, new=None):  # noqa: N802
+        if _key(k) in self._d:
+            self._d[_key(new)] = (new, self._d.pop(_key(k))[1])
 
     def Remove(self, k):  # noqa: N802
         self._d.pop(_key(k), None)
@@ -758,12 +809,22 @@ def _get_object(name):
     return Recorder(f"GetObject({n})")
 
 
+class _Named(_Lookup):
+    """WScript.Arguments.Named: none was given."""
+
+    def __init__(self) -> None:
+        super().__init__(lambda k: "")
+
+    def Exists(self, k):  # noqa: N802
+        return False
+
+
 class _Args:
     """WScript.Arguments: none (scripts that need one usually fall back to a default)."""
 
     def __init__(self) -> None:
         self.length = 0
-        self.Named = Recorder("WScript.Arguments.Named")
+        self.Named = _Named()
         self.Unnamed = self
 
     def Count(self):  # noqa: N802
@@ -771,6 +832,11 @@ class _Args:
 
     def Item(self, i):  # noqa: N802
         return ""
+
+    __call__ = Item
+
+    def ShowUsage(self):  # noqa: N802
+        return None
 
 
 class _WScript(Recorder):
@@ -847,6 +913,16 @@ class Host(_Base):
     def _dtx_log(self, kind, name, value):
         _rec(str(kind), str(name), [value])
 
+    def _dtx_jscript(self, code):
+        return _jscript(str(code))
+
+    def _dtx_len(self, c):
+        """How many items a list of this model has (a dictionary: its keys); -1: it is not one."""
+        return len(c.Keys()) if isinstance(c, _Dictionary) else len(c) if isinstance(c, (list, tuple)) else -1
+
+    def _dtx_at(self, c, i):
+        return (c.Keys() if isinstance(c, _Dictionary) else c)[int(i)]
+
     def _dtx_clock(self):
         return _CLOCK[0]
 
@@ -879,7 +955,8 @@ PRELUDE = r"""
   // JScript's Enumerator over COM collections (WMI results, Drives, Files...)
   if (typeof g.Enumerator === "undefined") g.Enumerator = function(c){
     var items = [];
-    try { var n = (c && (c.Count || c.length)) || 0;
+    try { var k0 = _dtx_len(c); for (var j = 0; j < k0; j++) items.push(_dtx_at(c, j));
+          var n = k0 < 0 && c && (c.Count || c.length) || 0;
           for (var i = 0; i < n; i++) items.push(c.Item ? c.Item(i) : c[i]); } catch (e) {}
     var k = 0;
     this.atEnd = function(){ return k >= items.length; };
@@ -887,8 +964,28 @@ PRELUDE = r"""
     this.moveFirst = function(){ k = 0; };
     this.item = function(){ return items[k]; };
   };
+  // The array of COM: what Dictionary.Keys() or a WMI property gives, before toArray()
+  g.VBArray = function(a){ var v = [], n = _dtx_len(a);
+    for (var i = 0; i < (n < 0 ? (a && a.length) || 0 : n); i++) v.push(n < 0 ? a[i] : _dtx_at(a, i));
+    this.toArray = function(){ return v; }; this.ubound = function(){ return v.length - 1; }; this.lbound = function(){ return 0; };
+    this.getItem = function(i){ return v[i]; }; this.dimensions = function(){ return 1; }; };
+  g.ScriptEngine = function(){ return 'JScript'; }; g.ScriptEngineMajorVersion = function(){ return 5; };
+  g.ScriptEngineMinorVersion = function(){ return 8; }; g.ScriptEngineBuildVersion = function(){ return 16384; };
+  g.CollectGarbage = function(){};
+  Date.prototype.getVarDate = function(){ return this; };
+  // x.Option(4) = 13056 (see _jscript): the property of an object that takes arguments, given a value
+  g._dtx_set = function(t, n, a){ return { set v(x){ a.push(x);
+    if (n === null) { if (t && t.Item) t.Item.apply(t, a); else t.apply(null, a); } else t[n].apply(t, a); } }; };
+  // written here: this V8 has no locale data, and asking for it ends the process
+  var _two = function(n){ return (n < 10 ? '0' : '') + n; };
+  Date.prototype.toLocaleDateString = function(){ return _two(this.getDate()) + '/' + _two(this.getMonth() + 1) + '/' + this.getFullYear(); };
+  Date.prototype.toLocaleTimeString = function(){ return _two(this.getHours()) + ':' + _two(this.getMinutes()) + ':' + _two(this.getSeconds()); };
+  Date.prototype.toLocaleString = function(){ return this.toLocaleDateString() + ' ' + this.toLocaleTimeString(); };
+  Number.prototype.toLocaleString = function(){ return String(this); };
+  String.prototype.localeCompare = function(o){ o = String(o); return this < o ? -1 : this > o ? 1 : 0; };
+  String.prototype.toLocaleLowerCase = String.prototype.toLowerCase; String.prototype.toLocaleUpperCase = String.prototype.toUpperCase;
   var _eval = g.eval, _Function = g.Function;
-  g.eval = function(c){ _dtx_log('layer', 'eval', String(c)); return _eval(c); };
+  g.eval = function(c){ _dtx_log('layer', 'eval', String(c)); return _eval(typeof c === 'string' ? _dtx_jscript(c) : c); };
   g.Function = function(){ var a = Array.prototype.slice.call(arguments);
     _dtx_log('layer', 'Function', String(a[a.length - 1])); return _Function.apply(this, a); };
   g.setTimeout = function(f){ if (typeof f === 'string') { _dtx_log('layer', 'setTimeout', f); _eval(f); }
@@ -943,6 +1040,143 @@ PRELUDE = r"""
 """
 
 
+def _decoded(raw: bytes) -> str:
+    """A script's text, as Windows Script Host reads it: UTF-16 with its mark, UTF-8, or the ANSI of Windows."""
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return raw.decode("utf-16", "replace")
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw.decode("utf-8", "replace") if raw.count(b"\xc3") + raw.count(b"\xe2") > 8 else raw.decode("cp1252", "replace")
+
+
+# --- JScript that is not JavaScript --------------------------------------------
+_CC = {"@_jscript_version": "5.8", "@_jscript_build": "16384", "@_jscript": "1", "@_win32": "1", "@_x86": "1", "@_win64": "0", "@_win16": "0",
+       "@_amd64": "0", "@_mac": "0", "@_alpha": "0", "@_mc680x0": "0", "@_powerpc": "0"}
+_TOKENS = re.compile(r"""(?<=[(,=:\[!&|?{};\n])[ \t]*/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+/[gimsuy]*|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|/\*@cc_on|/\*@(?=if|set|elif|else|end|\s)|@\*/|//@cc_on|//@(?=if|set|elif|else|end)"""
+                     r"""|/\*.*?\*/|//[^\n]*|@(?:if|elif)\b|@else\b|@end\b|@cc_on\b|@set\s+@\w+\s*=\s*(?:\([^()\n]*\)|[\w.@+-]+)|@\w+|(\)\s*=(?![=>]))""", re.S)
+
+
+def _cc_value(expr: str) -> int | float:
+    """An expression of conditional compilation: numbers and comparisons, nothing else."""
+    e = re.sub(r"@\w+", lambda m: _CC.get(m.group(0).lower(), "0"), expr)
+    e = re.sub(r"\btrue\b", "1", re.sub(r"\bfalse\b", "0", e)).replace("&&", " and ").replace("||", " or ")
+    e = re.sub(r"!(?!=)", " not ", e).replace("===", "==").replace("!==", "!=")
+    if len(e) > 300 or not re.fullmatch(r"(?:[\d.\s()<>=!+-]|and|or|not)+", e):
+        return 0
+    try:
+        return eval(e, {"__builtins__": {}})  # noqa: S307 - digits, comparisons and the three words above
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def _balanced(s: str, i: int) -> int:
+    """``s[i]`` opens a parenthesis: where it closes (-1: it does not)."""
+    depth = 0
+    for j in range(i, min(len(s), i + 4000)):
+        depth += (s[j] == "(") - (s[j] == ")")
+        if not depth:
+            return j
+    return -1
+
+
+def _callee(s: str, close: int) -> tuple[int, int] | None:
+    """The call whose ``)`` is at ``close``: where its expression starts and where its ``(`` is. None: not a call."""
+    def back(j: int) -> int:                           # the start of the group that ends at j
+        pairs, depth = {")": "(", "]": "["}, 0
+        while j >= 0:
+            depth += (s[j] in pairs) - (s[j] in "([")
+            if not depth:
+                return j
+            j -= 1
+        return -1
+    opened = back(close)
+    j = opened - 1
+    while j > 0 and s[j] in " \t":
+        j -= 1
+    end = j
+    if opened < 1 or not (s[j].isalnum() or s[j] in "_$)]"):
+        return None
+    while j >= 0:
+        if s[j] in ")]" and (j == end or s[j + 1] in ".(["):       # for(…)d(1)=2: the first group is not part of it
+            j = back(j) - 1
+        elif s[j].isalnum() or s[j] in "_$.":
+            j -= 1
+        else:
+            break
+    start = j + 1
+    name = re.match(r"[\w$]*", s[start:opened]).group(0)
+    return None if name in ("if", "while", "for", "with", "switch", "catch", "function", "return", "typeof", "new", "") else (start, opened)
+
+
+def _jscript(code: str) -> str:
+    """What only JScript understands, written for V8: ``/*@cc_on … @*/`` (code other engines take for a comment: a
+    place to hide it), ``@if``, and values given to a property with arguments (``x.Option(4) = 13056``)."""
+    if not re.search(r"@cc_on|@if\s*\(|\)\s*=(?![=>])", code):
+        return code
+    out: list[str] = []
+    pos, on, stack = 0, "@cc_on" in code or bool(re.search(r"(?m)^\s*@if\s*\(", code)), []
+
+    def add(s: str) -> None:
+        if all(x[0] for x in stack):
+            out.append(s)
+    for m in _TOKENS.finditer(code):
+        if m.start() < pos:
+            continue
+        t = m.group(0)
+        if m.group(1):
+            add(code[pos:m.start()])
+            pos = m.start()
+            done = ""
+            while out and len(done) < 4000:                # the last statement is enough, however long the script
+                done = out.pop() + done
+            out.append(done[:-4000])
+            done = done[-4000:] + ")"
+            call = _callee(done, len(done) - 1) if all(x[0] for x in stack) else None
+            if call:
+                a, b = call
+                head, args = done[a:b].rstrip(), done[b + 1:-1]
+                dot = re.fullmatch(r"(.+)\.\s*([\w$]+)", head, re.S)
+                out.append(done[:a] + (f"_dtx_set({dot.group(1)}, '{dot.group(2)}', [{args}]).v =" if dot else f"_dtx_set({head}, null, [{args}]).v ="))
+                pos = m.end()
+            else:
+                out.append(done[:-1])
+            continue
+        if t[0] in "\"' \t" or not on or (t[0] == "/" and t[1] not in "*/") or (t.startswith(("/*", "//")) and not t.startswith(("/*@", "//@"))):
+            add(code[pos:m.end()])
+            pos = m.end()
+            continue
+        low = t.lower()
+        if t[0] == "@" and low not in ("@if", "@elif", "@else", "@end", "@cc_on", "@*/") and not low.startswith("@set") and low not in _CC:
+            continue
+        add(code[pos:m.start()])
+        pos = m.end()
+        if low in ("@if", "@elif"):
+            i = code.find("(", pos)
+            j = _balanced(code, i) if i >= 0 and not code[pos:i].strip() else -1
+            if j < 0:
+                continue
+            yes = bool(_cc_value(code[i:j + 1]))
+            pos = j + 1
+            if low == "@if":
+                stack.append([yes, yes])
+            elif stack:
+                stack[-1] = [yes and not stack[-1][1], yes or stack[-1][1]]
+        elif low == "@else" and stack:
+            stack[-1] = [not stack[-1][1], True]
+        elif low == "@end" and stack:
+            stack.pop()
+        elif low.startswith("@set"):
+            n, _, v = t[4:].partition("=")
+            _CC[n.strip().lower()] = str(_cc_value(v))
+        elif low in _CC:
+            add(_CC[low])
+        else:
+            add(" ")
+    add(code[pos:])
+    return "".join(out)
+
+
 def run(code: str) -> dict:
     out: dict = {"available": STPyV8 is not None, "error": None}
     _SELF["code"] = code
@@ -953,7 +1187,13 @@ def run(code: str) -> dict:
         with STPyV8.JSContext(Host()) as ctx:
             ctx.eval(PRELUDE)
             try:
-                ctx.eval(code)
+                own = _jscript(code)
+                try:
+                    ctx.eval(own)
+                except Exception as exc:  # noqa: BLE001
+                    if own == code or not str(exc).startswith("SyntaxError"):
+                        raise
+                    ctx.eval(code)                     # nothing of it ran: as it came
             except Exception as exc:  # noqa: BLE001  (script errors are expected)
                 out["error"] = str(exc)[:500] or exc.__class__.__name__
     except Exception as exc:  # noqa: BLE001
@@ -964,9 +1204,9 @@ def run(code: str) -> dict:
 def main() -> int:
     if len(sys.argv) > 1:                       # the Dynamic tab's runner passes the script's path
         with open(sys.argv[1], "rb") as f:
-            code = f.read().decode("utf-8", "replace")
+            code = _decoded(f.read())
     else:
-        code = sys.stdin.buffer.read().decode("utf-8", "replace")
+        code = _decoded(sys.stdin.buffer.read())
     print(json.dumps({"done": run(code)}), flush=True)
     return 0
 

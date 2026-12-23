@@ -1873,6 +1873,7 @@ def run_script():
         jsb = os.path.join(work, "js_sandbox.py")
         with open(jsb, "w", encoding="utf-8") as f:
             f.write(globals().get("JS_SANDBOX_SRC") or "")
+        _winmock_parts(work)                           # what a command that looks at the machine answers
         # STPyV8 lives in the winmock venv (the js runner itself is the system Python)
         wm_py = _XT.get("wsh_python") or ("/opt/dtx/winmock/bin/python" if os.path.isfile("/opt/dtx/winmock/bin/python")
                                           else sys.executable)
