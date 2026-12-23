@@ -1,3 +1,11 @@
+## 1.443.0 — 2026-12-23 (#573)
+
+**JScript: code hidden in conditional comments is read, and fewer scripts stop half-way**
+
+- Code inside `/*@cc_on … @*/`, which other engines skip as a comment, now runs in the sandbox (static and Dynamic).
+- `x.Option(4) = …`, `VBArray`, named arguments, `SpecialFolders.Item`, environment variables and properties of unknown objects no longer end the script; `whoami` and the like answer something.
+- A date written with the local format no longer closes the sandbox; scripts in UTF-16 or ANSI are read as Windows does.
+
 ## 1.442.0 — 2026-12-23 (#572)
 
 **Dynamic: PowerShell scripts find a real Windows PowerShell**

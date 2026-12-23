@@ -615,7 +615,7 @@ def payload(sample: bytes, cfg: dict, companions: list[tuple[str, bytes]] | None
     if cfg.get("kind") in ("lua", "py", "ps", "js"):   # winmock goes with the runner (it has no file in the image):
         # Lua / Python always, PowerShell with P/Invoke and Node with an FFI package too
         code = b"WINMOCK_SRC = " + repr(WINMOCK.read_text(encoding="utf-8")).encode() + b"\n" + code
-        if cfg["kind"] in ("lua", "py", "ps"):
+        if cfg["kind"] in ("lua", "py", "ps", "js"):
             code = b"PYCOMPAT_SRC = " + repr(PYCOMPAT.read_text(encoding="utf-8")).encode() + b"\n" + code
         if cfg["kind"] == "ps":
             code = b"PSMOCK_SRC = " + repr(PSMOCK.read_text(encoding="utf-8")).encode() + b"\n" + code
