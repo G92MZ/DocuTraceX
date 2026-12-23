@@ -1,3 +1,12 @@
+## 1.430.0 — 2026-12-23 (#553)
+
+**HTTPS on the network, with nothing to configure**
+
+- **The address changes**: from other computers DocuTraceX is now `https://<IP>:8000`; the old `http://` address no longer answers. `python run.py` makes its own certificate the first time and renews it.
+- To remove the browser's warning, trust `config/tls/ca.crt` once on each computer: the new [HTTPS page](https://g92mz.github.io/DocuTraceX/https/) of the documentation explains it step by step.
+- `--host 127.0.0.1` (this computer only) stays on plain HTTP. `--cert` / `--key` serve a certificate of yours; `--http` opens it unencrypted, only if you ask for it.
+- MCP over HTTP uses the same certificate from other machines.
+
 ## 1.429.0 — 2026-12-23 (#552)
 
 **Shared settings are the admin's; stronger sign-in; safer page and exports**

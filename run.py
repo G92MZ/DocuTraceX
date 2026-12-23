@@ -7,16 +7,17 @@ portable Python under tools/. On startup it checks for a newer version
 (``install.py``) so new tools are installed; then the portable is ensured and
 the app starts.
 
-    python run.py                       # http://<this IP>:8000 (all interfaces)
+    python run.py                       # https://<this IP>:8000 (all interfaces)
     python run.py --port 8001           # another port (e.g. next to WinHound)
-    python run.py --host 127.0.0.1      # this computer only
+    python run.py --host 127.0.0.1      # this computer only (plain HTTP)
+    python run.py --cert c.pem --key k.pem   # HTTPS with a certificate of yours
     python run.py --no-update           # skip the update check (offline / CI)
     python run.py --update              # update without asking, then start
 
 The app's **Update** button runs ``run.py --update --wait-port HOST:PORT``: it waits
 until the running app has freed its port, updates, re-provisions and starts again.
 
-HOST / PORT environment variables work too (arguments take priority).
+DOCUTRACEX_HOST / DOCUTRACEX_PORT environment variables work too (arguments take priority).
 """
 
 from __future__ import annotations
@@ -91,6 +92,12 @@ if __name__ == "__main__":
     ap.add_argument("--host", default=None, help="listen interface (default 0.0.0.0: reachable from other computers; 127.0.0.1: this one only)")
     ap.add_argument("--port", type=int, default=None,
                     help="port (default 8000; change it to run several apps at once)")
+    ap.add_argument("--cert", default=None, help="HTTPS certificate (PEM, with its chain) instead of the local one")
+    ap.add_argument("--key", default=None, help="private key of --cert (PEM)")
+    tls = ap.add_mutually_exclusive_group()
+    tls.add_argument("--https", action="store_true", help="HTTPS also with --host 127.0.0.1")
+    tls.add_argument("--http", action="store_true",
+                     help="plain HTTP also on the network: passwords and cases travel unencrypted")
     ap.add_argument("--no-update", action="store_true",
                     help="skip the startup update check (offline / CI)")
     ap.add_argument("--update", action="store_true",
@@ -107,6 +114,13 @@ if __name__ == "__main__":
         os.environ["DOCUTRACEX_HOST"] = args.host
     if args.port:
         os.environ["DOCUTRACEX_PORT"] = str(args.port)
+    # environment, so the app's Update button starts it again the same way
+    if args.cert:
+        os.environ["DOCUTRACEX_TLS_CERT"] = str(Path(args.cert).resolve())
+    if args.key:
+        os.environ["DOCUTRACEX_TLS_KEY"] = str(Path(args.key).resolve())
+    if args.http or args.https:
+        os.environ["DOCUTRACEX_TLS"] = "off" if args.http else "on"
 
     if args.update:
         _auto_update(ask=False)

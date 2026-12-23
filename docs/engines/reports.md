@@ -62,7 +62,7 @@ The **AI → MCP** tab shows every command below already filled in with your ins
 
 ### MCP over HTTP and its token
 
-The server over HTTP answers at `http://<this machine>:8001/mcp` (MCP *streamable HTTP*) and
+The server over HTTP answers at `https://<this machine>:8001/mcp` (MCP *streamable HTTP*) and
 **every request needs a token** in the header `Authorization: Bearer <token>`; without it, or with an
 old one, it answers **401**.
 
@@ -90,8 +90,9 @@ PYTHONPATH=<DocuTraceX> DOCUTRACEX_CASES_DIR=<DocuTraceX>/cases \
 ```
 
 `--host 0.0.0.0` listens on every interface and accepts connections by IP or host name;
-`--host 127.0.0.1` (the default) keeps it on this machine. On start it prints the URL and where to
-find the token.
+`--host 127.0.0.1` (the default) keeps it on this machine, over plain `http://`. On start it prints the
+URL and where to find the token. On the network it uses the web app's
+[HTTPS certificate](../https.md#mcp-over-http), whose CA the client has to trust.
 
 !!! warning "Use `--http`, not your own script"
     The token is checked by `python -m docutracex.mcp_server --http`. A hand-written script that
@@ -110,7 +111,7 @@ with your URL and token:
       "mcp": {
         "docutracex": {
           "type": "remote",
-          "url": "http://<this machine>:8001/mcp",
+          "url": "https://<this machine>:8001/mcp",
           "headers": { "Authorization": "Bearer <token>" },
           "enabled": true
         }
@@ -121,12 +122,12 @@ with your URL and token:
 === "Claude Code"
 
     ```bash
-    claude mcp add --transport http docutracex http://<this machine>:8001/mcp --header "Authorization: Bearer <token>"
+    claude mcp add --transport http docutracex https://<this machine>:8001/mcp --header "Authorization: Bearer <token>"
     ```
 
 === "Any other client"
 
-    Add a *remote* / *HTTP* MCP server with the URL `http://<this machine>:8001/mcp` and the header
+    Add a *remote* / *HTTP* MCP server with the URL `https://<this machine>:8001/mcp` and the header
     `Authorization: Bearer <token>`.
 
 **Regenerate the token** when it may have leaked or someone should lose access: **AI → MCP →

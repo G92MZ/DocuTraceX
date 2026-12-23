@@ -20,17 +20,19 @@ python run.py                 # every time: checks for updates, then starts the 
 Every `python run.py` first **checks GitHub for a new version** and asks
 `Update X.Y.Z -> A.B.C? [y/N]`. On `y` it updates, re-provisions the toolchain
 (new tools get installed) and starts; on `N` (or with no Internet) it simply starts.
-Then open `http://127.0.0.1:8000`.
+Then open `https://127.0.0.1:8000`: the browser warns the first time, until it trusts DocuTraceX's
+[certificate](https.md).
 
 ??? tip "Other ways to run it"
     ```bash
     python run.py --port 8001       # next to another local app
-    python run.py --host 127.0.0.1  # this computer only
+    python run.py --host 127.0.0.1  # this computer only (plain HTTP)
     python run.py --no-update       # skip the update check (offline, scripts)
     python run.py --update          # update without asking, then start
     ```
-    By default it listens on every interface, so `http://<this machine's IP>:8000` works from
-    another computer or a phone. `HOST` / `PORT` environment variables work too.
+    By default it listens on every interface, so `https://<this machine's IP>:8000` works from
+    another computer or a phone, always over [HTTPS](https.md). `DOCUTRACEX_HOST` /
+    `DOCUTRACEX_PORT` environment variables work too.
 
     Prefer pip? `pip install -r requirements.txt` installs the web service, and `python run.py`
     heals the portable toolchain on start. `install.py --force` reprovisions it.

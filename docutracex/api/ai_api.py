@@ -70,7 +70,8 @@ async def mcp_info(request: Request) -> dict:
     host = request.url.hostname or "127.0.0.1"
     if host in ("0.0.0.0", "::"):
         host = "127.0.0.1"
-    http_url = f"http://{host}:{port}/mcp"
+    from .. import certs
+    http_url = f"{'http' if certs.mode() == 'off' else 'https'}://{host}:{port}/mcp"
     return {"python": str(python), "app_root": str(APP_ROOT), "cases_dir": str(settings.cases_dir),
             "http_run": http_run, "http_url": http_url,
             "claude_code_http": f"claude mcp add --transport http docutracex {http_url}",

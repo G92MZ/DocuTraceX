@@ -32,11 +32,12 @@ def _admin(request: Request) -> str:
     return me
 
 
-def _cookie(resp: Response, token: str, device: str = "") -> None:
-    resp.set_cookie(users.COOKIE, token, httponly=True, samesite="strict", path="/",
+def _cookie(request: Request, resp: Response, token: str, device: str = "") -> None:
+    secure = request.url.scheme == "https"                # behind a trusted proxy, the one it says
+    resp.set_cookie(users.COOKIE, token, httponly=True, samesite="strict", path="/", secure=secure,
                     max_age=users.SESSION_IDLE_HOURS * 3600 * 14)
     if device:                                         # this browser signed in as this user
-        resp.set_cookie(users.DEVICE_COOKIE, users.device_cookie(device), httponly=True, samesite="strict",
+        resp.set_cookie(users.DEVICE_COOKIE, users.device_cookie(device), httponly=True, samesite="strict", secure=secure,
                         path="/api/auth", max_age=users.DEVICE_DAYS * 86400)
 
 
@@ -68,7 +69,7 @@ async def setup(request: Request, payload: dict = Body(...)) -> JSONResponse:
     audit.record(users.ADMIN, "set the admin password (first start)", addr=_addr(request),
                  request="POST /api/auth/setup", status=200)
     resp = JSONResponse({"user": users.ADMIN, "role": "admin"})
-    _cookie(resp, users.create_session(users.ADMIN), device=users.ADMIN)
+    _cookie(request, resp, users.create_session(users.ADMIN), device=users.ADMIN)
     return resp
 
 
@@ -89,7 +90,7 @@ async def login(request: Request, payload: dict = Body(...)) -> JSONResponse:
         raise HTTPException(status_code=401, detail="Wrong user name or password.")
     audit.record(name, "signed in", addr=addr, request="POST /api/auth/login", status=200)
     resp = JSONResponse({"user": name, "role": users.role(name)})
-    _cookie(resp, users.create_session(name), device=name)
+    _cookie(request, resp, users.create_session(name), device=name)
     return resp
 
 
@@ -112,7 +113,7 @@ async def own_password(request: Request, payload: dict = Body(...)) -> JSONRespo
     except users.AuthError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     resp = JSONResponse({"ok": True})
-    _cookie(resp, users.create_session(me), device=me)  # the other sessions were closed
+    _cookie(request, resp, users.create_session(me), device=me)  # the other sessions were closed
     return resp
 
 

@@ -51,43 +51,40 @@ def _prefetch_free_proxies() -> None:
         log.warning("Free proxy list prefetch failed: %s", exc)
 
 
-def access_urls(host: str, port: int) -> list[str]:
+def access_urls(host: str, port: int, scheme: str = "http") -> list[str]:
     """The addresses to open: this machine, plus its LAN IPs when listening on all interfaces."""
     if host not in ("0.0.0.0", "::", ""):
-        return [f"http://{host}:{port}"]
-    import socket
-    ips: list[str] = []
-    try:
-        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            ip = info[4][0]
-            if not ip.startswith("127.") and ip not in ips:
-                ips.append(ip)
-    except OSError:
-        pass
-    try:                                     # the interface of the default route (no packet is sent)
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("192.0.2.1", 9))
-            ip = s.getsockname()[0]
-            if not ip.startswith("127.") and ip not in ips:
-                ips.insert(0, ip)
-    except OSError:
-        pass
-    return [f"http://127.0.0.1:{port}  (this computer)"] + [f"http://{ip}:{port}  (other computers)" for ip in ips]
+        return [f"{scheme}://{host}:{port}"]
+    from .certs import lan_ips
+    return [f"{scheme}://127.0.0.1:{port}  (this computer)"] \
+        + [f"{scheme}://{ip}:{port}  (other computers)" for ip in lan_ips()]
 
 
 def main() -> None:
     configure_logging(settings.log_level)
     _ensure_portable()
     _prefetch_free_proxies()
-    for url in access_urls(settings.host, settings.port):
+    from . import certs
+    try:
+        plan = certs.plan(settings.host)
+    except certs.TLSError as exc:
+        raise SystemExit(f"HTTPS: {exc}") from exc
+    if plan.note:
+        log.error("HTTPS: %s", plan.note)
+    if plan.scheme == "http" and plan.host not in certs.LOOPBACK:
+        log.warning("Plain HTTP on the network: passwords and cases travel unencrypted")
+    for url in access_urls(plan.host, settings.port, plan.scheme):
         log.info("DocuTraceX: %s", url)
+    if plan.own:
+        log.info("HTTPS: browsers warn until they trust %s", certs.folder() / "ca.crt")
+        log.info("HTTPS: its SHA-256 fingerprint: %s", certs.fingerprint(certs.folder() / "ca.crt"))
     from .winloop import uvicorn_loop
     uvicorn.run(
         "docutracex.app:app",
-        host=settings.host,
         port=settings.port,
         log_level=settings.log_level.lower(),
         loop=uvicorn_loop(),          # Windows: Selector (Proactor stops accepting on WinError 64)
+        **plan.uvicorn(),             # address, certificate, trusted proxy
     )
 
 
