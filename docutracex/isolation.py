@@ -228,7 +228,9 @@ class Run:
         e = {k: v for k, v in (env if env is not None else os.environ).items() if not any(s in k.upper() for s in _SECRET_ENV)}
         tmp = str(self.dir / "tmp")
         e.update({ENV: str(case_root), ENV_TMP: tmp, ENV_DESK: str(self.dir), "TEMP": tmp, "TMP": tmp, "DOCUTRACEX_CONFIG_DIR": str(self.dir / "config"),
-                  "DOTNET_EnableDiagnostics": "0", "DOTNET_CLI_HOME": tmp, "POWERSHELL_TELEMETRY_OPTOUT": "1"})
+                  "DOTNET_EnableDiagnostics": "0", "DOTNET_CLI_HOME": tmp, "POWERSHELL_TELEMETRY_OPTOUT": "1",
+                  # Node looks at every folder above its script, and those are not the container's to look at
+                  "NODE_OPTIONS": "--preserve-symlinks --preserve-symlinks-main"})
         self.env = e
         py = settings.portable_python() or Path(sys.executable)
         self.cmd = [str(py), "-I", "-S", str(Path(launcher.__file__).resolve()), str(self.dir / "spec.json"), "--", *map(str, cmd)]

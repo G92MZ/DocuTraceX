@@ -48,6 +48,9 @@ t("shot", lambda: _shot("offline", str(f), f.with_suffix(".png")))
 from docutracex.parsers import boxps
 t("box-ps", lambda: {k: str(v)[:400] for k, v in boxps.analyze("Invoke-WebRequest https://descargas.example/f.txt -OutFile f.txt").items()})
 from docutracex.parsers import authenticode
+t("node", lambda: r(settings.tools_dir / "node" / "node.exe", "-e", "console.log(1)"))
+from docutracex.parsers import javascript
+t("js sandbox", lambda: javascript.sandbox("WScript.Echo(1)"))
 t("signature", lambda: authenticode.verify(target))
 t("end", lambda: 0)
 '''

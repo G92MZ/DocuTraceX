@@ -77,6 +77,8 @@ def _launch(p, proxy):
 
 
 def main(argv: list[str]) -> int:
+    from .. import isolate_child
+    isolate_child.asyncio_pipes()
     from playwright.sync_api import sync_playwright
 
     mode, target, out = argv[0], argv[1], argv[2]
