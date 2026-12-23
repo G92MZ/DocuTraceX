@@ -727,11 +727,9 @@ _live_runs: dict[tuple[str, str], dict[str, Path]] = {}
 _live_lock = __import__("threading").Lock()
 
 
-def _live_files(path: Path, name: str) -> dict[str, Path]:
+def _live_files(path: Path, name: str, cache: Path) -> dict[str, Path]:
     import uuid
-
-    from ..config import settings
-    d = Path(settings.cases_dir) / ".tools_cache" / "live"
+    d = cache / "live"
     d.mkdir(parents=True, exist_ok=True)
     tag = uuid.uuid4().hex[:12]
     files = {"progress": d / f"{tag}.{name}.progress.json", "partial": d / f"{tag}.{name}.partial.json"}
@@ -791,6 +789,7 @@ def _run_tool(name: str, exe: Path | None, args: list[str], path: Path,
     and a human ``detail``, so the Binary tab can say why a result is missing.
     Failures are logged; never raises.
     """
+    from .. import isolation
     from ..proctools import run_bounded
 
     if exe is None:
@@ -800,17 +799,21 @@ def _run_tool(name: str, exe: Path | None, args: list[str], path: Path,
     # Hard limit + whole-tree kill: a standalone floss.exe / capa.exe is PyInstaller onefile
     # (bootloader + child); a plain subprocess.run could hang on the orphan.
     cmd = [str(exe), *args, str(path)]
+    case = None if isolation.inside() else isolation.case_of(path)     # from the web service (background, Deep FLOSS): its container
+    if case is not None and not isolation.usable():
+        case = None
     if exe.suffix == ".py":       # vivtools.py: the libraries on the portable Python (-I: isolated)
         from ..config import settings
         py = settings.portable_python()
         if py is None:
             return {"status": "not_provisioned", "detail": "portable Python not provisioned"}, ""
-        own = ["--cache", str(Path(settings.cases_dir) / ".tools_cache" / "viv")]
+        cache = isolation.cache_dir(case)
+        own = ["--cache", str(cache / "viv")]
         if name == "capa" and settings.capa_rules_dir():
             own += ["--rules", str(settings.capa_rules_dir())]
         if _vivfast.get():
             own += ["--fast", "1"]
-        live = _live_files(path, name)
+        live = _live_files(path, name, cache)
         own += ["--progress", str(live["progress"])]
         if name == "floss":
             own += ["--partial", str(live["partial"])]
@@ -818,7 +821,8 @@ def _run_tool(name: str, exe: Path | None, args: list[str], path: Path,
         if name == "floss":       # FLOSS's own "--" (its options take several values) stays last
             cmd = [*cmd[:-1], "--", str(path)]
     try:
-        r = run_bounded(cmd, timeout, cancel=cancel) if cancel is not None else run_bounded(cmd, timeout)
+        r = isolation.bounded(cmd, case, timeout, cancel) if case is not None else \
+            run_bounded(cmd, timeout, cancel=cancel) if cancel is not None else run_bounded(cmd, timeout)
     finally:
         _live_done(path, name)
     part = _take_partial(path) if exe.suffix == ".py" and name == "floss" else ""
@@ -921,8 +925,8 @@ def _tool_id(exe: Path | None) -> str:
 
 
 def _cache_file(sha: str, tool: str) -> Path:
-    from ..config import settings
-    return Path(settings.cases_dir) / ".tools_cache" / sha[:2] / f"{sha}.{tool}.json"
+    from ..isolation import cache_dir
+    return cache_dir() / sha[:2] / f"{sha}.{tool}.json"
 
 
 def _cache_get(path: Path, tool: str, exe: Path | None, extra: list[str]) -> dict[str, Any] | None:

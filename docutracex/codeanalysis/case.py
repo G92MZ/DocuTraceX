@@ -118,10 +118,15 @@ def _cache_key(sha256: str, mode: str) -> str:
     return f"{sha256}.{mode}.{sig}.json"
 
 
+def _cache_dir(root: Path) -> Path:
+    from .. import isolation
+    return isolation.cache_dir() / "code" if isolation.inside() else root.parent / CACHE_DIR
+
+
 def _cache_get(root: Path, sha256: str, mode: str) -> Path | None:
     if not _cache_on():
         return None
-    p = root.parent / CACHE_DIR / _cache_key(sha256, mode)
+    p = _cache_dir(root) / _cache_key(sha256, mode)
     return p if p.is_file() else None
 
 
@@ -130,7 +135,7 @@ def _cache_put(root: Path, sha256: str, mode: str, src: Path) -> None:
     if not _cache_on():
         return
     import shutil
-    d = root.parent / CACHE_DIR
+    d = _cache_dir(root)
     try:
         d.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, d / _cache_key(sha256, mode))

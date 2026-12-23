@@ -2199,7 +2199,28 @@ def _run_module(case_root: Path, module: str) -> dict[str, Any]:
 _STEP_PREFIX = "@@DTX_STEP "
 
 
-def _run_portable(cmd: list[str], timeout: float | None, listener) -> "subprocess.CompletedProcess[str]":  # noqa: ANN001
+def _isolated(cmd: list[str], case_root: Path, timeout: float | None, listener) -> "subprocess.CompletedProcess[str]":  # noqa: ANN001
+    """:func:`_run_portable` in the case's container (``isolation.py``) where there is one; the case says how it ran."""
+    from . import isolation, native
+    env = dict(native.subprocess_env() or os.environ)
+    run = isolation.start(cmd, case_root, env)
+    if run is not None:
+        try:
+            proc = _run_portable(run.cmd, timeout, listener, run.env)
+        finally:
+            run.close()
+            isolation.sweep(case_root)
+            isolation.share(case_root)                 # what is compared with other cases, done here
+        why = isolation.failed(proc.returncode, proc.stderr)
+        if why is None:
+            isolation.note(case_root, True)
+            return proc
+        isolation.broken(why)                          # nothing ran: as before, unless isolation is required
+    isolation.note(case_root, False)
+    return _run_portable(cmd, timeout, listener, env)
+
+
+def _run_portable(cmd: list[str], timeout: float | None, listener, env: dict[str, str]) -> "subprocess.CompletedProcess[str]":  # noqa: ANN001
     """Run the analysis on the portable interpreter, relaying its live step
     events (``@@DTX_STEP {json}`` lines on stderr) to ``listener`` as they
     happen, so the Tasks tab shows the steps of an analysis running in that
@@ -2208,9 +2229,8 @@ def _run_portable(cmd: list[str], timeout: float | None, listener) -> "subproces
     import subprocess
     import threading
 
-    from . import native, proctree
+    from . import proctree
 
-    env = dict(native.subprocess_env() or os.environ)
     env["DOCUTRACEX_STEP_EVENTS"] = "stderr"
     env["DOCUTRACEX_DEFER_BACKGROUND"] = "1"   # background jobs: started here when the child ends
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -2255,7 +2275,7 @@ def run_analysis(case_root: Path, module: str | None = None) -> None:
     """
     import subprocess
 
-    from . import native, proctree
+    from . import proctree
     from .config import settings
 
     case_root = Path(case_root)
@@ -2274,8 +2294,8 @@ def run_analysis(case_root: Path, module: str | None = None) -> None:
         from . import flossbg
         flossbg.clear_requests(case_root)
         try:
-            proc = _run_portable(
-                cmd,
+            proc = _isolated(
+                cmd, case_root,
                 # Generous: every tool (incl. ViperMonkey emulation) runs per case;
                 # no limit when trying every word of an email as a password.
                 timeout=None if case_wordlist(CasePaths(case_root.name, cases_dir=case_root.parent)) else tmo(3600),
@@ -2317,6 +2337,10 @@ def run_analysis(case_root: Path, module: str | None = None) -> None:
             raise RuntimeError(msg)
         # fall through to in-process
 
+    from . import isolation
+    if isolation.mode() == "required" and not isolation.inside():
+        raise isolation.Unavailable("The analysis was not started: it has to be isolated (Settings), and that needs the portable "
+                                    "Python (python install.py)")
     try:
         if module:
             run_module(case_root, module)
@@ -2331,6 +2355,8 @@ def main(argv: list[str] | None = None) -> int:
     if not argv:
         print("usage: python -m docutracex.analyze <case_root> [--module NAME]")
         return 2
+    from . import isolation
+    isolation.enter()
     case_root = Path(argv[0])
     if os.environ.get("DOCUTRACEX_STEP_EVENTS") == "stderr":
         # running as the portable child of the web service: stream each step's

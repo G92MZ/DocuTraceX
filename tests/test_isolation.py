@@ -1,0 +1,190 @@
+"""The analysis in a Windows AppContainer (``docutracex/isolation.py``). What only Windows can say runs on Windows."""
+
+from __future__ import annotations
+
+import ctypes
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from docutracex import appsettings, isolate_launch, isolation
+from docutracex.config import settings
+from docutracex.storage import read_json, write_json
+
+win = pytest.mark.skipif(os.name != "nt", reason="AppContainer is of Windows")
+
+
+@pytest.fixture()
+def case(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setattr(settings, "cases_dir", tmp_path / "cases")
+    monkeypatch.setenv("DOCUTRACEX_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("DOCUTRACEX_PYTHON", sys.executable)
+    monkeypatch.delenv("DOCUTRACEX_ISOLATION", raising=False)
+    monkeypatch.setattr(isolation, "_STATE", {})
+    root = tmp_path / "cases" / "20261223-000000-abcdef12"
+    (root / "results").mkdir(parents=True)
+    write_json(root / "case.json", {"analysis_id": root.name, "original": {"filename": "a.txt", "hashes": {"sha256": "a" * 64}}})
+    return root
+
+
+def test_sids_are_the_ones_of_windows() -> None:
+    assert isolate_launch.package_sid("DocuTraceX.x").startswith("S-1-15-2-") and isolate_launch.package_sid("A") == isolate_launch.package_sid("a")
+    assert isolate_launch.package_sid("a").count("-") == 10 and isolate_launch.capability_sid("a").count("-") == 12
+    if os.name == "nt":
+        u, a = ctypes.WinDLL("userenv"), ctypes.WinDLL("advapi32")
+        sid, text = ctypes.c_void_p(), ctypes.c_wchar_p()
+        assert u.DeriveAppContainerSidFromAppContainerName("DocuTraceX.Case-1", ctypes.byref(sid)) == 0
+        assert a.ConvertSidToStringSidW(sid, ctypes.byref(text)) and text.value == isolate_launch.package_sid("DocuTraceX.Case-1")
+
+
+def test_modes(case: Path) -> None:
+    assert isolation.mode() == "on"
+    assert isolation.set_mode("required") == "required" == isolation.mode()
+    with pytest.raises(ValueError):
+        isolation.set_mode("maybe")
+    isolation._STATE.update(ok=False, why="the reason")
+    if os.name != "nt":
+        assert not isolation.supported()
+    with pytest.raises(isolation.Unavailable):
+        isolation.start(["x"], case)
+    isolation.set_mode("on")
+    assert isolation.start(["x"], case) is None and not isolation.usable()
+    isolation.note(case, False)
+    said = read_json(case / "case.json")["analysis"]["isolation"]
+    assert said["used"] is False and said["why"]
+    isolation.note(case, True)
+    assert read_json(case / "case.json")["analysis"]["isolation"] == {"used": True}
+
+
+def test_only_the_launcher_says_it_failed() -> None:
+    f = isolation.FAILED + "no such privilege\nmore"
+    assert isolation.failed(isolation.RC_FAILED, "x\n" + f) == "no such privilege"
+    assert isolation.failed(1, f) is None and isolation.failed(isolation.RC_FAILED, "crash") is None
+
+
+def test_settings_go_in_without_secrets(case: Path, tmp_path: Path) -> None:
+    data = appsettings.load()
+    data.update(abusech={"auth_key": "secreto-1"}, reputation={"vt_key": "secreto-2"}, email={"own_domains": ["empresa.example"], "brands": []})
+    appsettings.save(data)
+    isolation._config_copy(tmp_path / "copy")
+    text = (tmp_path / "copy" / "settings.json").read_text()
+    assert "secreto" not in text and "dpapi:" not in text and "empresa.example" in text
+
+
+def test_links_are_removed(case: Path, tmp_path: Path) -> None:
+    out = tmp_path / "outside"
+    out.mkdir()
+    (out / "keep.txt").write_text("x")
+    (case / "extracted" / "a").mkdir(parents=True)
+    (case / "extracted" / "a" / "real.txt").write_text("x")
+    if os.name == "nt":
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(case / "extracted" / "a" / "way"), str(out)], check=True, capture_output=True)
+        assert isolation.sweep(case) == [r"extracted\a\way"]
+    else:
+        (case / "extracted" / "a" / "way").symlink_to(out)
+        (case / "extracted" / "a" / "file").symlink_to(out / "keep.txt")
+        assert sorted(isolation.sweep(case)) == ["extracted/a/file", "extracted/a/way"]
+    assert (out / "keep.txt").is_file() and (case / "extracted" / "a" / "real.txt").is_file()
+
+
+def test_results_of_the_same_file_only(case: Path) -> None:
+    """The caches: from the other cases for this very file, and back under its hash only."""
+    sha, other = "a" * 64, "b" * 64
+    base = case.parent
+    (base / ".tools_cache" / "aa").mkdir(parents=True)
+    (base / ".tools_cache" / "aa" / f"{sha}.capa.json").write_text("{}")
+    isolation.seed(case)
+    assert (case / ".tools_cache" / "aa" / f"{sha}.capa.json").is_file()
+    for n, text in ((f"{sha}.floss.json", "{}"), (f"{other}.floss.json", "{}"), (f"{sha}.bin.viv", "pickle"), (f"{sha}.bad.json", "no")):
+        (case / ".tools_cache" / "aa" / n).write_text(text)
+    isolation.share(case)
+    assert sorted(p.name for p in (base / ".tools_cache" / "aa").iterdir()) == [f"{sha}.capa.json", f"{sha}.floss.json"]
+
+
+def test_compared_with_other_cases_outside(case: Path) -> None:
+    other = case.parent / "20261222-000000-00000000"
+    other.mkdir()
+    from docutracex.c2 import correlate
+    cfg = {"family": "X", "object": "o", "c2": ["c2.example:443"], "summary": {}}
+    correlate.relate_and_index(case.parent, other.name, [dict(cfg)])
+    write_json(case / "results" / "c2.json", {"configs": [dict(cfg)], "findings": []})
+    isolation.pending(case, "c2", {"partial": False})
+    isolation.compare(case)
+    assert read_json(case / "results" / "c2.json")["configs"][0]["related"][0]["case"] == other.name
+    assert not (case / "results" / isolation.PENDING).exists()
+
+
+def test_background_jobs_only_on_files_of_the_case(case: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from docutracex import flossbg
+    asked = []
+    monkeypatch.setattr(flossbg, "_start_floss", lambda root, path, *a, **k: asked.append(path.name))
+    (case / "original").mkdir()
+    write_json(case / "results" / flossbg.REQUESTS, [
+        {"kind": "floss", "id": "1", "path": str(case / "original" / "a.exe"), "name": "a", "sha256": "a"},
+        {"kind": "floss", "id": "2", "path": str(case / ".." / "x.exe"), "name": "x", "sha256": "x"}])
+    flossbg.launch_deferred(case)
+    assert asked == ["a.exe"]
+
+
+@win
+def test_what_the_container_can_do(case: Path) -> None:
+    st = isolation.check()
+    assert st["ok"], st
+    assert all(st["seen"][k] is True for k in ("case", "tmp", "tools")), st
+    assert all(st["seen"][k] is not True for k in ("config", "profile", "network")), st
+
+
+@win
+def test_a_program_inside(case: Path) -> None:
+    """Exit code, output, its own case and not another's, no secret in its environment, processes and pools inside."""
+    other = case.parent / "20261222-000000-00000000"
+    other.mkdir()
+    (other / "case.json").write_text("{}")
+    code = """
+import os, sys, json, subprocess
+from concurrent.futures import ProcessPoolExecutor
+from docutracex import isolation
+if __name__ == "__main__":
+    isolation.enter()
+    out = {"key": os.environ.get("DOCUTRACEX_VT_KEY")}
+    try: open(sys.argv[1]).read(); out["other"] = True
+    except OSError as e: out["other"] = type(e).__name__
+    with ProcessPoolExecutor(2) as ex: out["pool"] = list(ex.map(abs, [-1, -2]))
+    out["child"] = subprocess.run([sys.executable, "-c", "print(7)"], capture_output=True, text=True).stdout.strip()
+    print(json.dumps(out)); sys.stdout.flush()
+    os._exit(0xC0000005 - 2**32)
+"""
+    f = case / "p.py"
+    f.write_text(code)
+    env = dict(os.environ, DOCUTRACEX_VT_KEY="secreto", PYTHONPATH=str(Path(__file__).resolve().parents[1]))
+    run = isolation.Run([sys.executable, str(f), str(other / "case.json")], case, env)
+    try:
+        r = subprocess.run(run.cmd, env=run.env, capture_output=True, text=True, timeout=120)
+    finally:
+        run.close()
+    said = json.loads(r.stdout.strip().splitlines()[-1]) if r.stdout.strip() else r.stderr
+    assert said == {"key": None, "other": "PermissionError", "pool": [1, 2], "child": "7"}, (said, r.stderr[-1500:])
+    assert r.returncode & 0xFFFFFFFF == 0xC0000005 and not run.dir.exists()
+
+
+@win
+def test_an_analysis_is_isolated(case: Path) -> None:
+    import io
+
+    from docutracex import analyze
+    from docutracex.cases import create_case
+    assert isolation.check()["ok"]
+    cid = create_case(io.BytesIO(b"var a = 'http://cdn-update.example.net/x';\r\n"), "factura.js", cases_dir=case.parent)["analysis_id"]
+    env_py = settings.portable_python
+    settings.portable_python = lambda: Path(sys.executable)  # type: ignore[method-assign]
+    try:
+        proc = analyze._isolated([sys.executable, "-m", "docutracex.analyze", str(case.parent / cid)], case.parent / cid, 300, None)
+    finally:
+        settings.portable_python = env_py  # type: ignore[method-assign]
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    m = read_json(case.parent / cid / "case.json")
+    assert m["analysis"]["isolation"] == {"used": True} and m["state"].startswith("completed")
