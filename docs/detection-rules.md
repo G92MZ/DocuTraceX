@@ -374,6 +374,7 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | `embedded_program` | high / medium | — | carries a …: … |
 | `form_submits_externally` | high / medium | — | XFA form submits its fields to an external URL |
 | `hex_obfuscated_name` | high / medium | — | … active name(s) written with escapes so that scanners do not see them: … |
+| `launch_command` | high | — | /Launch runs '…' |
 | `pdf_deceptive_link` | high | — | link with a name before an @: the real site is what follows it |
 | `pdf_known_cve` | high | — | JavaScript calls of … known Acrobat exploit(s) |
 | `pdf_opens_link` | high | — | opens a web address by itself, without a click |
@@ -405,8 +406,94 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | `pdf_cve_element` | low | — | has parts of a kind that had flaws in old versions of Acrobat (they are ordinary by themselves) |
 | `pdf_hosting_link` | low | — | link to a shortener or a free hosting service (often abused, often legitimate) |
 | `qr_code` | low | — | … code on page … |
-| `launch_command` | varies | — | /Launch runs '…' |
 | `qr_code_url` | varies | — | … code on page … … |
+
+### Office documents (50)
+
+| Rule | Severity | ATT&CK | What it says |
+|---|---|---|---|
+| `alt_chunk` | high / medium | — | another document is pasted in when it opens (…): a way to hide an RTF or HTML inside |
+| `document_variables` | high / medium / low | — | … document variable(s) (macros often read payloads from them); large: … |
+| `enable_content_lure` | high / medium | — | asks the reader to let the macros run (no macros were found in it) |
+| `equation_editor` | high / medium | — | Equation Editor object that is not an equation: … (CVE-2017-11882 / CVE-2018-0802 exploit) / , with an ordinary equation (old documents have them; exploits use the same object) |
+| `excel_connection_command` | high | — | a data connection that runs a command |
+| `excel_dde_formula` | high | — | formula that starts a program through DDE |
+| `excel_dde_link` | high / medium | — | DDE link: it starts a program / takes live data from another program |
+| `external_ole_object` | high | — | OLE object loaded from an external location… |
+| `follina_msdt` | high | — | ms-msdt: handler (Follina, CVE-2022-30190) |
+| `mshtml_mhtml` | high | — | MSHTML mhtml:/x-usc: target (CVE-2021-40444) |
+| `not_a_zip` | high | — | Not a valid OOXML package |
+| `not_ole` | high | — | Not a valid OLE/CFB container |
+| `package_object` | high / medium | — | OLE Package object carrying '…' (… bytes) |
+| `remote_field_resource` | high / medium / low | — | … field loads a remote resource |
+| `remote_subdocument` | high | — | External … loaded into the document |
+| `remote_template` | high | — | Remote template loaded when the document opens (template injection) |
+| `remote_template_name` | high | — | app.xml Template points to a remote location |
+| `ribbon_remote_macro` | high | — | the ribbon calls a macro of a remote document |
+| `search_ms_handler` | high | — | search-ms: protocol handler |
+| `unc_file_target` | high | — | file of another computer (it sends the user's NTLM hash, or loads what is there) |
+| `vba_hidden_module` | high | — | VBA module(s) hidden from the VBA editor (EvilClippy): … |
+| `vba_hidden_url` | high | — | … URL(s) recovered from obfuscated strings (oledump plugin_http_heuristics) |
+| `vba_risky_api_declare` | high | — | … Windows API declaration(s) often used by droppers |
+| `vba_source_removed` | high | — | VBA p-code present but the source code is empty (stomped / stripped source) |
+| `vsto_addin` | high / medium | — | loads a .NET add-in (VSTO) when it opens from another computer |
+| `xlm_auto_open` | high / medium | — | Auto-run name '…' (runs an XLM macro on open/close) |
+| `xlm_dangerous_function` | high | — | … XLM formula(s) with dangerous functions (EXEC/CALL/REGISTER/URLDownloadToFile/...) |
+| `xlm_macrosheet` | high | — | … Excel 4.0 (XLM) macro sheet(s) |
+| `xlm_very_hidden_macrosheet` | high | — | Excel 4.0 macro sheet set to 'very hidden' (BIFF) |
+| `custom_property_payload` | medium | — | … custom document propert(y/ies) with long/encoded values (payload hiding place) |
+| `excel_web_connection` | medium | — | the workbook asks a web address for data |
+| `malformed_xml` | medium | — | Malformed XML in … |
+| `office_addin` | medium | — | Office web add-in (loads JavaScript from a web location) |
+| `office_protocol_handler` | medium | — | Office protocol handler |
+| `ole_trailing_data` | medium | — | … bytes after the last allocated OLE sector (hidden data) |
+| `remote_image` | medium / low | — | … remote image(s) fetched on open (tracking / beacon) |
+| `remote_reference` | medium | — | formula that takes its data from another computer |
+| `remote_workbook` | medium | — | takes cells from a workbook on a website |
+| `vba_macros_present` | medium | — | Legacy OLE document contains a VBA project |
+| `vba_project_locked` | medium | — | VBA project is password-protected / locked for viewing |
+| `vba_project_stream_tampered` | medium | — | PROJECT stream lacks standard sections (tampered / generated by a tool) |
+| `author_local_path` | low | — | … local path(s) of the author's machine |
+| `embedded_ole_object` | low | — | Embedded OLE object(s)/ObjectPool present |
+| `external_workbook_link` | low | — | … external link part(s) |
+| `hidden_sheet` | low / info | — | Sheet '…' is … |
+| `linked_file` | low | — | object linked to a file of the author's computer |
+| `unhide_failed` | low | — | Could not unhide sheets: … |
+| `hidden_sheets_unhidden` | info | — | Produced an unhidden copy with … sheet(s) revealed: … |
+| `hyperlink_fn` | info | — | formula that makes a link |
+| `activex_control` | varies | — | ActiveX control: … |
+
+### RTF (20)
+
+| Rule | Severity | ATT&CK | What it says |
+|---|---|---|---|
+| `activex_control` | high / medium | — | … (\oleclsid) in a shape |
+| `dde_field` | high | — | … field (runs a command through DDE) |
+| `document_variables` | high / medium | — | … document variable(s) (macros often read payloads from them) |
+| `equation_editor` | high | — | Equation Editor object (CVE-2017-11882 / CVE-2018-0802 exploit vector) |
+| `font_table_overflow` | high | — | Font table with … fonts (max index …): CVE-2023-21716 heap corruption shape |
+| `known_exploit_clsid` | high | — | Object CLSID linked to known exploits: … |
+| `objupdate_autoload` | high / medium | — | \objupdate forces the object to load/refresh when the document opens (no user interaction) |
+| `package_object` | high / medium | — | OLE Package object carrying '…' (… bytes) |
+| `pfragments_shape` | high | — | Shape property pFragments (CVE-2010-3333 stack overflow vector) |
+| `remote_field_resource` | high / medium | — | … field loads a remote resource |
+| `remote_template` | high | — | Attached template loaded from a remote location (template injection) |
+| `rtf_disguised_extension` | high / medium | — | RTF document with a '…' extension (Word opens it as RTF; common evasion) |
+| `custom_property_payload` | medium | — | … large user property value(s) (possible payload storage) |
+| `data_after_rtf_end` | medium | — | … bytes after the closing brace (ignored by Word; hidden data) |
+| `deep_nesting` | medium | — | Group nesting depth … (stack exhaustion / parser confusion trick) |
+| `objdata_obfuscated` | medium | — | Obfuscated \objdata: non-hex characters, control words, groups or \bin inside the hex data (Word skips them; breaks naive parsers) |
+| `rtf_malformed_header` | medium | — | Non-standard RTF header (Word accepts '{\rt'; used to evade signatures) |
+| `author_local_path` | low | — | Local path in the … field |
+| `bin_data` | low | — | … \bin block(s), … bytes of raw binary data |
+| `unbalanced_braces` | low | — | Unbalanced braces (Word tolerates it; typical of hand-crafted / obfuscated RTF) |
+
+### OneNote (2)
+
+| Rule | Severity | ATT&CK | What it says |
+|---|---|---|---|
+| `onenote_embedded_file` | high / medium / low / info | — | embedded … (… bytes) — OneNote lure payload |
+| `onenote_no_embedded` | info | — | OneNote document with no embedded files carved |
 
 ### Shortcuts and the files that act like one (31)
 
@@ -449,19 +536,19 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | Rule | Severity | ATT&CK | What it says |
 |---|---|---|---|
 | `msi_decoy_installer` | high | T1036 | installs another MSI as a decoy while it runs its own payload: … |
+| `msi_dll_sideloading` | high / medium | T1574.002 | installs … (Windows system library name) in the same folder as …: the program loads it from there instead of System32 (HijackLibs: …); the installer then runs it (…) |
 | `msi_embedded_interpreter` | high | T1059 | embedded … interpreter (…) shipped and run by the installer on '…' (stream …) — a script in disguise, whatever its extension |
 | `msi_not_ole` | high | — | file is not a valid MSI/OLE compound file |
 | `msi_run_key` | high / medium | T1547.001 | writes a Run key: … :: … |
 | `msi_runs_from_user_folder` | high / medium | T1218.007 | puts … in … and starts it, and again at every sign-in (Run key): products are not installed this way |
 | `msi_shortcut_command` | high | T1547.009 | shortcut … runs a command |
-| `msi_custom_action` | medium | T1218.007 | … custom action(s); the riskiest: … / only the installer builder's own (folders, prerequisites, properties) |
+| `msi_custom_action` | medium / info | T1218.007 | … custom action(s); the riskiest: … / only the installer builder's own (folders, prerequisites, properties) |
 | `msi_lolbin_string` | medium | T1218.007 | string references a LOLBin / shell |
 | `msi_only_dll_in_user_folder` | medium | T1218.011 | all it installs is a DLL in …: … |
 | `msi_suspicious_api` | medium | T1059 | download/exec indicators in the installer strings |
 | `msi_embedded_binary` | low | T1027.009 | embedded Binary/stream file(s) (where installers keep their helpers and pictures): … |
 | `msi_embedded_cab` | info | T1027 | embedded CAB archive(s): … |
 | `msi_install_sequence` | info | — | install sequence tables schedule custom actions |
-| `msi_dll_sideloading` | varies | T1574.002 | installs … (Windows system library name) in the same folder as …: the program loads it from there instead of System32 (HijackLibs: …); the installer then runs it (…) |
 
 ### Windows programs (43)
 

@@ -404,7 +404,7 @@ def analyze(path: Path, out_dir: Path, case_root: Path, location: str, *, run_ru
                 codes = []
             if codes:
                 res["qr"] = codes
-                found += [{**f, "tool": "html"} for f in qr.findings(codes, f"the rendered page {location}")]
+                found += [{**f, "tool": "html"} for f in qr.findings(codes, f"the rendered page {location}", bait=True)]
     res["findings"] = found
     res["counts"] = {"findings": len(found), "forms": len(st["forms"]), "resources": len(st["resources"]),
                      "victims": len(victims)}

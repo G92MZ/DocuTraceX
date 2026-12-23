@@ -27,8 +27,6 @@ _LURE = re.compile(
     r"(?:haga|haz|hacer)\s+clic\b.{0,60}|pulse?\s+(?:aqu[ií]|el bot[oó]n)|(?:ver|abrir|descargar|consultar)\s+(?:el\s+|la\s+|su\s+|tu\s+)*(?:documento|factura|archivo|mensaje|pdf|adjunto)\b|"
     r"documento (?:est[aá] )?(?:protegido|cifrado|seguro)|no se (?:puede|pudo) (?:cargar|mostrar|visualizar)|escanee? (?:el|este) (?:c[oó]digo|qr)|"
     r"cliquez ici|ouvrir le document|hier klicken|dokument (?:anzeigen|öffnen)|clicca qui|clique aqui|нажмите здесь)")
-_QR_OFFICIAL = re.compile(r"(?i)^https?://(?:[\w-]+\.)*(?:agenciatributaria\.gob\.es|aeat\.es|gob\.es|euskadi\.eus|gipuzkoa\.eus|araba\.eus|bizkaia\.eus|"
-                          r"batuz\.eus|navarra\.es|gov\.pt|gov\.it|europa\.eu)(?:[:/?]|$)")
 _HOSTS = re.compile(r"(?i)^(?:[\w-]+\.)*(?:bit\.ly|tinyurl\.com|t\.co|goo\.gl|is\.gd|cutt\.ly|rebrand\.ly|ow\.ly|rb\.gy|shorturl\.at|tiny\.cc|t\.ly|s\.id|"
                     r"linktr\.ee|workers\.dev|pages\.dev|r2\.dev|web\.app|firebaseapp\.com|firebasestorage\.googleapis\.com|storage\.googleapis\.com|blob\.core\.windows\.net|"
                     r"azurewebsites\.net|web\.core\.windows\.net|herokuapp\.com|netlify\.app|vercel\.app|glitch\.me|weebly\.com|wixsite\.com|"
@@ -164,6 +162,7 @@ def analyze(path: Path, pdf_res: dict[str, Any], qr: list[dict[str, Any]], add: 
     pages = pdf_res.get("page_count") or 0
     short = 0 < pages <= 3 and len(text) < 1200
     big = max((x for x in links if re.match(r"(?i)^https?:", x["url"])), key=lambda x: x["share"], default=None)
+    from ..qr import judge
     lure = _LURE.search(text)
     web = [u for u in urls if re.match(r"(?i)^https?:", u)]
     if big and big["share"] >= 0.45 and short:
@@ -175,14 +174,7 @@ def analyze(path: Path, pdf_res: dict[str, Any], qr: list[dict[str, Any]], add: 
     for c in qr:
         t = c.get("text") or ""
         if re.match(r"(?i)^(?:https?://|www\.)", t):
-            if _QR_OFFICIAL.match(t):
-                sev, why = "info", "points to a public administration (tax QR of an invoice)"
-            elif link_kind(t) and link_kind(t)[1] != "low":
-                sev, why = "high", link_kind(t)[2].replace("link", "points", 1)
-            elif short and (lure or len(text) < 300):
-                sev, why = "high", "points to a website, in a page with hardly any text (QR phishing)"
-            else:
-                sev, why = "low", "points to a website"
+            sev, why = judge(t, bait=short and bool(lure or len(text) < 300))
             add("qr_code_url", sev, f"{c.get('format', 'QR')} code on page {c.get('page')} {why}", f"page {c.get('page')}", t)
         else:
             add("qr_code", "low", f"{c.get('format', 'QR')} code on page {c.get('page')}", f"page {c.get('page')}", t)

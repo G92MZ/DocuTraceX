@@ -1,3 +1,12 @@
+## 1.458.0 — 2026-12-23 (#589)
+
+**Office, RTF and OneNote: what loads by itself is told apart from an ordinary link**
+
+- A document is no longer red for having hyperlinks, a linked workbook of the file server, a local template, a hidden sheet or an old equation. Of 200 ordinary documents, 21 had a high finding and now 9 do, some of them damaged on purpose.
+- Fields are read whole: `DDEAUTO` cut in pieces or written as numbers is found, also in footnotes and comments.
+- New: .NET add-ins (VSTO), documents pasted with altChunk, DDE in formulas and links, formulas that send cells to a website, data connections, ribbons that call a remote macro, actions when the mouse passes over a slide, links to programs or network shares, and the text that asks to enable the content.
+- Equation Editor: a real equation and an exploit are told apart. A damaged part no longer hides what the others say. QR codes are judged by where they lead.
+
 ## 1.457.0 — 2026-12-23 (#588)
 
 **PDF: the bait of today's PDFs is recognised, and ordinary documents are quiet**

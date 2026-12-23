@@ -733,7 +733,7 @@ function table(headers, rowsHtml, cls = "") {
 function collectFindings(mods, ooxml) {
   const out = [];
   (ooxml && ooxml.anomalies || []).forEach((a) => out.push({
-    severity: ANOMALY_SEVERITY[a.kind] || "medium",
+    severity: a.severity || ANOMALY_SEVERITY[a.kind] || "medium",
     source: "ooxml",
     rule: a.kind,
     detail: a.detail || a.target || "",

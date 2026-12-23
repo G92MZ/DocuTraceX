@@ -30,6 +30,9 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from . import office_fields
+from .pe_rules import disguised_name
+
 try:
     from defusedxml.ElementTree import fromstring as _xml
 except Exception:  # noqa: BLE001
@@ -91,9 +94,22 @@ def _remote_kind(target: str) -> tuple[str, str, str] | None:
         return "search_ms_handler", "high", "search-ms: protocol handler"
     if t.startswith(("ms-officecmd:", "ms-word:", "ms-excel:", "ms-powerpoint:", "ms-access:")):
         return "office_protocol_handler", "medium", "Office protocol handler"
-    if t.startswith("file:") or t.startswith("\\\\") or t.startswith("//"):
-        return "unc_file_target", "high", "UNC / file:// target (NTLM hash leak / remote load)"
+    if is_remote_path(t):
+        return "unc_file_target", "high", "file of another computer (it sends the user's NTLM hash, or loads what is there)"
     return None
+
+
+def is_remote_path(target: str) -> bool:
+    """A share or a ``file:`` address with a host. ``file:///C:\\...`` and ``file:///\\localhost`` are this computer's."""
+    t = target.strip().strip('"').lower().replace("\\\\", "\\\\")
+    t = re.sub(r"^file:/{0,3}(?=\\\\)", "", t)
+    if t.startswith(("\\\\", "//")):
+        return not re.match(r"^[\\/]{2,4}(?:localhost|127\.0\.0\.1|\?|\.)[\\/]", t)
+    return bool(re.match(r"^file:(?:/{4,}|//(?!/|localhost/|[a-z]:))[^/\\]", t))
+
+
+def _loads(target: str) -> bool:
+    return bool(re.match(r"(?i)^\s*(?:https?|ftp):", target)) or is_remote_path(target)
 
 
 # --- OOXML -------------------------------------------------------------------------
@@ -116,48 +132,73 @@ def _ooxml_rels(zf: zipfile.ZipFile) -> list[dict[str, str]]:
 
 
 def _rules_relationships(rels: list[dict[str, str]], res: dict[str, Any]) -> None:
+    from .pdf_rules import link_kind
+    links: dict[tuple[str, str, str], list[str]] = {}
+    pictures: list[tuple[str, str]] = []
     for r in rels:
+        t, typ, loc = r["target"], r["type"], r["rels_file"]
+        if typ == "aFChunk":
+            ext = Path(t).suffix.lower()
+            if r["mode"] == "External" or ext not in (".txt", ".xml", ".docx"):
+                res["findings"].append(_finding("alt_chunk", "high" if r["mode"] == "External" else "medium", "another document is pasted in when it opens"
+                                                f" ({ext or 'no extension'}): a way to hide an RTF or HTML inside", loc, t))
+            continue
         if r["mode"] != "External":
             continue
-        t, typ, loc = r["target"], r["type"], r["rels_file"]
+        if typ in ("hyperlink", "hlinkHover", "hlinkClick"):
+            k = link_kind(t)
+            if k:
+                links.setdefault((k[0].replace("pdf_", "office_", 1), k[1], k[2]), []).append(t)
+            continue
+        remote = _loads(t)
         kind = _remote_kind(t)
-        if kind:
-            res["findings"].append(_finding(kind[0], kind[1], f"{kind[2]} in a '{typ}' relationship",
-                                            loc, t))
-        if typ == "attachedTemplate":
+        if kind and not (typ == "externalLinkPath" and kind[0] == "unc_file_target"):      # (a workbook of the office's file server)
+            res["findings"].append(_finding(kind[0], kind[1], f"{kind[2]} in a '{typ}' relationship", loc, t))
+        if typ == "attachedTemplate" and remote:
             res["findings"].append(_finding(
                 "remote_template", "high",
                 "Remote template loaded when the document opens (template injection)", loc, t))
         elif typ == "oleObject":
             extra = " — HTML target (CVE-2021-40444 pattern)" if re.search(r"\.html?\b|mhtml:", t, re.I) else ""
-            res["findings"].append(_finding("external_ole_object", "high",
-                                            f"OLE object loaded from an external location{extra}", loc, t))
-        elif typ in ("subDocument", "frame"):
+            if remote or extra or re.match(r"(?i)^(?!file:|[a-z]:)[a-z][\w+.-]+:", t):
+                res["findings"].append(_finding("external_ole_object", "high",
+                                                f"OLE object loaded from an external location{extra}", loc, t))
+            else:
+                res["findings"].append(_finding("linked_file", "low", "object linked to a file of the author's computer", loc, t))
+        elif typ in ("subDocument", "frame") and remote:
             res["findings"].append(_finding("remote_subdocument", "high",
                                             f"External {typ} loaded into the document", loc, t))
+        elif typ == "externalLinkPath" and re.match(r"(?i)^https?:", t) and not re.search(
+                r"(?i)^https://[\w.-]+\.(?:sharepoint\.com|sharepoint\.us|onedrive\.com|live\.com|officeapps\.com)/", t):
+            res["findings"].append(_finding("remote_workbook", "medium", "takes cells from a workbook on a website", loc, t))
         elif typ == "image" and t.lower().startswith(("http:", "https:")):
-            res["findings"].append(_finding("remote_image", "medium",
-                                            "Remote image fetched on open (tracking / beacon)", loc, t))
+            pictures.append((loc, t))
+    for (rule, sev, what), us in links.items():
+        res["findings"].append(_finding(rule, sev, f"{len(us)} {what}" if len(us) > 1 else what, "hyperlinks", "\n".join(dict.fromkeys(us))[:1500]))
+    if pictures:
+        # the pictures of a page pasted from a website, or a single one with no name of a picture that tells who opened the document
+        beacon = [p for p in pictures if not re.search(r"(?i)\.(?:png|jpe?g|gif|svg|bmp|webp|tiff?|ico)(?:\?|$)", p[1]) or "footer" in p[0] or "header" in p[0]]
+        res["findings"].append(_finding("remote_image", "medium" if beacon and len(pictures) <= 3 else "low",
+                                        f"{len(pictures)} remote image(s) fetched on open" + (" (tracking / beacon)" if beacon and len(pictures) <= 3 else ""),
+                                        (beacon or pictures)[0][0], "\n".join(t for _l, t in (beacon or pictures)[:8])))
 
 
 def _rules_word_fields(zf: zipfile.ZipFile, res: dict[str, Any]) -> None:
-    parts = [n for n in zf.namelist() if re.match(r"word/(document|header\d*|footer\d*)\.xml$", n)]
+    parts = [n for n in zf.namelist() if re.match(r"word/(?:document|header\d*|footer\d*|footnotes|endnotes|comments|glossary/document)\.xml$", n)]
     for name in parts:
         try:
             root = _xml(zf.read(name))
         except Exception:  # noqa: BLE001
             continue
-        instrs = [i.text for i in root.iter(f"{_W}instrText") if i.text]
-        instrs += [f.get(f"{_W}instr") for f in root.iter(f"{_W}fldSimple") if f.get(f"{_W}instr")]
-        for instr in instrs:
+        for instr in office_fields.fields(root):
             m = _FIELD_RESOURCE.match(instr)
             if not m:
                 continue
             field, target = m.group(1).upper(), m.group(2)
-            low = target.lower()
-            if field in ("INCLUDEPICTURE", "INCLUDETEXT", "LINK", "IMPORT") and \
-                    (low.startswith(("http:", "https:", "ftp:", "file:", "\\\\")) or "://" in low):
-                sev = "high" if field in ("INCLUDETEXT", "LINK") or low.startswith(("\\\\", "file:")) else "medium"
+            if field in ("DDE", "DDEAUTO"):
+                continue
+            if field in ("INCLUDEPICTURE", "INCLUDETEXT", "LINK", "IMPORT") and _loads(target):
+                sev = "high" if field in ("INCLUDETEXT", "LINK") or is_remote_path(target) else "low"
                 res["findings"].append(_finding("remote_field_resource", sev,
                                                 f"{field} field loads a remote resource", name, instr.strip()))
             kind = _remote_kind(target)
@@ -173,7 +214,8 @@ def _rules_word_fields(zf: zipfile.ZipFile, res: dict[str, Any]) -> None:
                      for v in root.iter(f"{_W}docVar")]
             if dvars:
                 big = [n for n, v in dvars if len(v) > 200]
-                sev = "high" if big else "medium"
+                coded = [n for n, v in dvars if re.search(r"[A-Za-z0-9+/=]{200}|(?:[0-9A-Fa-f]{2}[ ,;]?){100}", v)]
+                sev = "high" if coded else "medium" if big and any(n.endswith("vbaProject.bin") for n in zf.namelist()) else "low"
                 res["findings"].append(_finding(
                     "document_variables", sev,
                     f"{len(dvars)} document variable(s) (macros often read payloads from them)"
@@ -220,9 +262,16 @@ def _rules_embedded_ole(data: bytes, location: str, res: dict[str, Any]) -> None
                 pass
         names = {"/".join(e).lower() for e in ole.listdir()}
         if clsids & EQUATION_CLSIDS or any("equation native" in n for n in names):
+            homes = [tuple(e) for e in ole.listdir(streams=False, storages=True)
+                     if str(ole.getclsid(e) or "").lower() in EQUATION_CLSIDS] or [()]
+            # (the first versions kept the equation in Ole10Native, behind its size)
+            kept = [ole.openstream(e).read()[4 if e[-1].lower() == "\x01ole10native" else 0:] for e in ole.listdir()
+                    if e[-1].lower() in ("equation native", "\x01ole10native") and (tuple(e[:-1]) in homes or e[-1].lower() == "equation native")]
+            why = next((w for w in map(equation_exploit, kept or [None]) if w), "")
             res["findings"].append(_finding(
-                "equation_editor", "high",
-                "Equation Editor object (CVE-2017-11882 / CVE-2018-0802 exploit vector)",
+                "equation_editor", "high" if why else "medium",
+                "Equation Editor object" + (f" that is not an equation: {why} (CVE-2017-11882 / CVE-2018-0802 exploit)" if why else
+                                            ", with an ordinary equation (old documents have them; exploits use the same object)"),
                 location, "CLSID {0002CE02-0000-0000-C000-000000000046} / 'Equation Native' stream"))
         for entry in ole.listdir():
             leaf = entry[-1]
@@ -230,7 +279,7 @@ def _rules_embedded_ole(data: bytes, location: str, res: dict[str, Any]) -> None
                 pkg = parse_ole10native(ole.openstream(entry).read())
                 if pkg:
                     ext = Path(pkg["filename"]).suffix.lower()
-                    sev = "high" if ext in RISKY_EXT else "medium"
+                    sev = "high" if ext in RISKY_EXT or disguised_name(pkg["filename"]) else "medium"
                     res["findings"].append(_finding(
                         "package_object", sev,
                         f"OLE Package object carrying '{pkg['filename']}' ({pkg['size']} bytes)",
@@ -243,6 +292,31 @@ def _rules_embedded_ole(data: bytes, location: str, res: dict[str, Any]) -> None
                         "OLE2Link to a remote/linked object (CVE-2017-0199 pattern)", location, url))
     finally:
         ole.close()
+
+
+def equation_exploit(raw: bytes | None) -> str:
+    """What gives an exploit away in the ``Equation Native`` stream, or "". A real equation is a 28-byte header and records
+    (MathType's MTEF); the exploits overflow the name of a font or the size of a matrix."""
+    if raw is None:
+        return "it has no equation inside"
+    size = struct.unpack_from("<H", raw)[0] if len(raw) > 2 else 0
+    body = raw[size:] if 20 <= size <= 64 else raw
+    if len(body) < 6 or body[0] not in (1, 2, 3, 4, 5):
+        return "its data are not the ones of an equation"
+    said = re.search(rb"(?i)https?://|\bcmd(?:\.exe)?\s*/c|mshta|powershell|winexec|urldownload|\.exe\b|\\\\[\w.]+\\", body)
+    if said:
+        return f"it carries '{said[0].decode('latin-1')}'"
+    if body[0] == 3:
+        at = 5                                             # version, platform, product, version of the product (two bytes)
+        while at < min(len(body), 24) and body[at] in (0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x01, 0x11):      # sizes and the first line
+            at += 1
+        if at < len(body) and body[at] & 0x0F == 8:         # a font: typeface, style, name
+            name = body[at + 3:].split(b"\0", 1)[0]
+            if len(name) > 32 or re.search(rb"[^\x20-\x7e]", name[:32]):
+                return "the name of its font is code"
+        if at < len(body) and body[at] & 0x0F == 5 and len(body) > at + 9 and max(body[at + 4], body[at + 5]) > 0x20:
+            return "its matrix has an impossible size"
+    return ""
 
 
 def parse_ole10native(data: bytes) -> dict[str, Any] | None:
@@ -308,7 +382,7 @@ def _rules_excel(zf: zipfile.ZipFile, res: dict[str, Any]) -> None:
                 nm = (dn.get("name") or "").lower().replace("_xlnm.", "")
                 if nm.startswith(_AUTO_NAMES):
                     res["findings"].append(_finding(
-                        "xlm_auto_open", "high",
+                        "xlm_auto_open", "high" if macrosheets else "medium",
                         f"Auto-run name '{dn.get('name')}' (runs an XLM macro on open/close)",
                         wb, f"{dn.get('name')} -> {dn.text or ''}"))
         except Exception:  # noqa: BLE001
@@ -332,14 +406,63 @@ def _rules_excel(zf: zipfile.ZipFile, res: dict[str, Any]) -> None:
 
 def _rules_powerpoint(zf: zipfile.ZipFile, res: dict[str, Any]) -> None:
     for name in zf.namelist():
-        if not re.match(r"ppt/slides/slide\d+\.xml$", name):
+        if not re.match(r"ppt/(?:slides/slide|slideLayouts/slideLayout|slideMasters/slideMaster)\d+\.xml$", name):
             continue
         text = zf.read(name).decode("utf-8", "replace")
-        for m in re.finditer(r"<a:(hlinkClick|hlinkMouseOver)\b[^>]*action=\"(ppaction://program[^\"]*)\"", text):
-            trigger = "mouse-over" if m.group(1) == "hlinkMouseOver" else "click"
-            res["findings"].append(_finding("ppt_program_action", "high",
-                                            f"Slide action launches a program on {trigger}",
+        for m in re.finditer(r"<a:(hlinkClick|hlinkMouseOver|hlinkHover)\b[^>]*action=\"(ppaction://(program|macro|ole)[^\"]*)\"", text):
+            trigger = "click" if m.group(1) == "hlinkClick" else "mouse-over"
+            what, sev = {"program": ("launches a program", "high"), "macro": ("runs a macro", "medium" if trigger == "click" else "high"),
+                         "ole": ("opens an embedded object", "low" if trigger == "click" else "high")}[m.group(3)]
+            res["findings"].append(_finding(f"ppt_{m.group(3)}_action", sev, f"Slide action {what} on {trigger}",
                                             name, m.group(0)[:300]))
+
+
+# what the document tells the reader so that they let the macros run
+_ENABLE = re.compile(
+    r"(?i)\b(?:enable|activate|allow)\s+(?:the\s+)?(?:editing|content|macros?)\b|\benable\s+(?:all\s+)?(?:macros|content)\b|"
+    r"\bhabilit\w+\s+(?:la\s+)?(?:edici[oó]n|el\s+contenido|contenido|(?:las\s+)?macros)|\bactiv(?:ar|e)\s+(?:el\s+)?(?:contenido|(?:las\s+)?macros)|"
+    r"\binhalt(?:e)?\s+aktivieren|\bactiver\s+(?:le\s+contenu|la\s+modification|les\s+macros)|\babilita(?:re)?\s+(?:il\s+)?(?:contenuto|modifica|macro)|"
+    r"\bhabilitar\s+(?:o\s+)?conte[uú]do|включит\w+\s+(?:содержимое|макрос\w*)")
+
+
+def _rules_lure(text: str, macros: bool, where: str, res: dict[str, Any]) -> None:
+    m = _ENABLE.search(" ".join(text.split()))
+    if m and (macros or len(text) < 2000):
+        res["findings"].append(_finding("enable_content_lure", "high" if macros else "medium",
+                                        "asks the reader to let the macros run" + ("" if macros else " (no macros were found in it)"), where, m[0]))
+
+
+def _rules_other_parts(zf: zipfile.ZipFile, res: dict[str, Any]) -> None:
+    names = zf.namelist()
+
+    def part(n: str) -> str:
+        return zf.read(n).decode("utf-8", "replace")
+    for n in names:
+        if re.match(r"xl/externalLinks/externalLink\d+\.xml$", n):
+            for m in re.finditer(r'<ddeLink\b[^>]*\bddeService="([^"]*)"[^>]*\bddeTopic="([^"]*)"', part(n)):
+                run = re.search(r"(?i)\b(?:cmd|powershell|mshta|rundll32|regsvr32|wscript|cscript|msexcel|certutil)\b", f"{m[1]} {m[2]}")
+                res["findings"].append(_finding("excel_dde_link", "high" if run else "medium", "DDE link: " + (
+                    "it starts a program" if run else "takes live data from another program"), n, f"{m[1]}|{m[2]}"))
+        elif n == "xl/connections.xml":
+            text = part(n)
+            for m in re.finditer(r'<webPr\b[^>]*\burl="([^"]+)"', text):
+                res["findings"].append(_finding("excel_web_connection", "medium", "the workbook asks a web address for data", n, m[1]))
+            cmd = re.search(r'(?i)\bconnection="([^"]*\b(?:cmd\.exe|powershell|xp_cmdshell|mshta)\b[^"]*)"', text)
+            if cmd:
+                res["findings"].append(_finding("excel_connection_command", "high", "a data connection that runs a command", n, cmd[1]))
+        elif re.match(r"customUI/customUI\d*\.xml$", n):
+            for m in re.finditer(r'\b(?:onLoad|getImage|onAction)="([^"]*(?:https?:|\\\\)[^"]*)"', part(n)):
+                res["findings"].append(_finding("ribbon_remote_macro", "high", "the ribbon calls a macro of a remote document", n, m[1]))
+    if "docProps/custom.xml" in names:
+        m = re.search(r'name="_AssemblyLocation"[^>]*>\s*<vt:\w+>([^<]+)<', part("docProps/custom.xml"))
+        if m:
+            far = _loads(m[1])
+            res["findings"].append(_finding("vsto_addin", "high" if far else "medium", "loads a .NET add-in (VSTO) when it opens" + (
+                " from another computer" if far else ""), "docProps/custom.xml", m[1]))
+    macros = any(n.lower().endswith("vbaproject.bin") or n.startswith("xl/macrosheets/") for n in names)
+    text = " ".join(re.sub(r"<[^>]+>", "", part(n)) for n in names
+                    if re.match(r"(?:word/document|xl/sharedStrings|ppt/slides/slide\d+|xl/drawings/drawing\d+)\.xml$", n))
+    _rules_lure(text, macros, "text", res)
 
 
 def _rules_addins_custom(zf: zipfile.ZipFile, res: dict[str, Any]) -> None:
@@ -401,7 +524,7 @@ def _attribution_ooxml(zf: zipfile.ZipFile, res: dict[str, Any]) -> None:
     # tag: c9omYR6Yrv
     tpl = att.get("template", "")
     if tpl and tpl.lower() not in ("normal", "normal.dotm", "normal.dot") and \
-            re.search(r"https?://|\\\\", tpl):
+            _loads(tpl):
         res["findings"].append(_finding("remote_template_name", "high",
                                         "app.xml Template points to a remote location",
                                         "docProps/app.xml", tpl))
@@ -413,13 +536,13 @@ def analyze_ooxml(path: Path) -> dict[str, Any]:
         return res
     with zipfile.ZipFile(path) as zf:
         rels = _ooxml_rels(zf)
-        _rules_relationships(rels, res)
-        _rules_word_fields(zf, res)
-        _rules_activex(zf, res)
-        _rules_excel(zf, res)
-        _rules_powerpoint(zf, res)
-        _rules_addins_custom(zf, res)
-        _attribution_ooxml(zf, res)
+        for rule in (lambda: _rules_relationships(rels, res), lambda: _rules_word_fields(zf, res), lambda: _rules_activex(zf, res),
+                     lambda: _rules_excel(zf, res), lambda: _rules_powerpoint(zf, res), lambda: _rules_addins_custom(zf, res),
+                     lambda: _rules_other_parts(zf, res), lambda: _attribution_ooxml(zf, res)):
+            try:                                             # a damaged part must not hide what the other ones say
+                rule()
+            except Exception as exc:  # noqa: BLE001
+                res.setdefault("errors", []).append(str(exc)[:200])
         try:
             from .. import fingerprints
             res["fingerprints"] = fingerprints.ooxml(zf)
@@ -428,7 +551,10 @@ def analyze_ooxml(path: Path) -> dict[str, Any]:
         for name in zf.namelist():
             # any part under embeddings/: droppers rename oleObject1.bin (".zRt"…) and Office still loads it
             if re.search(r"/embeddings/[^/]+$", name, re.I) and not name.lower().endswith((".xml", ".rels")):
-                _rules_embedded_ole(zf.read(name), name, res)
+                try:
+                    _rules_embedded_ole(zf.read(name), name, res)
+                except Exception as exc:  # noqa: BLE001  (a damaged part)
+                    res.setdefault("errors", []).append(str(exc)[:200])
     return _finalize(res)
 
 
@@ -461,7 +587,7 @@ def analyze_ole(path: Path) -> dict[str, Any]:
                 if v:
                     res["attribution"][attr] = v.decode("latin-1", "replace") if isinstance(v, bytes) else str(v)
             tpl = res["attribution"].get("template", "")
-            if re.search(r"https?://|\\\\", tpl):
+            if _loads(tpl):
                 res["findings"].append(_finding("remote_template_name", "high",
                                                 "Document template points to a remote location",
                                                 "SummaryInformation", tpl))
@@ -478,6 +604,8 @@ def analyze_ole(path: Path) -> dict[str, Any]:
                 res["findings"].append(_finding("author_local_path", "low",
                                                 f"{len(paths)} local path(s) of the author's machine",
                                                 "document streams", "\n".join(paths[:10])))
+            _rules_lure(re.sub(r"[^\x20-\x7e\u00a0-\u00ff\u0400-\u04ff]+", " ", text), any("vba" in "/".join(e).lower() for e in ole.listdir()),
+                        "document streams", res)
             for m in re.finditer(r"ms-msdt:[^\s\"'\x00]{0,200}", text, re.I):
                 res["findings"].append(_finding("follina_msdt", "high",
                                                 "ms-msdt: handler (Follina, CVE-2022-30190)",

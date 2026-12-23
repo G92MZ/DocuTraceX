@@ -24,7 +24,7 @@ def test_reader_and_filters(tmp_path: Path) -> None:
     assert qr.worth_reading(SAMPLES["sample_qr_factura.png"])
     tiny = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\x0dIHDR" + (16).to_bytes(4, "big") * 2
     assert not qr.worth_reading(tiny)                     # a 16x16 icon holds no code
-    f = qr.findings([{"format": "QRCode", "text": "https://x.example/a"}, {"format": "EAN13", "text": "123"}], "img")
+    f = qr.findings([{"format": "QRCode", "text": "https://x.example/a"}, {"format": "EAN13", "text": "123"}], "img", bait=True)
     assert [(x["rule"], x["severity"]) for x in f] == [("qr_code_url", "high"), ("qr_code", "low")]
 
 
@@ -74,3 +74,12 @@ def test_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         assert [x["text"] for n in imgs for x in n.get("qr") or []] == [ms.QR_URL.format(tag)], name
         assert any(f["rule"] == "qr_code_url" for n in imgs for f in n["findings"]), name
         assert f"/qr/{tag}" in _iocs(res), name
+
+
+def test_where_a_code_leads() -> None:
+    from docutracex import qr
+    assert qr.judge("https://prewww2.aeat.es/wlpl/TIKE-CONT/ValidarQR?nif=B00000000", bait=True)[0] == "info"
+    assert qr.judge("https://play.google.com/store/apps/details?id=es.visor.example", bait=True)[0] == "low"
+    assert qr.judge("https://visor.example/a", bait=False)[0] == "medium"
+    assert qr.judge("https://visor.example/a", bait=True)[0] == "high"
+    assert qr.judge("https://visor.example/visor.apk", bait=False)[0] == "high"

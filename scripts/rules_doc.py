@@ -19,7 +19,8 @@ DOC = ROOT / "docs" / "detection-rules.md"
 BEGIN, END = "<!-- rules:begin (python scripts/rules_doc.py) -->", "<!-- rules:end -->"
 F_BEGIN, F_END = "<!-- files:begin (python scripts/rules_doc.py) -->", "<!-- files:end -->"
 # the engines whose rules are written next to the code that finds them
-FILES = [("PDF", ["pdf", "pdf_tools", "pdf_rules"]), ("Shortcuts and the files that act like one", ["shortcut", "bait_files"]), ("Installers (MSI)", ["msi"]),
+FILES = [("PDF", ["pdf", "pdf_tools", "pdf_rules"]), ("Office documents", ["office", "office_rules", "ole_legacy", "vba_tools", "oletools_suite", "embedscan"]), ("RTF", ["rtf"]), ("OneNote", ["onenote"]),
+         ("Shortcuts and the files that act like one", ["shortcut", "bait_files"]), ("Installers (MSI)", ["msi"]),
          ("Windows programs", ["pe", "pe_rules"]), ("Structure of programs (PE, ELF, Mach-O) with LIEF", ["lief_info"])]
 _SEVERITIES = ("high", "medium", "low", "info")
 
@@ -65,13 +66,28 @@ def written_in(module: str) -> list[tuple[str, str, str, str]]:
     """(rule, severities, ATT&CK, message) of every finding a module writes: a call or a tuple that starts with the name of the
     rule and its severity."""
     out: dict[str, tuple[set[str], set[str], str]] = {}
-    for node in ast.walk(ast.parse((ROOT / "docutracex" / "parsers" / f"{module}.py").read_text(encoding="utf-8"))):
+    tree = ast.parse((ROOT / "docutracex" / "parsers" / f"{module}.py").read_text(encoding="utf-8"))
+    given: dict[int, dict[str, set[str]]] = {}                  # line of a call: what each variable of its function can be worth
+    for fn in ast.walk(tree):
+        if isinstance(fn, ast.FunctionDef):
+            can: dict[str, set[str]] = {}
+            for n in ast.walk(fn):
+                if isinstance(n, ast.Assign) and len(n.targets) == 1:
+                    pairs = zip(n.targets[0].elts, n.value.elts) if isinstance(n.targets[0], ast.Tuple) and isinstance(n.value, ast.Tuple) else [(n.targets[0], n.value)]
+                    for t, v in pairs:
+                        if isinstance(t, ast.Name):
+                            can.setdefault(t.id, set()).update(c.value for c in ast.walk(v) if isinstance(c, ast.Constant) and c.value in _SEVERITIES)
+            for line in range(fn.lineno, (fn.end_lineno or fn.lineno) + 1):
+                given[line] = can
+    for node in ast.walk(tree):
         args = node.args if isinstance(node, ast.Call) else node.elts if isinstance(node, ast.Tuple) else []
         if len(args) < 3 or not (isinstance(args[0], ast.Constant) and isinstance(args[0].value, str) and re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+", args[0].value)):
             continue
         found = {n.value for n in ast.walk(args[1]) if isinstance(n, ast.Constant) and n.value in _SEVERITIES} if not isinstance(args[1], ast.Compare) else set()
         if not found and not isinstance(args[1], (ast.Name, ast.Subscript)):
             continue
+        if isinstance(args[1], ast.Name):
+            found = given.get(node.lineno, {}).get(args[1].id, set())
         rest = list(args[2:]) + [k.value for k in getattr(node, "keywords", [])]
         attack = {n.value for a in rest for n in ast.walk(a) if isinstance(n, ast.Constant) and isinstance(n.value, str)
                   and re.fullmatch(r"T\d{4}(?:\.\d{3})?", n.value)}

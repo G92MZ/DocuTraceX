@@ -574,6 +574,7 @@ def _fingerprint(email: dict[str, Any], res: dict[str, Any]) -> None:
 def _qr_images(email: dict[str, Any], case_root: Path | None, res: dict[str, Any]) -> None:
     if case_root is None:
         return
+    from ..qr import judge as qr_judge
     imgs = [a for a in email.get("attachments") or []
             if a.get("stored_path") and ((a.get("detected_mime") or "").startswith("image/")
                                          or (a.get("filename") or "").lower().endswith(_IMG_EXT))]
@@ -588,9 +589,9 @@ def _qr_images(email: dict[str, Any], case_root: Path | None, res: dict[str, Any
         for c in data.get("codes") or []:
             res["qr"].append({"image": a.get("filename"), "format": c.get("format"), "text": c.get("text")})
             url = re.match(r"(?i)^(https?://|www\.)", c.get("text") or "")
+            sev, why = qr_judge(c["text"], bait=True) if url else ("low", "")
             res["findings"].append(_finding(
-                "qr_code_url" if url else "qr_code", "high" if url else "low",
-                f"QR code in image '{a.get('filename')}'" + (" points to a URL (QR phishing)" if url else ""),
+                "qr_code_url" if url else "qr_code", sev, f"QR code in image '{a.get('filename')}'" + (f" {why}" if url else ""),
                 "attachment", c.get("text") or ""))
 
 
