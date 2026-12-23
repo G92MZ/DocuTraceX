@@ -27,6 +27,7 @@ from typing import Any
 from . import boxps, javascript, ps_deobf, script_rules
 
 _MAX_SANDBOX_RUNS = 12          # cap box-ps invocations per case (each is slow)
+_MAX_LAYERS = 20
 
 _MAX_ITEMS = 5000              # scripts analysed per file (every one, in practice)
 _MAX_FILES = 300
@@ -293,19 +294,18 @@ def analyze(original: Path, extracted_dir: Path, modules: dict[str, Any],
             sb = boxps.analyze(code, loc)
             script["sandbox"] = {"available": sb.get("available"), "actions": sb.get("actions", [])[:50],
                                  "iocs": sb.get("iocs", [])[:50], "error": sb.get("error")}
-            if sb.get("layers") and not deob["changed"]:
-                script["sandbox_layers"] = sb["layers"][:_KEEP_CODE]
-            # what box-ps saw, next to the static result; its deobfuscated layers go to Nested too
-            layers = (sb.get("layers") or "").strip()
-            known = {(st.get("text") or "").strip() for st in script["decoded_stages"]}
-            if layers and layers not in known and layers != full.strip() and layers != deob_full.strip():
-                script["decoded_stages"].append({"recipe": ["sandbox (box-ps)", "layers"], "text": layers[:400_000],
+            # what box-ps saw it run, next to the static result: its layers go to Nested too, unless they are this script
+            known = {boxps.squeeze(t) for t in (full, deob_full, *((st.get("text") or "") for st in script["decoded_stages"]))}
+            layers = [x for x in sb.get("layers") or [] if boxps.squeeze(x) not in known][:_MAX_LAYERS]
+            if layers and not deob["changed"]:
+                script["sandbox_layers"] = "\n\n".join(layers)[:_KEEP_CODE]
+            for x in layers:
+                script["decoded_stages"].append({"recipe": ["sandbox (box-ps)", "layer"], "text": x[:400_000],
                                                  "ext": ".ps1", "sink": "box-ps"})
             ev = [{"kind": "behaviour", "what": ", ".join(a.get("behaviours") or [])[:120], "detail": a.get("line", "")}
                   for a in sb.get("actions") or [] if a.get("behaviours")]
             ev += [{"kind": "network", "what": "indicator", "detail": i} for i in sb.get("iocs") or []]
-            if layers:
-                ev.insert(0, {"kind": "runs code", "what": "deobfuscated layers", "detail": layers[:300], "size": len(layers)})
+            ev[:0] = [{"kind": "runs code", "what": "deobfuscated layer", "detail": x[:300], "size": len(x)} for x in layers]
             if ev:
                 script.setdefault("resolution", {"stages": [], "downloads": [], "unresolved": [], "steps": []})[
                     "sandbox"] = {"tool": "box-ps", "events": ev[:60]}
