@@ -351,6 +351,21 @@ FAMILIES: list[dict[str, Any]] = [
         "limits": "Its configuration (RC4) is in a payload its loader decrypts only in memory: not read statically.",
     },
     {
+        "id": "macos-stealers",
+        "name": "macOS stealers (Atomic / AMOS, MacSync)",
+        "match": ("MacSync Stealer", "Atomic Stealer", "macOS AppleScript stealer"),
+        "what": "Stealers for the Mac sold as a service, with the work done by one long AppleScript: passwords, keychains, "
+                "browsers, notes, Telegram and wallets, some of which they replace with a trojanised copy.",
+        "arrives": "Pages that tell the visitor to paste a line in the Terminal (ClickFix), cracked programs and false "
+                   "installers in a disk image.",
+        "reads": ["where what it took is sent (in the script, or in the code of the C++ builds), and the replacement wallets it downloads",
+                  "the build, the version and the API key; what it copies"],
+        "next": "Look for the zip and the folder it leaves in /tmp and for replaced wallets in /Applications; change every "
+                "password of the keychain and the browsers, and move the wallets' funds from another computer.",
+        "limits": "The sending address of a script can be in the one that launched it, which is another file. Of the Mach-O "
+                  "builds, the C++ ones of Atomic with x86-64 code are read; a later one that hides its script otherwise is not.",
+    },
+    {
         "id": "discord",
         "name": "Discord-webhook grabbers",
         "match": ("Discord-webhook stealer", "Discord webhook"),

@@ -91,7 +91,14 @@ _SKIP_MAGIC = (b"\x89PNG", b"\xff\xd8\xff", b"GIF8", b"BM", b"RIFF", b"wOFF", b"
                b"\x7fELF", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe",
                # Java classes / archives and Python bytecode: their own readers cover them; the deep
                # retries (a 1768.py run each) on every class of a jar cost minutes and find nothing
-               b"\xca\xfe\xba\xbe", b"PK\x03\x04")
+               b"\xca\xfe\xba\xbe", b"PK\x03\x04",
+               # icons, time-zone tables, static libraries and gzip: an installer brings hundreds
+               b"\x00\x00\x01\x00", b"TZif", b"!<arch>", b"\x1f\x8b\x08")
+
+
+def _is_pyc(data: bytes) -> bool:
+    """Compiled Python (magic, CRLF, flags 0-3): an application with its own Python brings ten thousand of them."""
+    return data[2:4] == b"\r\n" and data[4:8] in (b"\x00\x00\x00\x00", b"\x01\x00\x00\x00", b"\x03\x00\x00\x00")
 
 
 def _is_dotnet(data: bytes) -> bool:
@@ -111,7 +118,7 @@ def deep_candidate(data: bytes) -> bool:
     """Objects that get the -x / -e retries even without a config header (each retry is a full
     1768.py run: about a minute on a few MB). Not for .NET assemblies."""
     return (_deep_enabled() and _script() is not None and len(data) <= _deep_max_size()
-            and not data.startswith(_SKIP_MAGIC)
+            and not data.startswith(_SKIP_MAGIC) and not _is_pyc(data)
             and (_is_pe(data) or _binary_like(data)) and not _is_dotnet(data))
 
 

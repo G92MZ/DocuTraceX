@@ -53,6 +53,64 @@ def _pem(der: bytes) -> str:
         + "\n-----END PUBLIC KEY-----"
 
 
+def _evasion_settings(fh):
+    """Same results as dissect's ``iter_find_evasion_settings`` (Cobalt Strike 4.11+ ``transform-obfuscate``), which
+    parses three structures at every byte of the file: 90 % of the time spent on a clean DLL. The conditions
+    are checked here on the whole file at once, and only the offsets that meet them are parsed."""
+    import io
+
+    import numpy as np
+    from dissect.cobaltstrike import obfuscate as ob_mod
+    pos = fh.seek(0, io.SEEK_END)
+    fh.seek(0)
+    data = fh.read()
+    size = min(pos, len(data))
+    hits: list[tuple[int, int]] = []
+    for order, (flags, sizes, length) in enumerate((
+            ((0, 2, 4), 6, 14), ((0, 2, 4, 6), 12, 20))):
+        n = size - length - 16 + 1                         # offsets where both structures fit
+        for a in range(0, max(n, 0), 1 << 20):
+            b = min(n, a + (1 << 20))
+            raw = np.frombuffer(data, dtype=np.uint8, count=b - a + length + 16 - 1, offset=a)
+            m = b - a
+
+            def u16(o, raw=raw, m=m):
+                return raw[o:o + m].astype(np.uint16) | raw[o + 1:o + 1 + m].astype(np.uint16) << 8
+
+            def u32(o, at, raw=raw):
+                return sum(raw[at + o + k].astype(np.int64) << 8 * k for k in range(4))
+            ok = np.ones(m, dtype=bool)
+            for o in flags:
+                ok &= u16(o) <= 1
+            at = np.flatnonzero(ok)
+            if not at.size:
+                continue
+            top, payload = u32(sizes, at), u32(sizes + 4, at)
+            kind, key, original, inner = (u32(length + 4 * k, at) for k in range(4))
+            good = ((kind <= 4) & ((key == 0) | (key >= 8) & (key <= 2048)) & (inner > 0) & (original > 0)
+                    & (payload - 16 - key == inner) & (top >= np.maximum(original, inner)))
+            hits += [(a + int(i), order) for i in at[good]]
+    for i, order in sorted(hits):
+        cls = (ob_mod.StageEvasionSettingsV1, ob_mod.StageEvasionSettingsV2)[order]
+        fh.seek(i)
+        ev = cls(fh)
+        ob = ob_mod.StageObfuscateSettings(fh)
+        offset = fh.tell() - len(ob)
+        if ob_mod.ObfuscatedBeacon._is_valid_obfuscated_stage(ev, ob):
+            yield ev, offset
+
+
+def _faster() -> None:
+    """Use the search above where the installed version has the same function (and numpy is there)."""
+    try:
+        import numpy  # noqa: F401
+        from dissect.cobaltstrike import obfuscate, stage
+        if hasattr(stage, "iter_find_evasion_settings") and hasattr(obfuscate, "StageEvasionSettingsV2"):
+            stage.iter_find_evasion_settings = _evasion_settings
+    except Exception:  # noqa: BLE001  (another version of the library: its own search)
+        pass
+
+
 def main() -> None:
     logging.basicConfig(level=logging.ERROR)
     path, all_xor = sys.argv[1], sys.argv[2:3] == ["1"]
@@ -61,6 +119,7 @@ def main() -> None:
     except Exception as exc:  # noqa: BLE001
         print(json.dumps({"status": "not_installed", "error": str(exc)}))
         return
+    _faster()
     try:
         from importlib.metadata import version
         lib = version("dissect.cobaltstrike")

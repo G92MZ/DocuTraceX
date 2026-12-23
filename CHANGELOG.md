@@ -1,4 +1,4 @@
-## 1.440.0 — 2026-12-23 (#569)
+## 1.441.0 — 2026-12-23 (#571)
 
 **Dynamic: Python and Lua scripts no longer stop at what the sandbox lacks**
 
@@ -6,6 +6,22 @@
 - `Crypto` and `cryptography` work for real: settings and payloads are decrypted, with the key and the IV in the trace.
 - Requests are answered "200, empty" instead of failing: their addresses and bodies, mails and what goes through sockets are recorded. Nothing leaves the sandbox.
 - System questions (`whoami`, `systeminfo`, screen, memory, folders, registry) get the answers of an ordinary computer. No new image needed.
+
+## 1.440.0 — 2026-12-23 (#570)
+
+**macOS stealers: Atomic (AMOS) and MacSync are recognised, and their address is read**
+
+- In the AppleScript ones, the C2 tab shows where what they take is sent, the trojanised wallets they download, the build, the version and the API key.
+- In the C++ builds of Atomic, the address is in strings that only exist when the program runs: they are now rebuilt from its code, without running it.
+- New family card, with what to look for on the Mac. Needs `capstone` (installed with the update; without it the family is still named).
+
+## 1.439.1 — 2026-12-23 (#569)
+
+**Bundles with many binaries and large installers finish, in a fraction of the time and memory**
+
+- Cobalt Strike search: each clean DLL takes seconds instead of up to two minutes. The results are the same.
+- An installer that brings its own Python no longer spends the C2 step on thousands of compiled Python files, icons and time-zone tables.
+- Batch files whose variables name themselves no longer fill the memory: one 67 MB installer needed over 6 GB and now stays under 1 GB.
 
 ## 1.439.0 — 2026-12-23 (#568)
 
