@@ -254,7 +254,7 @@ def _decodings(s: bytes, keys: list[tuple[str, bytes]]) -> Iterable[tuple[str, b
                 dec = base64.b64decode(text[:len(text) // 4 * 4])
                 yield f"{label}Base64", dec
                 if dec[:1] == b"\x78" or dec[:2] == b"\x1f\x8b":
-                    yield f"{label}Base64 + zlib/gzip", zlib.decompressobj(47).decompress(dec)
+                    yield f"{label}Base64 + zlib/gzip", zlib.decompressobj(47).decompress(dec, 256 * 1024 * 1024)
             except (binascii.Error, zlib.error, ValueError):
                 pass
         # zero runs in XOR-ed data = padding holes: wrong stream (the image's own trailing padding does not count)

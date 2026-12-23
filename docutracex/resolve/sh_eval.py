@@ -35,6 +35,7 @@ MAX_STEPS = 400_000
 MAX_SECONDS = 20.0
 MAX_LOOP = 100_000
 MAX_DEPTH = 12
+MAX_NESTED = 40       # $( ... $( ... ) ... ) inside one another
 MAX_OUT = 64 * 1024 * 1024
 
 _SHELLS = {"sh", "bash", "dash", "zsh", "ash", "ksh", "busybox"}
@@ -122,26 +123,17 @@ def _strip_quoted(s: str) -> str:
     return re.sub(r"'[^']*'|\"(?:\\.|[^\"\\])*\"", "''", s)
 
 
+_QUOTES = re.compile(r"""\\.|(?:^|(?<=[ \t;]))\#|'[^']*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|(['"`])""", re.DOTALL)
+
+
 def _open_quote(s: str) -> bool:
-    q = None
-    i = 0
-    while i < len(s):
-        c = s[i]
-        if q is None:
-            if c == "\\":
-                i += 2
-                continue
-            if c == "#" and (i == 0 or s[i - 1] in " \t;"):
-                return False
-            if c in "'\"`":
-                q = c
-        elif c == q:
-            q = None
-        elif c == "\\" and q != "'":
-            i += 2
-            continue
-        i += 1
-    return q is not None
+    """A quote opened and not closed (before the first comment)."""
+    for m in _QUOTES.finditer(s):
+        if m.group(0) == "#":
+            return False
+        if m.group(1):
+            return True
+    return False
 
 
 _OPEN = re.compile(r"(?:^|[\s;&|(])(if|for|while|until|case|function)\b|\{\s*$|\(\)\s*\{|\$\(|\{(?=\s)")
@@ -192,6 +184,8 @@ class Interp:
 
     # -- programs ------------------------------------------------------------------------------------
     def run(self, src: str, stdin: Any = None) -> Any:
+        if time.monotonic() - self.t0 > MAX_SECONDS:      # reading a long command line takes time too
+            raise Limit("time")
         out: list = []
         for text_, ln in split_commands(src):
             self.line = ln if self.depth == 0 else self.line
@@ -940,6 +934,8 @@ class Interp:
                         continue
                     if s[j] == "$" or s[j] == "`":
                         k, val, r, u = self.dollar(s, j)
+                        if k == j:                       # a lone "$": as it is
+                            k, val = j + 1, s[j]
                         buf.append(val)
                         recipe = recipe or r
                         unk = unk or u
@@ -995,6 +991,8 @@ class Interp:
         return i, "", (), ""
 
     def subst(self, body: str) -> tuple[str, tuple, str]:
+        if self.depth > MAX_NESTED:
+            return "", (), ""
         self.depth += 1
         try:
             o = self.run(body)

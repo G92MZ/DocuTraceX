@@ -187,7 +187,7 @@ def compressed(data: bytes, skip: list[tuple[int, int]] | None = None) -> list[d
                     if not d.eof:
                         continue
                 elif kind == "xz":
-                    d = lzma.LZMADecompressor()
+                    d = lzma.LZMADecompressor(memlimit=512 * 1024 * 1024)
                     raw = d.decompress(chunk, 4 << 20)
                     used = len(chunk) - len(d.unused_data)
                 elif kind == "bzip2":

@@ -49,22 +49,20 @@ _B64_ONLY = re.compile(rb"^[A-Za-z0-9+/\r\n]+={0,2}\s*$")
 def unwrap(b: bytes) -> tuple[bytes, list[str]]:
     """Compression / Base64 layers around a payload: (innermost, ["gzip", …])."""
     import base64
-    import bz2
-    import gzip
-    import lzma
-    import zlib
+
+    from .. import inflate
     chain: list[str] = []
     for _ in range(MAX_LAYERS):
         nxt, how = None, ""
         try:
             if b[:2] == b"\x1f\x8b":
-                nxt, how = gzip.decompress(b), "gzip"
+                nxt, how = inflate.ungzip(b), "gzip"
             elif b[:1] == b"\x78" and b[1:2] in (b"\x01", b"\x5e", b"\x9c", b"\xda"):
-                nxt, how = zlib.decompress(b), "zlib"
+                nxt, how = inflate.unzlib(b), "zlib"
             elif b[:6] == b"\xfd7zXZ\x00":
-                nxt, how = lzma.decompress(b), "xz"
+                nxt, how = inflate.unlzma(b), "xz"
             elif b[:3] == b"BZh":
-                nxt, how = bz2.decompress(b), "bzip2"
+                nxt, how = inflate.unbz2(b), "bzip2"
             elif b[:4] == b"\x28\xb5\x2f\xfd":
                 try:
                     import zstandard

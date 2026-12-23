@@ -1704,7 +1704,7 @@ def _lzma(b: bytes) -> bytes | None:
         if size > MAX_ARRAY and size != 0xFFFFFFFFFFFFFFFF:
             continue
         try:
-            out = lzma.LZMADecompressor(format=lzma.FORMAT_ALONE).decompress(head + body, max_length=MAX_ARRAY)
+            out = lzma.LZMADecompressor(format=lzma.FORMAT_ALONE, memlimit=512 * 1024 * 1024).decompress(head + body, max_length=MAX_ARRAY)
         except lzma.LZMAError:
             continue
         if out and (size == 0xFFFFFFFFFFFFFFFF or len(out) == size):

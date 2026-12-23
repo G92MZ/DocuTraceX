@@ -861,7 +861,7 @@ class Interp:  # noqa: PLR0904
         for st in stmts:
             if st[0] == "proc":
                 _, _line, name, params, body, is_func = st
-                self.procs[name.lower()] = Proc(name, params, body, is_func, self.source)
+                self.procs[str(name).lower()] = Proc(name, params, body, is_func, self.source)
             elif st[0] == "class":
                 self.hoist([s for s in st[3] if s[0] == "proc"])
 

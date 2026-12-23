@@ -47,3 +47,4 @@ Thumbs.db
 /site/
 /data/
 .benign_cache/
+/fuzz-found/

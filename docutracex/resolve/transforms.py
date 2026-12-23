@@ -381,7 +381,7 @@ def unlzma(data: bytes | str) -> bytes:
     d = as_bytes(data)
     for fmt in (lzma.FORMAT_XZ, lzma.FORMAT_ALONE):
         try:
-            dec = lzma.LZMADecompressor(format=fmt)
+            dec = lzma.LZMADecompressor(format=fmt, memlimit=512 * 1024 * 1024)
             out = dec.decompress(d, max_length=MAX_OUT + 1)
             _bound(len(out))
             return out
@@ -408,11 +408,21 @@ def brotli_decompress(data: bytes | str) -> bytes:
     except ImportError as exc:
         raise TransformError("brotli is not installed") from exc
     try:
-        out = brotli.decompress(as_bytes(data))
+        d, out, piece = brotli.Decompressor(), bytearray(), as_bytes(data)
+        while True:
+            try:
+                out += d.process(piece, output_buffer_limit=MAX_OUT + 1 - len(out))
+            except TypeError:                          # brotli < 1.2 has no limit
+                out += d.process(piece)
+            if len(out) > MAX_OUT or d.is_finished() or getattr(d, "can_accept_more_data", lambda: True)():
+                break
+            piece = b""
     except Exception as exc:  # noqa: BLE001
         raise TransformError(f"not brotli ({exc})") from exc
     _bound(len(out))
-    return out
+    if not d.is_finished():
+        raise TransformError("truncated brotli")
+    return bytes(out)
 
 
 def lznt1(data: bytes | str) -> bytes:

@@ -32,6 +32,8 @@ import re
 import zlib
 from typing import Any, Callable
 
+from .. import inflate
+
 _MAX_PASSES = 30
 _MAX_BYTES = 2_000_000
 
@@ -357,7 +359,7 @@ def _t_decompress(code: str) -> tuple[str, int]:
         nonlocal n
         try:
             raw = base64.b64decode(re.sub(r"\s+", "", _lit_value(m.group(2))) + "===")
-            raw = zlib.decompress(raw, -15 if m.group(1).lower() == "deflate" else 31)
+            raw = inflate.unzlib(raw, -15 if m.group(1).lower() == "deflate" else 31)
         except (binascii.Error, ValueError, zlib.error):
             return m.group(0)
         text = _bytes_text(raw)
@@ -379,7 +381,7 @@ def _t_decompress(code: str) -> tuple[str, int]:
             continue
         try:
             raw = base64.b64decode(re.sub(r"\s+", "", _lit_value(am.group(2))) + "===")
-            raw = zlib.decompress(raw, -15 if sm.group(1).lower() == "deflate" else 31)
+            raw = inflate.unzlib(raw, -15 if sm.group(1).lower() == "deflate" else 31)
         except (binascii.Error, ValueError, zlib.error):
             continue
         text = _bytes_text(raw)

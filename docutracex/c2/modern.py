@@ -23,11 +23,12 @@ from __future__ import annotations
 
 import base64
 import binascii
-import gzip
 import re
 import struct
+import zlib
 from typing import Any
 
+from .. import inflate
 from .dotnet_rats import _is_host, user_strings
 from .remcos import rc4
 from .stealers import _ksa, _rc4_prefix, native_strings
@@ -484,9 +485,9 @@ def pure(data: bytes, strings: list[str] | None = None) -> dict[str, Any] | None
         if not raw or raw[:2] != b"\x1f\x8b":
             continue
         try:
-            msg = gzip.decompress(raw)
+            msg = inflate.ungzip(raw, 16 * 1024 * 1024)
             fields = protobuf(msg)
-        except (OSError, EOFError, ValueError):
+        except (OSError, EOFError, ValueError, zlib.error):
             continue
         texts = [(k, v) for k, v in fields if isinstance(v, str) and v]
         hosts = [v for _, v in texts if _is_host(v.split(":")[0]) and "." in v]

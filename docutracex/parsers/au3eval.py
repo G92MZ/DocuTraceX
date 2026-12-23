@@ -259,6 +259,8 @@ def _num(v: str) -> int | float:
         return n - (1 << 32) if len(v) <= 10 and n >= 1 << 31 else n   # 0xFFFFFFFF is -1 in AutoIt
     if any(c in v for c in ".eE"):
         return float(v)
+    if len(v) > 4000:                                    # longer than Python reads: AutoIt has a double there
+        return float("inf")
     n = int(v)
     # a 32-bit token printed unsigned by the decompiler: 4294967196 is -100 in the compiled script
     return n - (1 << 32) if (1 << 31) <= n < (1 << 32) else n

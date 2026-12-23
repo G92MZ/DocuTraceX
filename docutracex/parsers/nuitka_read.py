@@ -80,8 +80,8 @@ def _unzstd(data: bytes, limit: int) -> bytes:
         d = mod.ZstdDecompressor().decompressobj()
         pos = 0
         while pos < len(data) and not d.eof and len(out) < limit:
-            out += d.decompress(data[pos:pos + (1 << 20)])
-            pos += 1 << 20
+            out += d.decompress(data[pos:pos + 2048])
+            pos += 2048
         if not d.eof:
             break
         data = d.unused_data + data[pos:]
