@@ -232,6 +232,10 @@ _DOCWRITE = re.compile(
 )
 
 
+_GLOBAL_THIS = re.compile(r"\s*return\s*(?:this|\(\s*function\s*\(\s*\)\s*\{\s*\}\s*\.constructor\(\s*([\"'])return this\1\s*\)\(\s*\)\s*\))\s*;?\s*$")
+_RETURNS = re.compile(r"\s*return\b\s*([^;]+?)\s*;?\s*$")
+
+
 def _t_unwrap_exec(code: str) -> tuple[str, int]:
     """Replace ``eval('code')`` / ``Function('code')()`` / ``setTimeout('code')``
     / ``document.write('code')`` with the string value as code — unfolding one
@@ -243,6 +247,12 @@ def _t_unwrap_exec(code: str) -> tuple[str, int]:
         nonlocal n
         n += 1
         inner = _lit_value(m.group("str"))
+        end = ";" if m.group(0).endswith(";") else ""
+        if _GLOBAL_THIS.match(inner):        # obfuscator.io's way to reach the global object: not a layer
+            return "globalThis" + end
+        value = _RETURNS.match(inner)
+        if value and m.re is _FUNC and code[:m.start()].rstrip()[-1:] in ("=", "(", ",", ":", "?"):
+            return f"({value.group(1)}){end}"           # x = Function('return y')()
         return "\n" + inner + "\n"
 
     for rx in (_EXEC, _FUNC, _TIMER, _DOCWRITE):
@@ -422,6 +432,7 @@ def detect_schemes(code: str) -> list[str]:
 
 # --- driver -------------------------------------------------------------------
 
+from .js_obfio import look as _obfio_look  # noqa: E402
 from .js_obfio import transforms as _obfio_transforms
 
 # javascriptobfuscator.com "shuffle" strings: ``var _$_ab12=(_$af123)("<shuffled>",<seed>);`` and a
@@ -522,6 +533,7 @@ def deobfuscate(code: str, *, max_passes: int = _MAX_PASSES,
     layers: list[dict[str, Any]] = []
     methods: list[str] = []
     schemes = detect_schemes(cur)
+    _obfio_look(cur)
     # A large input is still processed; the cap only stops runaway *growth*.
     cap = max(max_bytes, len(original) + 1)
 

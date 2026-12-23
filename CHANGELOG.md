@@ -1,3 +1,12 @@
+## 1.424.0 — 2026-12-23 (#547)
+
+**JavaScript from obfuscator.io comes back whole, whatever version made it**
+
+- Measured against the real obfuscator (8 versions, 690 scripts): no string is lost any more and the recovered script is always valid JavaScript that does the same as the original.
+- Fixed: part of the script dropped or left broken when the program shared a parenthesis with the string rotator, stray characters at the end of base64/RC4 strings, and scripts replaced by a lone `return this`.
+- New: wrappers that keep their offsets and keys in objects, indexes written as text, wrappers declared as `var x = function`, and scripts with short names (`a`, `b`, `c`).
+- If the string table cannot be put in order, the calls stay as they are instead of showing the wrong strings.
+
 ## 1.423.0 — 2026-12-23 (#546)
 
 **`validate_samples.py` opens MalwareBazaar zips as they are downloaded**
