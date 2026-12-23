@@ -119,6 +119,15 @@ downloaded and refreshed weekly (C2 view → *Family YARA rules* → *Refresh no
   `psutil` installed, a job also waits (up to 10 min) while less than
   `DOCUTRACEX_HEAVY_MIN_FREE_MB` (default **1500**) of RAM is free.
 
+## HTTPS
+
+The service uses HTTPS on the network with a certificate of its own: see
+[HTTPS and its certificate](https.md). The variables, for services and scripts:
+
+- `DOCUTRACEX_TLS`: `auto` (default), `on` (HTTPS also on `127.0.0.1`) or `off`.
+- `DOCUTRACEX_TLS_CERT`, `DOCUTRACEX_TLS_KEY`: a certificate of yours and its key.
+- `DOCUTRACEX_TRUSTED_PROXY`: address of a reverse proxy whose `X-Forwarded-*` headers count.
+
 ## Web service on Windows
 
 - The service runs on asyncio's **Selector** loop on Windows: the default (Proactor) stops

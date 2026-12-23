@@ -9004,6 +9004,24 @@ function setupTabs() {
   });
 }
 
+// Settings → Network → HTTPS certificate
+async function loadTls() {
+  const el = document.getElementById("tls-line");
+  if (!el) return;
+  const t = await fetch("/api/settings/tls").then((r) => r.json()).catch(() => null);
+  if (!t) return;
+  const now = location.protocol === "https:" ? "This page came over <b>HTTPS</b>." : "This page came over plain <b>HTTP</b>.";
+  el.innerHTML = t.local_ca
+    ? `${now} DocuTraceX serves a certificate of its own, issued by a CA made on this installation: a computer warns
+       until it trusts that CA. <a class="btn btn-ghost btn-sm" href="/api/settings/tls/ca.crt">Download ca.crt</a>
+       <a href="https://g92mz.github.io/DocuTraceX/https/" target="_blank" rel="noopener noreferrer">How to trust it</a>
+       <br>SHA-256 of the CA (compare it with the console's before trusting it):
+       <br><span class="mono">${escapeHtml(t.fingerprint)}</span>
+       <br>Certificate for ${escapeHtml([...t.names, ...t.ips].join(", "))}, until ${escapeHtml((t.until || "").slice(0, 10))} (renewed on start).`
+    : `${now} ${t.mode === "own certificate given" ? "It uses the certificate given with <span class=\"mono\">--cert</span>."
+      : "There is no certificate: it is made when DocuTraceX listens on the network."}`;
+}
+
 // "Expand all" / "Collapse all": data-details-open|close = the <details> to act on, data-within =
 // the block around the button (the page allows no inline handlers)
 document.addEventListener("click", (ev) => {
@@ -9024,6 +9042,7 @@ pollDiagRetry(); // resume showing a retry that is still running (e.g. after a r
 setupTabs();
 setupYara();
 setupSettings();
+loadTls();
 setupAi();
 setupMlHex();
 setupCases();

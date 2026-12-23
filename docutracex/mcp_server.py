@@ -6,13 +6,13 @@ language without going through the web app:
 
     python -m docutracex.mcp_server                                  # stdio (the client starts it)
     python -m docutracex.mcp_server --http                           # http://127.0.0.1:8001/mcp
-    python -m docutracex.mcp_server --http --host 0.0.0.0 --port 8001  # reachable from other machines
+    python -m docutracex.mcp_server --http --host 0.0.0.0 --port 8001  # https, from other machines
 
 Over HTTP (MCP "streamable HTTP") the endpoint is ``/mcp`` and every request
 needs ``Authorization: Bearer <token>``: the token is generated on first use
 (``config/mcp_token.txt``), shown in the app's AI -> MCP tab (where the admin
 regenerates it) and printed by ``python -m docutracex.users mcp-token``. Bound
-to a non-loopback address, the SDK's DNS-rebinding protection is turned off so
+to a non-loopback address it serves HTTPS with the web app's certificate (``certs.py``; clients must trust its CA), and the SDK's DNS-rebinding protection is turned off so
 clients can reach it by IP or host name.
 
 It reads the same ``cases/`` folder as the web app (``DOCUTRACEX_CASES_DIR``
@@ -258,12 +258,20 @@ def run_http(server, host: str = "127.0.0.1", port: int = 8001) -> None:
 
     from . import users
     users.mcp_token()                                # created on first use
+    from . import certs
+    try:
+        plan = certs.plan(host)                      # the same certificate as the web app
+    except certs.TLSError as exc:
+        raise SystemExit(f"HTTPS: {exc}") from exc
+    if plan.note:
+        print(f"HTTPS: {plan.note}", file=sys.stderr, flush=True)
+    host = plan.host
     shown = "127.0.0.1" if host in ("0.0.0.0", "::") else host
-    print(f"DocuTraceX MCP over HTTP: http://{shown}:{port}/mcp\n"
+    print(f"DocuTraceX MCP over HTTP: {plan.scheme}://{shown}:{port}/mcp\n"
           "Clients must send 'Authorization: Bearer <token>'. The token is in AI -> MCP (web app), in\n"
           "config/mcp_token.txt, or: python -m docutracex.users mcp-token", file=sys.stderr, flush=True)
     from .winloop import uvicorn_loop
-    uvicorn.run(http_app(server, host), host=host, port=port, log_level="info", loop=uvicorn_loop())
+    uvicorn.run(http_app(server, host), port=port, log_level="info", loop=uvicorn_loop(), **plan.uvicorn())
 
 
 def main(argv: list[str] | None = None) -> None:

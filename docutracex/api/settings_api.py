@@ -5,10 +5,29 @@ from __future__ import annotations
 import asyncio
 
 from fastapi import APIRouter, Body, HTTPException
+from fastapi.responses import Response
 
 from .. import appsettings
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
+
+
+@router.get("/tls")
+async def tls_info() -> dict:
+    """The HTTPS certificate served and the fingerprint of the local CA (certs.py)."""
+    from .. import certs
+    return certs.info()
+
+
+@router.get("/tls/ca.crt")
+async def tls_ca() -> Response:
+    """The local CA's certificate (public), to trust it on the other computers."""
+    from .. import certs
+    p = certs.folder() / "ca.crt"
+    if not p.is_file():
+        raise HTTPException(status_code=404, detail="There is no local CA: DocuTraceX is not serving a certificate of its own.")
+    return Response(p.read_bytes(), media_type="application/x-x509-ca-cert",
+                    headers={"Content-Disposition": 'attachment; filename="docutracex-ca.crt"'})
 
 
 @router.get("/analysis")
