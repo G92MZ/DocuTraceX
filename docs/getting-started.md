@@ -120,13 +120,12 @@ them. Use the [backup of the configuration](configuration.md#backup-of-the-confi
 The **Reputation** tab asks VirusTotal, MalwareBazaar and AbuseIPDB what they know about a case's hashes (the file and
 each component), domains, IPs and URLs. Indicators are only **looked up, never uploaded**, directly from this machine to the services' APIs (tick the option
 in Settings to go through the proxy instead). Set the keys once in
-**Settings → Threat intelligence**:
+**Settings → [API keys](configuration.md#api-keys)**:
 
 - **VirusTotal**: your API key ([virustotal.com → API key](https://www.virustotal.com/gui/my-apikey)). A free key is
   paced below its quota (3 lookups a minute, 450 a day) and is for personal, non-commercial use; tick *Premium /
   enterprise key* for your organisation's key.
-- **MalwareBazaar**: uses the free abuse.ch Auth-Key set under **Settings → Email intelligence**
-  ([auth.abuse.ch](https://auth.abuse.ch/)), the same one as the URLhaus list.
+- **MalwareBazaar**: the free **abuse.ch** key ([auth.abuse.ch](https://auth.abuse.ch/)), the same one as the URLhaus list.
 - **AbuseIPDB**: your API key ([abuseipdb.com → API](https://www.abuseipdb.com/account/api)); IPs only.
 
 Then go to **Reputation**, pick a case and press **Look up** (or tick *Look every new case up when its analysis ends*).

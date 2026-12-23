@@ -576,7 +576,7 @@ def start(root: Path | None, *, force: bool = False, extra: list[str] | None = N
     indicators. In the background, one run per case (and one case-less run) at a time."""
     k = keys()
     if not any(k.values()):
-        raise ValueError("no reputation key is set (Settings → Threat intelligence)")
+        raise ValueError("no reputation key is set (Settings → API keys)")
     mine, bad = manual_items(extra or [])
     if root is None and not mine:
         raise ValueError("no indicator to look up" + (f" ({len(bad)} line(s) are no hash, IP, domain or URL)"

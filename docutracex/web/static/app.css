@@ -1121,6 +1121,9 @@ tr.reg-sus td { background: color-mix(in srgb, var(--bad, #e5534b) 8%, transpare
 .settings-card .hint-line { margin-top: 6px; }
 .settings-card .settings-grid { max-width: none; }
 .settings-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.key-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 4px; }
+.key-row input { flex: 1 1 220px; min-width: 0; }
+.key-card .settings-card-title .badge { margin-left: 6px; }
 .settings-row .yara-path-input { flex: 1 1 320px; }
 .settings-scroll { max-height: 360px; overflow: auto; margin-top: 6px; }
 @media (min-width: 1500px) {

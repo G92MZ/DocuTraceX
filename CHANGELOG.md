@@ -1,3 +1,10 @@
+## 1.438.0 — 2026-12-23 (#567)
+
+**All the API keys in one place**
+
+- **Settings → API keys** has abuse.ch (MalwareBazaar and URLhaus), VirusTotal and AbuseIPDB together, each saying whether it is set. The abuse.ch key was hidden under the reputation lists.
+- A **Remove** button deletes a key; pressing Save with the box empty no longer does.
+
 ## 1.437.3 — 2026-12-23 (#566)
 
 **No catalogue is downloaded through your proxy any more**

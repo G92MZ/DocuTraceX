@@ -561,7 +561,7 @@
           <h2>Settings</h2>
           <span id="settings-status" class="status"></span>
         </div>
-        <nav class="settings-nav"><a href="#set-network" class="btn btn-ghost btn-sm" data-settings-jump="set-network">Network</a> <a href="#set-org" class="btn btn-ghost btn-sm" data-settings-jump="set-org">Your organisation</a> <a href="#set-intel" class="btn btn-ghost btn-sm" data-settings-jump="set-intel">Threat intelligence</a> <a href="#set-email" class="btn btn-ghost btn-sm" data-settings-jump="set-email">Email intelligence</a> <a href="#set-rules" class="btn btn-ghost btn-sm" data-settings-jump="set-rules">Detection rules</a> <a href="#set-data" class="btn btn-ghost btn-sm" data-settings-jump="set-data">Data</a></nav>
+        <nav class="settings-nav"><a href="#set-network" class="btn btn-ghost btn-sm" data-settings-jump="set-network">Network</a> <a href="#set-keys" class="btn btn-ghost btn-sm" data-settings-jump="set-keys">API keys</a> <a href="#set-org" class="btn btn-ghost btn-sm" data-settings-jump="set-org">Your organisation</a> <a href="#set-email" class="btn btn-ghost btn-sm" data-settings-jump="set-email">Email intelligence</a> <a href="#set-rules" class="btn btn-ghost btn-sm" data-settings-jump="set-rules">Detection rules</a> <a href="#set-data" class="btn btn-ghost btn-sm" data-settings-jump="set-data">Data</a></nav>
         <p class="admin-only-note hint-line">Only the admin can change these settings: they affect every user.</p>
         <fieldset class="plain" data-admin-only>
         <section class="settings-group" id="set-network">
@@ -636,6 +636,55 @@
           <span id="tlds-msg" class="status"></span></div>
           </div>
         </section>
+        <section class="settings-group" id="set-keys">
+          <h3 class="settings-group-title">API keys</h3>
+          <p class="hint-line">All optional. They are kept only in this installation (encrypted on Windows) and never shown again once saved.
+            Hashes, domains, IPs and URLs are <b>looked up, never uploaded</b>. The key of the AI goes in the <b>AI</b> tab and stays in your browser.</p>
+          <div class="settings-card key-card" id="set-abusech">
+            <h4 class="settings-card-title">abuse.ch <span id="abusech-key-state" class="badge badge-muted">…</span></h4>
+            <p class="hint-line"><b>MalwareBazaar</b> in the Reputation tab (files), and the <b>URLhaus</b> list straight from abuse.ch instead of a mirror. One free key for both. <a href="https://auth.abuse.ch/" target="_blank" rel="noopener noreferrer">Get it at auth.abuse.ch</a></p>
+            <div class="key-row">
+              <input id="abusech-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the key" aria-label="abuse.ch key">
+              <button id="abusech-save" class="btn btn-primary btn-sm" type="button">Save</button>
+              <button id="abusech-key-remove" class="btn btn-ghost btn-sm" type="button" hidden>Remove</button>
+            </div>
+            <span id="abusech-key-msg" class="status"></span>
+          </div>
+          <div class="settings-card key-card" id="set-vt">
+            <h4 class="settings-card-title">VirusTotal <span id="vt-key-state" class="badge badge-muted">…</span></h4>
+            <p class="hint-line">Files, domains, IPs and URLs in the Reputation tab. <a href="https://www.virustotal.com/gui/my-apikey" target="_blank" rel="noopener noreferrer">Your API key</a></p>
+            <div class="key-row">
+              <input id="vt-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the key" aria-label="VirusTotal key">
+              <button id="vt-key-save" class="btn btn-primary btn-sm" type="button">Save</button>
+              <button id="vt-key-remove" class="btn btn-ghost btn-sm" type="button" hidden>Remove</button>
+            </div>
+            <span id="vt-key-msg" class="status"></span>
+            <p class="hint-line"><label><input id="vt-premium" type="checkbox"> Premium / enterprise key: no pacing
+              (unticked: 3 lookups a minute and 450 a day, below the free key's 4 / 500). The free public API is for personal,
+              non-commercial use; at work use your organisation's key.</label></p>
+          </div>
+          <div class="settings-card key-card" id="set-abuseipdb">
+            <h4 class="settings-card-title">AbuseIPDB <span id="abuseipdb-key-state" class="badge badge-muted">…</span></h4>
+            <p class="hint-line">IPs in the Reputation tab (1,000 checks a day on the free plan). <a href="https://www.abuseipdb.com/account/api" target="_blank" rel="noopener noreferrer">Your API key</a></p>
+            <div class="key-row">
+              <input id="abuseipdb-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the key" aria-label="AbuseIPDB key">
+              <button id="abuseipdb-key-save" class="btn btn-primary btn-sm" type="button">Save</button>
+              <button id="abuseipdb-key-remove" class="btn btn-ghost btn-sm" type="button" hidden>Remove</button>
+            </div>
+            <span id="abuseipdb-key-msg" class="status"></span>
+          </div>
+          <div class="settings-card" id="set-rep-auto">
+            <h4 class="settings-card-title">When and how they are used in Reputation</h4>
+            <p class="hint-line">Private / documentation IPs, reserved names, trusted services and your organisation's domains are never sent.
+              Answers are cached for a day.</p>
+            <div class="hint-line"><label><input id="rep-auto" type="checkbox"> Look every new case up when its analysis ends
+              (unticked: only when you press "Look up" in the Reputation tab)</label>
+              <span id="rep-auto-msg" class="status"></span></div>
+            <div class="hint-line"><label><input id="rep-proxy" type="checkbox"> Send the lookups through the proxy set under
+              Network (unticked: directly from this machine — only if your network reaches the Internet through a proxy)</label>
+              <span id="rep-proxy-msg" class="status"></span></div>
+          </div>
+        </section>
         <section class="settings-group" id="set-org">
           <h3 class="settings-group-title">Your organisation</h3>
           <p class="hint-line">What is yours (weighs the most in spoofing and look-alikes) and what is a well-known provider.</p>
@@ -674,46 +723,6 @@
           <span id="trusted-msg" class="status"></span></div>
           </div>
         </section>
-        <section class="settings-group" id="set-intel">
-          <h3 class="settings-group-title">Threat intelligence</h3>
-          <p class="hint-line">Keys for the Reputation tab: hashes, domains, IPs and URLs of a case are <b>looked up</b>
-            (never uploaded) in the services' APIs, directly from this machine (the sample's servers are never contacted). Indicators that say nothing or should not leave
-            (private / documentation IPs, reserved names, trusted services, your organisation's domains) are skipped.
-            Answers are cached for a day. Keys are stored only in this installation.</p>
-          <div class="settings-card" id="set-vt">
-            <h4 class="settings-card-title">VirusTotal</h4>
-        <div class="hint-line">API key (<a href="https://www.virustotal.com/gui/my-apikey" target="_blank" rel="noopener noreferrer">your
-          API key</a>; files, domains, IPs, URLs):
-          <input id="vt-key" type="password" autocomplete="off" spellcheck="false" placeholder="not set" style="width:26em">
-          <button id="vt-key-save" class="btn btn-ghost btn-sm" type="button">Save</button>
-          <span id="vt-key-msg" class="status"></span></div>
-        <div class="hint-line"><label><input id="vt-premium" type="checkbox"> Premium / enterprise key: no pacing
-          (unticked: 3 lookups a minute and 450 a day, below the free key's 4 / 500). The free public API is for personal,
-          non-commercial use; at work use your organisation's key.</label></div>
-          </div>
-          <div class="settings-card" id="set-mb">
-            <h4 class="settings-card-title">MalwareBazaar</h4>
-        <div class="hint-line">Uses the abuse.ch Auth-Key set under Email intelligence → Reputation lists (the same free key
-          as URLhaus): <span id="mb-key-state" class="status"></span></div>
-          </div>
-          <div class="settings-card" id="set-abuseipdb">
-            <h4 class="settings-card-title">AbuseIPDB</h4>
-        <div class="hint-line">API key (<a href="https://www.abuseipdb.com/account/api" target="_blank" rel="noopener noreferrer">your
-          API key</a>; IPs, 1,000 checks a day on the free plan):
-          <input id="abuseipdb-key" type="password" autocomplete="off" spellcheck="false" placeholder="not set" style="width:26em">
-          <button id="abuseipdb-key-save" class="btn btn-ghost btn-sm" type="button">Save</button>
-          <span id="abuseipdb-key-msg" class="status"></span></div>
-          </div>
-          <div class="settings-card" id="set-rep-auto">
-            <h4 class="settings-card-title">When and how to look up</h4>
-        <div class="hint-line"><label><input id="rep-auto" type="checkbox"> Look every new case up when its analysis ends
-          (unticked: only when you press "Look up" in the Reputation tab)</label>
-          <span id="rep-auto-msg" class="status"></span></div>
-        <div class="hint-line"><label><input id="rep-proxy" type="checkbox"> Send the lookups through the proxy set under
-          Network (unticked: directly from this machine — only if your network reaches the Internet through a proxy)</label>
-          <span id="rep-proxy-msg" class="status"></span></div>
-          </div>
-        </section>
         <section class="settings-group" id="set-email">
           <h3 class="settings-group-title">Email intelligence</h3>
           <p class="hint-line">Lists and lookups the email rules use.</p>
@@ -724,13 +733,8 @@
           <button id="mailintel-refresh" class="btn btn-ghost btn-sm" type="button">Refresh now</button>
           <span id="mailintel-msg" class="status"></span></div>
         <div id="mailintel-table"></div>
-        <div class="hint-line">abuse.ch Auth-Key for URLhaus (optional — without it, or if abuse.ch is blocked, the
-          malware-filter mirror of the URLhaus online hosts is used; free: sign in at
-          <a href="https://auth.abuse.ch/" target="_blank" rel="noopener noreferrer">auth.abuse.ch</a> and copy the key;
-          stored only in this installation):
-          <input id="abusech-key" type="password" autocomplete="off" spellcheck="false" placeholder="not set" style="width:22em">
-          <button id="abusech-save" class="btn btn-ghost btn-sm" type="button">Save &amp; download</button>
-          <span id="abusech-msg" class="status"></span></div>
+        <div class="hint-line">URLhaus comes from a mirror, or straight from abuse.ch with a free key:
+          <a href="#set-abusech" data-settings-jump="set-abusech">API keys → abuse.ch</a>.</div>
           </div>
           <div class="settings-card" id="set-m365">
             <h4 class="settings-card-title">Microsoft 365 tenants</h4>
