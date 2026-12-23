@@ -350,6 +350,7 @@ class Win:
         return _ANSWERS.get(key)
 
     exe = "C:\\Users\\user\\Downloads\\program.exe"
+    root = reply = ""                                    # PowerShell: its private folder, and the text of an answer
 
     def save(self) -> None:
         p = os.path.join(self.out, "events.json")
@@ -1093,13 +1094,21 @@ class _Any:
     __ror__ = __and__ = __rand__ = __or__
 
 
-def _compat():
-    """pycompat.py, sent next to this file: what a script imports and the sandbox lacks."""
+_LOADED: dict = {}
+
+
+def _sibling(name: str):
+    """A file sent next to this one (pycompat.py: Python, Lua and the answers of commands; psmock.py: PowerShell)."""
     import importlib.util
-    spec = importlib.util.spec_from_file_location("dtx_pycompat", os.path.join(os.path.dirname(os.path.abspath(__file__)), "pycompat.py"))
-    m = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(m)
-    return m
+    if name not in _LOADED:
+        spec = importlib.util.spec_from_file_location("dtx_" + name, os.path.join(os.path.dirname(os.path.abspath(__file__)), name + ".py"))
+        m = _LOADED[name] = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+    return _LOADED[name]
+
+
+def _compat():
+    return _sibling("pycompat")
 
 
 class PyWindows:
@@ -2133,11 +2142,15 @@ public static class WinMockBridge {
     }
     return l;
   }
+  static string said = "";
   static long Send(Dictionary<string, object> msg) {
     W.WriteLine(JsonSerializer.Serialize(msg));
     var line = R.ReadLine(); if (line == null) return 0;
-    using (var d = JsonDocument.Parse(line)) return d.RootElement.GetProperty("ret").GetInt64();
+    using (var d = JsonDocument.Parse(line)) {
+      said = d.RootElement.TryGetProperty("text", out var t) ? t.GetString() : "";
+      return d.RootElement.GetProperty("ret").GetInt64(); }
   }
+  public static string Ask(string dll, string name, object[] args) { Call(dll, name, args); return said; }
   public static long Call(string dll, string name, object[] args) {
     var n = name.ToLowerInvariant(); var key = (n.EndsWith("a") || n.EndsWith("w")) ? n.Substring(0, n.Length - 1) : n;
     if (AllocApis.Contains(n) || AllocApis.Contains(key)) {
@@ -2206,12 +2219,16 @@ public static class WinMockBridge {
 '''
 
 WINMOCK_PS_PRELUDE = r"""
-param([string]$Script, [string]$Req, [string]$Resp, [string]$Bridge)
+param([string]$Script, [string]$Req, [string]$Resp, [string]$Bridge, [string]$Root, [string]$Original)
 $ErrorActionPreference = 'Continue'
+$DtxBefore = @((Get-Variable -Scope Script).Name | Where-Object { $_ -notin 'Script', 'Req', 'Resp', 'Bridge', 'Root', 'Original' }) + 'ErrorView'
+$ErrorView = 'NormalView'                             # the short one reads the script again, through cmdlets that are replaced here
 try { $PSStyle.OutputRendering = 'PlainText' } catch { }
-$BridgeDll = [IO.Path]::ChangeExtension($Bridge, '.dll')
-Microsoft.PowerShell.Utility\Add-Type -TypeDefinition (Get-Content -Raw $Bridge) -Language CSharp -OutputAssembly $BridgeDll
+$BridgeDll = $Bridge -replace '\.cs$', '.dll'
+$DtxEnvType = [Type]::GetType('System.Environment')
+Microsoft.PowerShell.Utility\Add-Type -TypeDefinition (Get-Content -Raw $Bridge) -Language CSharp -OutputAssembly $BridgeDll -IgnoreWarnings -WarningAction SilentlyContinue
 Microsoft.PowerShell.Utility\Add-Type -Path $BridgeDll
+if (-not ('WinMockBridge' -as [type])) { Write-Output 'RuntimeError: the bridge did not compile in this PowerShell'; exit 97 }
 [WinMockBridge]::Init($Req, $Resp)
 # Windows' environment (this pwsh runs on Linux, where $env:TEMP is empty and names are case-sensitive), and Join-Path
 # with its rules: the cmdlet fails on a drive that does not exist here
@@ -2223,20 +2240,22 @@ foreach ($kv in @{ TEMP = 'C:\Users\user\AppData\Local\Temp'; TMP = 'C:\Users\us
     USERNAME = 'user'; COMPUTERNAME = 'DESKTOP-PC'; USERDOMAIN = 'DESKTOP-PC'; OS = 'Windows_NT'
     PROCESSOR_ARCHITECTURE = 'AMD64' }.GetEnumerator()) {
   foreach ($n in $kv.Key, $kv.Key.ToLower(), ($kv.Key.Substring(0, 1) + $kv.Key.Substring(1).ToLower())) {
-    [Environment]::SetEnvironmentVariable($n, $kv.Value) } }
+    $DtxEnvType::SetEnvironmentVariable($n, $kv.Value) } }
 foreach ($n in 'AppData', 'LocalAppData', 'UserProfile', 'ProgramData', 'ProgramFiles', 'WinDir', 'SystemRoot', 'SystemDrive',
                'ComSpec', 'UserName', 'ComputerName') {
-  [Environment]::SetEnvironmentVariable($n, [Environment]::GetEnvironmentVariable($n.ToUpper())) }
+  $DtxEnvType::SetEnvironmentVariable($n, $DtxEnvType::GetEnvironmentVariable($n.ToUpper())) }
 function global:Join-Path { param([Parameter(Position=0, ValueFromPipeline=$true)][string[]]$Path, [Parameter(Position=1)][string]$ChildPath,
     [Parameter(Position=2, ValueFromRemainingArguments=$true)][string[]]$AdditionalChildPath, [switch]$Resolve, $Credential)
   process { foreach ($p in $Path) {
-    if ($p.StartsWith('/')) { $r = $p; foreach ($c in @($ChildPath) + @($AdditionalChildPath)) { if ($c) { $r = [IO.Path]::Combine($r, $c.TrimStart('/', '\')) } }; $r }
+    if ($p.StartsWith('/')) { $r = $p; foreach ($c in @($ChildPath) + @($AdditionalChildPath)) { if ($c) { $r = $r.TrimEnd('/') + '/' + $c.TrimStart('/', '\') } }; $r }
     else { $r = $p; foreach ($c in @($ChildPath) + @($AdditionalChildPath)) { if ($c) { $r = $r.TrimEnd('\', '/') + '\' + $c.TrimStart('\', '/') } }; $r } } } }
 function global:Add-Type {
-  param([string]$Name, [string]$Namespace, [string[]]$MemberDefinition, [string]$TypeDefinition,
+  [CmdletBinding()] param([string]$Name, [string]$Namespace, [string[]]$MemberDefinition, [Parameter(Position=0, ValueFromPipeline=$true)][string]$TypeDefinition,
         [string[]]$UsingNamespace, [string[]]$AssemblyName, [string[]]$ReferencedAssemblies, [string]$Language,
         [switch]$PassThru, [switch]$IgnoreWarnings, [string[]]$Path, $CompilerOptions)
   $p = @{} + $PSBoundParameters
+  if ($AssemblyName) { __Rec 'Add-Type' $AssemblyName; $p.Remove('AssemblyName') }         # its classes have stand-ins, or are here
+  if (-not ($MemberDefinition -or $TypeDefinition -or $Path)) { return }
   if ($p.ContainsKey('MemberDefinition')) { $p['MemberDefinition'] = [WinMockBridge]::Rewrite(($MemberDefinition -join "`n")) }
   if ($p.ContainsKey('TypeDefinition')) { $p['TypeDefinition'] = [WinMockBridge]::Rewrite($TypeDefinition) }
   if ($p.ContainsKey('Path')) {
@@ -2244,85 +2263,25 @@ function global:Add-Type {
   }
   if ($p.ContainsKey('CompilerOptions')) { $p.Remove('CompilerOptions') }
   if ($p.ContainsKey('MemberDefinition') -or $p.ContainsKey('TypeDefinition')) {
-    $p['ReferencedAssemblies'] = @($ReferencedAssemblies) + @($BridgeDll) | Where-Object { $_ }
+    $p['ReferencedAssemblies'] = @($ReferencedAssemblies) + @($DtxBridgeDll) | Where-Object { $_ }
   }
   Microsoft.PowerShell.Utility\Add-Type @p
 }
-# --- recorders: what a PowerShell stager does (download, run, write, persist, sleep, layer on layer) is logged
-# by the model instead of happening; Invoke-Expression runs the next layer the same way (DocuTraceX's own
-# replacement for box-ps). Functions win over cmdlets of the same name, and over their aliases (iex, iwr…).
-function global:__Rec([string]$n, [object[]]$a) { [void][WinMockBridge]::Call('ps', $n, [object[]]$a) }
-function global:Invoke-WebRequest { param([Parameter(Position=0)]$Uri, $OutFile, $Method, $Body, $Headers, $UserAgent,
-    $ContentType, $Proxy, $TimeoutSec, [switch]$UseBasicParsing, [switch]$PassThru)
-  __Rec 'Invoke-WebRequest' @("$Uri", "$OutFile", "$Method")
-  [pscustomobject]@{ StatusCode = 200; Content = ''; RawContent = ''; Headers = @{} } }
-function global:Invoke-RestMethod { param([Parameter(Position=0)]$Uri, $OutFile, $Method, $Body, $Headers, $UserAgent,
-    $ContentType, $TimeoutSec, [switch]$UseBasicParsing)
-  __Rec 'Invoke-RestMethod' @("$Uri", "$OutFile", "$Method"); '' }
-function global:Start-BitsTransfer { param([Parameter(Position=0)]$Source, [Parameter(Position=1)]$Destination)
-  __Rec 'Start-BitsTransfer' @("$Source", "$Destination") }
-function global:Start-Process { param([Parameter(Position=0)]$FilePath, [Parameter(Position=1)]$ArgumentList,
-    $WindowStyle, $Verb, $WorkingDirectory, [switch]$Wait, [switch]$PassThru, [switch]$NoNewWindow)
-  __Rec 'Start-Process' @("$FilePath", (@($ArgumentList) -join ' '), "$WindowStyle") }
-function global:Start-Sleep { param([Parameter(Position=0)]$Seconds, $Milliseconds) __Rec 'Start-Sleep' @("$Seconds", "$Milliseconds") }
-function global:Invoke-Expression { param([Parameter(Position=0, ValueFromPipeline=$true)][string]$Command)
-  process { __Rec 'Invoke-Expression' @($Command)
-    $Command = $Command -replace '(?i)\[\s*(?:System\.)?IO\.File\s*\]\s*::\s*(WriteAllBytes|WriteAllText|WriteAllLines|AppendAllText)\s*\(', '__FileWrite ''$1'' @('
-    . ([ScriptBlock]::Create($Command)) } }
-function global:__FileWrite([string]$how, [object[]]$a) { __Write "IO.File.$how" $a[0] $a[1] }
-function global:__Write([string]$cmd, $path, $value) {
-  $v = if ($value -is [psobject]) { $value.psobject.BaseObject } else { $value }
-  $b = if ($v -is [byte[]]) { $v } elseif ($v -is [array] -and $v.Count -and $v[0] -is [byte]) { [byte[]]$v }
-       else { [Text.Encoding]::UTF8.GetBytes((@($value) | Out-String)) }
-  $arr = [object[]]::new(3); $arr[0] = "$path"; $arr[1] = [byte[]]$b; $arr[2] = $cmd
-  [void][WinMockBridge]::Call('ps', 'write', $arr) }
-function global:Set-Content { param([Parameter(Position=0)]$Path, [Parameter(Position=1, ValueFromPipeline=$true)]$Value,
-    $Encoding, $LiteralPath, [switch]$Force, [switch]$NoNewline, [switch]$AsByteStream)
-  begin { $all = @() } process { $all += $Value } end { __Write 'Set-Content' "$Path$LiteralPath" $(if ($all.Count -eq 1) { $all[0] } else { $all }) } }
-function global:Add-Content { param([Parameter(Position=0)]$Path, [Parameter(Position=1, ValueFromPipeline=$true)]$Value, $Encoding)
-  begin { $all = @() } process { $all += $Value } end { __Write 'Add-Content' "$Path" $all } }
-function global:Out-File { param([Parameter(Position=0)]$FilePath, [Parameter(ValueFromPipeline=$true)]$InputObject,
-    $Encoding, [switch]$Append, [switch]$Force, [switch]$NoNewline)
-  begin { $all = @() } process { $all += $InputObject } end { __Write 'Out-File' "$FilePath" $all } }
-function global:Set-ItemProperty { param([Parameter(Position=0)]$Path, [Parameter(Position=1)]$Name, [Parameter(Position=2)]$Value,
-    $Type, $PropertyType, [switch]$Force) __Rec 'Set-ItemProperty' @("$Path", "$Name", "$Value") }
-function global:New-ItemProperty { param([Parameter(Position=0)]$Path, [Parameter(Position=1)]$Name, $Value, $PropertyType,
-    [switch]$Force) __Rec 'Set-ItemProperty' @("$Path", "$Name", "$Value") }
-function global:Register-ScheduledTask { param([Parameter(Position=0)]$TaskName, $Action, $Trigger, $Principal, $Settings,
-    $User, $Description, [switch]$Force) __Rec 'Register-ScheduledTask' @("$TaskName", "$($Action.Execute) $($Action.Arguments)") }
-function global:New-ScheduledTaskAction { param($Execute, $Argument, $WorkingDirectory)
-  [pscustomobject]@{ Execute = "$Execute"; Arguments = "$Argument" } }
-function global:New-ScheduledTaskTrigger { [pscustomobject]@{ Trigger = "$args" } }
-function global:Add-MpPreference { __Rec 'Add-MpPreference' @("$args") }
-function global:Set-MpPreference { __Rec 'Set-MpPreference' @("$args") }
-function global:New-Object { param([Parameter(Position=0)]$TypeName, [Parameter(Position=1)]$ArgumentList, $ComObject,
-    $Property, [switch]$Strict)
-  if ($ComObject) {
-    __Rec 'New-Object' @("COM $ComObject")
-    $o = [pscustomobject]@{ ProgID = "$ComObject" }
-    foreach ($m in 'Run', 'Exec', 'ShellExecute', 'Open', 'Send', 'SaveToFile', 'RegWrite', 'Create') {
-      $o | Add-Member -MemberType ScriptMethod -Name $m -Value ([ScriptBlock]::Create(
-        "__Rec '$ComObject.$m' @(`$args | ForEach-Object { `"`$_`" }); 0")) }
-    return $o }
-  if ("$TypeName" -match '(^|\.)WebClient$') {
-    __Rec 'New-Object' @("$TypeName")
-    $o = [pscustomobject]@{ Headers = @{}; Proxy = $null; Credentials = $null; Encoding = $null }
-    foreach ($m in 'DownloadString', 'DownloadFile', 'DownloadData', 'UploadString', 'UploadData', 'UploadFile',
-                   'OpenRead', 'DownloadStringTaskAsync', 'DownloadFileTaskAsync') {
-      $o | Add-Member -MemberType ScriptMethod -Name $m -Value ([ScriptBlock]::Create(
-        "__Rec 'WebClient.$m' @(`$args | ForEach-Object { `"`$_`" }); if ('$m' -eq 'DownloadData') { ,[byte[]]@() } else { '' }")) }
-    return $o }
-  Microsoft.PowerShell.Utility\New-Object @PSBoundParameters }
-. ([ScriptBlock]::Create((Get-Content -Raw $Script)))
+function global:__Rec([string]$n, [object[]]$a) { [Dtx]::Rec($n, [object[]]$a) }
+#PSMOCK#
+[Dtx]::Script = $Script; [Dtx]::Original = $Original; $global:DtxBridgeDll = $BridgeDll; $global:DtxRealTypes = $DtxRealTypes
+# no variable of this file is left for the script to find
+Get-Variable -Scope Script | Where-Object { $_.Name -notin $DtxBefore -and $_.Name -notmatch '^(Dtx|Maximum)' } | Remove-Variable -Scope Script -Force -ErrorAction SilentlyContinue
+. ([Dtx]::Script)
 """
 
+# what the text needs before it runs here (psmock.py does the same with each layer): names without case, the ANSI encoding, $PSHOME
+_PS_ENV = re.compile(r"(?<=\benv:)\w+", re.IGNORECASE)
+_PS_ENV_NAMES = {k.upper() for k in _ENV}
+_PS_DEFAULT = re.compile(r"\[\s*(?:System\.)?Text\.Encoding\s*\]\s*::\s*['\"]?Default['\"]?", re.IGNORECASE)
+_PS_HOME = re.compile(r"(?<![`\w])\$(?:pshome\b|\{pshome\})", re.IGNORECASE)
 _PS_MARSHAL = re.compile(r"\[\s*(?:System\.)?Runtime\.InteropServices\.Marshal\s*\]\s*::\s*GetDelegateForFunctionPointer",
                          re.IGNORECASE)
-
-
-# [IO.File]::WriteAllBytes($p, $b) → __FileWrite 'WriteAllBytes' @($p, $b): kept as a dump, not written
-_PS_FILE_WRITE = re.compile(r"\[\s*(?:System\.)?IO\.File\s*\]\s*::\s*(WriteAllBytes|WriteAllText|WriteAllLines|AppendAllText)\s*\(",
-                            re.IGNORECASE)
 
 
 def _pwsh() -> str:
@@ -2334,17 +2293,39 @@ def _pwsh() -> str:
 
 
 def run_ps(win: Win, path: str) -> None:
-    """Run a PowerShell script with pwsh, its P/Invoke calls answered by the model."""
+    """Run a PowerShell script with pwsh: its P/Invoke calls answered by the model, its Windows by psmock.py."""
+    import tempfile
+    mock = _sibling("psmock")
+    win.root = tempfile.mkdtemp(prefix="dtx-win-")
     with open(path, "rb") as f:
-        code = f.read().decode("utf-8-sig", "replace")
-    code = _PS_MARSHAL.sub("[WinMockBridge]::ForPointer", code)
-    code = _PS_FILE_WRITE.sub(lambda m: f"__FileWrite '{m.group(1)}' @(", code)
-    env = dict(os.environ, DOTNET_EnableWriteXorExecute="0", POWERSHELL_TELEMETRY_OPTOUT="1",
+        raw = f.read()
+    folder = os.path.join(win.root, "C", "Users", "user", "Downloads")
+    os.makedirs(folder)
+    script = os.path.join(folder, re.sub(r"[^\w .()-]", "_", os.path.basename(path)) or "script.ps1")
+    code = _decoded(raw)
+    fixed = _PS_MARSHAL.sub("[WinMockBridge]::ForPointer", _PS_DEFAULT.sub("[DtxEnc]::Default", _PS_HOME.sub("$DtxHome", _PS_ENV.sub(
+        lambda m: m.group(0).upper() if m.group(0).upper() in _PS_ENV_NAMES else m.group(0), code))))
+    with open(script, "wb") as f:                        # as it came when nothing had to change; a script reads itself
+        f.write(raw if fixed == code and (raw[:3] == b"\xef\xbb\xbf" or raw.isascii()) else b"\xef\xbb\xbf" + fixed.encode("utf-8", "replace"))
+    original = os.path.join(win.root, "original.ps1")
+    with open(original, "wb") as f:
+        f.write(raw)
+    env = dict(os.environ, DOTNET_EnableWriteXorExecute="0", POWERSHELL_TELEMETRY_OPTOUT="1", NO_COLOR="1", TERM="dumb",
                DOTNET_CLI_TELEMETRY_OPTOUT="1", POWERSHELL_UPDATECHECK="Off")
-    _run_bridged(win, [_pwsh(), "-NoProfile", "-NonInteractive", "-File", "{prelude}", "-Script", "{script}",
-                       "-Req", "{req}", "-Resp", "{resp}", "-Bridge", "{bridge}"],
-                 {"prelude.ps1": WINMOCK_PS_PRELUDE, "bridge.cs": WINMOCK_BRIDGE_CS, "script.ps1": code},
+    _run_bridged(win, [_pwsh(), "-NoProfile", "-NonInteractive", "-File", "{prelude}", "-Script", script,
+                       "-Req", "{req}", "-Resp", "{resp}", "-Bridge", "{bridge}", "-Root", win.root, "-Original", original],
+                 {"prelude.ps1": WINMOCK_PS_PRELUDE.replace("#PSMOCK#", mock.PRELUDE), "bridge.cs": WINMOCK_BRIDGE_CS + mock.CS},
                  "powershell", env)
+
+
+def _decoded(raw: bytes) -> str:
+    """A script's text: with its mark, in UTF-8, or in the ANSI of Windows."""
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return raw.decode("utf-16", "replace")
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw.decode("cp1252", "replace")
 
 
 def _run_bridged(win: Win, argv: list[str], texts: dict[str, str], label: str, env: dict) -> None:
@@ -2387,39 +2368,94 @@ def _run_bridged(win: Win, argv: list[str], texts: dict[str, str], label: str, e
                 ret = _ps_answer(win, msg, base64)
             ret = int(ret) if isinstance(ret, int) else 0
             ret = ret - (1 << 64) if ret >= 1 << 63 else ret
-            pipes["w"].write(json.dumps({"ret": ret}) + "\n")
+            text, win.reply = win.reply, ""
+            pipes["w"].write(json.dumps({"ret": ret, "text": text}) + "\n")
             pipes["w"].flush()
     try:
         so = proc.communicate(timeout=30)[0]
     except subprocess.TimeoutExpired:
         proc.kill()
         so = proc.communicate()[0]
-    text = (so or b"").decode("utf-8", "replace").strip()
+    text = _plain(win, re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", (so or b"").decode("utf-8", "replace")).strip())
     if text:
         win.event(f"{label}.output", [text[-2000:]], "", "other")
     if proc.returncode:
-        raise RuntimeError(f"{label} exited with code {proc.returncode}")
+        why = re.findall(r"(?m)^(.+)\nAt (.+?):(\d+) char:", text) if label == "powershell" else ""
+        raise RuntimeError(f"{label} exited with code {proc.returncode}" + (f": {why[-1][0].strip()[:300]} (line {why[-1][2]})" if why else ""))
 
 
-_PS_CAT = {"Invoke-WebRequest": "network", "Invoke-RestMethod": "network", "Start-BitsTransfer": "network",
-           "Start-Process": "process", "Invoke-Expression": "loading", "write": "file", "Set-ItemProperty": "registry",
-           "Register-ScheduledTask": "persistence", "Start-Sleep": "anti-analysis", "Add-MpPreference": "defense-evasion",
-           "Set-MpPreference": "defense-evasion", "New-Object": "loading"}
+def _plain(win: Win, s: str) -> str:
+    """The paths of the private folder, as the script would see them."""
+    root = win.root
+    if not root or root not in s:
+        return s
+    return re.sub(re.escape(root) + r"/([A-Za-z])(?![A-Za-z])((?:/[^\s\"'|<>:*?;,]*)?)", lambda m: m.group(1) + ":" + (m.group(2).replace("/", "\\") or "\\"), s)
+
+
+_PS_CAT = {"Start-Process": "process", "Start-Job": "process", "Invoke-Expression": "loading", "Set-ItemProperty": "registry", "Get-ItemProperty": "registry",
+           "Remove-ItemProperty": "registry", "Register-ScheduledTask": "persistence", "Start-Sleep": "anti-analysis", "Add-MpPreference": "defense-evasion",
+           "Set-MpPreference": "defense-evasion", "New-Object": "loading", "Assembly.Invoke": "loading", "Assembly.LoadFile": "loading", "Test-Path": "file",
+           "New-Item": "file", "Copy-Item": "file", "Move-Item": "file", "Rename-Item": "file", "Remove-Item": "file", "IO.File.Exists": "file", "Expand-Archive": "file",
+           "Reflection.GetField": "defense-evasion", "Reflection.SetValue": "defense-evasion", "Clear-EventLog": "defense-evasion", "Invoke-Command": "process",
+           "Resolve-DnsName": "network", "Dns.Resolve": "network", "Test-Connection": "network", "Test-NetConnection": "network", "Send-MailMessage": "network",
+           "SslStream.AuthenticateAsClient": "network"}
 
 
 def _ps_record(win: Win, name: str, args: list, base64) -> int:
-    """A PowerShell recorder's event (the cmdlet did not run); files it would write are kept as dumps."""
+    """What a PowerShell script asked and did not happen; the files it writes and what it loads are kept as dumps."""
     vals = [base64.b64decode(a["b64"]) if isinstance(a, dict) and "b64" in a else a for a in args]
-    if name == "write":
-        path = str(vals[0] if vals else "")
-        data = vals[1] if len(vals) > 1 and isinstance(vals[1], (bytes, bytearray)) else str(vals[1:2]).encode()
-        win.keep(bytes(data), path.replace("\\", "/").rsplit("/", 1)[-1] or "written.bin",
-                 f"file written by the script: {path} ({vals[2] if len(vals) > 2 else 'PowerShell'})")
-        win.event(f"powershell.{vals[2] if len(vals) > 2 else 'write'}", [path, f"{len(data)} bytes"], "", "file")
-        return 0
-    cat = _PS_CAT.get(name) or ("network" if name.startswith("WebClient.") else
-                                "process" if name.endswith((".Run", ".Exec", ".ShellExecute", ".Create")) else "other")
-    win.event(f"powershell.{name}", [str(v) for v in vals], "", cat)
+
+    def raw(i: int) -> bytes:
+        return bytes(vals[i]) if len(vals) > i and isinstance(vals[i], (bytes, bytearray)) else b""
+    shown = [_plain(win, str(v)) if not isinstance(v, (bytes, bytearray)) else f"{len(v)} bytes" for v in vals]
+    if name == "webbody":
+        win.reply = _compat().web_body(shown[0]).decode()
+    elif name == "output":
+        win.reply = _compat().command_output(shown[0], {k.upper(): v for k, v in _ENV.items()})
+    elif name == "http":                                  # which API, address, method, body, and the file or the headers
+        body = raw(3)
+        note = "there is no network: answered 200, empty"
+        win.event(f"powershell.{shown[0]}", [shown[1], shown[2], *([body.decode("utf-8", "replace")[:4000]] if body else []), *([shown[4]] if shown[4] else [])],
+                  "200, empty", "network", op="http_request", url=shown[1], note=note)
+        if len(body) > 512 or b"\0" in body:
+            win.keep(body, "sent.bin", f"sent to {shown[1]}")
+    elif name in ("connect", "sent"):
+        data = raw(1)
+        extra = {"op": "connect", "url": shown[0]} if name == "connect" else {}
+        win.event(f"powershell.socket.{name}", [shown[0], *([data[:2000]] if data else [])], "", "network", **extra)
+    elif name == "assembly":
+        win.event("powershell.Assembly.Load", [f"{len(raw(0))} bytes"], "", "loading", note="a .NET program loaded from memory: kept, not run")
+        win.keep(raw(0), "assembly.dll", "a .NET program loaded from memory ([Reflection.Assembly]::Load)")
+    elif name == "write":
+        how = shown[2] if len(shown) > 2 else "write"
+        # the empty file of a download is only a mark: nothing to look at
+        win.keep(raw(1), re.split(r"[\\/]", shown[0])[-1] or "written.bin", f"file written by the script: {shown[0]} ({how})")
+        win.event(f"powershell.{how}", [shown[0], f"{len(raw(1))} bytes"], "", "file", **({"op": "file_write"} if _DRIVE.match(shown[0]) else {}))
+    elif name == "program":
+        win.event("powershell.program", [" ".join(shown)], "", "process", op="process_create", command_line=" ".join(shown),
+                  note="would run (recorded, not run)")
+    elif name == "cmdlet":
+        win.event(f"powershell.{shown[0]}", shown[1:], "", "defense-evasion" if re.search(r"(?i)firewall|eventlog|defender|bitlocker|restore|shadow|uac", shown[0]) else "other",
+                  note="a cmdlet of Windows that is not here: recorded, answered with nothing")
+    else:
+        cat = _PS_CAT.get(name) or ("network" if "HTTP" in name.upper() else "registry" if name.lower().endswith(("regwrite", "regread")) else
+                                    "process" if name.lower().endswith((".run", ".exec", ".shellexecute", ".create")) else "other")
+        low, extra = name.lower(), {}
+        if low == "start-process" or low.endswith((".run", ".exec", ".shellexecute", "win32_process.create", ".shell")):
+            cat = "process"
+            line = " ".join(x for x in (shown[:2] if low.endswith(("start-process", ".shellexecute")) else shown[:1]) if x)
+            extra = {"op": "process_create", "command_line": line, "note": "would run (recorded, not run)"}
+        elif low == "set-itemproperty" and len(shown) > 2 and re.match(r"HK\w+\\", shown[0]):
+            extra = {"op": "reg_write_value", "path": f"{shown[0]}\\{shown[1] or '(default)'}", "data": _short(shown[2], 2000)}
+        elif low == "remove-itemproperty":
+            extra = {"op": "reg_delete", "path": "\\".join(shown[:2])}
+        elif low == "remove-item":
+            extra = {"op": "file_delete", "path": shown[0] if shown else ""} if not (shown and shown[0].startswith("HK")) else {"op": "reg_delete", "path": shown[0]}
+        elif low in ("dns.resolve", "resolve-dnsname", "test-netconnection"):
+            extra = {"op": "connect", "url": shown[0] if shown else ""}
+        elif low == "send-mailmessage":
+            extra = {"note": "the mail was not sent"}
+        win.event(f"powershell.{name}", shown, "", cat, **extra)
     return 0
 
 

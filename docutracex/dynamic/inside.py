@@ -1636,6 +1636,13 @@ def _ps_compare(report: dict, events: list) -> dict:
             "only_docutracex": sorted(ours - theirs)[:200]}
 
 
+def _winmock_parts(work: str) -> None:
+    """The files winmock.py loads from its own folder."""
+    for name in ("pycompat", "psmock"):
+        with open(os.path.join(work, name + ".py"), "w", encoding="utf-8") as f:
+            f.write(globals().get(name.upper() + "_SRC") or "")
+
+
 def _wsh_events(text: str) -> list:
     """The own WSH model's events (one JSON line each: {"event": {kind, name, args}})."""
     out = []
@@ -1845,8 +1852,7 @@ def run_script():
         wm = os.path.join(work, "winmock.py")
         with open(wm, "w", encoding="utf-8") as f:
             f.write(globals().get("WINMOCK_SRC") or "")
-        with open(os.path.join(work, "pycompat.py"), "w", encoding="utf-8") as f:
-            f.write(globals().get("PYCOMPAT_SRC") or "")
+        _winmock_parts(work)
         # the script's companions (its data files) next to it, as the host would find them
         for cname, cdata in COMPANIONS:
             cp = os.path.join(work, _re.sub(r"[^A-Za-z0-9._ -]+", "_", cname).strip(" .")[:100] or "file")
@@ -1908,6 +1914,7 @@ def run_script():
             wm = os.path.join(work, "winmock.py")
             with open(wm, "w", encoding="utf-8") as f:
                 f.write(globals()["WINMOCK_SRC"])
+            _winmock_parts(work)
             own_out = os.path.join(work, "own_ps")
             os.makedirs(own_out, exist_ok=True)
             STATE["phase"] = "running"
