@@ -114,7 +114,7 @@ def test_keys_are_encrypted_in_the_file(client: TestClient) -> None:
     assert appsettings.abusech_key() == "de-antes-123"
     if os.name == "nt":
         assert "de-antes-123" not in p.read_text() and "vt-antes" not in p.read_text()
-    assert appsettings.map_secrets({"abusech": {"auth_key": "k"}, "network": None}, str.upper)["abusech"]["auth_key"] == "K"
+    assert appsettings.map_protected({"abusech": {"auth_key": "k"}, "network": None}, str.upper)["abusech"]["auth_key"] == "K"
     assert secretstore.reveal("in clear") == "in clear"
 
 
