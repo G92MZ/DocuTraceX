@@ -561,7 +561,7 @@
           <h2>Settings</h2>
           <span id="settings-status" class="status"></span>
         </div>
-        <nav class="settings-nav"><a href="#set-network" class="btn btn-ghost btn-sm" data-settings-jump="set-network">Network</a> <a href="#set-org" class="btn btn-ghost btn-sm" data-settings-jump="set-org">Your organisation</a> <a href="#set-intel" class="btn btn-ghost btn-sm" data-settings-jump="set-intel">Threat intelligence</a> <a href="#set-email" class="btn btn-ghost btn-sm" data-settings-jump="set-email">Email intelligence</a> <a href="#set-rules" class="btn btn-ghost btn-sm" data-settings-jump="set-rules">Detection rules</a></nav>
+        <nav class="settings-nav"><a href="#set-network" class="btn btn-ghost btn-sm" data-settings-jump="set-network">Network</a> <a href="#set-org" class="btn btn-ghost btn-sm" data-settings-jump="set-org">Your organisation</a> <a href="#set-intel" class="btn btn-ghost btn-sm" data-settings-jump="set-intel">Threat intelligence</a> <a href="#set-email" class="btn btn-ghost btn-sm" data-settings-jump="set-email">Email intelligence</a> <a href="#set-rules" class="btn btn-ghost btn-sm" data-settings-jump="set-rules">Detection rules</a> <a href="#set-data" class="btn btn-ghost btn-sm" data-settings-jump="set-data">Data</a></nav>
         <p class="admin-only-note hint-line">Only the admin can change these settings: they affect every user.</p>
         <fieldset class="plain" data-admin-only>
         <section class="settings-group" id="set-network">
@@ -569,7 +569,7 @@
           <p class="hint-line">How the network checks reach the internet. Nothing goes out unless you press <b>Check</b>.</p>
           <div class="settings-card" id="set-proxy">
             <h4 class="settings-card-title">Proxy</h4>
-        <p class="hint-line">Every network feature of DocuTraceX (checking URLs, domains and IPs from the IOCs) goes through this proxy. The installer and the updater never use it. Credentials are stored in plain text in <span class="mono">config/settings.json</span> on this machine.</p>
+        <p class="hint-line">Every network feature of DocuTraceX (checking URLs, domains and IPs from the IOCs) goes through this proxy. The installer and the updater never use it. Its password is kept in <span class="mono">config/settings.json</span>, encrypted on Windows.</p>
         <form id="proxy-form" class="settings-form" autocomplete="off">
           <label class="check-line"><input type="checkbox" id="proxy-enabled"> Use a proxy</label>
           <div class="settings-grid">
@@ -783,6 +783,49 @@
             </div>
             <div id="yara-errors"></div>
             <div id="yara-body"></div>
+          </div>
+        </section>
+        <section class="settings-group" id="set-data">
+          <h3 class="settings-group-title">Data</h3>
+          <p class="hint-line">Old cases, and a copy of this installation's configuration.</p>
+          <div class="settings-card" id="set-retention">
+            <h4 class="settings-card-title">Old cases</h4>
+            <p class="hint-line">Delete by themselves the cases where nothing has changed for this many days: no analysis, mark or
+              comment. <b>0 = never</b>. A deleted case cannot be recovered; each one is written to the audit trail.</p>
+            <div class="settings-grid">
+              <label>Days without changes<input type="number" id="ret-days" min="0" max="3650" value="0"></label>
+            </div>
+            <div class="row" style="margin-top:12px;gap:8px">
+              <button type="button" id="ret-save" class="btn btn-primary">Save</button>
+              <span id="ret-msg" class="status"></span></div>
+          </div>
+          <div class="settings-card" id="set-backup">
+            <h4 class="settings-card-title">Backup of the configuration</h4>
+            <p class="hint-line">Users, settings, API keys, MCP tokens, own email rules, audit trail and the HTTPS certificate with its CA, in one
+              encrypted file. <b>Not the cases</b>: copy the <span class="mono">cases</span> folder for those. Without its password the
+              file cannot be opened by anybody.</p>
+            <form id="backup-form" class="settings-form" autocomplete="off">
+              <div class="settings-grid">
+                <label>Your current password<input type="password" id="bk-current" autocomplete="current-password" required></label>
+                <label>Password for the file (12 or more)<input type="password" id="bk-pass" minlength="12" autocomplete="new-password" required></label>
+                <label>Repeat it<input type="password" id="bk-pass2" autocomplete="new-password" required></label>
+              </div>
+              <div class="row" style="margin-top:12px;gap:8px">
+                <button type="submit" class="btn btn-primary">Download backup</button>
+                <span id="bk-msg" class="status"></span></div>
+            </form>
+            <p class="hint-line"><b>Restore one</b>: replaces all of the above and closes every session. The configuration
+              there is now is kept in <span class="mono">config/before-restore-…</span></p>
+            <form id="restore-form" class="settings-form" autocomplete="off">
+              <div class="settings-grid">
+                <label>File<input type="file" id="rs-file" accept=".dtxbackup" required></label>
+                <label>Password of the file<input type="password" id="rs-pass" autocomplete="off" required></label>
+                <label>Your current password<input type="password" id="rs-current" autocomplete="current-password" required></label>
+              </div>
+              <div class="row" style="margin-top:12px;gap:8px">
+                <button type="submit" class="btn btn-ghost">Restore</button>
+                <span id="rs-msg" class="status"></span></div>
+            </form>
           </div>
         </section>
         </fieldset>

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import APIRouter, Body, HTTPException
+from fastapi import APIRouter, Body, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
 
 from .. import appsettings
@@ -306,6 +306,60 @@ async def c2_shared_put(body: dict = Body(...)) -> dict:
     data["c2_shared"] = {"watermarks": wms, "pubkeys": keys}
     appsettings.save(data)
     return {"watermarks": len(wms), "pubkeys": len(keys), "ignored": bad[:20]}
+
+
+def _admin_again(request: Request, password: str) -> None:
+    """The backup holds every key, and restoring one replaces the users: the password once more."""
+    from .. import users
+    me = getattr(request.state, "user", "") or ""
+    addr = request.client.host if request.client else ""
+    if users.locked_out(addr, me or "-"):
+        raise HTTPException(status_code=429, detail="Too many failed attempts: try again in a few minutes.")
+    if not users.password_ok(me, password):
+        users.failed_password(addr, me)
+        raise HTTPException(status_code=400, detail="Your current password is not right.")
+
+
+@router.get("/retention")
+async def retention_get(days: int | None = Query(None, ge=0, le=3650)) -> dict:
+    """The days set (0 = cases are never deleted), and how many cases would go now with ``days``."""
+    from .. import retention
+    n = retention.days()
+    return {"days": n, "old_now": len(await asyncio.to_thread(retention.old_cases, n if days is None else days))}
+
+
+@router.put("/retention")
+async def retention_put(body: dict = Body(...)) -> dict:
+    from .. import retention
+    try:
+        return {"days": retention.set_days(body.get("days"))}
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/backup")
+async def backup_create(request: Request, body: dict = Body(...)) -> Response:
+    import time
+
+    from .. import backup
+    _admin_again(request, str(body.get("current") or ""))
+    try:
+        box = await asyncio.to_thread(backup.create, str(body.get("password") or ""))
+    except backup.BackupError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return Response(box, media_type="application/octet-stream", headers={
+        "Content-Disposition": f'attachment; filename="docutracex-{time.strftime("%Y%m%d")}.dtxbackup"', "Cache-Control": "no-store"})
+
+
+@router.post("/restore")
+async def backup_restore(request: Request, file: UploadFile = File(...), password: str = Form(...),  # noqa: B008
+                         current: str = Form(...)) -> dict:
+    from .. import backup
+    _admin_again(request, current)
+    try:
+        return await asyncio.to_thread(backup.restore, await file.read(), password)
+    except backup.BackupError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/ai-endpoints")

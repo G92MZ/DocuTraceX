@@ -6,3 +6,4 @@ tests/test_proctree.py
 tests/test_download_integrity.py
 tests/test_update_atomic.py
 tests/test_tasks.py
+tests/test_backup_retention.py

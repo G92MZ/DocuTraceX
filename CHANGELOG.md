@@ -1,3 +1,11 @@
+## 1.435.0 — 2026-12-23 (#558)
+
+**Backup of the configuration, old cases deleted by themselves, and encrypted API keys**
+
+- **Settings → Data → Backup**: users, settings, keys and the HTTPS certificate in one file encrypted with a password, to restore here or on another machine.
+- **Settings → Data → Old cases**: delete the cases with no change in the days you choose. Off by default.
+- On Windows, the API keys and the proxy password are now encrypted in `config/settings.json`.
+
 ## 1.434.0 — 2026-12-23 (#557)
 
 **Two-step sign-in, and an MCP token for each person**

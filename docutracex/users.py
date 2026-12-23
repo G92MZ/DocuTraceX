@@ -40,7 +40,6 @@ import secrets
 import threading
 import time
 from pathlib import Path
-from typing import Any
 
 from . import secretstore, totp
 from .appsettings import config_dir
@@ -94,12 +93,16 @@ def _write(p: Path, data: dict) -> None:
 
 
 def _write_text(p: Path, text: str) -> None:
+    _write_bytes(p, text.encode("utf-8"))
+
+
+def _write_bytes(p: Path, data: bytes) -> None:
     """A secret in a file only the account that runs the app reads."""
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(p.suffix + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(text)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0), 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
     os.replace(tmp, p)
 
 
@@ -305,6 +308,15 @@ def locked_out(addr: str, name: str = "", device: str | None = None) -> int:
 
 
 _no_user = ""              # a hash nobody's password matches: an unknown name costs the same time
+
+
+def password_ok(name: str, password: str) -> bool:
+    """Asked again to somebody already signed in, before something serious."""
+    return check_password((password or "")[:1024], (_users().get(name) or {}).get("hash", ""))
+
+
+def failed_password(addr: str, name: str) -> None:
+    _fail(_keys(addr, name or "-", None))
 
 
 class CodeNeeded(Exception):

@@ -111,6 +111,12 @@ def create_app() -> FastAPI:
         log.warning("interrupted background jobs not checked: %s", exc)
 
     # no /docs, /redoc: they load scripts from other sites
+    from . import appsettings as _settings
+    _settings.encrypt_stored()
+    if "pytest" not in sys.modules:
+        from . import retention
+        retention.start()
+
     app = FastAPI(title="DocuTraceX", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
 
     static_dir = _WEB_DIR / "static"

@@ -9,8 +9,8 @@ Currently the network section:
 - ``risk_accepted``: the analyst chose, once, to run network checks without a
   proxy (from their own IP). Can be reset from the Settings tab.
 
-The password is stored in plain text in this local file (it never leaves the
-machine); the UI says so.
+The secrets in it (:data:`_SECRETS`) never leave the machine. On Windows they are encrypted for
+the account that runs the app (``secretstore.py``); elsewhere the file is readable by it only.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+from . import secretstore
 from .config import APP_ROOT
 
 _LOCK = threading.Lock()
@@ -112,12 +113,37 @@ def _merge(base: dict, over: dict) -> dict:
     return out
 
 
+_SECRETS = (("network", "proxy", "password"), ("abusech", "auth_key"), ("reputation", "vt_key"), ("reputation", "abuseipdb_key"))
+
+
+def map_secrets(data: dict[str, Any], f: Any) -> dict[str, Any]:
+    """A copy with ``f`` applied to every secret set."""
+    out = copy.deepcopy(data)
+    for path in _SECRETS:
+        d: Any = out
+        for k in path[:-1]:
+            d = d.get(k) if isinstance(d, dict) else None
+        if isinstance(d, dict) and isinstance(d.get(path[-1]), str) and d[path[-1]]:
+            d[path[-1]] = f(d[path[-1]])
+    return out
+
+
+def encrypt_stored() -> None:
+    """Settings of an earlier version: encrypt what is still in clear (Windows)."""
+    try:
+        raw = json.loads(settings_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if isinstance(raw, dict) and map_secrets(raw, secretstore.protect) != raw:
+        save(load())
+
+
 def load() -> dict[str, Any]:
     try:
         data = json.loads(settings_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         data = {}
-    return _merge(DEFAULTS, data if isinstance(data, dict) else {})
+    return map_secrets(_merge(DEFAULTS, data if isinstance(data, dict) else {}), secretstore.reveal)
 
 
 def save(data: dict[str, Any]) -> dict[str, Any]:
@@ -126,7 +152,9 @@ def save(data: dict[str, Any]) -> dict[str, Any]:
         p = settings_path()
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(merged, indent=2), encoding="utf-8")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(map_secrets(merged, secretstore.protect), indent=2))
         tmp.replace(p)
     # id: gmzpt
     return merged
