@@ -333,3 +333,38 @@ def test_the_lookup_reaches_findings_the_report_and_the_ai(store: dict, tmp_path
     from docutracex import mdreport
     md = mdreport._reputation(root.name)
     assert "| file | " + DLL_SHA in md and "MalwareBazaar: FacturaLoader" in md
+
+
+def test_a_service_with_no_key_says_so(store: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never asked is not "nothing known": the report, the Markdown, the MCP answer and the tab say which ones had no key."""
+    store["abusech"] = {"auth_key": ""}
+    root = _case(tmp_path)
+    write_json(root / "results" / "reputation.json", {
+        "state": "done", "providers": ["vt", "abuseipdb"], "finished_utc": "2026-12-17T10:00:00Z", "counts": {},
+        "items": [{"kind": "file", "value": CASE_SHA, "where": "x", "verdict": "unknown", "results": {"vt": {"found": False}}}]})
+    st = reputation.state(root)
+    assert reputation.coverage(st) == (["VirusTotal", "AbuseIPDB"], ["MalwareBazaar"])
+    from docutracex import ai_tools, mdreport, report
+    from docutracex.storage import CasePaths
+    paths = CasePaths(root.name, cases_dir=root.parent)
+    assert "VirusTotal and AbuseIPDB (not asked, no key: MalwareBazaar) on" in report._reputation_section(paths)
+    monkeypatch.setattr(ai_tools, "_paths", lambda cid: paths)
+    assert ai_tools.get_reputation(root.name)["no_key"] == ["MalwareBazaar"]
+    assert "Not asked, no key: MalwareBazaar." in mdreport._reputation(root.name)
+    store["reputation"], store["abusech"] = {}, {}
+    assert reputation.coverage({"providers": []}) == ([], ["VirusTotal", "MalwareBazaar", "AbuseIPDB"])
+
+
+def test_the_tab_draws_every_service() -> None:
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    js = (Path(reputation.__file__).parent / "web" / "static" / "app.js").read_text(encoding="utf-8")
+    part = js[js.index("const repNoKey ="):js.index("let _repCase =")]
+    code = "const escapeHtml = (x) => String(x);\n" + part + """
+console.log(JSON.stringify([repCell("mb", undefined, true), repCell("vt", undefined, false), repCell("vt", {found: false}, true)]));"""
+    said = json.loads(subprocess.run([node, "-e", code], capture_output=True, text=True, check=True).stdout)
+    assert "no key" in said[0] and "set-keys" in said[0] and "no key" not in said[1] and "not found" in said[2]
+    assert "const provs = Object.keys(REP_PROV);" in js

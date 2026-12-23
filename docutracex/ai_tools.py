@@ -287,7 +287,9 @@ def _reputation(st: dict[str, Any], verdict: str | None, limit: int, offset: int
              "said": [t for t in (reputation.describe(p, (i.get("results") or {}).get(p))
                                   for p in reputation.PROVIDERS) if t]} for i in items]
     page, meta = _page(rows, offset, max(1, min(int(limit or 100), MAX_ITEMS * 2)))
+    asked, no_key = reputation.coverage(st)
     return {**meta, "state": st.get("state"), "looked_up_utc": st.get("finished_utc"),
+            "asked": asked, **({"no_key": no_key} if no_key else {}),        # never asked: not "nothing known"
             "counts": st.get("counts"), "items": page, **({"note": never} if st.get("state") == "never" else {})}
 
 

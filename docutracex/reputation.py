@@ -731,6 +731,21 @@ def findings(root: Path) -> list[dict[str, Any]]:
     return out
 
 
+def coverage(st: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """The names of the services a lookup asked, and of the ones it left out for want of a key: a service that
+    was never asked must not read as one that knows nothing."""
+    asked = [p for p in PROVIDERS if p in (st.get("providers") or [])]
+    return ([PROVIDERS[p]["name"] for p in asked],
+            [PROVIDERS[p]["name"] for p in PROVIDERS if p not in asked and not keys().get(p)])
+
+
+def coverage_text(st: dict[str, Any]) -> str:
+    """"VirusTotal and AbuseIPDB (not asked, no key: MalwareBazaar)"."""
+    asked, no_key = coverage(st)
+    said = " and ".join(x for x in (", ".join(asked[:-1]), asked[-1] if asked else "") if x) or "no service"
+    return said + (f" (not asked, no key: {', '.join(no_key)})" if no_key else "")
+
+
 def st_date(root: Path) -> str:
     cur = read_json(_out_path(root)) or {}
     return str(cur.get("finished_utc") or cur.get("started_utc") or "")
