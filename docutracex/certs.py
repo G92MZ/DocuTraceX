@@ -216,6 +216,39 @@ def fingerprint(p: Path) -> str:
     return ":".join(h[i:i + 2] for i in range(0, len(h), 2))
 
 
+def _public_cas() -> str:
+    """The public CAs (Mozilla's list, PEM) of ``certifi``: this Python's, or the portable one's."""
+    try:
+        import certifi
+        where = certifi.where()
+    except ImportError:
+        try:
+            r = subprocess.run([_python() or sys.executable, "-I", "-c", "import certifi; print(certifi.where())"], stdin=subprocess.DEVNULL,
+                               capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise TLSError(f"the public CAs cannot be read: {exc}") from exc
+        where = r.stdout.strip() if r.returncode == 0 else ""
+    try:
+        text = Path(where).read_text(encoding="utf-8") if where else ""
+    except OSError:
+        text = ""
+    if "-----BEGIN CERTIFICATE-----" not in text:
+        raise TLSError("the list of public CAs (certifi) is missing: run  python install.py")
+    return text
+
+
+def bundle() -> bytes:
+    """The public CAs and this installation's, in one PEM: for clients that keep their own list of CAs instead of the
+    system's (most of those made with Python). Certificates only, no key."""
+    ca = folder() / "ca.crt"
+    if not ca.is_file():
+        raise FileNotFoundError(ca)
+    pem = re.search(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", ca.read_text(encoding="ascii"), re.S)
+    if not pem:
+        raise TLSError("ca.crt has no certificate")
+    return f"{_public_cas().rstrip()}\n\n# DocuTraceX local CA\n{pem.group(0)}\n".encode()
+
+
 def info() -> dict[str, Any]:
     """For Settings and the console (no secret in it)."""
     ca, m = folder() / "ca.crt", _meta()

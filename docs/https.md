@@ -246,31 +246,35 @@ Many keep their own list of CAs and ignore the system's: they go on answering
 `CERTIFICATE_VERIFY_FAILED: self-signed certificate in certificate chain` with the CA installed. Give them a list with
 the public CAs **and** yours. It needs no administrator rights on the client's computer.
 
-**1.** On the machine that runs DocuTraceX, from its folder:
+**1.** Download `docutracex-bundle.pem` in **Settings → Network → HTTPS certificate** (also in **AI → MCP**, under
+*The client answers CERTIFICATE_VERIFY_FAILED*).
 
-=== "Windows (PowerShell)"
+??? note "By hand, on the machine that runs DocuTraceX"
+    === "Windows (PowerShell)"
 
-    ```powershell
-    $c = & .\tools\python\python.exe -c "import certifi; print(certifi.where())"
-    cmd /c copy /b "$c"+"config\tls\ca.crt" docutracex-bundle.pem
-    ```
+        ```powershell
+        $c = & .\tools\python\python.exe -c "import certifi; print(certifi.where())"
+        cmd /c copy /b "$c"+"config\tls\ca.crt" docutracex-bundle.pem
+        ```
 
-=== "Linux / macOS"
+    === "Linux / macOS"
 
-    ```bash
-    cat "$(tools/python/bin/python3 -c 'import certifi; print(certifi.where())')" config/tls/ca.crt > docutracex-bundle.pem
-    ```
+        ```bash
+        cat "$(tools/python/bin/python3 -c 'import certifi; print(certifi.where())')" config/tls/ca.crt > docutracex-bundle.pem
+        ```
 
 **2.** Copy `docutracex-bundle.pem` (it holds no key) to the client's computer and set the environment variable
 `SSL_CERT_FILE` to its path; for clients that use `requests`, `REQUESTS_CA_BUNDLE`. Close the client completely and
 open it again.
 
 The variable applies to every Python program of that user. Do not point it to `ca.crt` alone: they would stop trusting
-the public sites. On a network whose proxy inspects HTTPS, those programs may need the company's CA in the file too.
+the public sites. The list of public CAs is the one of the day you download it, and a new CA of DocuTraceX is not in it:
+download it again then. On a network whose proxy inspects HTTPS, those programs may need the company's CA in the file too.
 
 ### MCP without encryption
 
-When the client cannot be made to trust the CA, `DOCUTRACEX_TLS=off` serves the MCP over plain `http://`. `--http` in the
+When the client cannot be made to trust the CA, `DOCUTRACEX_TLS=off` serves the MCP over plain `http://`. The **AI → MCP** tab
+has the command with your paths, under *The client answers CERTIFICATE_VERIFY_FAILED*. `--http` in the
 command only means that it is served over the network: it does not turn HTTPS off.
 
 === "Windows (PowerShell)"

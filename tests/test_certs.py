@@ -163,3 +163,42 @@ def test_forwarded_headers_only_from_a_trusted_proxy(monkeypatch: pytest.MonkeyP
         assert audit.read()[0]["addr"] == addr
     finally:
         srv.should_exit = True
+
+
+def test_the_bundle_trusts_the_public_sites_and_this_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    """For clients that ignore the system's CAs: one file, no key in it, from Settings."""
+    pytest.importorskip("certifi")
+    from fastapi.testclient import TestClient
+
+    from docutracex.app import create_app
+    client = TestClient(create_app())
+    assert client.get("/api/settings/tls/bundle.pem").status_code == 404                 # no CA yet
+    certs.make("0.0.0.0")
+    r = client.get("/api/settings/tls/bundle.pem")
+    assert r.status_code == 200 and "docutracex-bundle.pem" in r.headers["content-disposition"]
+    assert "PRIVATE KEY" not in r.text
+    ctx = ssl.create_default_context(cadata=r.text)
+    own = ssl.PEM_cert_to_DER_cert((certs.folder() / "ca.crt").read_text().strip())
+    got = ctx.get_ca_certs(binary_form=True)
+    assert own in got and len(got) > 50
+    monkeypatch.setitem(__import__("sys").modules, "certifi", None)                       # the web's Python has none: the portable one's
+    assert certs.bundle() == r.content
+    monkeypatch.setattr(certs, "_python", lambda: "/no/existe")
+    r = client.get("/api/settings/tls/bundle.pem")
+    assert r.status_code == 503 and "public CAs" in r.json()["detail"]
+
+
+def test_the_mcp_tab_has_the_command_without_encryption(monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+
+    from docutracex.app import create_app
+    client = TestClient(create_app(), base_url="http://192.168.7.20")
+    i = client.get("/api/mcp/info").json()
+    assert "DOCUTRACEX_TLS" not in i["http_run"] and i["http_url"] == "https://192.168.7.20:8001/mcp" and not i["local_ca"]
+    assert "DOCUTRACEX_TLS" in i["plain_run"] and i["plain_run"].endswith(i["http_run"])
+    assert i["plain_url"] == "http://192.168.7.20:8001/mcp"
+    certs.make("0.0.0.0")
+    assert client.get("/api/mcp/info").json()["local_ca"]
+    monkeypatch.setenv("DOCUTRACEX_TLS", "off")                       # the web app without encryption: one command, and it matches its URL
+    i = client.get("/api/mcp/info").json()
+    assert "DOCUTRACEX_TLS" in i["http_run"] and i["http_url"].startswith("http://") and not i["plain_run"]

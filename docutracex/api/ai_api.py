@@ -71,9 +71,14 @@ async def mcp_info(request: Request) -> dict:
     if host in ("0.0.0.0", "::"):
         host = "127.0.0.1"
     from .. import certs
-    http_url = f"{'http' if certs.mode() == 'off' else 'https'}://{host}:{port}/mcp"
+    plain_run = ('$env:DOCUTRACEX_TLS="off"; ' if sys.platform.startswith("win") else "DOCUTRACEX_TLS=off ") + http_run
+    plain_url = f"http://{host}:{port}/mcp"
+    off = certs.mode() == "off"                       # this page is served unencrypted on purpose: so is the MCP
+    http_run, http_url = (plain_run, plain_url) if off else (http_run, f"https://{host}:{port}/mcp")
     return {"python": str(python), "app_root": str(APP_ROOT), "cases_dir": str(settings.cases_dir),
             "http_run": http_run, "http_url": http_url,
+            "plain_run": "" if off else plain_run, "plain_url": "" if off else plain_url,
+            "local_ca": bool(certs.info()["local_ca"]),
             "claude_code_http": f"claude mcp add --transport http docutracex {http_url}",
             "mcp_installed": mcp_version is not None, "mcp_version": mcp_version,
             "run": f"{q(python)} -m docutracex.mcp_server", "env": env,

@@ -30,6 +30,20 @@ async def tls_ca() -> Response:
                     headers={"Content-Disposition": 'attachment; filename="docutracex-ca.crt"'})
 
 
+@router.get("/tls/bundle.pem")
+def tls_bundle() -> Response:
+    """The public CAs plus the local one, for clients that ignore the system's list (SSL_CERT_FILE)."""
+    from .. import certs
+    try:
+        data = certs.bundle()
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="There is no local CA: DocuTraceX is not serving a certificate of its own.") from None
+    except certs.TLSError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return Response(data, media_type="application/x-pem-file",
+                    headers={"Content-Disposition": 'attachment; filename="docutracex-bundle.pem"'})
+
+
 @router.get("/analysis")
 async def get_analysis() -> dict:
     from .. import isolation
