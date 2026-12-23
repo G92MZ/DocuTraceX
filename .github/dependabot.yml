@@ -8,4 +8,6 @@ updates:
     directory: /
     schedule: { interval: weekly }
     groups: { python: { patterns: ["*"] } }
+    ignore:
+      - dependency-name: signify          # pinned: 0.8+ has no iter_signed_datas (docutracex/ml/ember_features.py)
     open-pull-requests-limit: 3
