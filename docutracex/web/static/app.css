@@ -670,6 +670,11 @@ mark.find-hit.current { background: #e8c95a; color: #0b0e12; }
 .ai-msg.me { background: #142132; border-color: #2b4a6b; }
 .ai-msg.bot { background: #10151d; }
 .ai-trace { margin-top: 8px; font-size: 12px; color: var(--text-dim); font-family: ui-monospace, monospace; white-space: pre-wrap; }
+/* links inside a help text: the browser's blue is unreadable on the dark panels */
+.hint-line a:not(.btn) { color: var(--accent); }
+#mcp-no-trust > :not(summary) { margin-left: 12px; margin-right: 12px; }
+#mcp-no-trust a.btn, #tls-line a.btn { text-decoration: none; }
+#tls-line { line-height: 2; }
 .mcp-block { position: relative; }
 .mcp-block pre { margin: 6px 0 14px; }
 .mcp-copy { position: absolute; top: 6px; right: 6px; }

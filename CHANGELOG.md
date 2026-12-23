@@ -1,3 +1,11 @@
+## 1.447.0 — 2026-12-23 (#577)
+
+**MCP clients that do not trust the certificate: the fix is in the app**
+
+- Settings → Network has `docutracex-bundle.pem` to download: the public CAs and yours in one file, for clients made with Python (`SSL_CERT_FILE`).
+- AI → MCP explains what to do when a client answers `CERTIFICATE_VERIFY_FAILED`, and has the command to serve the MCP without encryption, with your paths and its risks.
+- When the web app itself runs without encryption, the MCP command shown there now matches its `http://` URL.
+
 ## 1.446.0 — 2026-12-23 (#576)
 
 **Reputation: every service has its column, and says when it has no key**
