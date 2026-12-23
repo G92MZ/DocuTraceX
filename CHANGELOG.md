@@ -1,3 +1,9 @@
+## 1.423.0 — 2026-12-23 (#546)
+
+**`validate_samples.py` opens MalwareBazaar zips as they are downloaded**
+
+- The batch validation script reads zips encrypted with WinZip AES; before, every one of them was skipped with an error.
+
 ## 1.422.0 — 2026-12-23 (#545)
 
 **PowerShell loaders that hide the next URL written backwards are followed to it**

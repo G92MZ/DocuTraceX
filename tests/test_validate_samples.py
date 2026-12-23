@@ -27,3 +27,17 @@ def test_validate_folder(tmp_path: Path) -> None:
     assert rows["VisorFacturas.msi"]["result"] == "OK" and ms.RMM_RELAY in rows["VisorFacturas.msi"]["c2"]
     assert rows["notes.txt"]["result"] == "MISS"
     assert "| ScreenConnect | 1 | 0 | 0 |" in out.with_suffix(".md").read_text()
+
+
+def test_reads_aes_zips(tmp_path: Path) -> None:
+    """MalwareBazaar's zips are encrypted with WinZip AES, which the standard library cannot open."""
+    import pytest
+    pyzipper = pytest.importorskip("pyzipper")
+    import validate_samples as vs
+    z = tmp_path / "muestra.zip"
+    with pyzipper.AESZipFile(z, "w", compression=pyzipper.ZIP_DEFLATED, encryption=pyzipper.WZ_AES) as zf:
+        zf.setpassword(b"infected")
+        zf.writestr("factura.txt", b"factura 2026-0187")
+    assert vs._iter_samples(z, b"infected") == [("muestra.zip:factura.txt", b"factura 2026-0187")]
+    assert vs._iter_samples(tmp_path, b"infected") == [("muestra.zip:factura.txt", b"factura 2026-0187")]
+    assert vs._iter_samples(z, b"otra") == []
