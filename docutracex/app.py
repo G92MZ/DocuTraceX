@@ -76,8 +76,8 @@ def create_app() -> FastAPI:
     # Email reputation lists: refreshed in the background when older than a day.
     if "pytest" not in sys.modules and not os.environ.get("PYTEST_CURRENT_TEST") and os.environ.get("DOCUTRACEX_MAILINTEL_REFRESH", "1") != "0":
         try:
-            from . import appsettings, mailintel
-            mailintel.refresh_in_background(appsettings.proxy_url())
+            from . import mailintel
+            mailintel.refresh_in_background()
         except Exception as exc:  # noqa: BLE001
             log.warning("email reputation lists not refreshed: %s", exc)
         try:                                       # RMM catalogue: weekly, in the background

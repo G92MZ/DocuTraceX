@@ -130,7 +130,8 @@ downloaded and refreshed weekly (C2 view → *Family YARA rules* → *Refresh no
 ## Email reputation lists and Microsoft 365
 
 - **Email reputation lists** (free webmail, disposable domains, phishing domains and IPs, malware
-  hosts) are compared locally — nothing is sent — and refreshed on start when older than a day. An
+  hosts) are compared locally — nothing is sent — and refreshed on start when older than a day. They
+  are downloaded from this machine, never through the proxy of **Network** (a proxy set in Windows itself does apply). An
   optional **abuse.ch Auth-Key** (free) gets URLhaus directly.
 - **Microsoft 365 tenants**: resolve the sender's tenant (`X-MS-Exchange-CrossTenant-Id`) with
   AZMap and Microsoft's public sign-in endpoints, and look the tenant up in tenant.fyi for every

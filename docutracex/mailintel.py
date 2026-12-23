@@ -18,6 +18,7 @@ Nothing is fetched for a sample: the lists are only compared locally."""
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 import urllib.request
@@ -40,11 +41,15 @@ FEEDS: dict[str, dict[str, Any]] = {
                    "source": "github.com/disposable-email-domains/disposable-email-domains"},
     "phishing_domains": {"label": "Phishing domains (active)", "license": "MIT", "kind": "domains",
                          "url": "https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/"
-                                "phishing-domains-ACTIVE.txt",
+                                "phishing-domains-ACTIVE/phishing-domains-ACTIVE.manifest.txt",
+                         "page": "https://github.com/Phishing-Database/Phishing.Database/tree/master/phishing-domains-ACTIVE",
+                         "parts": True,         # the manifest names the files it is split into
                          "source": "github.com/Phishing-Database/Phishing.Database"},
     "phishing_ips": {"label": "Phishing IPs (active)", "license": "MIT", "kind": "ips",
                      "url": "https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/"
-                            "phishing-IPs-ACTIVE.txt",
+                            "phishing-IPs-ACTIVE/phishing-IPs-ACTIVE.manifest.txt",
+                     "page": "https://github.com/Phishing-Database/Phishing.Database/tree/master/phishing-IPs-ACTIVE",
+                     "parts": True,
                      "source": "github.com/Phishing-Database/Phishing.Database"},
     # abuse.ch retired the keyless downloads (HTTP 410, 2026): the export needs a
     # free Auth-Key (auth.abuse.ch) — Settings → Email reputation lists.
@@ -339,12 +344,20 @@ def _ssl_context() -> Any:
         return ctx
 
 
+def _own_route() -> str:
+    """How this machine goes out by itself: straight, unless Windows / the environment sets a proxy."""
+    try:
+        return "the system's proxy" if urllib.request.getproxies().get("https") else "direct"
+    except Exception:  # noqa: BLE001
+        return "direct"
+
+
 def _routes(proxy: str | None) -> list[tuple[str, Any]]:
-    """How to reach the lists, in order: like the updater (direct, honouring the
+    """How to reach a catalogue, in order: like the updater (direct, honouring the
     system proxy settings), then the proxy configured in Settings (HTTP/HTTPS;
     a free public proxy is tried last — they die often)."""
     tls = urllib.request.HTTPSHandler(context=_ssl_context())
-    routes: list[tuple[str, Any]] = [("direct / system proxy", urllib.request.build_opener(tls))]
+    routes: list[tuple[str, Any]] = [(_own_route(), urllib.request.build_opener(tls))]
     if proxy and proxy.startswith(("http://", "https://")):
         routes.append(("Settings proxy", urllib.request.build_opener(
             urllib.request.ProxyHandler({"http": proxy, "https": proxy}), tls)))
@@ -396,22 +409,42 @@ def _body(raw: bytes) -> str:
     return raw.decode("utf-8", "replace")
 
 
-def _fetch(name: str, url: str, opener: Any, timeout: int) -> set[str]:
+def _get(url: str, opener: Any, timeout: int) -> str:
     req = urllib.request.Request(url, headers={"User-Agent": "DocuTraceX"})
     with opener.open(req, timeout=timeout) as r:
-        vals = parse(name, _body(r.read(64 * 1024 * 1024)))
+        return _body(r.read(64 * 1024 * 1024))
+
+
+def _part_urls(url: str, manifest: str) -> list[str]:
+    """The files of a list split in several: next to its manifest, ``<list>1.txt``, ``<list>2.txt``…"""
+    folder, _, name = url.rpartition("/")
+    rx = re.compile(re.escape(name.removesuffix(".manifest.txt")) + r"\d{1,3}\.txt")
+    names = [n for n in dict.fromkeys(ln.strip() for ln in manifest.splitlines()) if rx.fullmatch(n)]
+    if not names or len(names) > 50:
+        raise ValueError("the list's index is not as expected")
+    return [f"{folder}/{n}" for n in names]
+
+
+def _fetch(name: str, url: str, opener: Any, timeout: int) -> set[str]:
+    text = _get(url, opener, timeout)
+    if FEEDS[name].get("parts"):
+        vals: set[str] = set()
+        for u in _part_urls(url, text):              # all of them, or the old copy stays
+            vals |= parse(name, _get(u, opener, timeout))
+    else:
+        vals = parse(name, text)
     if len(vals) < 10:
         raise ValueError("list looks empty")
     return vals
 
 
-def _download(name: str, proxy: str | None, timeout: int) -> tuple[int, str]:
-    """Each source (the feed, then its mirrors) by each route (direct, then the
-    Settings proxy); the first that gives a plausible list wins."""
+def _download(name: str, timeout: int) -> tuple[int, str]:
+    """Each source (the feed, then its mirrors); the first that gives a plausible list wins. Never through
+    the proxy of Settings: that one is for what the analyst checks, and these are public lists."""
     f = FEEDS[name]
     errors = []
     for src, url in _sources(f):
-        for route, opener in _routes(proxy):
+        for route, opener in _routes(None):
             label = f"{route} · {src}" if src else route
             try:
                 vals = _fetch(name, url, opener, timeout)
@@ -437,7 +470,7 @@ def stale(name: str) -> bool:
         return True
 
 
-def refresh(proxy: str | None = None, only_stale: bool = False, timeout: int = 25) -> dict[str, Any]:
+def refresh(only_stale: bool = False, timeout: int = 25) -> dict[str, Any]:
     """Download every feed (or the stale ones). A failed feed keeps its old copy."""
     with _lock:
         if _refresh["running"]:
@@ -449,7 +482,7 @@ def refresh(proxy: str | None = None, only_stale: bool = False, timeout: int = 2
             if only_stale and not stale(name):
                 continue
             try:
-                n, route = _download(name, proxy, timeout)
+                n, route = _download(name, timeout)
                 results[name] = {"ok": True, "route": route, "count": n}
                 log.info("mailintel: %s refreshed via %s (%d entries)", name, route, n)
             except NeedsKey as exc:                # not a failure: optional, waits for the key
@@ -463,8 +496,8 @@ def refresh(proxy: str | None = None, only_stale: bool = False, timeout: int = 2
     return status()
 
 
-def refresh_in_background(proxy: str | None = None) -> None:
+def refresh_in_background() -> None:
     if all(not stale(n) for n in FEEDS):
         return
-    threading.Thread(target=refresh, kwargs={"proxy": proxy, "only_stale": True}, name="mailintel-refresh",
+    threading.Thread(target=refresh, kwargs={"only_stale": True}, name="mailintel-refresh",
                      daemon=True).start()
