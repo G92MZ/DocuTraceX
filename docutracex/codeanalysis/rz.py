@@ -196,15 +196,21 @@ def as_json(text: str | None) -> Any:
 @contextlib.contextmanager
 def exclusive(lock_path: Path, wait_s: float = 3600):
     """One code analysis at a time across all analysis processes."""
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    fh = open(lock_path, "a+b")  # noqa: SIM115
+    from .. import isolation
+    if isolation.inside():                             # only to read: and far past its end, not to stop who reads it
+        at = 1 << 30
+        fh = open(lock_path, "rb")  # noqa: SIM115
+    else:
+        at = 0
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        fh = open(lock_path, "a+b")  # noqa: SIM115
     t0 = time.monotonic()
     try:
         while True:
             try:
                 if sys.platform.startswith("win"):
                     import msvcrt
-                    fh.seek(0)
+                    fh.seek(at)
                     msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
                 else:
                     import fcntl
@@ -219,7 +225,7 @@ def exclusive(lock_path: Path, wait_s: float = 3600):
         try:
             if sys.platform.startswith("win"):
                 import msvcrt
-                fh.seek(0)
+                fh.seek(at)
                 msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
             else:
                 import fcntl

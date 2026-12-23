@@ -24,7 +24,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-_SKIP = re.compile(r"(?i)duration|elapsed|seconds|_utc$|^t$|time|cached|^pid$|memory|peak")
+_SKIP = re.compile(r"(?i)duration|elapsed|seconds|_utc$|^t$|_s$|time|cached|^pid$|memory|peak")
 
 
 def _files(src: Path) -> list[tuple[str, bytes]]:
@@ -71,6 +71,19 @@ def _analyse(name: str, data: bytes, how: str, cases: Path) -> tuple[Path, dict[
     man = json.loads((root / "case.json").read_text(encoding="utf-8"))
     out["_isolated"] = (man.get("analysis") or {}).get("isolation")
     return root, out, secs, err
+
+
+def _slow(a: Path, b: Path) -> list[str]:
+    """The steps that took at least 3 s more in the container."""
+    def took(r: Path) -> dict[str, float]:
+        try:
+            steps = json.loads((r / "results" / "summary.json").read_text(encoding="utf-8")).get("steps") or []
+        except (OSError, ValueError):
+            return {}
+        return {str(x.get("step") or x.get("name")): next((float(v) for k, v in x.items() if k in ("duration_s", "seconds", "own_s") and v), 0.0)
+                for x in steps if isinstance(x, dict)}
+    x, y = took(a), took(b)
+    return [f"slower: {k}: {x.get(k, 0):.1f} s, isolated {v:.1f} s" for k, v in y.items() if v - x.get(k, 0) >= 3]
 
 
 def _diff(a: Any, b: Any, at: str = "") -> list[str]:
@@ -129,7 +142,8 @@ def main() -> int:
         diffs = ([] if used else [f"NOT ISOLATED: {isolated.get('error')}"]) + _diff(normal, isolated)
         bad += bool(diffs)
         line = f"{'OK  ' if not diffs else 'DIFF'} {name}  ({t1:.1f} s, isolated {t2:.1f} s)"
-        print(line, *[f"     {x}" for x in diffs[:25]], sep="\n", flush=True)
+        slow = _slow(r1, r2) or ([f"slower: {t2 - t1:.0f} s, in no step"] if t2 - t1 > 5 else [])
+        print(line, *[f"     {x}" for x in slow + diffs[:25]], sep="\n", flush=True)
         lines += [f"- {line}", *[f"  - `{x}`" for x in diffs]]
         for r in (r1, r2):
             shutil.rmtree(r, ignore_errors=True)

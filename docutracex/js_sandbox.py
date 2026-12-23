@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 import sys
 
@@ -878,6 +879,9 @@ class _WScript(Recorder):
         raise _Quit("WScript.Quit")
 
 
+if os.environ.get("DOCUTRACEX_ISOLATED") and os.environ.get("DOCUTRACEX_ISOLATED_TMP"):
+    # it keeps a data file in ProgramData, that the analysis container cannot open: its own copy
+    os.environ["PROGRAMDATA"] = os.environ["DOCUTRACEX_ISOLATED_TMP"]
 try:
     import STPyV8
     _Base = STPyV8.JSClass

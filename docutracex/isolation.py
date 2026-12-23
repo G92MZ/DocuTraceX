@@ -25,6 +25,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -45,6 +46,7 @@ log = get_logger(__name__)
 MODES = ("on", "required", "off")
 ENV = "DOCUTRACEX_ISOLATED"            # set inside: the case's folder
 ENV_TMP = "DOCUTRACEX_ISOLATED_TMP"    # Windows points TEMP at a folder of the container that does not exist
+ENV_DESK = "DOCUTRACEX_ISOLATED_DESK"  # where it asks for what only the system can say: Desk
 FAILED, RC_FAILED = launcher.FAILED, launcher.RC_FAILED
 APP_READ = "docutracexAppRead"         # the capability that opens the app's folders
 _SECRET_ENV = ("KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL")
@@ -206,26 +208,34 @@ class Run:
         self.dir = Path(tempfile.mkdtemp(prefix="dtx-iso-")).resolve()
         self.name = name = container_name(case_root)
         self._registered = False
+        self._desk: Desk | None = None
         try:
             _profile(name, True)
             self._registered = True
-            (self.dir / "tmp").mkdir()
+            for d in ("tmp", "ask", "answers"):
+                (self.dir / d).mkdir()
             _config_copy(self.dir / "config")
             (self.dir / "spec.json").write_text(json.dumps({
                 "name": name, "capabilities": [launcher.capability_sid(APP_READ)], "cwd": str(cwd or APP_ROOT)}), encoding="utf-8")
-            _icacls(self.dir, "/grant", f"*{launcher.package_sid(name)}:(OI)(CI)(M)")
+            sid = launcher.package_sid(name)
+            _icacls(self.dir, "/grant", f"*{sid}:(OI)(CI)(RX)")
+            for d in ("tmp", "config", "ask"):
+                _icacls(self.dir / d, "/grant", f"*{sid}:(OI)(CI)(M)")
+            self._desk = Desk(self.dir, case_root)
         except BaseException:
             self.close()
             raise
         e = {k: v for k, v in (env if env is not None else os.environ).items() if not any(s in k.upper() for s in _SECRET_ENV)}
         tmp = str(self.dir / "tmp")
-        e.update({ENV: str(case_root), ENV_TMP: tmp, "TEMP": tmp, "TMP": tmp, "DOCUTRACEX_CONFIG_DIR": str(self.dir / "config"),
+        e.update({ENV: str(case_root), ENV_TMP: tmp, ENV_DESK: str(self.dir), "TEMP": tmp, "TMP": tmp, "DOCUTRACEX_CONFIG_DIR": str(self.dir / "config"),
                   "DOTNET_EnableDiagnostics": "0", "DOTNET_CLI_HOME": tmp, "POWERSHELL_TELEMETRY_OPTOUT": "1"})
         self.env = e
         py = settings.portable_python() or Path(sys.executable)
         self.cmd = [str(py), "-I", "-S", str(Path(launcher.__file__).resolve()), str(self.dir / "spec.json"), "--", *map(str, cmd)]
 
     def close(self) -> None:
+        if self._desk:
+            self._desk.close()
         if self._registered:
             self._registered = False
             _profile(self.name, False)
@@ -234,6 +244,94 @@ class Run:
             if not self.dir.exists():
                 return
             time.sleep(0.3)
+
+
+class Desk:
+    """The one thing a container asks outside: what Windows says of the signature of a file of its case. That is checked
+    against the system's catalogs and, for revoked certificates, online, and a container has neither.
+
+    It leaves ``ask/<id>.json`` and reads ``answers/<id>.json``, a folder it cannot write in. What it asks is untrusted: one
+    fixed question about a regular file in its own case or temporary folder, reached through no link."""
+
+    MAX, EVERY_S = 2000, 0.15
+    _ID = re.compile(r"[0-9a-f]{16}\.json")
+
+    def __init__(self, run_dir: Path, case_root: Path) -> None:
+        self.dir, self.roots = run_dir, (case_root, run_dir / "tmp")
+        self._stop = threading.Event()
+        threading.Thread(target=self._serve, name="dtx-isolation-desk", daemon=True).start()
+
+    def close(self) -> None:
+        self._stop.set()
+
+    def file(self, name: Any) -> Path | None:
+        """``name`` if it is a file the container may ask about. Nothing outside its folders is touched to know it."""
+        if not isinstance(name, str) or len(name) > 2000 or "\0" in name:
+            return None
+        p = Path(os.path.normpath(name))
+        root = next((r for r in self.roots if p != r and p.is_relative_to(r)), None)
+        if root is None or (os.name == "nt" and any(":" in x for x in p.relative_to(root).parts)):
+            return None
+        at = root
+        try:
+            for part in p.relative_to(root).parts:
+                at = at / part
+                st = os.lstat(at)
+                if stat.S_ISLNK(st.st_mode) or getattr(st, "st_file_attributes", 0) & 0x400:
+                    return None
+            return p if stat.S_ISREG(st.st_mode) else None
+        except OSError:
+            return None
+
+    def answer(self, q: Any) -> dict[str, Any] | None:
+        if not isinstance(q, dict) or q.get("what") != "signature":
+            return None
+        f, digest = self.file(q.get("file")), q.get("digest")
+        if f is None or not isinstance(digest, str) or not re.fullmatch(r"[\w. -]{0,40}", digest):
+            return None
+        from .parsers import authenticode
+        return authenticode.verify(f, content_digest_algorithm=digest)
+
+    def _serve(self) -> None:
+        done: set[str] = set()
+        while not self._stop.wait(self.EVERY_S):
+            with contextlib.suppress(OSError):
+                for name in sorted(os.listdir(self.dir / "ask")):
+                    if self._stop.is_set() or len(done) >= self.MAX:
+                        return
+                    if name in done or not self._ID.fullmatch(name):
+                        continue
+                    done.add(name)
+                    res = None
+                    try:
+                        with open(self.dir / "ask" / name, encoding="utf-8") as fh:
+                            res = self.answer(json.loads(fh.read(10_000)))
+                    except Exception as exc:  # noqa: BLE001 - whatever it wrote there
+                        log.warning("isolation: a question that could not be answered: %s", type(exc).__name__)
+                    tmp = self.dir / "answers" / (name + ".part")
+                    tmp.write_text(json.dumps(res), encoding="utf-8")
+                    os.replace(tmp, self.dir / "answers" / name)
+
+
+def ask(what: str, timeout: float = 30, **q: Any) -> dict[str, Any] | None:
+    """Inside: the answer of the :class:`Desk`, or None."""
+    d = os.environ.get(ENV_DESK)
+    if not inside() or not d:
+        return None
+    name = os.urandom(8).hex() + ".json"
+    try:
+        part = Path(d) / "ask" / (name + ".part")
+        part.write_text(json.dumps({"what": what, **q}), encoding="utf-8")
+        os.replace(part, Path(d) / "ask" / name)
+        until = time.monotonic() + timeout
+        while time.monotonic() < until:
+            with contextlib.suppress(FileNotFoundError, PermissionError):
+                r = json.loads((Path(d) / "answers" / name).read_text(encoding="utf-8"))
+                return r if isinstance(r, dict) else None
+            time.sleep(0.1)
+    except (OSError, ValueError) as exc:
+        log.warning("isolation: no answer about %s: %s", what, exc)
+    return None
 
 
 def _writable(f: Any, p: str, _e: Any) -> None:
@@ -382,7 +480,6 @@ def _pairs(case_root: Path, sha: str) -> list[tuple[Path, Path]]:
 
 
 def _copy_results(src: Path, dst: Path, sha: str) -> None:
-    import re
     rx = re.compile(_CACHED % re.escape(sha))
     if not src.is_dir():
         return
@@ -453,6 +550,11 @@ def cache_dir(case_root: Path | None = None) -> Path:
     if case_root is not None:
         return Path(case_root) / ".tools_cache"
     return Path(os.environ[ENV]) / ".tools_cache" if inside() else Path(settings.cases_dir) / ".tools_cache"
+
+
+def lock_file() -> Path:
+    """Inside: a file every container can open, and none can write, to take turns (``codeanalysis.rz.exclusive``)."""
+    return _marker()
 
 
 # ------------------------------------------------------------------ inside

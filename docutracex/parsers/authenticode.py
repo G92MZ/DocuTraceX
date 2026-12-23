@@ -131,9 +131,18 @@ def verify(path: Path, *, content_digest_algorithm: str = "") -> dict[str, Any]:
         result["content_digest_algorithm_status"] = "from_lief" if content_digest_algorithm else "not_exposed_by_powershell_api"
         return result
 
+    from .. import isolation
+    if isolation.inside():                             # the catalogs and the revocation lists are out of its reach
+        r = isolation.ask("signature", file=str(path.resolve()), digest=content_digest_algorithm or "")
+        if r is not None:
+            return r
+
     encoded = base64.b64encode(_PS_SCRIPT.encode("utf-16-le")).decode("ascii")
     env = os.environ.copy()
     env["DOCUTRACEX_AUTHENTICODE_TARGET"] = str(path.resolve())
+    # started from PowerShell 7, its modules come first here and Windows PowerShell cannot load them: its own ones
+    for k in [k for k in env if k.upper() == "PSMODULEPATH"]:
+        del env[k]
     try:
         proc = subprocess.run(
             [exe, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],

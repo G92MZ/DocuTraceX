@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import os
+import re
 import subprocess
 import threading
 import time
@@ -91,6 +92,15 @@ def keep_field(rec: dict[str, Any], key: str, text: str | None, bound: int, labe
     return rec
 
 
+_NOT_THE_TOOL = re.compile(r"(?m)^Failed to find real location of .*\r?\n?")
+
+
+def own_words(err: str | None) -> str:
+    """What the tool said, without what Python says of itself when it starts in the analysis container."""
+    from . import isolation
+    return _NOT_THE_TOOL.sub("", err or "") if isolation.inside() else (err or "")
+
+
 def bounded(rec: dict[str, Any], out: str | None, label: str, bound: int = OUTPUT_BOUND,
             err: str | None = None, err_bound: int = STDERR_BOUND, err_tail: bool = True) -> dict[str, Any]:
     """Store a tool's stdout / stderr in ``rec``: bounded for the UI, and whole in the case
@@ -103,7 +113,7 @@ def bounded(rec: dict[str, Any], out: str | None, label: str, bound: int = OUTPU
         if full:
             rec["output_full"] = full
     if err is not None:
-        e = err or ""
+        e = own_words(err)
         rec["stderr"] = (e[-err_bound:] if err_tail else e[:err_bound]) or None
         if len(e) > err_bound:
             full = keep_full(e, f"{label}.stderr")

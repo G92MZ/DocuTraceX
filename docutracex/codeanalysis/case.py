@@ -45,7 +45,8 @@ def max_objects() -> int:
 
 
 def lock_path(root: Path) -> Path:
-    return root.parent / ".code-analysis.lock"
+    from .. import isolation
+    return isolation.lock_file() if isolation.inside() else root.parent / ".code-analysis.lock"
 
 
 def result_file(root: Path, sha256: str, mode: str) -> Path:

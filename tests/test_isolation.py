@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import contextlib
 import json
 import os
 import subprocess
@@ -138,6 +139,37 @@ def test_what_the_container_can_do(case: Path) -> None:
     assert all(st["seen"][k] is not True for k in ("config", "profile", "network")), st
 
 
+def test_the_desk_answers_one_question_about_its_own_case(case: Path, tmp_path: Path, monkeypatch) -> None:
+    """The signature of a file of the case. Another folder, a link, another question: no answer, and nothing is looked at."""
+    from docutracex.parsers import authenticode
+    seen: list[Path] = []
+    monkeypatch.setattr(authenticode, "verify", lambda p, content_digest_algorithm="": seen.append(p) or {"status": "Valid"})
+    run = tmp_path / "run"
+    for d in ("tmp", "ask", "answers"):
+        (run / d).mkdir(parents=True)
+    root = case.resolve()
+    (root / "a.exe").write_bytes(b"MZ")
+    outside = tmp_path / "secret.exe"
+    outside.write_bytes(b"MZ")
+    names = [str(outside), str(root / ".." / "secret.exe"), str(root), str(root / "no.exe"), "a.exe", r"\\files.example\x\a.exe", 7, None]
+    with contextlib.suppress(OSError):
+        os.symlink(outside, root / "link.exe")
+        os.symlink(tmp_path, root / "dir", target_is_directory=True)
+        names += [str(root / "link.exe"), str(root / "dir" / "secret.exe")]
+    desk = isolation.Desk(run, root)
+    try:
+        assert all(desk.answer({"what": "signature", "file": n, "digest": ""}) is None for n in names) and not seen
+        assert desk.answer({"what": "read", "file": str(root / "a.exe"), "digest": ""}) is None
+        assert desk.answer({"what": "signature", "file": str(root / "a.exe"), "digest": "x" * 99}) is None and not seen
+        monkeypatch.setenv(isolation.ENV, str(root))
+        monkeypatch.setenv(isolation.ENV_DESK, str(run))
+        (run / "ask" / ("0" * 16 + ".json")).write_text("[")
+        assert isolation.ask("signature", file=str(root / "a.exe"), digest="sha256") == {"status": "Valid"}
+        assert isolation.ask("other", file=str(root / "a.exe"), digest="") is None and seen == [root / "a.exe"]
+    finally:
+        desk.close()
+
+
 @win
 def test_a_program_inside(case: Path) -> None:
     """Exit code, output, its own case and not another's, no secret in its environment, processes and pools inside."""
@@ -154,7 +186,11 @@ if __name__ == "__main__":
     try: open(sys.argv[1]).read(); out["other"] = True
     except OSError as e: out["other"] = type(e).__name__
     with ProcessPoolExecutor(2) as ex: out["pool"] = list(ex.map(abs, [-1, -2]))
-    out["child"] = subprocess.run([sys.executable, "-c", "print(7)"], capture_output=True, text=True).stdout.strip()
+    out["child"] = subprocess.run([sys.executable, "-c", "print(7)"], capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout.strip()
+    import tempfile
+    from docutracex.codeanalysis import case as cc, rz
+    with tempfile.TemporaryDirectory() as d: out["tmp"] = open(os.path.join(d, "x"), "w").write("x")
+    with rz.exclusive(cc.lock_path(None), 5): out["turn"] = True
     print(json.dumps(out)); sys.stdout.flush()
     os._exit(0xC0000005 - 2**32)
 """
@@ -167,7 +203,7 @@ if __name__ == "__main__":
     finally:
         run.close()
     said = json.loads(r.stdout.strip().splitlines()[-1]) if r.stdout.strip() else r.stderr
-    assert said == {"key": None, "other": "PermissionError", "pool": [1, 2], "child": "7"}, (said, r.stderr[-1500:])
+    assert said == {"key": None, "other": "PermissionError", "pool": [1, 2], "child": "7", "tmp": 1, "turn": True}, (said, r.stderr[-1500:])
     assert r.returncode & 0xFFFFFFFF == 0xC0000005 and not run.dir.exists()
 
 
