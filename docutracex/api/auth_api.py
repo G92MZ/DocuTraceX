@@ -1,7 +1,7 @@
 """Sign-in, first start, the user list, the audit trail and the MCP token.
 
 Everyone signed in analyses, marks and reports; only the admin role changes the settings
-(authmw.py), manages users, reads the audit trail and regenerates the MCP token.
+(authmw.py), manages users and reads the audit trail. Each user has their own MCP token.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import io
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 
-from .. import audit, csvsafe, users
+from .. import audit, csvsafe, totp, users
 
 router = APIRouter(prefix="/api", tags=["auth"])
 
@@ -46,7 +46,7 @@ def _cookie(request: Request, resp: Response, token: str, device: str = "") -> N
 async def status(request: Request) -> dict:
     me = users.session_user(request.cookies.get(users.COOKIE))
     return {"setup_required": users.needs_setup(), "user": me or "",
-            "role": users.role(me) if me else "", "min_password": users.MIN_PASSWORD}
+            "role": users.role(me) if me else "", "two_factor": users.totp_on(me) if me else False, "min_password": users.MIN_PASSWORD}
 
 
 @router.post("/auth/setup")
@@ -84,10 +84,14 @@ async def login(request: Request, payload: dict = Body(...)) -> JSONResponse:
                      status=429, anonymous=True)
         raise HTTPException(status_code=429,
                             detail=f"Too many failed attempts: try again in {max(1, wait // 60)} minute(s).")
-    if not users.authenticate(name, str(payload.get("password") or ""), addr, device):
+    try:
+        right = users.authenticate(name, str(payload.get("password") or ""), addr, device, str(payload.get("code") or ""))
+    except users.CodeNeeded:
+        return JSONResponse(status_code=401, content={"need_code": True, "detail": "Enter the code of your authenticator app."})
+    if not right:
         audit.record(name, "failed sign-in", addr=addr, request="POST /api/auth/login", status=401,
                      anonymous=True)
-        raise HTTPException(status_code=401, detail="Wrong user name or password.")
+        raise HTTPException(status_code=401, detail="Wrong user name, password or code.")
     audit.record(name, "signed in", addr=addr, request="POST /api/auth/login", status=200)
     resp = JSONResponse({"user": name, "role": users.role(name)})
     _cookie(request, resp, users.create_session(name), device=name)
@@ -155,8 +159,11 @@ async def create_user(request: Request, payload: dict = Body(...)) -> dict:
 
 @router.put("/users/{name}")
 async def update_user(name: str, request: Request, payload: dict = Body(...)) -> dict:
-    _admin(request)
+    me = _admin(request)
     try:
+        if payload.get("reset_2fa"):
+            users.totp_off(name)
+            audit.record(me, f"turned two-step sign-in off for {name}", addr=_addr(request), request=f"PUT /api/users/{name}", status=200)
         return users.update_user(name, password=payload.get("password"),
                                  active=payload.get("active"), user_role=payload.get("role"))
     except users.AuthError as exc:
@@ -195,14 +202,62 @@ async def audit_csv(request: Request, user: str = Query(""), action: str = Query
                     headers={"Content-Disposition": 'attachment; filename="docutracex_audit.csv"'})
 
 
+# --- two-step sign-in ---------------------------------------------------------------
+@router.post("/auth/2fa/start")
+async def two_factor_start(request: Request, payload: dict = Body(...)) -> dict:
+    """The secret and its QR; it is not on until a code confirms it."""
+    import base64
+    import socket
+    me = _me(request)
+    try:
+        secret = users.totp_start(me, str(payload.get("password") or ""))
+    except users.AuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    svg = totp.qr_svg(totp.uri(secret, me, socket.gethostname()))
+    return {"secret": secret, "qr": "data:image/svg+xml;base64," + base64.b64encode(svg.encode()).decode()}
+
+
+@router.post("/auth/2fa/confirm")
+async def two_factor_confirm(request: Request, payload: dict = Body(...)) -> dict:
+    me = _me(request)
+    try:
+        codes = users.totp_confirm(me, str(payload.get("code") or ""))
+    except users.AuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    audit.record(me, "turned two-step sign-in on", addr=_addr(request), request="POST /api/auth/2fa/confirm", status=200)
+    return {"recovery_codes": codes}
+
+
+@router.post("/auth/2fa/off")
+async def two_factor_off(request: Request, payload: dict = Body(...)) -> dict:
+    me, addr = _me(request), _addr(request)
+    try:
+        right = users.authenticate(me, str(payload.get("password") or ""), addr, request.cookies.get(users.DEVICE_COOKIE),
+                                   str(payload.get("code") or ""))
+    except users.CodeNeeded:
+        right = None
+    if not right:
+        raise HTTPException(status_code=400, detail="The password or the code is not right.")
+    users.totp_off(me)
+    audit.record(me, "turned two-step sign-in off", addr=addr, request="POST /api/auth/2fa/off", status=200)
+    return {"ok": True}
+
+
 # --- MCP token ---------------------------------------------------------------------
 @router.get("/mcp/token")
 async def mcp_token(request: Request) -> dict:
-    """Every signed-in user may read it (they all see the same cases); the admin regenerates it."""
-    return {"token": users.mcp_token(), "can_regenerate": users.role(_me(request)) == "admin"}
+    """Whether this user has one (it is shown only when it is made)."""
+    return users.mcp_token_info(_me(request))
 
 
 @router.post("/mcp/token")
-async def regenerate_mcp_token(request: Request) -> dict:
-    _admin(request)
-    return {"token": users.regenerate_mcp_token()}
+async def new_mcp_token(request: Request) -> dict:
+    try:
+        return {"token": users.mcp_token_new(_me(request))}
+    except users.AuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/mcp/token")
+async def drop_mcp_token(request: Request) -> dict:
+    return {"dropped": users.mcp_token_drop(_me(request))}

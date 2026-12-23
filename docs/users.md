@@ -40,13 +40,35 @@ list and the audit trail.
 | Change their own password | ✓ | ✓ |
 | Create users, set their password, change their role, disable or delete them | ✓ | |
 | Read and export the audit trail | ✓ | |
-| Regenerate the MCP token | ✓ | |
+| Turn their own two-step sign-in on or off; make and revoke their own MCP token | ✓ | ✓ |
+| Reset the two-step sign-in of who lost it | ✓ | |
 
 - **Create user**: a name (letters, digits, `.` `-` `_` `@`), an initial password and the role.
 - **Set password** / **Disable**: the user's open sessions are closed at once.
 - **Delete** removes the account; the cases they uploaded and their marks stay.
 - The `admin` account cannot be disabled, deleted or lose its role. More users can have the admin
   role.
+
+## Two-step sign-in
+
+Optional, for each user: besides the password, a six-digit code of an authenticator app (Aegis, Microsoft
+or Google Authenticator, 1Password, Bitwarden…). **Recommended for the admin**: a stolen password is not enough.
+
+1. **Users → Two-step sign-in**: write your password and press **Turn on…**.
+2. Scan the QR with the app, or type the key, and write the code it shows.
+3. Keep the eight **recovery codes** in a password manager or on paper. Each one replaces the phone
+   once; they are not shown again.
+
+From then on, signing in asks for the code after the password. Codes work once.
+
+**Lost the phone?** Use a recovery code. Without them either, the admin turns it off for you (**Reset
+two-step**). For the admin, on the console of the machine that runs DocuTraceX:
+
+```bash
+python -m docutracex.users reset-2fa admin
+```
+
+If right codes are refused, the clock of the phone or of the machine is wrong: set both automatically.
 
 ## Audit trail
 

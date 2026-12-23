@@ -112,8 +112,6 @@ def test_users_admin_only_and_password_changes(client: TestClient) -> None:
     assert client.get("/api/cases").status_code == 200                # same cases for everyone
     assert client.get("/api/users").status_code == 403                # but no user management
     assert client.get("/api/audit").status_code == 403
-    assert client.post("/api/mcp/token", headers=H).status_code == 403
-    assert client.get("/api/mcp/token").json()["can_regenerate"] is False
     r = client.post("/api/auth/password", json={"current": "wrong", "new": "Nueva-clave-1"}, headers=H)
     assert r.status_code == 400
     r = client.post("/api/auth/password", json={"current": "Portatil-gris-7", "new": "Nueva-clave-1"}, headers=H)
@@ -317,9 +315,103 @@ def test_close_sessions_everywhere(client: TestClient) -> None:
     assert a.get("/api/cases").status_code == 401 and client.get("/api/cases").status_code == 401
 
 
-def test_mcp_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("DOCUTRACEX_CONFIG_DIR", str(tmp_path))
-    t = users.mcp_token()
-    assert t.startswith("dtx_") and users.mcp_token() == t and users.mcp_token_ok(t)
-    t2 = users.regenerate_mcp_token()
-    assert t2 != t and not users.mcp_token_ok(t) and users.mcp_token_ok(t2) and not users.mcp_token_ok("")
+def test_mcp_token_per_user(client: TestClient) -> None:
+    _setup(client)
+    (Path(audit._path()).parent / "mcp_token.txt").write_text("dtx_the-shared-one-of-earlier-versions")
+    client.post("/api/users", json={"username": "analista", "password": "Portatil-gris-7"}, headers=H)
+    user = TestClient(client.app)
+    user.post("/api/auth/login", json={"username": "analista", "password": "Portatil-gris-7"}, headers=H)
+    assert not users.mcp_token_user("dtx_the-shared-one-of-earlier-versions") and not users.mcp_token_user("")
+    assert user.get("/api/mcp/token").json() == {"has_token": False, "created": ""}
+    mine, theirs = (c.post("/api/mcp/token", headers=H).json()["token"] for c in (client, user))
+    assert users.mcp_token_user(mine) == "admin" and users.mcp_token_user(theirs) == "analista"
+    raw = "".join(p.read_text() for p in Path(audit._path()).parent.iterdir())
+    assert mine not in raw and theirs not in raw and theirs not in user.get("/api/mcp/token").text     # shown once
+    again = user.post("/api/mcp/token", headers=H).json()["token"]
+    assert not users.mcp_token_user(theirs) and users.mcp_token_user(again) == "analista" and users.mcp_token_user(mine)
+    client.put("/api/users/analista", json={"active": False}, headers=H)
+    assert not users.mcp_token_user(again)
+    client.put("/api/users/analista", json={"active": True}, headers=H)
+    assert users.mcp_token_user(again)
+    client.delete("/api/users/analista", headers=H)
+    client.post("/api/users", json={"username": "analista", "password": "Portatil-gris-7"}, headers=H)
+    assert not users.mcp_token_user(again)                                # another person with that name
+    assert client.delete("/api/mcp/token", headers=H).json()["dropped"] and not users.mcp_token_user(mine)
+
+
+def _code(secret: str, ahead: int = 0) -> str:
+    import time
+
+    from docutracex import totp
+    return totp.code_at(secret, int(time.time() // totp.STEP) + ahead)
+
+
+def _two_factor(c: TestClient) -> tuple[str, list[str]]:
+    r = c.post("/api/auth/2fa/start", json={"password": "Adm1n-pass-77"}, headers=H).json()
+    assert r["qr"].startswith("data:image/svg+xml;base64,")
+    j = c.post("/api/auth/2fa/confirm", json={"code": _code(r["secret"], -1)}, headers=H)
+    return r["secret"], j.json()["recovery_codes"]
+
+
+def test_two_step_sign_in(client: TestClient) -> None:
+    _setup(client)
+    assert client.post("/api/auth/2fa/start", json={"password": "x"}, headers=H).status_code == 400
+    assert client.post("/api/auth/2fa/confirm", json={"code": "123456"}, headers=H).status_code == 400
+    client.post("/api/auth/2fa/start", json={"password": "Adm1n-pass-77"}, headers=H)
+    good = {"username": "admin", "password": "Adm1n-pass-77"}
+    fresh = lambda: TestClient(client.app)  # noqa: E731
+    assert fresh().post("/api/auth/login", json=good, headers=H).status_code == 200      # not on until confirmed
+    secret, recovery = _two_factor(client)
+    assert len(set(recovery)) == users.RECOVERY_CODES and client.get("/api/auth/status").json()["two_factor"]
+    r = fresh().post("/api/auth/login", json=good, headers=H)
+    assert r.status_code == 401 and r.json()["need_code"] is True and "set-cookie" not in r.headers
+    r = fresh().post("/api/auth/login", json={**good, "password": "bad"}, headers=H)
+    assert "need_code" not in r.json()                                    # says nothing without the password
+    assert fresh().post("/api/auth/login", json={**good, "code": "000000"}, headers=H).status_code == 401
+    code = _code(secret)
+    assert fresh().post("/api/auth/login", json={**good, "code": code}, headers=H).status_code == 200
+    assert fresh().post("/api/auth/login", json={**good, "code": code}, headers=H).status_code == 401      # once
+    assert fresh().post("/api/auth/login", json={**good, "code": recovery[0].lower()}, headers=H).status_code == 200
+    assert fresh().post("/api/auth/login", json={**good, "code": recovery[0]}, headers=H).status_code == 401
+    assert recovery[1] not in (Path(audit._path()).parent / "users.json").read_text()
+    assert client.post("/api/auth/2fa/off", json={"password": "Adm1n-pass-77"}, headers=H).status_code == 400
+    r = client.post("/api/auth/2fa/off", json={"password": "Adm1n-pass-77", "code": recovery[1]}, headers=H)
+    assert r.status_code == 200 and not users.totp_on("admin")
+    acts = [e["action"] for e in client.get("/api/audit").json()["entries"]]
+    assert "turned two-step sign-in on" in acts and "turned two-step sign-in off" in acts
+
+
+def test_two_step_guesses_are_locked_out_and_reset(client: TestClient) -> None:
+    _setup(client)
+    _two_factor(client)
+    c = TestClient(client.app)
+    for i in range(users.MAX_FAILURES):
+        c.post("/api/auth/login", json={"username": "admin", "password": "Adm1n-pass-77", "code": f"00000{i}"}, headers=H)
+    r = c.post("/api/auth/login", json={"username": "admin", "password": "Adm1n-pass-77", "code": "1"}, headers=H)
+    assert r.status_code == 429
+    client.put("/api/users/admin", json={"reset_2fa": True}, headers=H)   # the admin, for who lost the phone
+    assert not users.totp_on("admin")
+    _two_factor(client)
+    assert users.main(["reset-2fa", "admin"]) == 0 and not users.totp_on("admin")
+    assert users.main(["reset-2fa", "nadie"]) == 1
+
+
+def test_totp_is_the_standard() -> None:
+    import base64
+
+    from docutracex import totp
+    s = base64.b32encode(b"12345678901234567890").decode()                # RFC 6238, appendix B
+    for t, want in ((59, "287082"), (1111111109, "081804"), (1234567890, "005924"), (20000000000, "353130")):
+        assert totp.code_at(s, t // 30) == want and totp.match(s, want, now=t) and not totp.match(s, want, now=t + 90)
+    assert "<path" in totp.qr_svg(totp.uri(s, "ana", "puesto"))
+
+
+def test_secrets_at_rest() -> None:
+    import os
+
+    from docutracex import secretstore as S
+    for v in ("clave ñ", ""):
+        p = S.protect(v)
+        assert S.reveal(p) == v and S.protect(p) == p
+        assert not (os.name == "nt" and v) or (p.startswith("dpapi:") and v not in p)
+    assert S.reveal("dpapi:AAAA") == ""                                   # of another machine

@@ -7409,6 +7409,7 @@ async function loadAiCases() {
   } catch (err) { /* keep previous options */ }
 }
 
+let _mcpToken = "";      // only while the page that made it is open
 function mcpBlock(title, text) {
   return `<h3 class="formats-title">${title}</h3><div class="mcp-block"><button class="btn btn-ghost btn-sm mcp-copy" type="button" data-copy="${escapeHtml(text)}">Copy</button><pre class="text-sample">${escapeHtml(text)}</pre></div>`;
 }
@@ -7423,17 +7424,17 @@ async function loadMcpInfo() {
     h += mcpBlock("2 · Claude Desktop — Settings → Developer → Edit Config (claude_desktop_config.json)", j.claude_desktop);
     h += mcpBlock("2 · (alternative) Claude Code", j.claude_code);
     if (j.http_run) {
-      let tok = { token: "", can_regenerate: false };
-      try { tok = await fetch("/api/mcp/token").then((r) => r.json()); } catch (_e) { /* shown empty */ }
-      const t = tok.token || "<token>";
+      let tok = { has_token: false, created: "" };
+      try { tok = await fetch("/api/mcp/token").then((r) => r.json()); } catch (_e) { /* shown as none */ }
+      const t = _mcpToken || "<token>";
       h += `<h3 class="formats-title">Over HTTP — for clients on other machines or apps that only speak HTTP</h3>
-        <p class="hint-line">The same server on <b>streamable HTTP</b> (endpoint <span class="mono">/mcp</span>). Leave it running in a terminal; clients connect to the URL. With <span class="mono">--host 0.0.0.0</span> it listens on every interface and accepts connections by IP or host name; <span class="mono">--host 127.0.0.1</span> keeps it on this machine.</p>
-        <p class="hint-line"><b>Every request needs the token</b> in the header <span class="mono">Authorization: Bearer &lt;token&gt;</span> — without it the server answers 401. The token is generated the first time (stored in <span class="mono">config/mcp_token.txt</span>, kept across updates); on the console of this machine, <span class="mono">python -m docutracex.users mcp-token</span> prints it. ${tok.can_regenerate
-          ? "<b>Regenerate</b> makes a new one at once: every client must then be updated with it (no restart needed)."
-          : "Only the admin can regenerate it."}</p>
-        <div class="row" style="gap:8px;align-items:center"><span class="mono" id="mcp-token-val">${escapeHtml(t)}</span>
-          <button class="btn btn-ghost btn-sm" type="button" data-copy="${escapeHtml(t)}">Copy token</button>
-          ${tok.can_regenerate ? '<button class="btn btn-ghost btn-sm" type="button" id="mcp-token-regen">Regenerate</button>' : ""}</div>`;
+        <p class="hint-line">The same server on <b>streamable HTTP</b> (endpoint <span class="mono">/mcp</span>). Leave it running in a terminal; clients connect to the URL. With <span class="mono">--host 0.0.0.0</span> it listens on every interface, over HTTPS with the same certificate as this page (the client has to trust its CA); <span class="mono">--host 127.0.0.1</span> keeps it on this machine.</p>
+        <p class="hint-line"><b>Every request needs your token</b> in the header <span class="mono">Authorization: Bearer &lt;token&gt;</span>. Each user has their own: it stops when you renew or revoke it, or when your account is disabled. It is shown only when it is made.</p>
+        <div class="row" style="gap:8px;align-items:center">${_mcpToken
+          ? `<span class="mono">${escapeHtml(_mcpToken)}</span><button class="btn btn-ghost btn-sm" type="button" data-copy="${escapeHtml(_mcpToken)}">Copy token</button>`
+          : `<span class="hint-line">${tok.has_token ? `You have a token, made on ${escapeHtml((tok.created || "").slice(0, 10))}.` : "You have no token yet."}</span>`}
+          <button class="btn btn-ghost btn-sm" type="button" id="mcp-token-new">${tok.has_token ? "Make a new one" : "Make my token"}</button>
+          ${tok.has_token ? '<button class="btn btn-ghost btn-sm" type="button" id="mcp-token-drop">Revoke</button>' : ""}</div>`;
       h += mcpBlock("1 · Start the server over HTTP (leave it running)", j.http_run);
       h += mcpBlock("2 · URL for the client (from another machine, use this computer's IP or name)", j.http_url);
       h += mcpBlock("Claude Code over HTTP", `${j.claude_code_http} --header "Authorization: Bearer ${t}"`);
@@ -7448,10 +7449,15 @@ async function loadMcpInfo() {
       try { await navigator.clipboard.writeText(b.getAttribute("data-copy")); b.textContent = "Copied ✓"; }
       catch (err) { b.textContent = "Select and copy"; }
     }));
-    const rg = document.getElementById("mcp-token-regen");
-    if (rg) rg.addEventListener("click", async () => {
-      if (!confirm("Make a new MCP token? Clients using the current one stop working until you update them.")) return;
-      await fetch("/api/mcp/token", { method: "POST" });
+    document.getElementById("mcp-token-new")?.addEventListener("click", async (ev) => {
+      if (ev.target.textContent !== "Make my token" && !confirm("Make a new token? Your clients stop working until you give them the new one.")) return;
+      _mcpToken = (await (await fetch("/api/mcp/token", { method: "POST" })).json()).token || "";
+      loadMcpInfo();
+    });
+    document.getElementById("mcp-token-drop")?.addEventListener("click", async () => {
+      if (!confirm("Revoke your token? Your clients stop working at once.")) return;
+      await fetch("/api/mcp/token", { method: "DELETE" });
+      _mcpToken = "";
       loadMcpInfo();
     });
   } catch (err) { el.innerHTML = `<p class="bad-text">Could not load MCP info.</p>`; }
@@ -9108,12 +9114,55 @@ async function loadUsersView() {
   await loadMe();
   document.getElementById("acct-name").textContent = _me.user;
   document.getElementById("acct-role").textContent = _me.role;
+  tfaShow();
   const admin = _me.role === "admin";
   document.getElementById("users-admin").hidden = !admin;
   if (!admin) return;
   await renderUsers();
   await renderAudit();
 }
+
+// Two-step sign-in of your own account: password → QR → a code turns it on → recovery codes
+let _tfaPending = false;
+function tfaShow() {
+  const on = !!_me.two_factor;
+  document.getElementById("tfa-state").textContent = on ? "on" : "off";
+  document.getElementById("tfa-code-row").hidden = !(on || _tfaPending);
+  document.getElementById("tfa-go").textContent = on ? "Turn off" : _tfaPending ? "Confirm the code" : "Turn on…";
+  if (!_tfaPending) document.getElementById("tfa-qr").hidden = true;
+}
+
+async function tfaGo() {
+  const msg = document.getElementById("tfa-msg"), pw = document.getElementById("tfa-pw"), code = document.getElementById("tfa-code");
+  const call = async (what, body) => jsonOrError(await fetch(`/api/auth/2fa/${what}`, { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
+  msg.className = "status"; msg.textContent = "";
+  try {
+    if (_me.two_factor) {
+      await call("off", { password: pw.value, code: code.value });
+      _me.two_factor = false; msg.textContent = "Two-step sign-in is off.";
+      document.getElementById("tfa-codes").hidden = true;
+    } else if (!_tfaPending) {
+      const j = await call("start", { password: pw.value });
+      _tfaPending = true;
+      const box = document.getElementById("tfa-qr");
+      box.hidden = false;
+      box.innerHTML = `<p class="hint-line">Scan it with the app, or type this key: <span class="mono">${escapeHtml(j.secret.replace(/(.{4})/g, "$1 "))}</span>.
+        Then write the code it shows.</p><img src="${j.qr}" alt="QR of the key" width="220" height="220">`;
+    } else {
+      const j = await call("confirm", { code: code.value });
+      _tfaPending = false; _me.two_factor = true;
+      const box = document.getElementById("tfa-codes");
+      box.hidden = false;
+      box.innerHTML = `<p><b>Keep these recovery codes</b> (a password manager, on paper). Each one replaces the phone once.
+        They are not shown again.</p><pre class="text-sample">${escapeHtml(j.recovery_codes.join("\n"))}</pre>`;
+      msg.className = "status ok-text"; msg.textContent = "Two-step sign-in is on.";
+    }
+    code.value = ""; if (!_tfaPending) pw.value = "";
+  } catch (e) { msg.className = "status bad-text"; msg.textContent = e.message; }
+  tfaShow();
+}
+document.getElementById("tfa-go")?.addEventListener("click", tfaGo);
 
 async function renderUsers() {
   const box = document.getElementById("users-table");
@@ -9129,6 +9178,7 @@ async function renderUsers() {
       <td>${escapeHtml((u.created || "").replace("T", " "))}</td>
       <td class="row" style="gap:6px">
         <button class="btn btn-ghost btn-sm u-pw" type="button">Set password</button>
+        ${u.two_factor ? '<button class="btn btn-ghost btn-sm u-2fa" type="button" title="For who lost the phone and the recovery codes">Reset two-step</button>' : ""}
         ${u.username === "admin" ? "" : `<button class="btn btn-ghost btn-sm u-active" type="button">${u.active ? "Disable" : "Enable"}</button>
         <button class="btn btn-ghost btn-sm u-del" type="button">Delete</button>`}
       </td></tr>`).join("");
@@ -9145,6 +9195,9 @@ async function renderUsers() {
       tr.querySelector(".u-pw").addEventListener("click", () => {
         const pw = prompt(`New password for ${name} (their sessions are closed):`);
         if (pw) put({ password: pw });
+      });
+      tr.querySelector(".u-2fa")?.addEventListener("click", () => {
+        if (confirm(`Turn two-step sign-in off for ${name}? Their password alone will be enough until they turn it on again.`)) put({ reset_2fa: true });
       });
       const act = tr.querySelector(".u-active");
       if (act) act.addEventListener("click", () => put({ active: act.textContent.trim() === "Enable" }));

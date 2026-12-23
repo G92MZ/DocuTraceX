@@ -75,7 +75,8 @@ _ACTIONS: list[tuple[str, str, str]] = [
     ("POST", r"^/api/users/?$", "created a user"),
     ("PUT", r"^/api/users/", "changed a user"),
     ("DELETE", r"^/api/users/", "deleted a user"),
-    ("POST", r"^/api/mcp/token", "regenerated the MCP token"),
+    ("POST", r"^/api/mcp/token", "made a new MCP token of their own"),
+    ("DELETE", r"^/api/mcp/token", "revoked their MCP token"),
     ("POST", r"^/api/auth/password", "changed their own password"),
     ("POST", r"^/api/auth/setup", "set the admin password (first start)"),
 ]
