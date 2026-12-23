@@ -1,3 +1,12 @@
+## 1.440.0 — 2026-12-23 (#569)
+
+**Dynamic: Python and Lua scripts no longer stop at what the sandbox lacks**
+
+- Modules that are not installed (`psutil`, `requests`, `PIL`, `pynput`, `tkinter`, `discord`…) are replaced by stand-ins that record their calls, so the script goes on to its end.
+- `Crypto` and `cryptography` work for real: settings and payloads are decrypted, with the key and the IV in the trace.
+- Requests are answered "200, empty" instead of failing: their addresses and bodies, mails and what goes through sockets are recorded. Nothing leaves the sandbox.
+- System questions (`whoami`, `systeminfo`, screen, memory, folders, registry) get the answers of an ordinary computer. No new image needed.
+
 ## 1.439.0 — 2026-12-23 (#568)
 
 **PyInstaller programs run in Dynamic, and the files hidden in them are analysed**
