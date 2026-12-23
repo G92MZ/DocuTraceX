@@ -60,10 +60,10 @@ def test_small_arithmetic_is_unchanged() -> None:
 
 def _portable(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, run) -> list[str]:  # noqa: ANN001
     from docutracex import analyze
-    from docutracex.config import Settings
+    from docutracex.config import settings
     exe = tmp_path / "python"
     exe.write_text("")
-    monkeypatch.setattr(Settings, "portable_python", lambda self: exe)
+    monkeypatch.setattr(settings, "portable_python", lambda: exe)
     monkeypatch.setattr(analyze, "_run_portable", run)
     inside: list[str] = []
     monkeypatch.setattr(analyze, "analyze_case", lambda root: inside.append(str(root)))
