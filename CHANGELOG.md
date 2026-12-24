@@ -1,4 +1,4 @@
-## 1.474.0 — 2026-12-24 (#PRNUM)
+## 1.474.0 — 2026-12-24 (#601)
 
 **Decompiling from the page, in the container too**
 
