@@ -40,6 +40,12 @@ def analyze(path: Path, raw_dir: Path | None = None, sha256: str = "") -> dict[s
         out["error"] = rec["error"]
         return out
     text = rec.get("output") or ""
+    if len(text.encode("utf-8", "ignore")) >= MAX_OUT - 1024:
+        # the types of a program with hundreds of dependencies do not fit: the functions alone do
+        rec = run([str(exe), "-p", str(path)], f"GoReSym {path.name} (without types)", timeout=tmo(TIMEOUT), bound=MAX_OUT,
+                  limits=limits.default("go"))
+        text = rec.get("output") or ""
+        out.update(command=rec.get("command"), returncode=rec.get("returncode"), without_types=True)
     if raw_dir is not None and text:
         try:
             raw_dir.mkdir(parents=True, exist_ok=True)

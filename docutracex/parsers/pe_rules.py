@@ -151,12 +151,32 @@ def structure(pe: Any, names: set[str], size: int, *, dotnet: bool, signed: bool
         out.append(("pe_few_imports", "medium", "T1027.002",
                     f"only {len(names)} imported functions, GetProcAddress among them: the real ones are found when it runs (packed or hidden)",
                     ", ".join(sorted(names))))
+    junk = sum(_nonsense(s.get_data()[:8 << 20]) for _n, s in secs if not s.Characteristics & 0x20000000)
+    if junk >= 64 * 1024:
+        out.append(("pe_nonsense_text", "high", "T1027.001",
+                    f"{junk // 1024} KB of text without words fill the program: padding that lowers its entropy and hides what it carries", ""))
     for label, raw in _big_resources(pe):
         if not signed and entropy(raw) >= 7.85 and not _compressed(raw):
             out.append(("pe_encrypted_resource", "medium", "T1027.009",
                         f"resource {label} ({len(raw) // 1024} KB) looks encrypted (entropy {entropy(raw)}): possibly a hidden payload", label))
             break
     return out
+
+
+def _nonsense(data: bytes, step: int = 4096) -> int:
+    """Bytes of text put together at random (``B.3 h_X q.W s_U}``): printable, of many different characters and with
+    hardly two letters together. Tables of numbers, base64 and hexadecimal are none of that."""
+    total = 0
+    for i in range(0, len(data) - step + 1, step):
+        w = data[i:i + step]
+        text = re.sub(rb"[^\x20-\x7e]", b"", w)
+        if len(text) < step * 0.75 or len(set(text)) < 60:       # (text of two bytes a letter is half zeros)
+            continue
+        words = re.findall(rb"[A-Za-z0-9]+", text)
+        if len(words) >= step // 8 and sum(len(x) <= 2 for x in words) >= 0.85 * len(words) \
+                and sum(x.isalpha() for x in words) >= 0.6 * len(words):
+            total += step
+    return total
 
 
 def entropy(raw: bytes) -> float:

@@ -417,6 +417,37 @@ def garble_signs(names: list[str]) -> dict[str, Any] | None:
     return {"random_package_share": round(share, 2), "examples": rnd[:8]}
 
 
+def _random_name(name: str) -> bool:
+    """``cFVvJaclpr``: letters of both cases in no order. The words of ``IsBadReadPtr`` are longer."""
+    if not re.fullmatch(r"[A-Za-z]{8,16}", name):
+        return False
+    humps = re.findall(r"[A-Z]{2,}(?![a-z])|[A-Z]?[a-z]+|[A-Z]", name)          # (HTTP, JSON: one word)
+    return len(humps) >= 3 and len(name) / len(humps) <= 2.7
+
+
+# what a program needs to put another one in memory by hand, by the names Windows gives it
+_LOADER = re.compile(r"(?i)base_?reloc|apply_?reloc|image_?(?:nt|dos)_?header|image_?import_?desc|virtualalloc(?:ex)?$|writeprocessmemory|"
+                     r"(?:nt|zw)unmapview|createremotethread|queueuserapc|setthreadcontext|(?:nt|zw)createthreadex|runpe|hollow")
+
+
+def own_code_signs(names: list[str]) -> dict[str, Any]:
+    """What the names of the author's own functions (package main) say."""
+    own = sorted({n.split(".", 1)[1] for n in names if n.startswith("main.") and "func" not in n})
+    plain = [n for n in own if re.fullmatch(r"\w+", n) and n not in ("main", "init")]
+    rnd = [n for n in plain if _random_name(n)]
+    out: dict[str, Any] = {}
+    if len(rnd) >= 5 and len(rnd) >= 0.3 * len(plain):
+        out["random_names"] = {"count": len(rnd), "of": len(plain), "examples": rnd[:8]}
+    hits: dict[str, str] = {}
+    for n in own:
+        m = _LOADER.search(re.sub(r"[()*]", "", n).split(".")[0])
+        if m:
+            hits.setdefault(re.sub(r"[^a-z]", "", m[0].lower())[:10], n)
+    if len(hits) >= 2:
+        out["loader_names"] = sorted(hits.values())
+    return out
+
+
 def identify(data: bytes) -> dict[str, Any]:
     binf = binfmt.parse(data)
     res: dict[str, Any] = {"binary": binf.as_dict(), "evidence": [], "warnings": []}
@@ -500,6 +531,7 @@ def identify(data: bytes) -> dict[str, Any]:
     g = garble_signs(names)
     if g:
         traits["garble"] = g
+    traits.update(own_code_signs(names))
     if bi and not bi["valid"]:
         traits["metadata_altered"] = "BuildInfo unreadable"
     if h and not bi:

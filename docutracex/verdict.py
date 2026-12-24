@@ -29,7 +29,7 @@ _STEPS: list[tuple[str, str, str, str, tuple[str, ...]]] = [
     ("carry", "Carries another program inside", "carries another program inside",
      r"stego|payload|embedded_(?:pe|exe|file)|resource_decrypted|_carrier|smuggl|dll_sideloading|binary_in|pe_in_|appended_p", ("T1027.003", "T1027.006", "T1027.009", "T1574")),
     ("fetch", "Downloads from the internet", "downloads from the internet", r"download|remote_template|external_relationship|_url_fetch|dde|remote_dependency|own_updates|remote_code", ("T1105", "T1221")),
-    ("inject", "Runs code in memory", "runs code in memory", r"inject|shellcode|assembly_load|hollow|amsi", ("T1055", "T1620")),
+    ("inject", "Runs code in memory", "runs code in memory", r"inject|shellcode|assembly_load|hollow|amsi|decrypts_and_runs|memory_loader", ("T1055", "T1620")),
     ("persist", "Stays on the computer", "stays on the computer", r"persist|run_key|schtask|startup|autostart|service_install", ("T1547", "T1053", "T1543", "T1546", "T1037", "T1136", "T1505")),
     ("steal", "Collects data or credentials", "collects data or credentials", r"credential|wide_access|password_prompt|keychain|login_form|payment_form|keylog|stealer|html_exfil|harvest|clipboard",
      ("Credential Access", "Collection", "T1598")),
@@ -38,7 +38,7 @@ _STEPS: list[tuple[str, str, str, str, tuple[str, ...]]] = [
      r"lookalike|brand|masquerad|double_ext|spoof|email_verdict|clickfix|bitb|phish|lure|victim_prefilled|device_code|homoglyph|rtlo|signature_invalid",
      ("Initial Access", "Reconnaissance", "Resource Development", "T1036", "T1553")),
     ("look", "Looks around the computer", "looks around the computer", r"discovery|enum", ("Discovery",)),
-    ("hide", "Hides what it does", "hides what it does", r"obfus|encoded|packed|protector|reactor|garble|hidden|tls_callback|entrypoint|hex_", ("Stealth", "Defense Impairment", "T1027")),
+    ("hide", "Hides what it does", "hides what it does", r"obfus|encoded|packed|protector|reactor|garble|hidden|tls_callback|entrypoint|hex_|nonsense|random_names|signature_lost", ("Stealth", "Defense Impairment", "T1027")),
     ("run", "Runs commands or code", "runs commands or code", r"exec|_iex|lolbin|shell|activex|wmi|attack_chain|autoexec|macro|custom_action|mraptor", ("Execution",)),
     ("other", "Other findings", "", r"", ()),
 ]

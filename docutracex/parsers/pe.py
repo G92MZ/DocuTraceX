@@ -302,7 +302,7 @@ def analyze(path: Path, rel: str, run_tools: bool = True, unpack_dir: Path | Non
     disguise = pe_rules.disguised_name(Path(rel).name)
     if disguise:
         f.append(_finding("pe_disguised_name", "high", disguise[0], loc, Path(rel).name, disguise[1]))
-    if not imported and not is_dll:
+    if not imported and not is_dll and not dotnet:       # (a 64-bit .NET program has none)
         f.append(_finding("pe_no_imports", "medium",
             "no readable imports (packed, or imports resolved dynamically / shellcode stub)",
             loc, "", "T1027.002"))

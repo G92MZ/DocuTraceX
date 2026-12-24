@@ -70,7 +70,40 @@ def _try(fn: Any, default: Any = None) -> Any:
 
 # --- PE ----------------------------------------------------------------------
 
-def _pe(b: Any, lief: Any) -> dict[str, Any]:
+def _signature_lost(b: Any, path: Path) -> str:
+    """The header says where the Authenticode signature is, and there is something else: the file was rewritten after being
+    signed (a section added at the end, a payload in its place). '' when it says nothing, or when the file was cut short."""
+    at, size = (_try(lambda: b.data_directories[4].rva, 0) or 0), (_try(lambda: b.data_directories[4].size, 0) or 0)
+    if at < 0x200 or size < 0x200:
+        return ""
+    with path.open("rb") as fh:
+        fh.seek(at)
+        head = fh.read(size)
+    if len(head) < size or not any(head):
+        return ""                                         # cut short, or wiped: not a place where something was put
+    if head[4:8] in (b"\x00\x02\x02\x00", b"\x00\x01\x02\x00"):  # WIN_CERTIFICATE: revision 2.0 / 1.0, PKCS#7
+        return ""
+    where = next((s.name for s in b.sections if s.offset <= at < s.offset + s.size), "")
+    return f"section {where or '(no name)'}" if where or any(s.offset <= at < s.offset + s.size for s in b.sections) else "data after the sections"
+
+
+# the ones that sign what they publish themselves: a program that says it is theirs and carries another signature is not
+_MAKERS = ("microsoft", "google", "nvidia", "adobe", "valve", "apple", "intel", "mozilla", "oracle", "vmware", "citrix", "cisco", "symantec",
+           "kaspersky", "mcafee", "sophos", "crowdstrike", "sentinelone", "bitdefender", "eset", "quick heal", "trend micro", "dropbox",
+           "zoom video", "slack", "teamviewer", "anydesk", "logitech", "realtek", "lenovo", "hewlett", "dell")
+
+
+def _other_signer(info: dict[str, Any]) -> tuple[str, str]:
+    """(company it names, who signed it) when a big maker's program is signed by somebody else."""
+    company = next((str(v["value"]) for v in info.get("version_info") or [] if v.get("key") == "CompanyName"), "")
+    subject = next((s.get("subject") or "" for g in info.get("signatures") or [] for s in g.get("signers") or []), "")
+    m = re.search(r"\bO=((?:\\.|[^,])*)", subject) or re.search(r"\bCN=((?:\\.|[^,])*)", subject)
+    signer = m[1].replace("\\", "").strip(' "') if m else ""
+    maker = next((x for x in _MAKERS if re.match(rf"{x}\b", company.strip().lower())), "")
+    return (company, signer) if maker and signer and maker not in signer.lower() else ("", "")
+
+
+def _pe(b: Any, lief: Any, path: Path | None = None) -> dict[str, Any]:
     PE = lief.PE
     out: dict[str, Any] = {"format": "PE"}
     oh = b.optional_header
@@ -117,10 +150,13 @@ def _pe(b: Any, lief: Any) -> dict[str, Any]:
                               "serial": _s(c.serial_number),
                               "valid_from": "-".join(f"{x:02d}" for x in c.valid_from[:3]),
                               "valid_to": "-".join(f"{x:02d}" for x in c.valid_to[:3])})
-            signers = [{"issuer": s.issuer, "serial": _s(s.serial_number)} for s in list(sig.signers)[:4]]
+            signers = [{"issuer": s.issuer, "serial": _s(s.serial_number), "subject": _try(lambda s=s: s.cert.subject, "") or ""}
+                       for s in list(sig.signers)[:4]]
             sigs.append({"digest": _s(sig.digest_algorithm), "signers": signers, "certificates": certs})
         out["authentihash_sha256"] = _try(lambda: _s(b.authentihash_sha256), "")
     out["signatures"] = sigs
+    if not sigs and path is not None:
+        out["signature_lost"] = _signature_lost(b, path)
 
     rm = _try(lambda: b.resources_manager if b.has_resources else None)
     if rm is not None:
@@ -193,6 +229,14 @@ def _pe_findings(info: dict[str, Any], loc: str) -> list[dict[str, Any]]:
         else:
             f.append(_finding("lief_signature_valid", "info",
                               f"Authenticode signature verifies (integrity) — signer: {subj[:160]}", loc, subj))
+        company, signer = _other_signer(info)
+        if company:
+            f.append(_finding("pe_signed_by_other", "medium",
+                              f"it says it is a program of {company[:60]}, but it is signed by {signer[:80]}", loc, subj, "T1036.001"))
+    elif info.get("signature_lost"):
+        f.append(_finding("pe_signature_lost", "high",
+                          "a signed program rewritten after being signed: where its header places the signature there is now "
+                          f"other content ({info['signature_lost']})", loc, "", "T1553.002"))
     man = (info.get("manifest") or "").lower()
     if "requireadministrator" in man:
         f.append(_finding("lief_manifest_admin", "low",
@@ -343,7 +387,7 @@ def parse(path: Path) -> dict[str, Any]:
     if isinstance(b, lief.MachO.FatBinary):
         b = b.at(0)
     if isinstance(b, lief.PE.Binary):
-        info = _pe(b, lief)
+        info = _pe(b, lief, path)
     elif isinstance(b, lief.ELF.Binary):
         info = _elf(b, lief)
     elif isinstance(b, lief.MachO.Binary):

@@ -107,6 +107,15 @@ def _findings(item: dict[str, Any]) -> list[dict[str, Any]]:
                   if "random_package_share" in g else f"Go binary obfuscated with Garble: {g.get('reason', '')}".rstrip(": "))
         out.append({"tool": "golang", "rule": "go:garble", "severity": "medium", "detail": detail,
                     "location": loc, "evidence": ", ".join(g.get("examples") or [])})
+    if tr.get("random_names") and not tr.get("garble"):
+        g = tr["random_names"]
+        out.append({"tool": "golang", "rule": "go:random_names", "severity": "medium", "location": loc, "attack": "T1027",
+                    "detail": f"{g['count']} of the {g['of']} functions its author wrote have random names: a crypter or an obfuscated build",
+                    "evidence": ", ".join(g["examples"])})
+    if tr.get("loader_names"):
+        out.append({"tool": "golang", "rule": "go:memory_loader", "severity": "high", "location": loc, "attack": "T1620",
+                    "detail": "its own code loads a program in memory by hand (reserves memory, writes it, applies relocations): a loader",
+                    "evidence": ", ".join(tr["loader_names"][:8])})
     if tr.get("metadata_altered"):
         out.append({"tool": "golang", "rule": "go:metadata_altered", "severity": "low",
                     "detail": f"Go metadata incomplete or altered: {tr['metadata_altered']}", "location": loc,
