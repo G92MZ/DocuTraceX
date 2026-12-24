@@ -367,10 +367,10 @@ def _of_the_case(root: Path, *_a: Any, **_k: Any) -> Path:
 
 
 @aside.apart(root=_of_the_case, timeout=5400, mem_mb=6144)
-def _decompile(root: Path, path: Path, mode: str, addrs: list[int]) -> dict[int, dict[str, Any]]:
+def _decompile(root: Path, path: Path, mode: str, addrs: list[int], one: bool = False) -> dict[int, dict[str, Any]]:
     from . import decompile_many, decompile_one
     names = _go_names_for(path, mode)
-    if len(addrs) == 1:
+    if one:
         return {addrs[0]: decompile_one(path, addrs[0], mode=mode, names=names, lock_path=lock_path(root))}
     return decompile_many(path, addrs, mode=mode, names=names, lock_path=lock_path(root))
 
@@ -395,7 +395,7 @@ def decompile_on_demand(root: Path, path: Path, sha256: str, mode: str, addr: in
     full = load(root, sha256, mode)
     if full is None:
         raise FileNotFoundError("no code analysis for this object")
-    r = _sound(_decompile(root, path, mode, [addr]), [addr])[addr]
+    r = _sound(_decompile(root, path, mode, [addr], one=True), [addr])[addr]
     if r.get("status") == "ok" or r.get("ops"):
         _merge(root, sha256, mode, {addr: r if r.get("status") == "ok" else {"ops": r["ops"]}})
     return r

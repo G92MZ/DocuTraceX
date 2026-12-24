@@ -173,3 +173,31 @@ def test_registry_reads(apart: list[str], tmp_path: Path) -> None:
     assert "NTUSER.DAT" in str(r) and apart == [root.name]
     with pytest.raises(ValueError, match="nothing"):
         remote.call("query", path=db, sql="SELECT * FROM nothing")
+
+
+def test_code_decompiled_later(apart: list[str]) -> None:
+    from docutracex.codeanalysis import available
+    from docutracex.codeanalysis import case as code
+    from docutracex.dotnet import decompile as net
+    root = CasePaths("20261224-000000-abcdef12").root
+    (root / "original").mkdir(parents=True)
+    f = root / "original" / "a.exe"
+    f.write_bytes(b"MZ not a program")
+    r = code._decompile(root, f, "native", [4096, 8192])
+    assert set(r) == {4096, 8192} and apart == [root.name]
+    assert code._cfg(root, f, "native", 4096)["status"] == ("failed" if available() else "unavailable")
+    if not net.ilspy_available():
+        with pytest.raises(RuntimeError, match="not provisioned"):
+            net.decompile(root, f, {"sha256": "a" * 64}, [])
+        assert apart == [root.name] * 3
+
+
+def test_what_the_decompiler_says_is_put_in_form() -> None:
+    from docutracex.codeanalysis import case as code
+    from docutracex.dotnet import decompile as net
+    good = {"status": "ok", "code": "int f(void);", "ops": []}
+    r = code._sound({1: good, 2: {"status": "ok"}, 3: "no", 4: {"status": "failed", "ops": "x"}, 99: good}, [1, 2, 3, 4, 5])
+    assert set(r) == {1, 2, 3, 4, 5} and r[1] == good and {r[i]["status"] for i in (2, 3, 4, 5)} == {"failed"} and "ops" not in r[4]
+    assert code._sound(None, [1])[1]["status"] == "failed"
+    with pytest.raises(RuntimeError):
+        net._whole({"methods": []}, Path("."))

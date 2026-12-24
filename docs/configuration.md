@@ -216,11 +216,11 @@ analyses the samples of the repository with and without the container and lists 
 The container is also used for what the page needs at once from a file: identifying it when it is uploaded, opening an
 archive with **Unwrap**, the structures and the decoding of the **Hex** tab, every query of the **Registry** tab, and what
 the **Dynamic** tab takes out of a file before running it in its sandbox (the files of an ISO, a ZIP or an installer, the
-macros of a document, the program inside a PyInstaller executable). YARA, FLOSS and capa run in it too, whether they are
+macros of a document, the program inside a PyInstaller executable), and the code or the .NET methods you ask to decompile
+from the page. YARA, FLOSS and capa run in it too, whether they are
 part of the analysis or started later. Each of these takes about half a second more.
 
-Outside it stay the code or the .NET method you ask to decompile later from the page, and the network checks, that need the
-network, your keys and a browser.
+Outside it stay the network checks, that need the network, your keys and a browser.
 
 ## Memory-heavy tools
 
