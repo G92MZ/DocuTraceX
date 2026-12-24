@@ -89,20 +89,20 @@ RULES: list[tuple[str, str, str, str, str, str]] = [
      r"RunAsPPL[^\n]{0,40}\b0\b|LmCompatibilityLevel[^\n]{0,40}\b[0-2]\b)"),
 
     # ---- defences, logs and recovery -----------------------------------------------------------------------------------
-    ("cmd_defender_off", "high", "T1562.001", "evade", "turns off or excludes from the antivirus", DEFENDER_OFF),
-    ("cmd_firewall_off", "high", "T1562.004", "evade", "turns the firewall off",
+    ("cmd_defender_off", "high", "T1685", "evade", "turns off or excludes from the antivirus", DEFENDER_OFF),
+    ("cmd_firewall_off", "high", "T1686.003", "evade", "turns the firewall off",
      r"\bnetsh\b[^\n]{0,60}\b(?:advfirewall\s+set\s+\w+\s+state\s+off|firewall\s+set\s+opmode\s+(?:mode\s*=\s*)?disable)|"
      r"\bSet-NetFirewallProfile\b[^\n]{0,120}-Enabled\s+[\"']?\$?False|"
      rf"{_REGSET}[^\n]{{0,200}}(?:FirewallPolicy|WindowsFirewall)\\+\w+Profile[^\n]{{0,60}}EnableFirewall[^\n]{{0,40}}\b0\b"),
-    ("cmd_firewall_rule", "medium", "T1562.004", "evade", "opens the firewall for a program or port",
+    ("cmd_firewall_rule", "medium", "T1686.003", "evade", "opens the firewall for a program or port",
      r"\bnetsh\b[^\n]{0,40}\bfirewall\b[^\n]{0,60}\badd\s+(?:rule|allowedprogram|portopening)\b|\bNew-NetFirewallRule\b"),
-    ("cmd_logging_off", "high", "T1562.002", "evade", "turns off the event log, auditing or script logging",
+    ("cmd_logging_off", "high", "T1685.001", "evade", "turns off the event log, auditing or script logging",
      r"\bauditpol(?:\.exe)?\b[^\n]{0,20}/(?:clear|remove)|\bauditpol\b[^\n]{0,160}/success:disable|"
      r"\bwevtutil(?:\.exe)?\s+(?:sl|set-log)\b[^\n]{0,120}/e(?:nabled)?:false|\blogman(?:\.exe)?\s+(?:stop|delete|update)\b[^\n]{0,80}EventLog|"
      rf"{_REGSET}[^\n]{{0,240}}(?:EnableScriptBlockLogging|EnableModuleLogging|EnableTranscripting|AmsiEnable|"
      r"ProcessCreationIncludeCmdLine_Enabled|ETWEnabled|Autologger\\+(?:EventLog|Defender)[^\n]{0,120}\b(?:Start|Enabled)|"
      r"WINEVT\\+Channels\\+[^\n]{0,120}\bEnabled)\b[^\n]{0,40}\b0\b|\bfltmc(?:\.exe)?\s+unload\b"),
-    ("cmd_clear_security_log", "high", "T1070.001", "evade", "wipes the event logs",
+    ("cmd_clear_security_log", "high", "T1685.005", "evade", "wipes the event logs",
      r"\bwevtutil(?:\.exe)?\s+(?:cl|clear-log)\b|\bfor\b[^\n]{0,60}\bwevtutil\b[^\n]{0,60}\b(?:cl|clear-log)\b|"
      r"\bClear-EventLog\b[^\n]{0,60}\bSecurity\b|\bfsutil(?:\.exe)?\s+usn\s+deletejournal\b"),
     ("cmd_recovery_off", "high", "T1490", "impact", "destroys backups or recovery options (ransomware)",
@@ -118,7 +118,7 @@ RULES: list[tuple[str, str, str, str, str, str]] = [
      r"NoControlPanel|NoFolderOptions|NoDesktop|NoViewContextMenu|NoClose|NoFind|NoLogOff|DisallowRun|RestrictRun|HideFileExt|ShowSuperHidden|"
      r"DisableNotificationCenter|DisableNotifications|Notification_Suppress|DisableEnhancedNotifications|DontShowUI|"
      r"Symlink\w+Evaluation|EnableSmartScreen|SmartScreenEnabled|SaveZoneInformation|MicrosoftRedirectionProgram)\b"),
-    ("cmd_safe_mode", "high", "T1562.009", "evade", "prepares a start in Safe Mode, where security products do not load",
+    ("cmd_safe_mode", "high", "T1688", "evade", "prepares a start in Safe Mode, where security products do not load",
      rf"\bbcdedit\b[^\n]{{0,80}}\bsafeboot\b|{_REGSET}[^\n]{{0,120}}SafeBoot\\+(?:Minimal|Network)\\"),
     ("cmd_uac_bypass", "high", "T1548.002", "evade", "gets administrator rights without the UAC prompt, or turns UAC off",
      r"\\(?:ms-settings|mscfile|Folder|exefile|Launcher\.SystemSettings)\\+shell\\+(?:open|runas)\\+command\b|"
@@ -354,10 +354,10 @@ UNIX_RULES: list[tuple[str, str, str, str, str, str]] = [
     ("sh_history_off", "high", "T1070.003", "evade", "stops the shell from keeping its history, or deletes it",
      r"\bunset\s+HISTFILE\b|\bHISTFILE\s*=\s*/dev/null|\bHIST(?:FILE)?SIZE\s*=\s*0\b|\bhistory\s+-c\b|\bset\s+\+o\s+history\b|"
      r"(?:\brm\b|\bln\b|\bshred\b|\btruncate\b|>)[^\n]{0,60}\.(?:bash|zsh)_history\b"),
-    ("sh_logs_wiped", "high", "T1070.002", "evade", "deletes the system logs",
+    ("sh_logs_wiped", "high", "T1685.006", "evade", "deletes the system logs",
      r"(?:\brm\b|\bshred\b|\btruncate\b|\bcat\s+/dev/null\s*>|^\s*>|\becho\s+(?:-n\s+)?[\"']{0,2}\s*>)[^\n]{0,60}/var/log/(?:\*|auth|secure|syslog|"
      r"messages|wtmp|btmp|lastlog|audit|system\.log)|\bjournalctl\b[^\n]{0,60}--vacuum-(?:time|size)=[01]\w?\b|\blog\s+erase\s+--all\b"),
-    ("sh_security_off", "high", "T1562.001", "evade", "turns off the system's protections (SELinux, AppArmor, firewall, Gatekeeper, agents)",
+    ("sh_security_off", "high", "T1685", "evade", "turns off the system's protections (SELinux, AppArmor, firewall, Gatekeeper, agents)",
      r"\bsetenforce\s+(?:0|permissive)\b|\bSELINUX\s*=\s*disabled\b|\b(?:ufw\s+disable|iptables\s+-F|nft\s+flush)\b|"
      r"\bsystemctl\s+(?:stop|disable|mask)\s+[^\n]{0,60}\b(?:firewalld|auditd|rsyslog|apparmor|falcon-sensor|crowdstrike|clamav\S*|"
      r"aliyun|cbdaemon|mdatp|wazuh-agent|sysmon)\b|\bspctl\s+--(?:master|global)-disable\b|\bcsrutil\s+disable\b|"

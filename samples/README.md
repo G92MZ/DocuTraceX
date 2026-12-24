@@ -633,7 +633,7 @@ registry rules, and can be browsed, searched and queried with SQL from the
 | What it sets | Finding |
 |---|---|
 | `HKCU\…\CurrentVersion\Run` `FacturaSync` = `powershell.exe -w hidden -nop -enc …` | *Autorun entry … with a suspicious command* (high, T1547.001) |
-| a Defender path exclusion for `C:\Users\Public\Facturas` | *Microsoft Defender exclusion* (high, T1562.001) |
+| a Defender path exclusion for `C:\Users\Public\Facturas` | *Microsoft Defender exclusion* (high, T1685) |
 | `WDigest\UseLogonCredential` = 1 | *WDigest keeps clear-text passwords in memory* (high, T1003.001) |
 | `HKCU\Software\Classes\ms-settings\shell\open\command` (fodhelper) | *Per-user handler of an auto-elevating program* (high, T1548.002) |
 | IFEO `sethc.exe` → `Debugger` = `cmd.exe` (Sticky Keys) | *Image File Execution Options debugger* (high, T1546.012) |
@@ -671,7 +671,7 @@ autostarts. Each technique sits next to the ordinary value it imitates, which mu
 | an IFEO `Debugger` = `vsjitdebugger.exe` | not flagged (a debugger) |
 | a TypeLib `win32` = `script:https://…/tl.sct` | *COM / TypeLib registration that runs a scriptlet* (high, T1546.015) |
 | `txtfile\shell\open\command` = `wscript.exe … open.vbs` | *File association / protocol handler command* (high, T1546.001) |
-| `EnableScriptBlockLogging` = 0, `Windows Script\Settings\AmsiEnable` = 0 | *PowerShell logging turned off* (high, T1562.002), *AMSI turned off* (high, T1562.001) |
+| `EnableScriptBlockLogging` = 0, `Windows Script\Settings\AmsiEnable` = 0 | *PowerShell logging turned off* (high, T1685.001), *AMSI turned off* (high, T1685) |
 | a `[char]87+[char]114…` script, a staged base64 configuration, a `CommandLineEventConsumer` text | *Obfuscated script code* (medium, T1027), *Long base64 blob* (low), *WMI event consumer text* (high, T1546.003) |
 | `HKCU\Software\Classes\.lockbit` and a path to `factura_0613.xlsx.lockbit` | *File extension of a known ransomware family* / *Path to a file with a known ransomware extension* (high, T1486) |
 

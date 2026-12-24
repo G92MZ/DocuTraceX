@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import Any
 
 from ..logging_config import get_logger
+from .. import attack_ids
 from . import pe_rules
 
 log = get_logger(__name__)
@@ -1430,7 +1431,7 @@ def _run_capa(path: Path, cancel: Any = None) -> dict[str, Any]:
         if (meta.get("lib") or meta.get("is_subscope_rule")
                 or meta.get("capa/subscope-rule")):
             continue  # helper rules, not capabilities
-        attack = [{"id": a.get("id", ""), "tactic": a.get("tactic", ""),
+        attack = [{"id": attack_ids.current(a.get("id", "")), "tactic": a.get("tactic", ""),
                    "technique": a.get("technique", ""), "subtechnique": a.get("subtechnique", "")}
                   for a in (meta.get("attack") or meta.get("att&ck") or []) if isinstance(a, dict)]
         mbc = [m.get("id", "") for m in (meta.get("mbc") or []) if isinstance(m, dict)]

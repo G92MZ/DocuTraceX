@@ -161,15 +161,15 @@ _RULES: list[tuple[str, set[str], str, str, str, str, str]] = [
     ("ps_xor", {PS}, "medium", "T1027.013", "decode", "decrypts data with XOR or AES",
      r"-bxor\s*(?:\$|0x|\d)|\b(?:AesManaged|AesCryptoServiceProvider|RijndaelManaged|TripleDES\w*)\b|\[(?:System\.)?Security\.Cryptography\."
      r"(?:Aes|Rijndael)\]::Create"),
-    ("ps_amsi", {PS}, "high", "T1562.001", "evade", "AMSI bypass",
+    ("ps_amsi", {PS}, "high", "T1685", "evade", "AMSI bypass",
      r"amsiUtils|amsiInitFailed|AmsiScan(?:Buffer|String)|amsiContext|amsiSession|\[Ref\]\.Assembly[^\n]{0,200}(?:Amsi|GetField)|"
      r"\bamsi\.dll\b"),
-    ("ps_etw_patch", {PS}, "high", "T1562.006", "evade", "stops the logging of PowerShell (ETW, script-block logging)",
+    ("ps_etw_patch", {PS}, "high", "T1685", "evade", "stops the logging of PowerShell (ETW, script-block logging)",
      r"EtwEventWrite|EtwpCreateEtwThread|\bPSEtwLogProvider\b|\betwProvider\b|cachedGroupPolicySettings|signaturesToLog|"
      r"\bLogPipelineExecutionDetails\s*=\s*\$false"),
-    ("ps_downgrade", {PS}, "medium", "T1562.010", "evade", "asks for PowerShell 2, which has no logging",
+    ("ps_downgrade", {PS}, "medium", "T1689", "evade", "asks for PowerShell 2, which has no logging",
      r"\bpowershell(?:\.exe)?\b[^\n]{0,80}\s-v(?:er\w*)?\s+2\b"),
-    ("ps_clear_logs", {PS}, "medium", "T1070.001", "evade", "clears event logs or the PowerShell history",
+    ("ps_clear_logs", {PS}, "medium", "T1685.005", "evade", "clears event logs or the PowerShell history",
      r"\bClear-EventLog\b|\bRemove-EventLog\b|Remove-Item[^\n]{0,120}\.evtx|\bClear-History\b|-HistorySaveStyle\s+SaveNothing|-AddToHistoryHandler\b|"
      r"Remove-Item[^\n]{0,80}(?:HistorySavePath|ConsoleHost_history)|::ClearSession\b"),
     ("ps_timestomp", {PS}, "medium", "T1070.006", "evade", "changes the dates of a file",
@@ -327,7 +327,7 @@ _RULES: list[tuple[str, set[str], str, str, str, str, str]] = [
      r"\bpremain\b|\bagentmain\b|Launcher-Agent-Class"),
     ("java_native_load", {JAVA}, "medium", "T1129", "", "loads native code (System.load/JNI)",
      r"System\.load(?:Library)?\s*\(|\bRegisterNatives\b"),
-    ("java_disable_security", {JAVA}, "medium", "T1562", "evade", "disables the SecurityManager or the certificate checks",
+    ("java_disable_security", {JAVA}, "medium", "T1685", "evade", "disables the SecurityManager or the certificate checks",
      r"setSecurityManager\s*\(\s*null|\bsetDefaultHostnameVerifier\b|\bsetDefaultSSLSocketFactory\b"),
     ("java_webshell_input", {JAVA}, "medium", "T1505.003", "", "reads attacker input (JSP/servlet)",
      r"request\.get(?:Parameter|Header|InputStream|Reader|QueryString)\b|getParameterValues"),
@@ -339,7 +339,7 @@ _RULES: list[tuple[str, set[str], str, str, str, str, str]] = [
      r"java[./]awt[./]Robot|\bcreateScreenCapture\b"),
     ("java_persist", {JAVA}, "high", "T1547.001", "persist", "Run-key or startup persistence",
      r"CurrentVersion\\+Run\b|Start Menu\\+Programs\\+Startup|\bLaunchAgents\b"),
-    ("java_defender", {JAVA}, "high", "T1562.001", "evade", "turns off or excludes from the antivirus",
+    ("java_defender", {JAVA}, "high", "T1685", "evade", "turns off or excludes from the antivirus",
      r"Add-MpPreference|Set-MpPreference|\bExclusionPath\b"),
     ("java_steal", {JAVA}, "high", "T1555", "cred", "reaches for browser passwords, game or chat sessions",
      r"\bLogin Data\b|\bLocal Storage[/\\]+leveldb\b|\blauncher_accounts\.json\b|\bCrypt32Util\b|\bcryptUnprotectData\b|"

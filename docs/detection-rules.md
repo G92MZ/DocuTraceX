@@ -61,12 +61,12 @@ Languages run through their own deobfuscator first: JS cascade (multi-pass decod
 
 | Rule | Severity | ATT&CK | Step | Behaviour |
 |---|---|---|---|---|
-| `ps_amsi` | high | T1562.001 | defence evasion | AMSI bypass |
+| `ps_amsi` | high | T1685 | defence evasion | AMSI bypass |
 | `ps_cred_access` | high | T1003 | credential theft | reads protected credentials (DPAPI, the vault, LSASS) |
 | `ps_decode_run` | high | T1027 | execution | decodes hidden data and runs it as code |
 | `ps_download_run` | high | T1059.001 | execution | runs what it downloads without saving it |
 | `ps_dynamic_api` | high | T1106 | injection | finds Windows functions by itself (GetProcAddress by reflection, delegates) |
-| `ps_etw_patch` | high | T1562.006 | defence evasion | stops the logging of PowerShell (ETW, script-block logging) |
+| `ps_etw_patch` | high | T1685 | defence evasion | stops the logging of PowerShell (ETW, script-block logging) |
 | `ps_hollow_host` | high | T1055.012 | injection | targets a .NET host binary for injection (process hollowing) |
 | `ps_keylog` | high | T1056.001 | credential theft | keylogging API |
 | `ps_reflection_load` | high | T1620 | injection | loads a .NET program from memory |
@@ -76,13 +76,13 @@ Languages run through their own deobfuscator first: JS cascade (multi-pass decod
 | `ps_wmi_persist` | high | T1546.003 | persistence | WMI event-subscription persistence |
 | `ps_antivm` | medium | T1497.001 | defence evasion | VM / sandbox / analysis-tool detection |
 | `ps_bits` | medium | T1197 | download | BITS transfer |
-| `ps_clear_logs` | medium | T1070.001 | defence evasion | clears event logs or the PowerShell history |
+| `ps_clear_logs` | medium | T1685.005 | defence evasion | clears event logs or the PowerShell history |
 | `ps_clipboard` | medium | T1115 | discovery | reads or replaces the clipboard |
 | `ps_cloud_access` | medium | T1098 | persistence | gives an account or application rights in Azure / Entra ID |
 | `ps_compressed` | medium | T1027.015 | decoding | decompresses data in memory (GZip / Deflate) |
 | `ps_cred_prompt` | medium | T1056.002 | credential theft | asks the user for their password (Get-Credential / PromptForCredential) |
 | `ps_dns` | medium | T1071.004 | exfiltration | DNS query built by the script / TXT records |
-| `ps_downgrade` | medium | T1562.010 | defence evasion | asks for PowerShell 2, which has no logging |
+| `ps_downgrade` | medium | T1689 | defence evasion | asks for PowerShell 2, which has no logging |
 | `ps_download` | medium | T1105 | download | downloads / connects out |
 | `ps_encoded` | medium | T1027 | decoding | decodes base64 or runs an encoded command |
 | `ps_hidden` | medium | T1564.003 | defence evasion | hidden window or execution policy bypassed |
@@ -191,7 +191,7 @@ Languages run through their own deobfuscator first: JS cascade (multi-pass decod
 
 | Rule | Severity | ATT&CK | Step | Behaviour |
 |---|---|---|---|---|
-| `java_defender` | high | T1562.001 | defence evasion | turns off or excludes from the antivirus |
+| `java_defender` | high | T1685 | defence evasion | turns off or excludes from the antivirus |
 | `java_defineclass` | high | T1620 | injection | in-memory class loading (defineClass) |
 | `java_deserialization` | high | T1190 | execution | known deserialization gadget |
 | `java_dropper` | high | T1105 | file drop | downloads a file, saves it and runs it |
@@ -202,7 +202,7 @@ Languages run through their own deobfuscator first: JS cascade (multi-pass decod
 | `java_webshell` | high | T1505.003 | execution | runs the commands it receives in a web request (web shell) |
 | `java_agent` | medium | T1574 | persistence | Java agent (premain/Instrumentation) |
 | `java_classloader` | medium | T1129 | — | loads classes itself (URLClassLoader / Unsafe) |
-| `java_disable_security` | medium | T1562 | defence evasion | disables the SecurityManager or the certificate checks |
+| `java_disable_security` | medium | T1685 | defence evasion | disables the SecurityManager or the certificate checks |
 | `java_download` | medium | T1105 | download | network download / connection |
 | `java_exec` | medium | T1059 | execution | runs OS commands (Runtime/ProcessBuilder) |
 | `java_native_load` | medium | T1129 | — | loads native code (System.load/JNI) |
@@ -229,17 +229,17 @@ Looked for in every script language that can start a command, in the scripts of 
 | `cmd_autostart` | high | T1547 | persistence | registers an autostart that few programs use (Winlogon, IFEO, AppInit, logon script…) |
 | `cmd_bits_job` | high | T1197 | persistence | BITS job that runs a program when it ends |
 | `cmd_browser_data` | high | T1555.003 | credential theft | reaches for the passwords or cookies browsers keep |
-| `cmd_clear_security_log` | high | T1070.001 | defence evasion | wipes the event logs |
+| `cmd_clear_security_log` | high | T1685.005 | defence evasion | wipes the event logs |
 | `cmd_clickfix` | high | T1204.004 | execution | command dressed up as a human check to be pasted (ClickFix) |
 | `cmd_com_hijack` | high | T1546.015 | persistence | registers a COM server for the user (COM hijacking) |
 | `cmd_credential_tool` | high | T1003 | credential theft | names a credential-theft tool or one of its commands |
 | `cmd_decode` | high | T1140 | decoding | decodes a file with certutil |
-| `cmd_defender_off` | high | T1562.001 | defence evasion | turns off or excludes from the antivirus |
+| `cmd_defender_off` | high | T1685 | defence evasion | turns off or excludes from the antivirus |
 | `cmd_exfil` | high | T1567 | exfiltration | sends files out (curl upload, rclone, scripted FTP) |
-| `cmd_firewall_off` | high | T1562.004 | defence evasion | turns the firewall off |
+| `cmd_firewall_off` | high | T1686.003 | defence evasion | turns the firewall off |
 | `cmd_hidden_user` | high | T1564.002 | defence evasion | hides an account from the sign-in screen |
 | `cmd_kerberoast` | high | T1558.003 | credential theft | asks for service tickets to crack them (Kerberoasting) |
-| `cmd_logging_off` | high | T1562.002 | defence evasion | turns off the event log, auditing or script logging |
+| `cmd_logging_off` | high | T1685.001 | defence evasion | turns off the event log, auditing or script logging |
 | `cmd_lolbin_download` | high | T1105 | download | downloads with a Windows program that is not meant for it |
 | `cmd_lolbin_proxy` | high | T1218 | execution | runs code through a signed Windows program |
 | `cmd_lsass_dump` | high | T1003.001 | credential theft | dumps the memory of LSASS (passwords and hashes) |
@@ -253,7 +253,7 @@ Looked for in every script language that can start a command, in the scripts of 
 | `cmd_remote_exec` | high | T1021.002 | remote access | runs commands on another computer |
 | `cmd_remote_tool` | high | T1219 | remote access | installs a remote-access program for unattended use |
 | `cmd_renamed_binary` | high | T1036.003 | defence evasion | copies a Windows interpreter under another name |
-| `cmd_safe_mode` | high | T1562.009 | defence evasion | prepares a start in Safe Mode, where security products do not load |
+| `cmd_safe_mode` | high | T1688 | defence evasion | prepares a start in Safe Mode, where security products do not load |
 | `cmd_service_hidden` | high | T1564 | defence evasion | changes the permissions of a service so that it cannot be seen or stopped |
 | `cmd_service_loose` | high | T1543.003 | persistence | service that runs a script host or a file from a user-writable folder |
 | `cmd_startup_folder` | high | T1547.001 | persistence | puts a file in the Startup folder |
@@ -273,7 +273,7 @@ Looked for in every script language that can start a command, in the scripts of 
 | `cmd_domain_query` | medium | T1482 | discovery | asks about the domain, its trusts or its service accounts |
 | `cmd_download` | medium | T1105 | download | downloads a file (curl / wget / scp) |
 | `cmd_driver` | medium | T1543.003 | defence evasion | installs a kernel driver (a vulnerable one turns off security products) |
-| `cmd_firewall_rule` | medium | T1562.004 | defence evasion | opens the firewall for a program or port |
+| `cmd_firewall_rule` | medium | T1686.003 | defence evasion | opens the firewall for a program or port |
 | `cmd_kill_services` | medium | T1489 | damage | stops databases or backup services (what ransomware does before encrypting) |
 | `cmd_mark_of_web` | medium | T1553.005 | defence evasion | removes the mark of downloaded files or opens a disk image to avoid it |
 | `cmd_new_account` | medium | T1136.001 | persistence | creates or activates an account |
@@ -309,7 +309,7 @@ Looked for in every script language that can start a command, in the scripts of 
 | `sh_input_capture` | high | T1056.001 | credential theft | records what is typed in the shell, or changes how passwords are checked (PAM) |
 | `sh_kernel_module` | high | T1547.006 | persistence | loads a kernel module from a file (rootkit) |
 | `sh_keychain` | high | T1555.001 | credential theft | reads the macOS keychain or asks for the password in a dialog |
-| `sh_logs_wiped` | high | T1070.002 | defence evasion | deletes the system logs |
+| `sh_logs_wiped` | high | T1685.006 | defence evasion | deletes the system logs |
 | `sh_mac_data` | high | T1005 | credential theft | reaches for the notes, messages, cookies or browser data of a Mac |
 | `sh_messenger_api` | high | T1567.004 | exfiltration | talks to a Telegram bot or a Discord webhook |
 | `sh_miner` | high | T1496 | damage | cryptocurrency miner |
@@ -318,7 +318,7 @@ Looked for in every script language that can start a command, in the scripts of 
 | `sh_process_memory` | high | T1003.007 | credential theft | reads the memory of other processes (passwords in clear) |
 | `sh_raw_ip_download` | high | T1105 | download | downloads from a bare IP address |
 | `sh_reverse_shell` | high | T1059.004 | execution | opens a shell for a remote computer (reverse shell) |
-| `sh_security_off` | high | T1562.001 | defence evasion | turns off the system's protections (SELinux, AppArmor, firewall, Gatekeeper, agents) |
+| `sh_security_off` | high | T1685 | defence evasion | turns off the system's protections (SELinux, AppArmor, firewall, Gatekeeper, agents) |
 | `sh_ssh_keys` | high | T1098.004 | persistence | adds a key to the ones allowed to sign in by SSH |
 | `sh_suid` | high | T1548.001 | persistence | gives a program the rights of its owner (setuid) |
 | `sh_tunnel` | high | T1572 | remote access | opens a tunnel out of the network |
@@ -536,7 +536,7 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | Rule | Severity | ATT&CK | What it says |
 |---|---|---|---|
 | `msi_decoy_installer` | high | T1036 | installs another MSI as a decoy while it runs its own payload: … |
-| `msi_dll_sideloading` | high / medium | T1574.002 | installs … (Windows system library name) in the same folder as …: the program loads it from there instead of System32 (HijackLibs: …); the installer then runs it (…) |
+| `msi_dll_sideloading` | high / medium | T1574.001 | installs … (Windows system library name) in the same folder as …: the program loads it from there instead of System32 (HijackLibs: …); the installer then runs it (…) |
 | `msi_embedded_interpreter` | high | T1059 | embedded … interpreter (…) shipped and run by the installer on '…' (stream …) — a script in disguise, whatever its extension |
 | `msi_not_ole` | high | — | file is not a valid MSI/OLE compound file |
 | `msi_run_key` | high / medium | T1547.001 | writes a Run key: … :: … |
@@ -707,28 +707,28 @@ Their score adds to the verdict of the message.
 | `link_credential_harvest_pattern` | high | 20 | T1566.002, T1598.003 | Credential-harvesting link (personalised with the recipient and kit-shaped, or with a login lure) |
 | `ms_classified_malware` | high | 30 | T1566.001 | Microsoft 365 classified the message as malware |
 | `ms_classified_phishing` | high | 25 | T1566 | Microsoft 365 classified the message as phishing / spoofing / impersonation |
-| `ms_impersonation_tip` | high | 20 | T1566, T1656 | Microsoft 365 flagged impersonation of a protected domain or user |
-| `ms_own_domain_from_internet` | high | 30 | T1566, T1656 | Uses your organisation's domain but arrived anonymously from the Internet |
+| `ms_impersonation_tip` | high | 20 | T1566, T1684.001 | Microsoft 365 flagged impersonation of a protected domain or user |
+| `ms_own_domain_from_internet` | high | 30 | T1566, T1684.001 | Uses your organisation's domain but arrived anonymously from the Internet |
 | `own_domain_lookalike` | high | 45 | T1566, T1583.001 | Look-alike of one of the organisation's own domains |
-| `own_domain_spoofed` | high | 40 | T1566, T1656 | From uses one of the organisation's own domains but fails authentication |
+| `own_domain_spoofed` | high | 40 | T1566, T1684.001 | From uses one of the organisation's own domains but fails authentication |
 | `password_protected_attachment` | high | 30 | T1027.013, T1566.001 | Encrypted attachment with its password in the body (evades the gateway's scan) |
 | `payload_implant_configuration` | high | 80 | T1566.001 | An attachment / stage carries an implant configuration (C2) |
 | `payload_malicious_content` | high | 30 | T1566.001 | An attachment / stage has high-severity findings of its own |
 | `reply_to_bad_reputation` | high | 60 | T1566 | Reply-To domain listed in a phishing / malware reputation feed |
-| `reply_to_freemail_diversion` | high | 25 | T1566, T1656 | Replies diverted to a free webmail address |
+| `reply_to_freemail_diversion` | high | 25 | T1566, T1684.001 | Replies diverted to a free webmail address |
 | `sender_bad_reputation` | high | 60 | T1566 | Sender domain listed in a phishing / malware reputation feed |
 | `svg_active_content` | high | 40 | T1566.001, T1027.006 | SVG attachment with script / embedded HTML / event handlers |
 | `tenant_holds_lookalikes` | high | 25 | T1583.001 | The sender's Microsoft 365 tenant holds other domains that imitate yours / a brand |
 | `tenant_sender_domain_unrelated` | high | 40 | T1566, T1586.002 | The sender's domain is not one of its Microsoft 365 tenant's domains |
 | `tenant_sender_lookalike` | high | 50 | T1566, T1583.001 | The sender's domain imitates yours / a brand and was sent from a Microsoft 365 tenant |
-| `thread_hijack_injected_participant` | high | 25 | T1566, T1534, T1656 | A participant added mid-thread from a new domain now writes as the sender (thread hijack pattern) |
-| `thread_hijack_newcomer` | high | 25 | T1566, T1534, T1656 | A sender who was not in the conversation replies inside the thread (possible thread hijack / injection) |
-| `thread_self_reference` | high | 25 | T1566, T1656 | The message references its own Message-ID (forged thread identifiers) |
+| `thread_hijack_injected_participant` | high | 25 | T1566, T1534, T1684.001 | A participant added mid-thread from a new domain now writes as the sender (thread hijack pattern) |
+| `thread_hijack_newcomer` | high | 25 | T1566, T1534, T1684.001 | A sender who was not in the conversation replies inside the thread (possible thread hijack / injection) |
+| `thread_self_reference` | high | 25 | T1566, T1684.001 | The message references its own Message-ID (forged thread identifiers) |
 | `authentication_results_untrusted` | medium | 20 | T1036 | An Authentication-Results header below the receiving server claims a pass |
 | `bec_urgent_payment` | medium | 20 | T1657 | Urgent, confidential payment request |
-| `brand_display_name_mismatch` | medium | 20 | T1656 | Display name shows a brand the sending domain does not belong to |
+| `brand_display_name_mismatch` | medium | 20 | T1684.001 | Display name shows a brand the sending domain does not belong to |
 | `calendar_invite_links` | medium | 15 | T1566.002 | Calendar invitation (.ics) carrying links |
-| `executive_display_name_external` | medium | 15 | T1656 | Executive title in the display name of an external / webmail sender |
+| `executive_display_name_external` | medium | 15 | T1684.001 | Executive title in the display name of an external / webmail sender |
 | `fake_reply_thread` | medium | 12 | T1566 | Subject says RE: / FW: but the message belongs to no thread |
 | `image_only_lure` | medium | 15 | T1566, T1027 | Almost no text — an image (or QR code) carries the message and the link |
 | `invisible_characters` | medium | 15 | T1036 | Invisible / direction-override characters in the subject or sender name |
@@ -742,7 +742,7 @@ Their score adds to the verdict of the message.
 | `link_recipient_in_url` | medium | 25 | T1566.002, T1598.003 | Link personalised with the recipient's address (kits pre-fill the fake login with it) |
 | `link_userinfo_trick` | medium | 20 | T1566.002, T1036 | Link with user-info before the host (http://trusted.example@real-host/ trick) |
 | `mailto_freemail_in_body` | medium | 12 | T1566 | The body asks to write to a free webmail address |
-| `ms_compauth_fail` | medium | 10 | T1566, T1656 | Microsoft composite authentication failed (compauth=fail) |
+| `ms_compauth_fail` | medium | 10 | T1566, T1684.001 | Microsoft composite authentication failed (compauth=fail) |
 | `ms_date_vs_arrival` | medium | 8 | T1566, T1070.006 | The Date header disagrees with when Exchange received the message (forged or replayed date) |
 | `password_with_archive` | medium | 12 | T1027.013 | Password given in the body next to an archive / document attachment |
 | `sender_disposable` | medium | 15 | T1585.002 | Sender on a disposable (throw-away) email domain |
@@ -759,7 +759,7 @@ Their score adds to the verdict of the message.
 | `ms_bulk_high` | low | 3 | — | High bulk complaint level (BCL 7+) |
 | `ms_country_not_allowed` | low | 4 | T1566 | The connecting server is in a country outside your allowed list (Settings) |
 | `ms_filter_bypassed` | low | 0 | — | Microsoft 365 spam filtering was bypassed (allow list / transport rule) — the verdict says nothing |
-| `ms_originator_org_mismatch` | low | 4 | T1566, T1656 | X-OriginatorOrg (the sending organisation) is not the From domain (attribution clue) |
+| `ms_originator_org_mismatch` | low | 4 | T1566, T1684.001 | X-OriginatorOrg (the sending organisation) is not the From domain (attribution clue) |
 | `ms_spam_verdict` | low | 5 | — | Microsoft 365 spam filter marked it as spam |
 | `phishing_wording_stack` | low | 8 | T1566 | Classic phishing wording — urgency, a lure (account, document, payment, security) and a call to action with a link |
 | `recipient_in_subject` | low | 4 | — | The recipient's address or name is pasted into the subject |

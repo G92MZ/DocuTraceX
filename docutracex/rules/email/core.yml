@@ -164,7 +164,7 @@ rules:
     title: Replies diverted to a free webmail address
     severity: high
     score: 25
-    attack: [T1566, T1656]
+    attack: [T1566, T1684.001]
     when: {all: [{fact: reply_to.differs}, {any: [{fact: reply_to.freemail}, {fact: reply_to.disposable}]}, {not: {fact: sender.freemail}}]}
     evidence: "From {sender.address}, Reply-To {reply_to.address}"
 
@@ -172,7 +172,7 @@ rules:
     title: Executive title in the display name of an external / webmail sender
     severity: medium
     score: 15
-    attack: [T1656]
+    attack: [T1684.001]
     when: {all: [{fact: sender.exec_title}, {any: [{fact: sender.freemail}, {fact: sender.external_with_own_configured}]}]}
     evidence: "\"{sender.display}\" <{sender.address}>"
 
@@ -180,7 +180,7 @@ rules:
     title: Display name shows a brand the sending domain does not belong to
     severity: medium
     score: 20
-    attack: [T1656]
+    attack: [T1684.001]
     when: {fact: sender.brand_in_display}
     evidence: "\"{sender.display}\" <{sender.address}> (brand: {sender.brand_in_display})"
 
@@ -188,7 +188,7 @@ rules:
     title: From uses one of the organisation's own domains but fails authentication
     severity: high
     score: 40
-    attack: [T1566, T1656]
+    attack: [T1566, T1684.001]
     when: {all: [{fact: sender.own_domain}, {any: [{fact: auth.dmarc_fail}, {fact: auth.spf, eq: fail}]}]}
     evidence: "From {sender.address}; spf={auth.spf} dmarc={auth.dmarc}"
 
@@ -472,7 +472,7 @@ rules:
     title: The message references its own Message-ID (forged thread identifiers)
     severity: high
     score: 25
-    attack: [T1566, T1656]
+    attack: [T1566, T1684.001]
     when: {fact: thread.self_reference}
     evidence: "Message-ID {thread.self_reference} also in In-Reply-To / References"
 
@@ -512,7 +512,7 @@ rules:
     title: A sender who was not in the conversation replies inside the thread (possible thread hijack / injection)
     severity: high
     score: 25
-    attack: [T1566, T1534, T1656]
+    attack: [T1566, T1534, T1684.001]
     when: {all: [{fact: thread.newcomer_sender}, {not: {fact: esp.mailing_list}}]}      # (in a list anyone joins in)
     evidence: "{thread.newcomer_sender} writes in a thread whose earlier messages never included it"
 
@@ -520,7 +520,7 @@ rules:
     title: A participant added mid-thread from a new domain now writes as the sender (thread hijack pattern)
     severity: high
     score: 25
-    attack: [T1566, T1534, T1656]
+    attack: [T1566, T1534, T1684.001]
     when: {all: [{fact: thread.injected_sender}, {not: {fact: esp.mailing_list}}]}
     evidence: "{thread.injected_sender}"
 
@@ -561,7 +561,7 @@ rules:
     title: Microsoft 365 flagged impersonation of a protected domain or user
     severity: high
     score: 20
-    attack: [T1566, T1656]
+    attack: [T1566, T1684.001]
     when: {fact: ms.impersonation}
     evidence: "SFTY:{ms.sfty} ({ms.impersonation})"
 
@@ -577,7 +577,7 @@ rules:
     title: Microsoft composite authentication failed (compauth=fail)
     severity: medium
     score: 10
-    attack: [T1566, T1656]
+    attack: [T1566, T1684.001]
     when: {fact: ms.compauth, eq: fail}
     evidence: "compauth=fail reason={ms.compauth_reason} ({ms.compauth_text})"
 
@@ -593,7 +593,7 @@ rules:
     title: Uses your organisation's domain but arrived anonymously from the Internet
     severity: high
     score: 30
-    attack: [T1566, T1656]
+    attack: [T1566, T1684.001]
     when: {all: [{fact: sender.own_domain}, {fact: ms.anonymous}]}
     evidence: "From {sender.address}; X-MS-Exchange AuthAs Anonymous / FromEntityHeader Internet"
 
@@ -601,7 +601,7 @@ rules:
     title: X-OriginatorOrg (the sending organisation) is not the From domain (attribution clue)
     severity: low
     score: 4
-    attack: [T1566, T1656]
+    attack: [T1566, T1684.001]
     when: {fact: ms.originator_mismatch}
     evidence: "{ms.originator_mismatch}"
 

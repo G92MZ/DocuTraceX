@@ -1,3 +1,10 @@
+## 1.460.0 — 2026-12-24 (#591)
+
+**ATT&CK technique numbers brought up to date**
+
+- MITRE withdrew some of the numbers the findings used: turning the defences off (T1562 is now T1685 to T1689), clearing the logs (T1070.001 and .002 are T1685.005 and .006), DLL side-loading (T1574.002 is T1574.001) and impersonation (T1656 is T1684.001).
+- What capa reports is shown with the current number too. Cases already analysed keep the old ones until they are run again.
+
 ## 1.459.0 — 2026-12-23 (#590)
 
 **E-mail and web pages: fewer false alarms, and ClickFix, device codes and false browser windows are recognised**

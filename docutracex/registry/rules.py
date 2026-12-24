@@ -142,10 +142,10 @@ RULES: list[dict[str, Any]] = [
      "title": "File association / protocol handler command", "key": r"\\Classes\\[^\\]+\\shell\\[^\\]+\\command$",
      "name": r"^\(default\)$", "suspicious": SUSPICIOUS_CMD, "suspicious_severity": "high", "dedupe": True},
     # --- defence evasion / impairment -----------------------------------------------------
-    {"id": "reg_defender_exclusion", "severity": "high", "attack": ["T1562.001"],
+    {"id": "reg_defender_exclusion", "severity": "high", "attack": ["T1685"],
      "title": "Microsoft Defender exclusion",
      "key": r"\\(?:Policies\\)?Microsoft\\Windows Defender\\Exclusions\\(?:Paths|Extensions|Processes|IpAddresses|TemporaryPaths)$"},
-    {"id": "reg_defender_disabled", "severity": "high", "attack": ["T1562.001"],
+    {"id": "reg_defender_disabled", "severity": "high", "attack": ["T1685"],
      "title": "Microsoft Defender protection turned off",
      "key": r"\\(?:Policies\\)?Microsoft\\Windows Defender(?:\\Real-Time Protection|\\Spynet|\\Features)?$",
      "name": r"^(DisableAntiSpyware|DisableAntiVirus|DisableRealtimeMonitoring|DisableBehaviorMonitoring|"
@@ -156,27 +156,27 @@ RULES: list[dict[str, Any]] = [
     {"id": "reg_uac_bypass_handler", "severity": "high", "attack": ["T1548.002"],
      "title": "Per-user handler of an auto-elevating program (fodhelper / eventvwr / sdclt UAC bypass)",
      "key": r"^HKCU\\Software\\Classes\\(?:ms-settings|mscfile|exefile|Folder|Launcher\.SystemSettings|AppX[0-9a-z]+)\\shell\\(?:open|runas)\\command$"},
-    {"id": "reg_script_logging_disabled", "severity": "high", "attack": ["T1562.002"],
+    {"id": "reg_script_logging_disabled", "severity": "high", "attack": ["T1685.001"],
      "title": "PowerShell script block / module logging or transcription turned off",
      "key": r"\\Policies\\Microsoft\\Windows\\PowerShell\\(?:ScriptBlockLogging|ModuleLogging|Transcription)$",
      "name": r"^Enable(ScriptBlockLogging|ScriptBlockInvocationLogging|ModuleLogging|Transcripting)$", "data": r"^0$"},
-    {"id": "reg_amsi_disabled", "severity": "high", "attack": ["T1562.001"],
+    {"id": "reg_amsi_disabled", "severity": "high", "attack": ["T1685"],
      "title": "AMSI turned off for Windows Script Host", "key": r"\\Microsoft\\Windows Script\\Settings$",
      "name": r"^AmsiEnable$", "data": r"^0$"},
-    {"id": "reg_tools_disabled", "severity": "medium", "attack": ["T1112", "T1562"],
+    {"id": "reg_tools_disabled", "severity": "medium", "attack": ["T1112", "T1685"],
      "title": "Task Manager / Registry Editor / command prompt disabled by policy",
      "key": r"\\Policies\\(?:System|Microsoft\\Windows\\System)$",
      "name": r"^(DisableTaskMgr|DisableRegistryTools|DisableCMD)$", "data": r"^[12]$"},
-    {"id": "reg_firewall_disabled", "severity": "high", "attack": ["T1562.004"],
+    {"id": "reg_firewall_disabled", "severity": "high", "attack": ["T1686.003"],
      "title": "Windows Firewall turned off",
      "key": r"\\(?:SharedAccess\\Parameters\\FirewallPolicy|Policies\\Microsoft\\WindowsFirewall)\\(?:StandardProfile|PublicProfile|DomainProfile)$",
      "name": r"^EnableFirewall$", "data": r"^0$"},
-    {"id": "reg_event_log_disabled", "severity": "high", "attack": ["T1562.002"],
+    {"id": "reg_event_log_disabled", "severity": "high", "attack": ["T1685.001"],
      "title": "Event log / ETW autologger turned off",
      "key": _CS + r"\\(?:Services\\EventLog\\[^\\]+|Control\\WMI\\Autologger\\" + _LOGGERS + r"(?:\\\{[0-9A-Fa-f-]+\})?)$",
      "name": r"^(Start|Enabled)$",
      "data": r"^0$"},
-    {"id": "reg_safeboot_service", "severity": "high", "attack": ["T1562.009"],
+    {"id": "reg_safeboot_service", "severity": "high", "attack": ["T1688"],
      "title": "Service added to Safe Mode boot whose image is outside Windows / Program Files (ransomware reboot into Safe Mode)",
      "custom": """SELECT k.src, k.path, 'ImagePath', v.data, k.last_write, k.op, s.label, v.type FROM keys k
         JOIN sources s ON s.id = k.src
@@ -243,7 +243,7 @@ RULES: list[dict[str, Any]] = [
         JOIN sources s ON s.id = v.src LEFT JOIN keys k ON k.src = v.src AND k.path = v."key"
         WHERE v.size > 524288 AND NOT regexp_matches(v."key", '(?i)\\\\(Component Based Servicing|SideBySide|Installer\\\\Products|DriverDatabase|WINEVT)(\\\\|$)')""", "dedupe": True},
     # --- Office ---------------------------------------------------------------------------------
-    {"id": "reg_office_macro_security", "severity": "high", "attack": ["T1562.001", "T1204.002"],
+    {"id": "reg_office_macro_security", "severity": "high", "attack": ["T1685", "T1204.002"],
      "title": "Office macro / Protected View security weakened (all macros enabled, VBA object model trusted, Protected View off)",
      "key": r"\\(?:Policies\\)?Microsoft\\Office\\[\d.]+\\[^\\]+\\Security(?:\\ProtectedView)?$",
      "name": r"^(VBAWarnings|AccessVBOM|DisableInternetFilesInPV|DisableAttachmentsInPV|DisableUnsafeLocationsInPV)$", "data": r"^1$"},
@@ -276,7 +276,7 @@ RULES: list[dict[str, Any]] = [
           (regexp_matches(v."key", '(?i)\\\\Explorer\\\\Advanced\\\\Folder\\\\Hidden\\\\SHOWALL$')
              AND lower(v.name) = 'checkedvalue' AND v.data = '0')
           OR (regexp_matches(v."key", '(?i)\\\\Policies\\\\Explorer$') AND lower(v.name) = 'nofolderoptions' AND v.data = '1'))"""},
-    {"id": "reg_security_service_disabled", "severity": "high", "attack": ["T1562.001", "T1562.002"],
+    {"id": "reg_security_service_disabled", "severity": "high", "attack": ["T1685", "T1685.001"],
      "title": "Security or logging service disabled (Defender, EDR sensor, Security Center, firewall, Event Log, Sysmon)",
      "key": _CS + r"\\Services\\(?:WinDefend|WdNisSvc|WdNisDrv|WdFilter|WdBoot|Sense|MDCoreSvc|SecurityHealthService|"
             r"wscsvc|mpssvc|BFE|EventLog|Sysmon64|Sysmon|SysmonDrv)$",
@@ -294,7 +294,7 @@ RULES: list[dict[str, Any]] = [
              AND lower(v.name) = 'element' AND v.data = '00')
           OR (regexp_matches(v."key", '(?i)\\\\BCD00000000\\\\Objects\\\\\\{[0-9a-f-]+\\}\\\\Elements\\\\250000e0$')
              AND lower(v.name) = 'element' AND starts_with(v.data, '01')))"""},
-    {"id": "reg_update_disabled", "severity": "medium", "attack": ["T1562.001"],
+    {"id": "reg_update_disabled", "severity": "medium", "attack": ["T1685"],
      "title": "Windows Update turned off (service disabled or blocked by policy)",
      "custom": """SELECT v.src, v."key", v.name, v.data, k.last_write, v.op, s.label, v.type FROM vals v
         JOIN sources s ON s.id = v.src LEFT JOIN keys k ON k.src = v.src AND k.path = v."key"
@@ -303,7 +303,7 @@ RULES: list[dict[str, Any]] = [
              AND lower(v.name) = 'start' AND v.data = '4')
           OR (regexp_matches(v."key", '(?i)\\\\Policies\\\\Microsoft\\\\Windows\\\\WindowsUpdate(\\\\AU)?$')
              AND lower(v.name) IN ('noautoupdate', 'disablewindowsupdateaccess') AND v.data = '1'))"""},
-    {"id": "reg_smartscreen_disabled", "severity": "medium", "attack": ["T1562.001", "T1553.005"],
+    {"id": "reg_smartscreen_disabled", "severity": "medium", "attack": ["T1685", "T1553.005"],
      "title": "SmartScreen turned off (downloads and programs run without the reputation check)",
      "custom": """SELECT v.src, v."key", v.name, v.data, k.last_write, v.op, s.label, v.type FROM vals v
         JOIN sources s ON s.id = v.src LEFT JOIN keys k ON k.src = v.src AND k.path = v."key"
@@ -314,13 +314,13 @@ RULES: list[dict[str, Any]] = [
              AND lower(v.name) = 'smartscreenenabled' AND lower(v.data) = 'off')
           OR (regexp_matches(v."key", '(?i)\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\AppHost$')
              AND lower(v.name) = 'enablewebcontentevaluation' AND v.data = '0'))"""},
-    {"id": "reg_amsi_provider_removed", "severity": "high", "attack": ["T1562.001"],
+    {"id": "reg_amsi_provider_removed", "severity": "high", "attack": ["T1685"],
      "title": "Defender's AMSI provider deleted (scripts no longer scanned in memory)",
      "custom": """SELECT k.src, k.path, NULL, NULL, k.last_write, k.op, s.label, NULL FROM keys k
         JOIN sources s ON s.id = k.src
         WHERE k.op = 'recovered'
           AND regexp_matches(k.path, '(?i)\\\\Microsoft\\\\AMSI\\\\Providers\\\\\\{2781761E-28E0-4109-99FE-B9D127C57AFE\\}$')"""},
-    {"id": "reg_ps_execution_policy", "severity": "medium", "attack": ["T1059.001", "T1562.001"],
+    {"id": "reg_ps_execution_policy", "severity": "medium", "attack": ["T1059.001", "T1685"],
      "title": "PowerShell execution policy set to Bypass / Unrestricted",
      "key": r"\\(?:Policies\\)?Microsoft\\(?:Windows\\)?PowerShell(?:\\1\\ShellIds\\Microsoft\.PowerShell)?$",
      "name": r"^ExecutionPolicy$", "data": r"(?i)^(Bypass|Unrestricted)$"},
@@ -398,7 +398,7 @@ RULES: list[dict[str, Any]] = [
     {"id": "reg_remote_registry", "severity": "medium", "attack": ["T1112", "T1021"],
      "title": "Remote Registry service set to start automatically",
      "key": _CS + r"\\Services\\RemoteRegistry$", "name": r"^Start$", "data": r"^2$"},
-    {"id": "reg_defender_cloud_off", "severity": "medium", "attack": ["T1562.001"],
+    {"id": "reg_defender_cloud_off", "severity": "medium", "attack": ["T1685"],
      "title": "Defender cloud protection / sample submission or tamper protection off",
      "custom": """SELECT v.src, v."key", v.name, v.data, k.last_write, v.op, s.label, v.type FROM vals v
         JOIN sources s ON s.id = v.src LEFT JOIN keys k ON k.src = v.src AND k.path = v."key"

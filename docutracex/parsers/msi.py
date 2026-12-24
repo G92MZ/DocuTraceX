@@ -290,7 +290,7 @@ def _sideloading(t: dict[str, Any], files: dict[str, str], actions: list[dict[st
                             f"{', '.join(exes[:3])}: the program loads it from there instead of System32"
                             + (f" (HijackLibs: {'; '.join(known[:2])})" if known else "")
                             + (f"; the installer then runs it ({run[0]['action']})" if run else ""),
-                            loc, f"directory {d}: " + ", ".join(names[:30]), "T1574.002"))
+                            loc, f"directory {d}: " + ", ".join(names[:30]), "T1574.001"))
     return out
 
 
