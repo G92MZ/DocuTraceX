@@ -52,4 +52,4 @@ jobs:
         with:
           python-version: "3.13"
       - run: python install.py
-      - run: python scripts/isolation_compare.py --page --limit 12
+      - run: python scripts/isolation_compare.py --page
