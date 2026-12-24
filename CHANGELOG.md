@@ -1,3 +1,11 @@
+## 1.464.0 — 2026-12-24 (#594)
+
+**The ATT&CK techniques of a case, by tactic**
+
+- New ATT&CK tab: every technique under its tactic, coloured by severity. Click one to see the findings behind it.
+- "Navigator layer" downloads them for ATT&CK Navigator.
+- The report lists the techniques of what you confirmed, and the Markdown export has a section with all of them.
+
 ## 1.463.0 — 2026-12-24 (#593)
 
 **Copy the IOCs of a case, or take them out as CSV or STIX**

@@ -201,6 +201,7 @@ async def get_case(analysis_id: str) -> dict:
 @router.get("/{analysis_id}/components")
 async def get_components(analysis_id: str) -> JSONResponse:
     """Return the component/relationship analysis for a case (OOXML for now)."""
+    from .. import attackview
     from ..storage import CasePaths, read_json
 
     try:
@@ -238,6 +239,7 @@ async def get_components(analysis_id: str) -> JSONResponse:
         "modules": modules,
         "iocs": iocs,
         "findings": marked["findings"],
+        "attack": attackview.build(marked["findings"], modules),
         "marks_counts": marked["counts"],
         "marks_orphans": marked["orphans"],
     })
@@ -249,6 +251,7 @@ async def get_nested_components(analysis_id: str, view_id: str) -> JSONResponse:
     open it like a case (its tabs), plus its place in the tree."""
     import re as _re
 
+    from .. import attackview
     from .. import nested as nested_mod
     from ..storage import CasePaths, read_json
 
@@ -301,13 +304,13 @@ async def get_nested_components(analysis_id: str, view_id: str) -> JSONResponse:
     yara_view, yara_findings = _yara_for_file(analysis_id, paths, stored)
     if yara_view:
         modules["yara"] = yara_view
+    # nested findings carry "tool"; the findings table reads "source"
+    findings = [{**f, "source": f.get("source") or f.get("tool") or "nested"} for f in view.get("findings") or []]
     return JSONResponse(content={         # plain encoder, as in get_components
         "analysis_id": analysis_id, "view_id": view_id, "nested_view": True,
         "filename": view.get("filename"), "chain": view.get("chain"), "kind": view.get("kind"),
         "state": "nested", "modules": modules, "iocs": view.get("iocs"),
-        # nested findings carry "tool"; the findings table reads "source"
-        "findings": [{**f, "source": f.get("source") or f.get("tool") or "nested"}
-                     for f in view.get("findings") or []],
+        "findings": findings, "attack": attackview.build(findings, {k: v for k, v in modules.items() if k != "nested"}),
         "yara_findings": yara_findings,
     })
 
@@ -510,6 +513,21 @@ async def case_c2_csv(analysis_id: str):
     name = c2_csv.filename_for(manifest["original"]["filename"])
     return Response(content=data, media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.get("/{analysis_id}/attack.json")
+async def case_attack_layer(analysis_id: str):
+    """The case's ATT&CK techniques as a layer for ATT&CK Navigator."""
+    from fastapi.responses import Response
+
+    from .. import attackview
+
+    try:
+        manifest = case_service.get_case(analysis_id)
+    except CaseError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    data, name = attackview.layer_bytes(analysis_id, manifest)
+    return Response(content=data, media_type="application/json", headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @router.post("/{analysis_id}/iocs/export")

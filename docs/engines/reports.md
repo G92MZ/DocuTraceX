@@ -4,12 +4,12 @@
 
 One self-contained HTML report of what you **confirmed**: file hashes, the findings you marked
 true positive with their evidence, the IOCs and C2 configurations you marked (or every IOC),
-the nested tree and the Machine Learning results. Print it to PDF or attach it to a ticket.
+their ATT&CK techniques, the nested tree and the Machine Learning results. Print it to PDF or attach it to a ticket.
 
 ![Report of sample.eml](../assets/shots/reports/report.webp){ .shot }
 
 **Markdown (raw, for an LLM)** has one sub-tab per part of the analysis — summary, findings,
-IOCs, stages, decrypted data, code, .NET, ML, YARA, C2 (with every extractor's raw output), network
+IOCs, ATT&CK techniques, stages, decrypted data, code, .NET, ML, YARA, C2 (with every extractor's raw output), network
 checks, FLOSS, tool outputs, code files and every result file of the case — each with **Copy** and
 **Download**: paste it into any model or a ticket. Nothing in it is cut, so an agent can point at
 what a tool showed and no rule detected:

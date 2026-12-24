@@ -38,6 +38,22 @@ no object for them.
 **Check** visits one through your proxy ([network checks](network-checks.md)); **VT** and
 **urlscan** open a search in your browser — nothing is sent from the server.
 
+## ATT&CK
+
+The **ATT&CK** tab puts the techniques of the case under their tactic, coloured by the highest severity of the findings behind
+each one. Click a technique to read those findings; the link beside it opens its page at attack.mitre.org.
+
+- They come from the findings that name a technique and, in executables, from the capabilities that capa recognised (those
+  count as context, not as a finding).
+- A finding you mark as a false positive stops counting. A YARA hit counts once you mark it.
+- A technique with several tactics is in each of them, as in MITRE's own matrix.
+- A file opened from **Nested** has its own ATT&CK tab, with only what was found in it.
+
+**Navigator layer** downloads a file for [ATT&CK Navigator](https://mitre-attack.github.io/attack-navigator/) (*Open Existing
+Layer → Upload from local*). Its comments quote the findings, so look at them before you share it.
+
+Being on the list means that the file *has* something that technique uses. It does not mean that it ran.
+
 ## Nested
 
 Everything a file carries — attachments, archive entries, embedded objects, unpacked binaries,

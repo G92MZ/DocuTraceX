@@ -1265,6 +1265,33 @@ function paneIocs(iocs, net) {
   </div>`;
 }
 
+// ATT&CK techniques of the case by tactic (docutracex/attackview.py); a technique opens the findings behind it
+const ATTACK_SEV = { high: "bad", medium: "warn", low: "muted", info: "muted" };
+function paneAttack(a, caseId) {
+  const e = (x) => escapeHtml(String(x ?? ""));
+  const by = Object.fromEntries(a.techniques.map((t) => [t.id, t]));
+  const cols = a.tactics.map((c) => `<div class="atk-col"><div class="atk-tactic">${e(c.name)} <span class="hint-line">${c.techniques.length}</span></div>
+      ${c.techniques.map((id) => `<button type="button" class="atk-cell atk-${e(by[id].severity)}" data-atk="${e(id)}" title="${e(by[id].name)}: ${by[id].count} finding(s), highest ${e(by[id].severity)}">
+        <span class="mono">${e(id)}</span> ${e(by[id].name)}</button>`).join("")}</div>`).join("");
+  const list = a.techniques.map((t) => `<details class="disclose" data-atk-row="${e(t.id)}">
+      <summary><span class="badge badge-${ATTACK_SEV[t.severity]}">${e(t.severity)}</span> <span class="mono">${e(t.id)}</span> <b>${e(t.name)}</b>
+        ${t.confirmed ? '<span class="badge badge-bad">confirmed</span>' : ""}
+        <span class="hint-line">${t.count} finding(s) · <a href="https://attack.mitre.org/techniques/${e(t.id.replace(".", "/"))}/" target="_blank" rel="noopener noreferrer">attack.mitre.org ↗</a></span></summary>
+      <table class="cases"><thead><tr><th>Severity</th><th>Source</th><th>What was found</th><th>Where</th></tr></thead><tbody>
+      ${t.proofs.map((p) => `<tr><td><span class="badge badge-${ATTACK_SEV[p.severity] || "muted"}">${e(p.severity)}</span></td><td>${e(FINDING_SOURCE_LABEL[p.source] || p.source)}</td>
+        <td>${e(p.detail)}</td><td class="mono">${e(p.location)}</td></tr>`).join("")}</tbody></table></details>`).join("");
+  return `<div class="atk-pane"><div class="ioc-toolbar">
+      <span class="hint-line">ATT&amp;CK ${e(a.version)} · ${a.techniques.length} technique(s) in ${a.tactics.length} tactic(s). A technique with several tactics is in each of them. The colour is the highest severity of its findings; a false positive does not count.</span>
+      ${caseId ? `<a class="btn btn-ghost btn-sm" href="/api/cases/${encodeURIComponent(caseId)}/attack.json" title="Open it in ATT&amp;CK Navigator: Open Existing Layer → Upload from local">Navigator layer</a>` : ""}</div>
+    <div class="atk-grid">${cols}</div>${list}</div>`;
+}
+document.addEventListener("click", (ev) => {
+  const cell = ev.target.closest && ev.target.closest("[data-atk]");
+  if (!cell) return;
+  const row = cell.closest(".atk-pane").querySelector(`[data-atk-row="${CSS.escape(cell.dataset.atk)}"]`);
+  if (row) { row.open = true; row.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
+});
+
 // Copy or download the IOCs: the rows shown, the marked ones or all (docutracex/iocexport.py writes them)
 async function takeIocsOut(pane, btn) {
   const how = btn.dataset.iocOut;
@@ -4561,6 +4588,9 @@ async function openComponents(analysisId, keepTab, viewId) {
     const headerHtml = lockBanner(mods) + (email ? hopsTable(email) : "");
     sections.push({ id: "findings", label: `Findings (${findings.length})`, render: () => paneFindings(findings) });
     sections.push({ id: "iocs", label: `IOCs (${ni})`, html: paneIocs(iocs, mods.netcheck) });
+    if (d.attack && (d.attack.techniques || []).length) {
+      sections.push({ id: "attack", label: `ATT&CK (${d.attack.techniques.length})`, html: paneAttack(d.attack, viewId ? "" : analysisId) });
+    }
     const dsim = mods.domainsim || {};
     if ((dsim.matches || []).length) {
       sections.push({ id: "lookalikes", label: `Look-alike domains (${dsim.matches.length})`, html: paneDomainSim(dsim) });

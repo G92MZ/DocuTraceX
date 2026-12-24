@@ -754,6 +754,19 @@ def _dynamic(cid: str) -> str:
     return "\n".join(out)
 
 
+def _attack(cid: str) -> str:
+    from . import attackview
+    v = attackview.of_case(cid)
+    label: dict[str, str] = {}
+    for x in v["tactics"]:
+        for t in x["techniques"]:
+            label[t] = f"{label[t]}, {x['name']}" if t in label else x["name"]
+    rows = [[t["id"], t["name"], label.get(t["id"], ""), t["severity"], t["count"], "confirmed" if t["confirmed"] else "",
+             "; ".join(dict.fromkeys(f"{p['source']}: {ai_tools._clip(p['detail'], 160)}" for p in t["proofs"][:4]))] for t in v["techniques"]]
+    return f"# ATT&CK techniques ({len(rows)})\n\nVersion {v['version']}. False positives are left out.\n\n" + _table(
+        ["ID", "Technique", "Tactics", "Highest severity", "Findings", "Analyst", "From"], rows)
+
+
 def _rmm(cid: str) -> str:
     paths = ai_tools._paths(cid)
     r = read_json(paths.subresult("rmm")) or {}
@@ -787,6 +800,7 @@ log = logging.getLogger(__name__)
 
 SECTIONS: list[tuple[str, str, Callable[[str], str]]] = [
     ("summary", "Summary", _summary), ("findings", "Findings", _findings), ("iocs", "IOCs", _iocs),
+    ("attack", "ATT&CK", _attack),
     ("reputation", "Reputation", _reputation),
     ("email", "Email", _email),
     ("nested", "Nested / stages", _nested), ("decrypted", "Decrypted", _decrypted), ("code", "Code", _code),

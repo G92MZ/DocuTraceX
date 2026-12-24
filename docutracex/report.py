@@ -72,6 +72,20 @@ def ioc_marks(findings: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return out
 
 
+def _attack_section(findings: list[dict[str, Any]]) -> str:
+    """The ATT&CK techniques of the confirmed findings, by tactic."""
+    from . import attackview
+    v = attackview.build(findings)
+    if not v["techniques"]:
+        return ""
+    by = {t["id"]: t for t in v["techniques"]}
+    rows = "".join(_row([_e(x["name"]) if n == 0 else "", f"<code>{_e(t)}</code> {_e(by[t]['name'])}", _e(by[t]["severity"]),
+                         "<br>".join(_e(p["detail"]) for p in by[t]["proofs"][:3])])
+                   for x in v["tactics"] for n, t in enumerate(x["techniques"]))
+    return (f"<h2>ATT&amp;CK techniques of the confirmed findings ({len(by)})</h2><table><thead><tr><th>Tactic</th><th>Technique</th>"
+            f"<th>Severity</th><th>From</th></tr></thead><tbody>{rows}</tbody></table>")
+
+
 def _iocs_section(iocs: dict[str, Any] | None, marks: dict[str, dict[str, Any]] | None = None,
                   all_iocs: bool = False) -> str:
     """IOCs table. By default only the IOCs the analyst marked (True positive,
@@ -400,6 +414,7 @@ def build_report_html(analysis_id: str, cases_dir=None, all_iocs: bool = False) 
 <h2>Confirmed findings — True positive ({tp_count} of {len(findings)})</h2>
 <p class="muted">This report lists only the findings marked <b>True positive</b>, from any source (YARA included). The other {len(findings) - tp_count} finding(s) were reviewed and not confirmed.</p>
 {_findings_section(tp_findings)}
+{_attack_section(tp_findings)}
 <h2>{ioc_title}</h2>
 {ioc_note}
 {_iocs_section(iocs, imarks, all_iocs)}
