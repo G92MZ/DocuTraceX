@@ -40,6 +40,7 @@ from typing import Any
 from . import isolate_child
 from . import isolate_launch as launcher
 from .config import APP_ROOT, settings
+from .errors import DocuTraceXError
 from .logging_config import get_logger
 
 log = get_logger(__name__)
@@ -56,7 +57,7 @@ _LOCK = threading.Lock()
 _STATE: dict[str, Any] = {}            # the last check of this process: {"ok", "why", "checked"}
 
 
-class Unavailable(RuntimeError):
+class Unavailable(DocuTraceXError, RuntimeError):
     """The analysis had to be isolated (``required``) and could not be."""
 
 
@@ -298,11 +299,13 @@ def on_drive(path: Path) -> Path | None:
 class Run:
     """What one isolated process needs. ``cmd`` and ``env`` are ready to start; :meth:`close` removes the rest."""
 
-    def __init__(self, cmd: list[str], case_root: Path, env: dict[str, str] | None = None, cwd: Path | None = None) -> None:
+    def __init__(self, cmd: list[str], case_root: Path, env: dict[str, str] | None = None, cwd: Path | None = None, light: bool = False) -> None:
+        """``light``: for something short (docutracex/aside.py), without what only a whole analysis uses."""
         case_root = Path(case_root).resolve()
         open_app_folders()
         open_case(case_root)
-        seed(case_root)
+        if not light:
+            seed(case_root)
         self.case_root = case_root
         self.dir = _work_dir()
         self._drive = False
@@ -315,7 +318,7 @@ class Run:
             for d in ("tmp", "ask", "answers"):
                 (self.dir / d).mkdir()
             _config_copy(self.dir / "config")
-            if (rules := _capa_cache()).is_dir():
+            if not light and (rules := _capa_cache()).is_dir():
                 shutil.copytree(rules, self.dir / "tmp" / "local" / "flare" / "capa" / "cache", dirs_exist_ok=True)
             (self.dir / "spec.json").write_text(json.dumps({
                 "name": name, "capabilities": [launcher.capability_sid(APP_READ)], "cwd": str(cwd or APP_ROOT)}), encoding="utf-8")
@@ -329,8 +332,8 @@ class Run:
             raise
         e = {k: v for k, v in (env if env is not None else os.environ).items() if not any(s in k.upper() for s in _SECRET_ENV)}
         tmp = str(self.dir / "tmp")
-        self._drive = True
-        e[ENV_DRIVE] = _DRIVE.take()
+        self._drive = not light
+        e[ENV_DRIVE] = _DRIVE.take() if self._drive else ""
         e.update({ENV: str(case_root), ENV_TMP: tmp, ENV_DESK: str(self.dir), "TEMP": tmp, "TMP": tmp, "DOCUTRACEX_CONFIG_DIR": str(self.dir / "config"),
                   "DOTNET_EnableDiagnostics": "0", "DOTNET_CLI_HOME": tmp, "POWERSHELL_TELEMETRY_OPTOUT": "1",
                   # Node looks at every folder above its script, and those are not the container's to look at
@@ -353,6 +356,27 @@ class Run:
             if not self.dir.exists():
                 return
             time.sleep(0.3)
+
+
+def plain_file(name: Any, roots: tuple[Path, ...]) -> Path | None:
+    """``name``, given by a container, if it is a regular file under one of ``roots`` reached through no link. Nothing
+    outside them is touched to know it."""
+    if not isinstance(name, (str, Path)) or len(str(name)) > 2000 or "\0" in str(name):
+        return None
+    p = Path(os.path.normpath(name))
+    root = next((r for r in roots if p != r and p.is_relative_to(r)), None)
+    if root is None or (os.name == "nt" and any(":" in x for x in p.relative_to(root).parts)):
+        return None
+    at = root
+    try:
+        for part in p.relative_to(root).parts:
+            at = at / part
+            st = os.lstat(at)
+            if stat.S_ISLNK(st.st_mode) or getattr(st, "st_file_attributes", 0) & 0x400:
+                return None
+        return p if stat.S_ISREG(st.st_mode) else None
+    except OSError:
+        return None
 
 
 class Desk:
@@ -380,23 +404,8 @@ class Desk:
         self._stop.set()
 
     def file(self, name: Any) -> Path | None:
-        """``name`` if it is a file the container may ask about. Nothing outside its folders is touched to know it."""
-        if not isinstance(name, str) or len(name) > 2000 or "\0" in name:
-            return None
-        p = Path(os.path.normpath(name))
-        root = next((r for r in self.roots if p != r and p.is_relative_to(r)), None)
-        if root is None or (os.name == "nt" and any(":" in x for x in p.relative_to(root).parts)):
-            return None
-        at = root
-        try:
-            for part in p.relative_to(root).parts:
-                at = at / part
-                st = os.lstat(at)
-                if stat.S_ISLNK(st.st_mode) or getattr(st, "st_file_attributes", 0) & 0x400:
-                    return None
-            return p if stat.S_ISREG(st.st_mode) else None
-        except OSError:
-            return None
+        """``name`` if it is a file the container may ask about."""
+        return plain_file(name, self.roots)
 
     def answer(self, q: Any, name: str = "") -> dict[str, Any] | None:
         f = self.file(q.get("file")) if isinstance(q, dict) and q.get("what") in ("signature", "shot", "upx", "kuna") else None
@@ -489,7 +498,7 @@ def failed(rc: int | None, err: str) -> str | None:
     return err.split(FAILED, 1)[1].splitlines()[0][:300]
 
 
-def start(cmd: list[str], case_root: Path, env: dict[str, str] | None = None, cwd: Path | None = None) -> Run | None:
+def start(cmd: list[str], case_root: Path, env: dict[str, str] | None = None, cwd: Path | None = None, light: bool = False) -> Run | None:
     """``cmd`` ready to run in the container of ``case_root``; None to run it as before (off, not here, or it cannot
     be prepared: :func:`note` says so in the case). ``required``: raises :class:`Unavailable` instead."""
     m = mode()
@@ -500,7 +509,7 @@ def start(cmd: list[str], case_root: Path, env: dict[str, str] | None = None, cw
         why = str(_STATE.get("why") or "the check failed")
     if not why:
         try:
-            return Run(cmd, case_root, env, cwd)
+            return Run(cmd, case_root, env, cwd, light)
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
             why = str(exc)[:300]
             log.warning("isolation could not be prepared for %s: %s", Path(case_root).name, why)
@@ -770,6 +779,17 @@ def check() -> dict[str, Any]:
     _STATE.update(ok=not why, why=why, checked=time.time(), seen=seen)
     (log.info if not why else log.warning)("isolation of the analyses: %s", "on" if not why else f"not available: {why}")
     return dict(_STATE)
+
+
+_CHECKING = threading.Lock()
+
+
+def first_check() -> None:
+    """:func:`check`, if nobody has done it yet in this process (the app has just started, or it is the MCP server)."""
+    if supported() and mode() != "off" and "ok" not in _STATE:
+        with _CHECKING:
+            if "ok" not in _STATE:
+                check()
 
 
 def on_start() -> None:
