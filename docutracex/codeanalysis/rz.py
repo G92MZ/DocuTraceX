@@ -59,9 +59,7 @@ def env(exe: Path) -> dict[str, str]:
         e["PATH"] = str(exe.parent) + os.pathsep + e.get("PATH", "")
         from .. import isolation
         if isolation.inside():                         # it asks Windows where it is, which a container may not
-            for name, sub in (("RZ_LIB_PLUGINS", "lib/rizin/plugins"), ("RZ_SIGDB", "share/rizin/sigdb"), ("RZ_SIGDB", "share/sigdb")):
-                if (pre / sub).is_dir():
-                    e[name] = str(pre / sub)
+            e["RZ_LIB_PLUGINS"] = str(pre / "lib" / "rizin" / "plugins")
     e.pop("RZ_RCFILE", None)
     e["RZ_NORC"] = "1"
     return e
@@ -72,6 +70,9 @@ def header(exe: Path) -> list[str]:
     sh = sleigh_home(exe)
     if sh:
         lines.append(f"e ghidra.sleighhome={sh.as_posix()}")
+    from .. import isolation
+    if isolation.inside() and (db := _prefix(exe) / "share" / "rizin" / "sigdb").is_dir():
+        lines.append(f"e flirt.sigdb.path={db.as_posix()}")        # it does not find its own folder there: see env()
     return lines
 
 

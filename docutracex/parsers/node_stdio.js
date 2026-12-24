@@ -1,5 +1,6 @@
 // Loaded before box-js in the analysis container (docutracex/isolation.py). Node gives a program it waits for pipes with
-// names a container may not create, and tries for ever; with files in their place it works. Only the two calls box-js makes.
+// names a container may not create, and tries for ever; with files in their place, or its own output, it works. Only the
+// calls box-js makes.
 "use strict";
 const cp = require("child_process"), fs = require("fs"), os = require("os"), path = require("path");
 const real = cp.spawnSync;
@@ -28,3 +29,6 @@ cp.execSync = function (cmd, opts) {
   if (r.status !== 0) throw Object.assign(new Error(`Command failed: ${cmd}`), r);
   return r.stdout;
 };
+// The messages between the two only change the exit code.
+cp.fork = (file, args, opts) => cp.spawn(process.execPath, [...process.execArgv, file, ...(args || [])], Object.assign({}, opts, { stdio: "inherit" }));
+if (!process.send) process.send = () => true;

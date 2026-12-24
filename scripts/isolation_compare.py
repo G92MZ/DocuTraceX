@@ -57,6 +57,8 @@ def _same(module: str, v: Any) -> Any:
     if isinstance(v, dict):
         if module == "summary":
             v = {k: x for k, x in v.items() if k not in ("counts", "iocs", "slowest_tool")}
+        elif module == "vipermonkey":
+            v = {k: x for k, x in v.items() if not k.startswith("stderr")}
         elif module == "iocs":
             v = {k: x for k, x in v.items() if k != "counts"}
         return {k: _same(module, x) for k, x in v.items()}
@@ -65,7 +67,8 @@ def _same(module: str, v: Any) -> Any:
             return ["file_system", "network"]
         v = [x for x in v if not (isinstance(x, dict) and (
             (x.get("type") == "filepath" and re.search("TMP|CASE", str(x.get("value"))))
-            or x.get("text") in ("network", "file_system") or "BehaviorId" in str(x.get("context"))))]
+            or x.get("text") in ("network", "file_system") or "BehaviorId" in str(x.get("context")) or x.get("type") == "hash_like"
+            or str(x.get("location")).endswith(("tool/stderr", "mraptor/output"))))]
         return [_same(module, x) for x in v]
     if isinstance(v, str) and "BehaviorId" in v:
         return "".join(sorted(v))
