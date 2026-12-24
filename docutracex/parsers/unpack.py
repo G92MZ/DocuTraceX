@@ -688,13 +688,41 @@ def _upx_repair(src: Path, dst: Path) -> bool:
         return False
 
 
+UPX_MEM_MB, UPX_MAX = 2048, 1024 * 1024 * 1024
+
+
+def _upx(exe: Path, src: Path, target: Path) -> dict[str, Any]:
+    """``upx -d``. Its program for Windows has a fixed address, and Windows starts none of those in a container."""
+    from .. import isolation
+    if not isolation.inside():
+        return _run([str(exe), "-d", "-q", "-o", str(target), str(src)], UNPACK_TIMEOUT)
+    r = isolation.ask("upx", UNPACK_TIMEOUT + 30, file=str(src.resolve())) or {"rc": None, "error": "UPX could not be asked for it"}
+    if r.get("rc") == 0 and (f := isolation.answered(r.get("unpacked"))):
+        shutil.copyfile(f, target)
+    return {"duration_s": 0.0, **r}
+
+
+def upx_for_container(src: Path, target: Path, cancel: Any) -> dict[str, Any]:
+    """Outside: the answer to :func:`_upx`, held to a memory limit."""
+    from ..limits import Limits
+    from ..proctools import run_bounded
+    exe = upx_exe()
+    if exe is None:
+        return {"rc": None, "error": "UPX not found"}
+    r = run_bounded([str(exe), "-d", "-q", "-o", str(target), str(src)], UNPACK_TIMEOUT, cancel=cancel, limits=Limits(mem_mb=UPX_MEM_MB))
+    if target.is_file() and target.stat().st_size > UPX_MAX:
+        target.unlink()
+        return {"rc": None, "error": "the unpacked file is too large"}
+    return {k: r.get(k) for k in ("rc", "out", "err", "error", "timed_out", "duration_s") if r.get(k) is not None}
+
+
 def _unpack_upx(path: Path, out: Path) -> dict[str, Any]:
     exe = upx_exe()
     if exe is None:
         return {"status": "not_provisioned", "tool": "upx", "detail": "UPX not found (tools/upx/, DOCUTRACEX_UPX, PATH) — e.g. choco install upx"}
     out.mkdir(parents=True, exist_ok=True)
     target = out / (path.stem + ".unpacked" + (path.suffix or ".exe"))
-    r = _run([str(exe), "-d", "-q", "-o", str(target), str(path)], UNPACK_TIMEOUT)
+    r = _upx(exe, path, target)
     rec = {"tool": "upx -d", "duration_s": r["duration_s"]}
     if r.get("rc") == 0 and target.is_file():
         return {**rec, "status": "ok", "detail": "unpacked with upx -d"}
@@ -703,7 +731,7 @@ def _unpack_upx(path: Path, out: Path) -> dict[str, Any]:
     fixed = out / "_upx_repaired.bin"
     if _upx_repair(path, fixed):
         target.unlink(missing_ok=True)
-        r2 = _run([str(exe), "-d", "-q", "-o", str(target), str(fixed)], UNPACK_TIMEOUT)
+        r2 = _upx(exe, fixed, target)
         fixed.unlink(missing_ok=True)
         if r2.get("rc") == 0 and target.is_file():
             return {**rec, "status": "ok", "tool": "upx -d (section names repaired)",

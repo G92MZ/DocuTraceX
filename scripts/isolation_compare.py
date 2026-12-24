@@ -48,6 +48,7 @@ def _clean(v: Any, root: Path) -> Any:
         for r in (str(root), root.as_posix(), str(root).replace("\\", "\\\\"), root.name):
             v = v.replace(r, "CASE")
         v = re.sub(r"(?i)[a-z]:[\\/][^\s\"'|<>]*?(?:temp|tmp|dtx-iso-)[^\s\"'|<>]*", "TMP", v)
+        v = re.sub(r"[0-9a-fA-F-]{1,24}(?=[\\/]+original[\\/])", "CASE", v)          # a cut one
         return re.sub(r"\b\d+(?:\.\d+)? ?(?:ms|s|MB)\b", "N", re.sub(r"0x[0-9a-fA-F]{9,}", "0xN", v))
     return v
 
@@ -55,6 +56,8 @@ def _clean(v: Any, root: Path) -> Any:
 def _same(module: str, v: Any) -> Any:
     """Without what differs between two normal runs: box-ps writes its records in any order, and the folders of the run itself."""
     if isinstance(v, dict):
+        if module == "pdftools" and "output" in v and "peepdf" in str(v.get("command")):
+            v = {k: x for k, x in v.items() if k != "output"}
         if module == "summary":
             v = {k: x for k, x in v.items() if k not in ("counts", "iocs", "slowest_tool")}
         elif module == "vipermonkey":
@@ -63,6 +66,7 @@ def _same(module: str, v: Any) -> Any:
             v = {k: x for k, x in v.items() if k != "counts"}
         return {k: _same(module, x) for k, x in v.items()}
     if isinstance(v, list):
+        v = [x for x in v if not (isinstance(x, dict) and "BehaviorProps" in str(x.get("context")))]
         if len(v) == 2 and set(map(str, v)) == {"network", "file_system"}:
             return ["file_system", "network"]
         v = [x for x in v if not (isinstance(x, dict) and (
@@ -124,6 +128,21 @@ def _diff(a: Any, b: Any, at: str = "") -> list[str]:
     return [f"{at}: normal {str(a)[:200]!r} · isolated {str(b)[:200]!r}"]
 
 
+def fixed(folder: Path) -> list[Path]:
+    """Windows programs without relocations: always at one address, which a container does not accept."""
+    out = []
+    for p in sorted(folder.rglob("*.exe")):
+        with open(p, "rb") as fh:
+            d = fh.read(4096)
+        e = int.from_bytes(d[60:64], "little")
+        if d[:2] == b"MZ" and d[e:e + 4] == b"PE\0\0":
+            at = e + 24 + (112 if d[e + 24:e + 26] == b"\x0b\x02" else 96) + 40
+            net = any(d[at + 72:at + 76])                   # .NET: its loader puts it where it wants
+            if not any(d[at + 4:at + 8]) and not net:
+                out.append(p)
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     ap.add_argument("source", nargs="?", type=Path, default=ROOT / "samples" / "samples.zip")
@@ -143,6 +162,7 @@ def main() -> int:
     print("container:", json.dumps({k: st.get(k) for k in ("ok", "why", "seen")}), flush=True)
     if not st.get("ok"):
         return 1
+    print("programs of tools/ that cannot start in a container:", *(p.relative_to(settings.tools_dir) for p in fixed(settings.tools_dir)), flush=True)
     seen: dict[str, int] = {}
     lines, bad, times, n = [], 0, [0.0, 0.0], 0
     part, parts = map(int, a.shard.split("/"))

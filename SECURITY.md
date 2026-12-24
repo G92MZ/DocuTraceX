@@ -30,8 +30,8 @@ Known and by design:
 - Every signed-in user sees every case.
 - On Windows each case is analysed in a container of its own (AppContainer): no network, and nothing of the user's
   within reach but that case. A way out of it counts. Outside it, with the permissions of the account that starts
-  DocuTraceX, still run: what an analysis asks for from its container (a program's signature, the picture of a page, the Kuna
-  decompiler), opening an archive with **Unwrap**, YARA scans and searches asked for from the page, network
+  DocuTraceX, still run: what an analysis asks for from its container (a program's signature, the picture of a page, UPX
+  and the Kuna decompiler), opening an archive with **Unwrap**, YARA scans and searches asked for from the page, network
   checks, and everything on Linux and macOS. Use a machine or a virtual machine set aside for analysis.
 - `--http`, `DOCUTRACEX_ALLOW_INTERNAL` and the variables that lift limits do what they say.
 

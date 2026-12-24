@@ -203,6 +203,24 @@ def test_the_desk_starts_kuna_only_with_the_options_it_knows(case: Path, tmp_pat
         desk.close()
 
 
+def test_upx_is_asked_outside_and_its_file_comes_back(case: Path, tmp_path: Path, monkeypatch) -> None:
+    from docutracex.parsers import unpack
+    root, run = case.resolve(), tmp_path / "run"
+    for d in ("tmp", "ask", "answers"):
+        (run / d).mkdir(parents=True)
+    (root / "a.exe").write_bytes(b"MZpacked")
+    monkeypatch.setattr(unpack, "upx_for_container", lambda src, out, stop: (out.write_bytes(src.read_bytes()[2:]), {"rc": 0})[1])
+    desk = isolation.Desk(run, root)
+    try:
+        monkeypatch.setenv(isolation.ENV, str(root))
+        monkeypatch.setenv(isolation.ENV_DESK, str(run))
+        assert unpack._upx(Path("upx"), root / "a.exe", tmp_path / "b.exe")["rc"] == 0 and (tmp_path / "b.exe").read_bytes() == b"packed"
+        assert unpack._upx(Path("upx"), tmp_path / "b.exe", tmp_path / "c.exe")["rc"] is None and not (tmp_path / "c.exe").exists()
+        assert isolation.answered("../case.json") is None and isolation.answered("0" * 16 + ".png") is None
+    finally:
+        desk.close()
+
+
 @win
 def test_a_program_inside(case: Path) -> None:
     """Exit code, output, its own case and not another's, no secret in its environment, processes and pools inside."""

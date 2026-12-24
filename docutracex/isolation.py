@@ -361,8 +361,9 @@ class Desk:
     - ``signature``: what Windows says of a file's signature. It is checked against the system's catalogs and online.
     - ``shot``: the picture of a page. Chromium cannot start in there; outside it does with its own sandbox, scripts off and
       no request allowed.
+    - ``upx``: ``upx -d``. Windows starts in a container only programs that can be loaded at any address, and it is not one.
     - ``kuna``: the decompiler, a program that asks Windows for the full path of its file, which no container may. With a
-      memory limit.
+      memory limit, like the one before.
 
     It leaves ``ask/<id>.json`` and reads ``answers/<id>.json``, a folder it cannot write in. What it asks is untrusted: only
     these, with arguments of a fixed form, about a regular file in its own case or temporary folder, reached through no link."""
@@ -398,7 +399,7 @@ class Desk:
             return None
 
     def answer(self, q: Any, name: str = "") -> dict[str, Any] | None:
-        f = self.file(q.get("file")) if isinstance(q, dict) and q.get("what") in ("signature", "shot", "kuna") else None
+        f = self.file(q.get("file")) if isinstance(q, dict) and q.get("what") in ("signature", "shot", "upx", "kuna") else None
         if f is None:
             return None
         if q["what"] == "signature":
@@ -412,6 +413,10 @@ class Desk:
             out = self.dir / "answers" / (name.partition(".")[0] + ".png")
             res = _shot("offline", str(f), out, sandbox=True)
             return {"ok": bool(res.get("ok")), "error": str(res.get("error") or "")[:300], "picture": out.name if res.get("ok") else ""}
+        if q["what"] == "upx":
+            from .parsers import unpack
+            out = self.dir / "answers" / (name.partition(".")[0] + ".bin")
+            return {**unpack.upx_for_container(f, out, self._stop), "unpacked": out.name if out.is_file() else ""}
         from .codeanalysis import kuna
         return kuna.for_container(f, q.get("args"), q.get("seconds"), self._stop)
 
@@ -467,7 +472,7 @@ def ask(what: str, timeout: float = 30, **q: Any) -> dict[str, Any] | None:
 def answered(name: Any) -> Path | None:
     """Inside: a file the :class:`Desk` left with its answer."""
     d = os.environ.get(ENV_DESK)
-    p = Path(d) / "answers" / str(name) if d and re.fullmatch(r"[0-9a-f]{16}\.png", str(name)) else None
+    p = Path(d) / "answers" / str(name) if d and re.fullmatch(r"[0-9a-f]{16}\.(png|bin)", str(name)) else None
     return p if p and p.is_file() else None
 
 
