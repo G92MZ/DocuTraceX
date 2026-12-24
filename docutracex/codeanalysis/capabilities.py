@@ -100,6 +100,12 @@ for r in RULES:
 SEV_ORDER = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 
 
+def _pkg(n: str) -> str:
+    """The Go package of a function name (``golang.org/x/sys/windows.(*LazyProc).Find`` → ``golang.org/x/sys/windows``)."""
+    head, _, rest = n.rpartition("/")
+    return (head + "/" if head else "") + rest.split(".", 1)[0] if "." in rest else ""
+
+
 def _norm(n: str) -> str:
     """'imp.KERNEL32.dll_VirtualAllocEx' → 'virtualallocex' for API matching; Go names unchanged."""
     if n.lower().startswith("imp."):
@@ -151,7 +157,10 @@ def analyze(full: dict[str, Any], graph: dict[str, Any], capa: dict[str, Any] | 
         for c in via:
             if c in by and by[c].get("user", True):
                 callees += by[c].get("callee_names") or []
-        names = list(dict.fromkeys(callees))
+        # a Go team library calling its own package is the library at work (x/sys/windows loading its DLLs), not
+        # the program; a package of the program itself is still judged on all its calls
+        own = _pkg(f["name"]) if f["name"].startswith("golang.org/x/") else ""
+        names = [n for n in dict.fromkeys(callees) if not own or _pkg(n) != own]
         strs = [s["value"] for s in f.get("strings") or []] + [s["value"] for s in f.get("floss") or []]
         for rule in RULES:
             calls = sorted({n for n in names if any(rx.search(_norm(n)) for rx in rule["_call"])})

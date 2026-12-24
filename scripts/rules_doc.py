@@ -121,7 +121,7 @@ def file_tables() -> str:
     from docutracex.codeanalysis.capabilities import RULES
     caps = sorted(RULES, key=lambda r: (_SEVERITIES.index(r.get("with_string") or r["severity"]), r["id"]))
     out += [f"### What the code of a program can do (Go and native, {len(caps)})", "",
-            "Each needs the call and something else beside it: a second call, a text or a decrypted value. Shown in the Binary tab.", "",
+            "Each needs the call and something else beside it: a second call, a text or a decrypted value. A Go team library calling its own package (golang.org/x/sys/windows loading its DLLs) does not count; "  "a value decrypted by guessing a one-byte XOR counts only when it reads as text. Shown in the Binary tab.", "",
             "| Capability | Severity | ATT&CK | What it says |", "|---|---|---|---|",
             *(f"| `{r['id']}` | {r['severity']}{', ' + r['with_string'] + ' with a telling text' if r.get('with_string') else ''} | {r['attack']} | {r['name']}"
               f"{' (only with a text that shows it)' if r.get('need_string') else ''} |" for r in caps), ""]

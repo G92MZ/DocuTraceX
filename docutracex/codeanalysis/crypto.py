@@ -155,6 +155,16 @@ def _entropy(b: bytes) -> float:
     return -sum(n / len(b) * math.log2(n / len(b)) for n in c if n)
 
 
+def _reads(b: bytes) -> bool:
+    """A guessed one-byte XOR gave something to read, not a table: 16 bytes or more, mostly visible characters,
+    no byte half of it, six different bytes or more, and a word of four letters."""
+    if len(b) < 16:
+        return False
+    vis = sum(1 for x in b if 0x20 <= x < 0x7F or x in (9, 10, 13)) / len(b)
+    return (vis >= 0.9 and len(set(b)) >= 6 and max(b.count(x) for x in set(b)) <= len(b) // 2
+            and re.search(rb"[A-Za-z]{4}", b) is not None)
+
+
 def _printable(b: bytes) -> float:
     return sum(1 for x in b if x in _PRINT) / len(b) if b else 0.0
 
@@ -361,7 +371,7 @@ def analyze(full: dict[str, Any], data: bytes, binf, reader, names: list[dict[st
                     continue
                 tries += 1
                 pt = bytes(x ^ k for x in b)
-                if _printable(pt) >= 0.95 and _printable(b) < 0.8 and pt not in seen_plain:
+                if _printable(pt) >= 0.95 and _printable(b) < 0.8 and _reads(pt) and pt not in seen_plain:
                     seen_plain.add(pt)
                     plains.append({"function": f["name"], "method": f"XOR with 0x{k:02x} (decoding loop)",
                                    "key_va": None, "nonce_va": None, "data_va": a, "data_size": len(b),

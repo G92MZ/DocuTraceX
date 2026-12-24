@@ -146,7 +146,7 @@ def test_case_pipeline_go_and_native(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert fv["decompiled"]["status"] == "ok" and fv["callers"][0]["name"] == "main.main.func1" and fv["ops"]
     dv = client.post(f"/api/cases/{cid}/code/{c['sha256']}/go/fn/{addr}/decompile").json()
     assert dv["decompiled"]["on_demand"] is True
-    assert obj["types"]["with_methods"] == 5        # main.Config, http.Client, cipher.gcm, registry.Key, exec.Cmd
+    assert obj["types"]["with_methods"] == 6        # main.Config, http.Client, cipher.gcm, registry.Key, exec.Cmd, windows.LazyDLL
     ty = client.get(f"/api/cases/{cid}/golang/{c['sha256']}/types").json()
     cfgt = next(t for t in ty["types"] if t["name"] == "main.Config")
     assert cfgt["methods"][0]["method"] == "load" and cfgt["source"] == "method names"
@@ -380,6 +380,7 @@ def test_capabilities_in_the_pipeline(tmp_path: Path, monkeypatch: pytest.Monkey
     assert {"cmd_exec", "run_key", "http_c2", "decode"} <= set(by)
     assert by["run_key"]["functions"][0]["name"] == "main.persist" and by["run_key"]["attack"] == "T1547.001"
     assert by["http_c2"]["functions"][0]["name"] == "main.beacon"
+    assert "dynamic_api" not in by                     # x/sys/windows loading its own DLLs is not the program's doing
     rules = {f["rule"] for f in g["findings"]}
     assert {"code:cap:cmd_exec", "code:cap:run_key"} <= rules
 

@@ -1,3 +1,10 @@
+## 1.479.0 — 2026-12-24 (#606)
+
+**Fewer false warnings in the code of ordinary programs**
+
+- Go programs for Windows no longer report "Dynamic API resolution" for the library that loads Windows' own DLLs.
+- A table that only looks like text after a guessed XOR (in Qt, codecs and other ordinary libraries) is no longer shown as decoded data.
+
 ## 1.478.0 — 2026-12-24 (#605)
 
 **Scripts hidden by the well-known obfuscators are read**
