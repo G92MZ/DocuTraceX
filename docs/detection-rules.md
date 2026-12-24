@@ -408,12 +408,15 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | `qr_code` | low | — | … code on page … |
 | `qr_code_url` | varies | — | … code on page … … |
 
-### Office documents (50)
+### Office documents (54)
 
 | Rule | Severity | ATT&CK | What it says |
 |---|---|---|---|
 | `alt_chunk` | high / medium | — | another document is pasted in when it opens (…): a way to hide an RTF or HTML inside |
 | `document_variables` | high / medium / low | — | … document variable(s) (macros often read payloads from them); large: … |
+| `embedded_ole_encoded` | high | T1027 | OLE compound file encoded with … key 0x… at offset 0x… |
+| `embedded_pe` | high | T1027.009 | executable (PE)… embedded at offset 0x… — decoded and carved |
+| `embedded_pe_encoded` | high | T1027.009 | executable (PE)… embedded at offset 0x… — decoded and carved |
 | `enable_content_lure` | high / medium | — | asks the reader to let the macros run (no macros were found in it) |
 | `equation_editor` | high / medium | — | Equation Editor object that is not an equation: … (CVE-2017-11882 / CVE-2018-0802 exploit) / , with an ordinary equation (old documents have them; exploits use the same object) |
 | `excel_connection_command` | high | — | a data connection that runs a command |
@@ -462,6 +465,7 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | `hidden_sheets_unhidden` | info | — | Produced an unhidden copy with … sheet(s) revealed: … |
 | `hyperlink_fn` | info | — | formula that makes a link |
 | `activex_control` | varies | — | ActiveX control: … |
+| `shellcode_patterns` | varies | T1203 | … shellcode pattern(s): …; API names … |
 
 ### RTF (20)
 
@@ -531,7 +535,7 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | `url_archive_target` | medium | T1204.001 | points to a compressed file or disk image |
 | `url_odd_host` | medium | T1102 | leads to a bare address or a temporary tunnel |
 
-### Installers (MSI) (14)
+### Installers (MSI) (16)
 
 | Rule | Severity | ATT&CK | What it says |
 |---|---|---|---|
@@ -546,7 +550,9 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | `msi_lolbin_string` | medium | T1218.007 | string references a LOLBin / shell |
 | `msi_only_dll_in_user_folder` | medium | T1218.011 | all it installs is a DLL in …: … |
 | `msi_suspicious_api` | medium | T1059 | download/exec indicators in the installer strings |
+| `native_upx_unpacked` | medium | — | UPX-packed … unpacked with upx -d (… bytes) · T1027.002 |
 | `msi_embedded_binary` | low | T1027.009 | embedded Binary/stream file(s) (where installers keep their helpers and pictures): … |
+| `native_upx_not_unpacked` | low | — | UPX-packed …: … |
 | `msi_embedded_cab` | info | T1027 | embedded CAB archive(s): … |
 | `msi_install_sequence` | info | — | install sequence tables schedule custom actions |
 
@@ -720,6 +726,74 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | `received_private_after_public` | low | — | Hop … shows a private IP (…) after public hops |
 | `replyto_mismatch` | low | — | Reply-To domain (…) != From domain (…) |
 | `tracking_pixel` | low | — | … remote 1x1 tracking image(s) — … (opening the email tells the sender) |
+
+### .NET programs (14)
+
+| Rule | Severity | ATT&CK | What it says |
+|---|---|---|---|
+| `dotnet:bitmap_payload` | high | T1027.003 | … hidden in the pixels of the Bitmap … › … (… bytes) — steganographic loader |
+| `dotnet:packed_payload` | high / medium | T1027.002 | packer: an encrypted resource / packer: a …-byte encrypted static array, decrypted with the key the assembly keeps beside it into / , decrypted by the assembly's own code (CIL emulation) into … PE payload(s) — Nested chi |
+| `dotnet:pinvoke_injection` | high | T1055 | P/Invoke of memory / thread APIs used for shellcode loading or injection (T1055) |
+| `dotnet:reactor` | high / medium | T1140 | .NET Reactor undone by interpreting its own routines: … / .NET Reactor: its strings could not be read (…) |
+| `dotnet:resource_decrypted` | high / medium | T1140 | encrypted resource … › … decrypted statically → … (… bytes): the loader's next stage |
+| `dotnet:resource_pe` | high / medium | T1027.009 | … embedded in managed resource … › … (…) |
+| `dotnet:assembly_load` | medium / low | T1620 | loads an assembly from bytes in memory (Assembly.Load(byte[])) (T1620) / loads an assembly at run time, by its name or from a file (Assembly.Load) (T1620) |
+| `dotnet:babel` | medium | T1140 | Babel .NET undone by interpreting its own routines: … string(s), … hidden assembly(ies) |
+| `dotnet:confuser_constants` | medium / low | T1027 | ConfuserEx constants protection decrypted …: … literal(s) recovered… / ConfuserEx constants protection (…) |
+| `dotnet:obfuscator` | medium | T1027 | obfuscator / packer: … |
+| `dotnet:strings_decrypted` | medium | T1140 | … encrypted string(s) decrypted statically (…) |
+| `dotnet:strings_emulated` | medium | T1027 | … encoded literal(s) and the assembly's own decoder: … string(s) recovered by CIL emulation |
+| `dotnet:identified` | info | — | .NET assembly … (runtime …, … types) |
+| `dotnet:merged_libraries` | info | — | libraries put inside the program with … |
+
+### Network checks (only when you ask for one) (17)
+
+| Rule | Severity | ATT&CK | What it says |
+|---|---|---|---|
+| `domain_newly_registered` | high | — | … was registered … day(s) ago |
+| `web_brand_impersonation` | high / medium | — | Page imitates … on a domain that is not theirs |
+| `web_credential_form` | high / medium | — | Form #… asks for a password and posts to another host (…), under the name of …, without encryption (http) |
+| `web_credentials_accepted` | high / medium | — | Fake credentials sent through form #…: the kit answered HTTP … (…) |
+| `domain_recently_registered` | medium / low | — | … was registered … days ago |
+| `ip_tor_exit` | medium | — | … is a Tor exit node |
+| `web_cloaking` | medium / low | — | The page serves different content to desktop and mobile browsers (cloaking) / : only its text changes, as in any site with a mobile version |
+| `web_file_download` | medium / low | — | The URL serves a file: … (… bytes) |
+| `web_form_external` | medium / low | — | Form #… sends user data to another host (…) |
+| `web_invalid_certificate` | medium | — | Invalid TLS certificate on … |
+| `domain_new_certificates` | low | — | First certificate for … issued … day(s) ago |
+| `web_brand_mention` | low | — | Page mentions … on an unrelated domain |
+| `web_external_iframe` | low | — | … iframe(s) loading other hosts |
+| `web_new_certificate` | low | — | TLS certificate of … issued … day(s) ago |
+| `web_redirect_chain` | low | — | … redirect(s) across … hosts |
+| `domain_nxdomain` | info | — | … does not resolve (taken down, or never configured) |
+| `ip_hosting_provider` | info | — | … belongs to a hosting/cloud provider (…, AS…) |
+
+### What the code of a program can do (Go and native, 20)
+
+Each needs the call and something else beside it: a second call, a text or a decrypted value. Shown in the Binary tab.
+
+| Capability | Severity | ATT&CK | What it says |
+|---|---|---|---|
+| `browser_creds` | high | T1555.003 | Credential access: browser data (only with a text that shows it) |
+| `clipboard` | low, high with a telling text | T1115 | Clipboard access |
+| `injection` | high | T1055 | Process injection |
+| `keylogging` | high | T1056.001 | Keylogging (only with a text that shows it) |
+| `ransomware` | high | T1486 | File encryption over many files (ransomware-like) (only with a text that shows it) |
+| `anti_analysis` | low, medium with a telling text | T1622 | Anti-debugging / anti-VM checks |
+| `cmd_exec` | low, medium with a telling text | T1059 | Command / process execution |
+| `download_write` | medium | T1105 | Download and write a file (payload drop) (only with a text that shows it) |
+| `run_key` | medium | T1547.001 | Persistence: registry Run key (only with a text that shows it) |
+| `sched_task` | medium | T1053.005 | Persistence: scheduled task (only with a text that shows it) |
+| `screen_capture` | medium | T1113 | Screen capture (only with a text that shows it) |
+| `self_delete` | medium | T1070.004 | Self-deletion |
+| `service` | medium | T1543.003 | Persistence: Windows service |
+| `unix_persistence` | medium | T1053.003 | Persistence: cron / systemd / shell profile (only with a text that shows it) |
+| `discovery` | low | T1082 | System / user discovery |
+| `dns` | low | T1071.004 | DNS queries (possible DNS C2 / tunnelling) |
+| `dynamic_api` | low | T1106 | Dynamic API resolution |
+| `http_c2` | low | T1071.001 | HTTP(S) communication |
+| `raw_socket` | low | T1095 | Raw TCP / UDP connection |
+| `websocket` | low | T1071.001 | WebSocket channel |
 
 ### E-mail engine: `rules/email/core.yml` (73)
 

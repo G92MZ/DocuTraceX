@@ -3,6 +3,9 @@
 Managed assemblies get their own **.NET** tab on top of the [PE triage](windows-pe.md). Their
 code is CIL: it is disassembled and read, never run.
 
+Loading another assembly by its name is how any program with plug-ins works, so it is low; loading it from bytes in memory
+(`Assembly.Load(byte[])`) is medium. Programs put in one file with ILMerge, ILRepack or Costura are noted, not flagged.
+
 ??? abstract ".NET — identity, code of interest, strings and resources"
 
     - **Identity**: assembly name and version, runtime, entry point, references, and the

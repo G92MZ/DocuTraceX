@@ -22,7 +22,8 @@ F_BEGIN, F_END = "<!-- files:begin (python scripts/rules_doc.py) -->", "<!-- fil
 FILES = [("PDF", ["pdf", "pdf_tools", "pdf_rules"]), ("Office documents", ["office", "office_rules", "ole_legacy", "vba_tools", "oletools_suite", "embedscan"]), ("RTF", ["rtf"]), ("OneNote", ["onenote"]),
          ("Shortcuts and the files that act like one", ["shortcut", "bait_files"]), ("Installers (MSI)", ["msi"]),
          ("Windows programs", ["pe", "pe_rules"]), ("Structure of programs (PE, ELF, Mach-O) with LIEF", ["lief_info"]),
-         ("Web pages", ["../htmlpage"]), ("Extensions and packages for developers", ["../devpkg"]), ("E-mail and the HTML it brings", ["mail", "mail_rules"])]
+         ("Web pages", ["../htmlpage"]), ("Extensions and packages for developers", ["../devpkg"]), ("E-mail and the HTML it brings", ["mail", "mail_rules"]),
+         (".NET programs", ["../dotnet/__init__"]), ("Network checks (only when you ask for one)", ["../netcheck/page", "../netcheck/domain", "../netcheck/ipinfo", "../netcheck/__init__"])]
 _SEVERITIES = ("high", "medium", "low", "info")
 
 
@@ -80,6 +81,15 @@ def written_in(module: str) -> list[tuple[str, str, str, str]]:
                             can.setdefault(t.id, set()).update(c.value for c in ast.walk(v) if isinstance(c, ast.Constant) and c.value in _SEVERITIES)
             for line in range(fn.lineno, (fn.end_lineno or fn.lineno) + 1):
                 given[line] = can
+    # the ones written as a record: {"rule": …, "severity": …, "detail": …, "attack": …}
+    for node in ast.walk(tree):
+        rec = {k.value: v for k, v in zip(node.keys, node.values) if isinstance(k, ast.Constant)} if isinstance(node, ast.Dict) else {}
+        if not {"rule", "severity", "detail"} <= set(rec):
+            continue
+        found = {n.value for n in ast.walk(rec["severity"]) if isinstance(n, ast.Constant) and n.value in _SEVERITIES}
+        attack = {rec["attack"].value} if isinstance(rec.get("attack"), ast.Constant) and rec["attack"].value else set()
+        for rid in {n.value for n in ast.walk(rec["rule"]) if isinstance(n, ast.Constant) and isinstance(n.value, str) and re.fullmatch(r"[a-z][a-z0-9]*[_:][a-z0-9_]+", n.value)}:
+            out[rid] = (found, attack, _words(rec["detail"]))
     for node in ast.walk(tree):
         args = node.args if isinstance(node, ast.Call) else node.elts if isinstance(node, ast.Tuple) else []
         if len(args) < 3 or not (isinstance(args[0], ast.Constant) and isinstance(args[0].value, str) and re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+", args[0].value)):
@@ -108,6 +118,13 @@ def file_tables() -> str:
                                                                                             if r[1] != "varies" else 9, r[0]))
         out += [f"### {title} ({len(rows)})", "", "| Rule | Severity | ATT&CK | What it says |", "|---|---|---|---|",
                 *("| `{}` | {} | {} | {} |".format(r[0], r[1], r[2], r[3].replace("|", chr(92) + "|")) for r in rows), ""]
+    from docutracex.codeanalysis.capabilities import RULES
+    caps = sorted(RULES, key=lambda r: (_SEVERITIES.index(r.get("with_string") or r["severity"]), r["id"]))
+    out += [f"### What the code of a program can do (Go and native, {len(caps)})", "",
+            "Each needs the call and something else beside it: a second call, a text or a decrypted value. Shown in the Binary tab.", "",
+            "| Capability | Severity | ATT&CK | What it says |", "|---|---|---|---|",
+            *(f"| `{r['id']}` | {r['severity']}{', ' + r['with_string'] + ' with a telling text' if r.get('with_string') else ''} | {r['attack']} | {r['name']}"
+              f"{' (only with a text that shows it)' if r.get('need_string') else ''} |" for r in caps), ""]
     import yaml
     rows = yaml.safe_load((ROOT / "docutracex" / "rules" / "email" / "core.yml").read_text(encoding="utf-8"))["rules"]
     rows = sorted((r for r in rows if r.get("score", 0) >= 0), key=lambda r: (_SEVERITIES.index(r.get("severity", "info")), r["id"]))

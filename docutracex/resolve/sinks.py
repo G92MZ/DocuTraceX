@@ -209,7 +209,7 @@ class Sinks:
                         "evidence": f"line {d.get('line')}: not fetched — get it and analyse it as a new case "
                                     f"(or add it to this one); recipe of the URL: {' → '.join(d['recipe']) or 'literal'}"})
         for u in self.unresolved[:50]:
-            out.append({"rule": f"{self.lang}_unresolved_dynamic_call", "severity": "medium", "attack": "T1027",
+            out.append({"rule": f"{self.lang}_unresolved_dynamic_call", "severity": "low", "attack": "T1027",
                         "detail": f"dynamic call not resolved: {u['expression']}",
                         "location": loc,
                         "evidence": (f"line {u.get('line')}: it depends on {u['depends_on']} — {u['why']}. "

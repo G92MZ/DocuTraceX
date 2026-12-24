@@ -1,3 +1,12 @@
+## 1.470.0 — 2026-12-24 (#599)
+
+**Fewer warnings about ordinary things in network checks, .NET programs, Go and native code**
+
+- Network checks: a password form is high only when it uses somebody else's brand, sends the password elsewhere or travels without encryption. Mobile versions and "Sign in with Google" are no longer warnings.
+- .NET: loading an assembly from memory is told from loading it by name, merged libraries are not an obfuscator, and text that anyone can read is not reported as decrypted.
+- Go and native code: connecting, running a program or reading the keyboard state is context; it weighs more when the text beside it says what for.
+- That a script was deobfuscated, or has a call that could not be worked out, is said without raising the case.
+
 ## 1.469.0 — 2026-12-24 (#598)
 
 **VS Code and browser extensions, npm and PyPI packages: what runs by itself and what they can do**

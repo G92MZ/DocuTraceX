@@ -633,8 +633,8 @@ def _same_name(orig: str, name: str) -> bool:
     """OriginalFilename vs the file's name, tolerant of what extraction does to names:
     a prefix (resource namespace, ``<sha>_``), a cut from either end, another extension."""
     o, n = orig.lower().strip(), name.lower().strip()
-    if o == n or n.endswith(o) or o.endswith(n):
-        return True
+    if o == n or n.endswith(o) or o.endswith(n) or re.fullmatch(r"(?:[0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{64})", Path(n).stem):
+        return True                      # (a file called by its hash was renamed by whoever collected it)
     so, sn = Path(o).stem, Path(n).stem
     return len(so) >= 4 and (so in n or (len(sn) >= 6 and sn in so))
 

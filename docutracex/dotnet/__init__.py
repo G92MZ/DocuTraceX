@@ -163,6 +163,9 @@ def parse(data: bytes) -> dict[str, Any]:
                 cls = mr.Class.row
                 full = f"{_s(cls.TypeNamespace)}.{_s(cls.TypeName)}".strip(".")
                 members.setdefault(full, set()).add(_s(mr.Name))
+                if full in ("System.Reflection.Assembly", "System.AppDomain") and _s(mr.Name) in ("Load", "ReflectionOnlyLoad") \
+                        and b"\x1d\x05" in bytes(getattr(mr.Signature, "value", mr.Signature) or b""):       # Load(byte[] …)
+                    out["loads_bytes"] = True
             except AttributeError:
                 continue
         for full in sorted(refs):
@@ -284,8 +287,8 @@ def parse(data: bytes) -> dict[str, Any]:
                     em = confuser_strings(data)
                     if em and em.get("readers"):
                         out["_payload_readers"] = em["readers"]
-                    if em and rx:            # its strings are out already
-                        em["strings"] = []
+                    if em and (rx or (not confuser and not _really_decoded(em["strings"], out["strings"], data))):
+                        em["strings"] = []   # out already, or text that anyone can read in the file
                     if em and (em["strings"] or em["assemblies"]):
                         if confuser:
                             c["confuser_constants"] = {
@@ -371,6 +374,20 @@ def _resource_payload(t, resources: list[dict[str, Any]]) -> bool:  # noqa: ANN0
     return bool(names & _READ_CALLS) and bool(names & _RUN_CALLS)
 
 
+def _really_decoded(got: list[dict[str, Any]], literals: list[Any], data: bytes) -> bool:
+    """Did the method decode anything? Ordinary code also has methods that return a string for another one: a text of its
+    resources, a message with colours around it, an expression put together from pieces. What those return can be read in
+    the file as it is, whole or in part."""
+    plain = [v for v in (_s(x) for x in literals) if len(v) >= 6 and " " in v.strip() or len(v) >= 12][:4000]
+    hidden = 0
+    for x in got:
+        t = x["output"]
+        if t.encode("utf-8", "replace") in data or t.encode("utf-16-le", "replace") in data or any(v in t for v in plain):
+            continue
+        hidden += 1
+    return hidden > 0 and hidden * 4 >= len(got)
+
+
 def _encoded_literals(strings: list[str]) -> int:
     """User strings that read as encoded text rather than words: 16+ characters, no space, and a fifth
     of them symbols — or one long run of capital letters (hex written with other letters)."""
@@ -391,6 +408,10 @@ def _findings(item: dict[str, Any]) -> list[dict[str, Any]]:
             "detail": f".NET assembly {((r.get('assembly') or {}).get('name') or r.get('module') or '')} "
                       f"(runtime {r.get('runtime', '?')}, {r.get('counts', {}).get('types', 0)} types)", "evidence": ""}]
     for o in r.get("obfuscators") or []:
+        if o["name"].startswith(("ILMerge", "Costura")):    # hides nothing: ordinary programs are put in one file that way
+            out.append({"rule": "dotnet:merged_libraries", "severity": "info", "tool": "dotnet", "location": loc,
+                        "detail": f"libraries put inside the program with {o['name']}", "evidence": o["evidence"]})
+            continue
         out.append({"rule": "dotnet:obfuscator", "severity": "medium", "tool": "dotnet", "location": loc,
                     "detail": f"obfuscator / packer: {o['name']}", "evidence": o["evidence"], "attack": "T1027"})
     inj = [p for p in r.get("pinvoke") or [] if p["injection"]]
@@ -398,10 +419,13 @@ def _findings(item: dict[str, Any]) -> list[dict[str, Any]]:
         out.append({"rule": "dotnet:pinvoke_injection", "severity": "high", "tool": "dotnet", "location": loc,
                     "detail": "P/Invoke of memory / thread APIs used for shellcode loading or injection (T1055)",
                     "evidence": ", ".join(f"{p['dll']}!{p['entry']}" for p in inj[:8]), "attack": "T1055"})
-    if any(a["type"] == "System.Reflection.Assembly" and ({"Load", "LoadFile", "LoadFrom"} & set(a["members"]))
-           for a in r.get("apis") or []):
-        out.append({"rule": "dotnet:assembly_load", "severity": "medium", "tool": "dotnet", "location": loc,
-                    "detail": "loads an assembly at run time (Assembly.Load: in-memory payload?) (T1620)",
+    if r.get("loads_bytes") or any(a["type"] == "System.Reflection.Assembly" and ({"Load", "LoadFile", "LoadFrom"} & set(a["members"]))
+                                   for a in r.get("apis") or []):
+        # by name or from a file is how any program with plug-ins works; from bytes in memory, few
+        mem = bool(r.get("loads_bytes"))
+        out.append({"rule": "dotnet:assembly_load", "severity": "medium" if mem else "low", "tool": "dotnet", "location": loc,
+                    "detail": "loads an assembly from bytes in memory (Assembly.Load(byte[])) (T1620)" if mem
+                              else "loads an assembly at run time, by its name or from a file (Assembly.Load) (T1620)",
                     "evidence": "System.Reflection.Assembly.Load", "attack": "T1620"})
     cil = r.get("cil") or {}
     loaders = [m for m in cil.get("interesting") or [] if "loader" in m["categories"]
@@ -482,10 +506,16 @@ def _findings(item: dict[str, Any]) -> list[dict[str, Any]]:
     for x in r.get("resources") or []:
         for e in x.get("entries") or []:
             if e.get("pe"):
-                out.append({"rule": "dotnet:resource_pe", "severity": "high", "tool": "dotnet", "location": loc,
-                            "detail": f"PE embedded in managed resource {x['name']} › {e['name']} ({e['type']})",
+                lib = bool(e.get("library"))      # a program that brings its libraries inside is common; another program, not
+                out.append({"rule": "dotnet:resource_pe", "severity": "medium" if lib else "high", "tool": "dotnet", "location": loc,
+                            "detail": f"{'library (DLL)' if lib else 'program (EXE)'} embedded in managed resource {x['name']} › {e['name']} ({e['type']})",
                             "evidence": f"{e['size']} bytes", "attack": "T1027.009"})
     return out
+
+
+def _is_dll(blob: bytes) -> bool:
+    at = int.from_bytes(blob[0x3C:0x40], "little")
+    return blob[at:at + 4] == b"PE\0\0" and bool(int.from_bytes(blob[at + 22:at + 24], "little") & 0x2000)
 
 
 RES_DIR = "dotnet_resources"
@@ -768,6 +798,7 @@ def analyze_case(root: Path, original: Path, nested_tree: list[dict[str, Any]]) 
                                     res.setdefault("_children", []).append(child)
                         if blob:
                             e["pe"] = blob[:2] == b"MZ"
+                            e["library"] = e["pe"] and _is_dll(blob)
                             ext = e.get("carved") or ("exe" if e["pe"] else "bin")
                             sub = {"name": f"{x['name']}.{e['name']}.{ext}"}
                             child = _resource_child(root, sha, t["label"], sub, blob)

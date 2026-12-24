@@ -196,10 +196,10 @@ def check(s, ip: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     hosting = HOSTING_ASNS.get(asn or -1) or (org.strip() if any(w in org.lower() for w in _HOSTING_WORDS) else "")
     data["hosting"] = hosting
     if data["tor_exit"]:
-        out.append({"tool": "netcheck", "rule": "ip_tor_exit", "severity": "high", "detail": f"{ip} is a Tor exit node",
+        out.append({"tool": "netcheck", "rule": "ip_tor_exit", "severity": "medium", "detail": f"{ip} is a Tor exit node",
                     "location": loc, "evidence": "check.torproject.org bulk exit list"})
     if hosting:
-        out.append({"tool": "netcheck", "rule": "ip_hosting_provider", "severity": "low",
+        out.append({"tool": "netcheck", "rule": "ip_hosting_provider", "severity": "info",
                     "detail": f"{ip} belongs to a hosting/cloud provider ({hosting}, AS{asn})", "location": loc,
                     "evidence": f"AS{asn} {data['offline'].get('as_org', '')}"})
     return data, out

@@ -164,6 +164,8 @@ def compare(candidate: str, reference: str, kind: str, th: dict[str, int],
     if platform and label == ref_label:
         return None                                       # contoso.sharepoint.com for contoso.com: its own tenant
     limit = similarity.max_distance(ref_label, th)
+    if len(label) <= th["short_len"]:                     # of a name of four letters, two edits leave another word (pypa is not paypal)
+        limit = min(limit, th["short_dist"])
     if label in _ORDINARY and label != ref_label and kind == "brand":
         limit = 0
     if not limit and len(ref_label) < th["min_len"]:

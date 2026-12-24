@@ -638,7 +638,7 @@ def analyze(original: Path, extracted_dir: Path, modules: dict[str, Any],
                                             f"[{it['origin']}] {chain['label']}", loc, chain["detail"]))
         if deob["changed"]:
             methods = ", ".join(deob["methods"]) or "static decoding"
-            res["findings"].append(_finding("vbs_deobfuscated", "medium",
+            res["findings"].append(_finding("vbs_deobfuscated", "info",
                                             f"[{it['origin']}] VBScript deobfuscated before analysis ({methods})",
                                             loc, (code[:600] or "").strip()))
     _vba_project(res, original, modules)

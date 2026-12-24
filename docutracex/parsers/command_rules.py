@@ -130,7 +130,7 @@ RULES: list[tuple[str, str, str, str, str, str]] = [
      r"SpecialAccounts\\+UserList"),
     ("cmd_attrib_hide", "medium", "T1564.001", "evade", "hides files (attrib +h / +s, alternate streams)",
      r"\battrib(?:\.exe)?\s+(?:[+-][rash]\s+)*\+[hs]\b|\$index_allocation\b|"
-     r">\s*[\"']?(?:[a-z]:)?[^\s:\"'|<>]+\.\w{1,5}:[a-z][\w-]*(?:\.\w{1,5})?|"
+     r"(?<![=\-])>\s*[\"']?(?:[a-z]:)?[^\s:\"'|<>?(){}=;,&]+\.\w{1,5}:[a-z][\w-]*(?:\.\w{1,5})?|"
      r"\b(?:Set|Add)-Content\b[^\n]{0,160}-Stream\b(?![^\n]{0,20}Zone\.Identifier)|\.Attributes\s*(?:\+?=|-bor)[^\n]{0,60}\bHidden\b"),
     ("cmd_mark_of_web", "medium", "T1553.005", "evade", "removes the mark of downloaded files or opens a disk image to avoid it",
      r"\bUnblock-File\b|\bZone\.Identifier\b|\bMount-DiskImage\b"),

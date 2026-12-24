@@ -12,6 +12,12 @@ public proxy picked and rotated for you).
 - **IPs** are never contacted: owner, ASN, country, reverse DNS and Tor come from public
   registries and a local database.
 
+**What the severity of a page means.** Any site with accounts asks for a password, so a password form alone is medium. It is
+high when the page uses the name of a brand on somebody else's domain, sends the password to another site or sends it without
+encryption. "Sign in with Google" on a shop is not taken for a copy of Google, and a mobile version is not taken for cloaking.
+A file served by the address is judged by its own analysis. The rules are listed in
+[Detection rules](../detection-rules.md).
+
 The page's scripts never run, and nothing else is downloaded.
 
 !!! tip "Practise safely"

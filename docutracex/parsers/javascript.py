@@ -611,7 +611,7 @@ def analyze(original: Path, extracted_dir: Path, modules: dict[str, Any],
         if changed:
             methods = ", ".join(deob_methods) or "static decoding"
             scheme_note = f"; packer scheme(s): {', '.join(deob['schemes'])}" if deob["schemes"] else ""
-            out_findings.append(_finding("js_deobfuscated", "medium",
+            out_findings.append(_finding("js_deobfuscated", "info",
                                             f"[{it['origin']}] Deobfuscated before analysis ({methods}){scheme_note} — "
                                             f"findings below are from the recovered payload",
                                             loc, (code[:600] or "").strip()))
