@@ -31,8 +31,7 @@ Known and by design:
 - On Windows each case is analysed in a container of its own (AppContainer): no network, and nothing of the user's
   within reach but that case. A way out of it counts. Outside it, with the permissions of the account that starts
   DocuTraceX, still run: what an analysis asks for from its container (a program's signature, the picture of a page, UPX
-  and the Kuna decompiler), decompiling one more function or .NET method from the page, network checks, and everything
-  on Linux and macOS. Use a machine or a virtual machine set aside for analysis.
+  and the Kuna decompiler), network checks, and everything on Linux and macOS. Use a machine or a virtual machine set aside for analysis.
 - `--http`, `DOCUTRACEX_ALLOW_INTERNAL` and the variables that lift limits do what they say.
 
 How to install it safely: [HTTPS](https://g92mz.github.io/DocuTraceX/https/) and

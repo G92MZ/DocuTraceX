@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -26,6 +27,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+_CODE = re.compile(r"sample_(go_code\.exe|dotnet_decompile\.exe|dotnet_obfuscated_names\.exe|dotnet_stealer\.exe|\w*(floss|crypto|loader)\w*\.(exe|dll))$")   # enough of them
 _SKIP = re.compile(r"(?i)duration|elapsed|seconds|_utc$|^t$|_s$|time|cached|^pid$|memory|peak")
 
 
@@ -225,6 +227,34 @@ def _page_checks(name: str, data: bytes, root: Path, f: Path) -> list[tuple[str,
     return out
 
 
+def _code_checks(name: str, root: Path, f: Path) -> list[tuple[str, Any]]:
+    """What is decompiled when it is asked for: two functions, the graph of one, and the .NET methods that matter."""
+    from docutracex import analyze
+    from docutracex.codeanalysis import case as code
+    from docutracex.dotnet import decompile as dotnet
+    os.environ["DOCUTRACEX_ISOLATION"] = "off"
+    analyze.run_analysis(root)
+    out: list[tuple[str, Any]] = []
+    for r in sorted((root / "code").glob("*.json")):
+        m = re.fullmatch(r"([0-9a-f]{64})\.(go|native)\.json", r.name)
+        at = code.locate(root, f, [], m[1]) if m else None
+        fns = [x["addr"] for x in (code.load(root, m[1], m[2]) or {}).get("functions") or [] if x.get("user")][:2] if m and at else []
+        if fns:
+            out += [(f"code: decompile one ({m[2]})", lambda at=at, m=m, a=fns[0]: code._decompile(root, at, m[2], [a], one=True)),
+                    (f"code: decompile several ({m[2]})", lambda at=at, m=m, a=fns: code._decompile(root, at, m[2], a)),
+                    (f"code: graph ({m[2]})", lambda at=at, m=m, a=fns[0]: code._cfg(root, at, m[2], a))]
+    with contextlib.suppress(OSError, ValueError):
+        for obj in json.loads((root / "results" / "dotnet.json").read_text(encoding="utf-8")).get("objects") or []:
+            want = dotnet.priority_methods(obj)[:3]
+            if want and hashlib.sha256(f.read_bytes()).hexdigest() == obj["sha256"]:
+                def net(obj: Any = obj, want: list[str] = want) -> Any:
+                    import shutil
+                    shutil.rmtree(root / "dotnet_decompiled", ignore_errors=True)                 # each from nothing
+                    return dotnet.decompile(root, f, obj, want)
+                out.append((".NET: decompile", net))
+    return out
+
+
 def page(files: list[tuple[str, bytes]], work: Path) -> int:
     """What the web service reads by itself, in its own process and in a container."""
     import shutil
@@ -236,7 +266,11 @@ def page(files: list[tuple[str, bytes]], work: Path) -> int:
         os.environ["DOCUTRACEX_ISOLATION"] = "off"
         man = create_case(io.BytesIO(data), Path(name).name, cases_dir=work)
         root = work / man["analysis_id"]
-        for what, f in _page_checks(name, data, root, root / man["original"]["stored_path"]):
+        stored = root / man["original"]["stored_path"]
+        checks = _page_checks(name, data, root, stored)
+        if _CODE.search(name):
+            checks += _code_checks(name, root, stored)
+        for what, f in checks:
             got = []
             for how in ("off", "required"):
                 os.environ["DOCUTRACEX_ISOLATION"] = how
@@ -248,6 +282,9 @@ def page(files: list[tuple[str, bytes]], work: Path) -> int:
                 took.setdefault(f"{what} {how}", []).append(time.monotonic() - t0)
                 got.append(json.loads(json.dumps(res, default=str)))
             total += 1
+            if what.startswith(("code", ".NET")):                     # the same, but is it code?
+                say = json.dumps(got[1])
+                print(f"{what}: {name}: {say.count(chr(34) + 'status' + chr(34) + ': ' + chr(34) + 'ok')} ok, {len(say)} characters", flush=True)
             if diffs := _diff(*got, what):
                 bad += 1
                 print(f"DIFF {name}", *[f"     {x}" for x in diffs[:20]], sep="\n", flush=True)
@@ -283,7 +320,7 @@ def main() -> int:
     if a.page:
         few = [x for x in _files(a.source) if a.match in x[0]]
         folders = [os.path.dirname(x[0]) for x in few]
-        return page([x for i, x in enumerate(few) if not a.limit or folders[:i].count(folders[i]) < a.limit], work)
+        return page([x for i, x in enumerate(few) if not a.limit or _CODE.search(x[0]) or folders[:i].count(folders[i]) < a.limit], work)
     seen: dict[str, int] = {}
     lines, bad, times, n = [], 0, [0.0, 0.0], 0
     part, parts = map(int, a.shard.split("/"))

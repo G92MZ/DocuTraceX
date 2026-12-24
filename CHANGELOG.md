@@ -1,3 +1,11 @@
+## 1.474.0 — 2026-12-24 (#601)
+
+**Decompiling from the page, in the container too**
+
+- On Windows, the code you ask for later runs in the isolated container of its case: one more function, its graph, Decompile all, and the .NET methods.
+- Outside it stay only the network checks and the four things that do not work in there (a program's signature, the picture of a page, UPX and the Kuna decompiler).
+- A graph asked for while functions were being decompiled could undo what had just been saved. It no longer does.
+
 ## 1.473.0 — 2026-12-24 (#600)
 
 **The container also opens uploads, archives, the registry and what Dynamic runs**
