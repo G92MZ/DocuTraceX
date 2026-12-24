@@ -329,5 +329,5 @@ def findings(entries: list[tuple[str, str | None]], where: str, container: str =
         hit = r["imported"] or r["forwarded_to_system"] or bool(kh)
         out.append({"tool": container, "rule": "dll_sideloading",
                     "severity": "low" if genuine else "high" if strong and hit else "medium",
-                    "detail": " — ".join(parts), "location": where, "evidence": ev, "attack": "T1574.002"})
+                    "detail": " — ".join(parts), "location": where, "evidence": ev, "attack": "T1574.001"})
     return out

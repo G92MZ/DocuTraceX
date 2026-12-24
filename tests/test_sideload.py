@@ -31,7 +31,7 @@ def test_signed_exe_and_unsigned_proxy_dll(tmp_path: Path) -> None:
     got = sideload.findings(_entries(tmp_path, ms.sideloading_parts()), "x.zip")
     assert len(got) == 1
     f = got[0]
-    assert f["rule"] == "dll_sideloading" and f["severity"] == "high" and f["attack"] == "T1574.002"
+    assert f["rule"] == "dll_sideloading" and f["severity"] == "high" and f["attack"] == "T1574.001"
     assert "which imports it" in f["detail"] and "Visor Facturas Example S.L." in f["detail"]
     assert "17 of its 18 exports are forwarded" in f["detail"] and "Iniciar" in f["detail"]
     r = sideload.pairs(_entries(tmp_path, ms.sideloading_parts()))[0]

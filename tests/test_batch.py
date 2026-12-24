@@ -41,6 +41,6 @@ def test_batch_analyze_produces_findings(tmp_path) -> None:
     sc = res["scripts"][0]
     assert sc["code_is_deobfuscated"] and "powershell" in sc["code"]
     rules = {f["rule"] for f in res["findings"]}
-    assert {"bat_powershell", "bat_download", "bat_deobfuscated"} <= rules
+    assert {"bat_powershell", "cmd_lolbin_download", "bat_deobfuscated"} <= rules
     # full original source kept for the dump
     assert sc.get("_full_code", "").startswith("set a=power")

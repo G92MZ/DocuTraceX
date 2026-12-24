@@ -234,11 +234,12 @@ def get_findings(case_id: str, severity: str | None = None, source: str | None =
     if contains:
         q = contains.lower()
         items = [f for f in items if q in json.dumps(f, ensure_ascii=False).lower()]
-    items = sorted(items, key=lambda f: _SEV_ORDER.get(f.get("severity"), 9))
+    items = sorted(items, key=lambda f: (bool(f.get("silenced")), _SEV_ORDER.get(f.get("severity"), 9)))
     rows = [{"id": f.get("id"), "severity": f.get("severity"), "source": f.get("source"), "rule": f.get("rule"),
              "detail": _clip(f.get("detail"), 400), "location": _clip(f.get("location"), 200),
              "evidence": _clip(f.get("evidence"), 500), "attack": f.get("attack"),
-             "mark": (f.get("mark") or {}).get("state", "unreviewed"), "comment": (f.get("mark") or {}).get("comment")}
+             "mark": (f.get("mark") or {}).get("state", "unreviewed"), "comment": (f.get("mark") or {}).get("comment"),
+             **({"silenced_by_exception": f["silenced"]["why"]} if f.get("silenced") else {})}
             for f in items]
     page, meta = _page(rows, offset, max(1, min(int(limit or 60), MAX_ITEMS)))
     return {**meta, "findings": page}

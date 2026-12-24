@@ -126,7 +126,7 @@ def analyze(original: Path, extracted_dir: Path, modules: dict[str, Any] | None 
                                             f"[{it['origin']}] {chain['label']}", loc, chain["detail"]))
         if deob["changed"]:
             methods = ", ".join(deob["methods"]) or "static decoding"
-            res["findings"].append(_finding("bat_deobfuscated", "medium",
+            res["findings"].append(_finding("bat_deobfuscated", "info",
                                             f"[{it['origin']}] batch deobfuscated before analysis ({methods})",
                                             loc, (code[:600] or "").strip()))
     res["counts"] = {"findings": len(res["findings"]), "scripts": len(res["scripts"])}

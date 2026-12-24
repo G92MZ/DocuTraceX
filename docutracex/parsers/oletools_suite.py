@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -36,7 +37,7 @@ _EVIDENCE_LINES = 8        # evidence lines kept per finding
 
 # olevba analyze_macros result type -> severity
 _OLEVBA_SEV = {
-    "AutoExec": "high", "Suspicious": "medium", "IOC": "low",
+    "AutoExec": "medium", "Suspicious": "medium", "IOC": "low",
     "Hex String": "low", "Base64 String": "low", "Dridex string": "medium",
     "VBA string": "info",
 }
@@ -201,6 +202,11 @@ def _run_oleid(path: Path, result: dict[str, Any]) -> None:
             desc = str(getattr(ind, "description", "") or "")
             recs.append({"id": str(getattr(ind, "id", "")), "name": name, "value": str(value),
                          "risk": risk, "description": desc})
+            if str(getattr(ind, "id", "")) == "ext_rels" and risk in ("medium", "high"):
+                # any document has hyperlinks; what loads by itself is judged one by one in the Office rules
+                risk = "low" if re.search(r"(?i)attachedTemplate|oleObject|frame|subDocument", desc) else "info"
+            if str(getattr(ind, "id", "")) == "vba" and risk == "high":
+                risk = "medium"                        # which words were found, and what they do, have their own findings
             if risk in ("low", "medium", "high"):
                 ev = desc
                 if getattr(ind, "id", "") == "vba":
@@ -237,12 +243,20 @@ def _run_mraptor(code: str, path: Path, result: dict[str, Any]) -> None:
             mods = (result["tools"].get("olevba") or {}).get("modules", [])
             ev = [line for kw in matches for line in _code_lines(mods, kw)[:2]]
             result["findings"].append(
-                _finding("mraptor", "mraptor_suspicious", "high",
+                _finding("mraptor", "mraptor_suspicious", "high" if _VBA_REACH.search(code) else "medium",
                          f"Likely malicious macro (flags {flags}): "
                          f"{', '.join(matches)}",
                          evidence="\n".join(ev[:_EVIDENCE_LINES])))
     except Exception as exc:  # noqa: BLE001
         result["tools"]["mraptor"] = {"error": str(exc)}
+
+
+_DDE_RUNS = re.compile(r"(?i)\bDDE(?:AUTO)?\b\s*\S*(?:\\|\.exe|cmd|powershell)|\b(?:cmd|powershell|mshta|rundll32|regsvr32|wscript|cscript|msexcel|certutil)\b")
+# what a macro needs to do harm; mraptor also counts SaveAs and Call, that any macro has
+_VBA_REACH = re.compile(
+    r"""(?ix)\bShell\b\s*[(\s"] | \bCreateObject\b | \bGetObject\b | \bShellExecute | \bWScript\b | \bURLDownload | \bDeclare\s+(?:PtrSafe\s+)?(?:Function|Sub)\b
+    | \bCallByName\b | \bXMLHTTP\b | \bADODB\b | \bwinmgmts\b | \bFollowHyperlink\b | \bpowershell\b | \bcmd(?:\.exe)?\b | \bExecuteExcel4Macro\b
+    | \bVBProject\b | \bEnviron\b | \bMacroOptions\b | \bCreateThread\b | \bStrReverse\b | \bChrW?\$?\s*\([^)]*\)\s*&\s*Chr | \bSendKeys\b | \bKill\s""")
 
 
 def _run_msodde(path: Path, result: dict[str, Any]) -> None:
@@ -253,8 +267,12 @@ def _run_msodde(path: Path, result: dict[str, Any]) -> None:
         links = [ln.strip() for ln in (out or "").splitlines() if ln.strip()]
         result["tools"]["msodde"] = {"dde_links": links, **_cli("msodde", [], path)}
         for link in links:
-            result["findings"].append(
-                _finding("msodde", "dde_link", "high", link, "dde"))
+            if link.startswith("\x01"):                      # how Excel 97-2003 writes the path of another workbook
+                sev, what = "low", "linked workbook: " + re.sub(r"[\x00-\x1f]+", " ", link).strip()
+            else:
+                sev = "high" if _DDE_RUNS.search(link) else "medium"
+                what = re.sub(r"[\x00-\x1f]+", "|", link)
+            result["findings"].append(_finding("msodde", "dde_link", sev, what, "dde"))
     except Exception as exc:  # noqa: BLE001
         result["tools"]["msodde"] = {"error": str(exc)}
 
@@ -287,7 +305,7 @@ def _run_oleobj(path: Path, extracted_dir: Path | None, result: dict[str, Any]) 
         if objects:
             # gmzpt
             result["findings"].append(
-                _finding("oleobj", "embedded_ole_object", "medium",
+                _finding("oleobj", "embedded_ole_object", "low",
                          f"{len(objects)} embedded OLE object(s) extracted", "oleobj"))
     except Exception as exc:  # noqa: BLE001
         result["tools"]["oleobj"] = {"error": str(exc)}

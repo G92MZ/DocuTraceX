@@ -328,7 +328,7 @@ def analyze(original: Path, extracted_dir: Path, modules: dict[str, Any],
                                             f"[{it['origin']}] {chain['label']}", loc, chain["detail"]))
         if deob["changed"]:
             methods = ", ".join(deob["methods"]) or "static decoding"
-            res["findings"].append(_finding("ps_deobfuscated", "medium",
+            res["findings"].append(_finding("ps_deobfuscated", "info",
                                             f"[{it['origin']}] PowerShell deobfuscated before analysis ({methods})",
                                             loc, (code[:600] or "").strip()))
             io = [m for m in deob["methods"] if m in _INVOKE_OBF]

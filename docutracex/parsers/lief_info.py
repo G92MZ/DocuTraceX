@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -207,14 +208,18 @@ def _pe_findings(info: dict[str, Any], loc: str) -> list[dict[str, Any]]:
                           f"PE header checksum {chk.get('declared')} does not match the file "
                           f"({chk.get('computed')}) — modified after linking (patched/packed)", loc))
     if info.get("tls_callbacks"):
-        f.append(_finding("lief_tls_callbacks", "medium",
+        f.append(_finding("lief_tls_callbacks", "low",
                           f"{len(info['tls_callbacks'])} TLS callback(s) run before the entry point: "
                           + ", ".join(info["tls_callbacks"][:5]), loc, "", "T1574"))
     fwd = [e for e in info.get("exports") or [] if e.get("forward")]
     if fwd:
-        f.append(_finding("lief_forwarded_exports", "medium",
-                          f"{len(fwd)} forwarded export(s) (proxy DLL pattern for DLL hijacking): "
-                          + ", ".join(e["forward"] for e in fwd[:4]), loc, "", "T1574.001"))
+        # Windows' own API sets forward too. A proxy hands (nearly) all its functions to one library, often a renamed copy
+        to = [re.split(r"\.(?=[^.\\/]*$)", str(e["forward"]))[0].lower() for e in fwd]
+        real = [t for t in to if not t.startswith(("api-ms-", "ext-ms-", "ntdll", "kernelbase", "kernel32"))]
+        proxy = len(real) >= 5 and len(set(real)) == 1 and len(real) >= 0.6 * len(info["exports"])
+        f.append(_finding("lief_forwarded_exports", "high" if proxy else "low",
+                          (f"{len(fwd)} of its {len(info['exports'])} functions are handed to '{real[0]}': a proxy DLL (side-loading)" if proxy
+                           else f"{len(fwd)} forwarded export(s)") + ": " + ", ".join(e["forward"] for e in fwd[:4]), loc, "", "T1574.001"))
     ov = info.get("overlay") or {}
     if ov.get("size", 0) > 4096 and ov.get("entropy", 0) >= 7.5:
         f.append(_finding("lief_overlay_encrypted", "medium",
@@ -262,22 +267,38 @@ def _elf_findings(info: dict[str, Any], loc: str) -> list[dict[str, Any]]:
                   + (", statically linked" if info.get("static") else "")
                   + (", stripped" if info.get("stripped") else ""), loc)]
     imp = {s.lower() for s in info.get("imported") or []}
+    # nearly every program has some of these: one by one they are context. Together they say something.
+    run = {"execve", "execl", "execlp", "execvp", "execv", "system", "popen", "posix_spawn"} & imp
+    net = {"socket", "connect", "bind", "listen", "accept", "getaddrinfo", "gethostbyname"} & imp
     groups = [
-        ("lief_elf_exec", "medium", "T1059.004", "process execution", ("execve", "execl", "execvp", "system", "popen")),
-        ("lief_elf_net", "medium", "T1071", "networking", ("socket", "connect", "bind", "listen", "accept",
-                                                            "getaddrinfo", "gethostbyname")),
-        ("lief_elf_ptrace", "medium", "T1055.008", "ptrace (injection / anti-debug)", ("ptrace",)),
-        ("lief_elf_privesc", "medium", "T1548.001", "set uid/gid", ("setuid", "setgid", "setreuid", "setresuid")),
-        ("lief_elf_hide", "medium", "T1014", "LD_PRELOAD / dynamic loading", ("dlopen", "dlsym")),
+        ("lief_elf_exec", "low", "T1059.004", "process execution", run),
+        ("lief_elf_net", "low", "T1071", "networking", net),
+        ("lief_elf_ptrace", "medium", "T1055.008", "ptrace (injection / anti-debug)", {"ptrace"} & imp),
+        ("lief_elf_privesc", "low", "T1548.001", "set uid/gid", {"setuid", "setgid", "setreuid", "setresuid"} & imp),
+        ("lief_elf_hide", "low", "T1129", "dynamic loading", {"dlopen", "dlsym"} & imp),
     ]
-    for rule, sev, attack, label, apis in groups:
-        hit = sorted(a for a in apis if a in imp)
+    for rule, sev, attack, label, hit in groups:
         if hit:
-            f.append(_finding(rule, sev, f"ELF imports {label}: {', '.join(hit)}", loc, ", ".join(hit), attack))
-    if any("$origin" in r.lower() or "/tmp" in r for r in info.get("rpath") or []):
+            f.append(_finding(rule, sev, f"ELF imports {label}: {', '.join(sorted(hit))}", loc, ", ".join(sorted(hit)), attack))
+    few = len(imp) < 60                        # a server or an interpreter has them all, among hundreds
+    if few and run and {"dup2", "dup3"} & imp and "socket" in imp and {"connect", "accept", "accept4"} & imp:
+        f.append(_finding("lief_elf_remote_shell", "high", "ELF ties a network connection to a program it starts "
+                          "(socket, dup2, exec): a remote shell", loc, ", ".join(sorted(run | net)), "T1059.004"))
+    if few and "memfd_create" in imp and ({"fexecve", "execveat"} & imp or run):
+        f.append(_finding("lief_elf_memfd_exec", "high", "ELF runs programs that only exist in memory (memfd_create)", loc,
+                          "memfd_create", "T1620"))
+    if few and {"readdir", "readdir64"} & (exp := {s.lower() for s in info.get("exported") or []}) and "dlsym" in imp:
+        f.append(_finding("lief_elf_preload_rootkit", "high", "library that replaces functions of the system (readdir…) and calls the real "
+                          "ones: it hides files or processes (LD_PRELOAD rootkit)", loc,
+                          ", ".join(sorted(exp & {"readdir", "readdir64", "open", "fopen", "accept", "access", "stat", "write", "pam_authenticate"})),
+                          "T1574.006"))
+    loose = any(re.search(r"(?:^|[:'\"\[\s])(?:/tmp|/var/tmp|/dev/shm|\.(?:/|$|:|'))", r) for r in info.get("rpath") or [])
+    if loose:                                  # ($ORIGIN, the program's own folder, is how applications ship their libraries)
         f.append(_finding("lief_elf_rpath", "medium", "RPATH/RUNPATH points to a writable or relative "
                           "location (library hijacking)", loc, "; ".join(info["rpath"]), "T1574.006"))
-    packed = [s for s in info.get("sections") or [] if s.get("entropy", 0) >= 7.2 and s.get("size", 0) > 4096]
+    # code is what gets packed: tables of constants (.rodata) and compressed debug data are dense in any library
+    packed = [s for s in info.get("sections") or [] if s.get("size", 0) > 4096
+              and s.get("entropy", 0) >= (7.2 if s.get("name") in (".text", ".init", ".data", "") else 9)]
     if packed or (not info.get("sections")):
         f.append(_finding("lief_elf_packed", "medium",
                           "ELF looks packed (no section table, or high-entropy sections)", loc,
@@ -364,6 +385,13 @@ def analyze(path: Path, rel: str) -> dict[str, Any]:
     fmt = info.get("format")
     info["findings"] = (_pe_findings(info, loc) if fmt == "PE" else
                         _elf_findings(info, loc) if fmt == "ELF" else _macho_findings(info, loc))
+    if fmt != "PE":                            # the commands it carries (a PE's are read in its own triage)
+        try:
+            from . import pe_rules
+            pe_rules.commands(path.read_bytes()[:64 * 1024 * 1024],
+                              lambda rule, sev, detail, ev: info["findings"].append(_finding(rule, sev, detail, loc, ev)), unix=True)
+        except Exception as exc:  # noqa: BLE001
+            log.debug("commands of %s: %s", rel, exc)
     if fmt == "PE":
         # LIEF remains the PE parser and supplies the embedded file-digest
         # algorithm. The shared Windows layer enriches trust, certificate-chain,

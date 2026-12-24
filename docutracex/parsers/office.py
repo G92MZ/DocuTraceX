@@ -16,6 +16,8 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from . import office_fields
+
 try:
     from defusedxml.ElementTree import fromstring as _safe_fromstring
 except Exception:  # noqa: BLE001
@@ -108,12 +110,12 @@ def _bounded(text: str, label: str = "office text") -> tuple[str, int, bool, str
 
 # --- Word --------------------------------------------------------------------
 
-_WORD_FIELD_KEYWORDS = {
+_WORD_FIELDS = {
     "DDEAUTO": ("dde_auto", "high"),
     "DDE": ("dde", "high"),
-    "INCLUDETEXT": ("include_text", "medium"),
-    "INCLUDEPICTURE": ("include_picture", "low"),
-    "HYPERLINK": ("hyperlink_field", "low"),
+    "INCLUDETEXT": ("include_text", "low"),                  # (a remote one has its own rule: remote_field_resource)
+    "INCLUDEPICTURE": ("include_picture", "info"),
+    "HYPERLINK": ("hyperlink_field", "info"),
 }
 
 
@@ -123,7 +125,7 @@ def _analyze_word(zf: zipfile.ZipFile) -> dict[str, Any]:
     # Main document + headers/footers.
     parts = ["word/document.xml"] + [
         n for n in zf.namelist()
-        if re.match(r"word/(header|footer)\d*\.xml$", n)
+        if re.match(r"word/(?:(?:header|footer)\d*|footnotes|endnotes|comments|glossary/document)\.xml$", n)
     ]
     field_instrs: list[str] = []
     for name in parts:
@@ -139,24 +141,16 @@ def _analyze_word(zf: zipfile.ZipFile) -> dict[str, Any]:
             ptext = "".join(t.text or "" for t in para.iter(f"{W}t"))
             if ptext:
                 texts.append(ptext + "\n")
-        # Field codes: w:instrText and w:fldSimple/@w:instr
-        for instr in root.iter(f"{W}instrText"):
-            if instr.text:
-                field_instrs.append(instr.text)
-        for fld in root.iter(f"{W}fldSimple"):
-            v = fld.get(f"{W}instr")
-            if v:
-                field_instrs.append(v)
+        field_instrs.extend(office_fields.fields(root))
 
-    joined = " ".join(field_instrs).upper()
-    for kw, (rule, sev) in _WORD_FIELD_KEYWORDS.items():
-        # Avoid double-reporting generic DDE when DDEAUTO already matched.
-        if kw == "DDE" and "DDEAUTO" in joined:
-            continue
-        if kw in joined:
-            hit = next((i for i in field_instrs if kw in i.upper()), "")
-            findings.append(_finding(rule, sev, f"Field code contains {kw}",
-                                     "word/document.xml", evidence=hit.strip()))
+    by_name: dict[str, list[str]] = {}
+    for instr in field_instrs:
+        by_name.setdefault(office_fields.name_of(instr), []).append(instr.strip())
+    for kw, (rule, sev) in _WORD_FIELDS.items():
+        if by_name.get(kw):
+            hits = by_name[kw]
+            findings.append(_finding(rule, sev, f"{len(hits)} {kw} field(s)" + (": runs a command through DDE" if kw.startswith("DDE") else ""),
+                                     "word/document.xml", evidence="\n".join(hits[:6])))
 
     sample, full, trunc, kept = _bounded("".join(texts))
     return {
@@ -172,11 +166,18 @@ def _analyze_word(zf: zipfile.ZipFile) -> dict[str, Any]:
 
 # --- Excel -------------------------------------------------------------------
 
-_EXCEL_FUNC_KEYWORDS = {
-    "WEBSERVICE": ("webservice", "high"),
-    "FILTERXML": ("filterxml", "high"),
-    "HYPERLINK": ("hyperlink_fn", "low"),
-}
+_FORMULA_RULES = [
+    # (rule, severity, what, regex)
+    ("excel_dde_formula", "high", "formula that starts a program through DDE",
+     re.compile(r"""(?i)\b(?:cmd|powershell|msexcel|mshta|rundll32|regsvr32|wscript|cscript|certutil)(?:\.exe)?\s*'?\s*\|""")),
+    ("webservice", "high", "formula that sends the content of cells to a web address",
+     re.compile(r"""(?i)\bWEBSERVICE\s*\([^)]*https?:[^)]*&|\bWEBSERVICE\s*\(\s*CONCAT""")),
+    ("webservice", "medium", "formula that asks a web address when the sheet is calculated", re.compile(r"(?i)\bWEBSERVICE\s*\(")),
+    ("remote_reference", "medium", "formula that takes its data from another computer",
+     re.compile(r"""(?i)(?:^|[^\w])'?(?:\\\\[\w.-]+\\|https?://)[^'\]]*\[[^\]]+\][^']*'?!""")),
+    ("filterxml", "low", "formula that reads XML", re.compile(r"(?i)\bFILTERXML\s*\(")),
+    ("hyperlink_fn", "info", "formula that makes a link", re.compile(r"(?i)\bHYPERLINK\s*\(")),
+]
 
 # Matches a sheet's state="hidden"/"veryHidden" attribute in xl/workbook.xml.
 _SHEET_STATE_ATTR = re.compile(rb'\s+state="(?:hidden|veryHidden)"')
@@ -219,7 +220,7 @@ def _analyze_excel(zf: zipfile.ZipFile) -> dict[str, Any]:
                     name = sh.get("name") or ""
                     sheets.append({"name": name, "state": state})
                     if state in ("hidden", "veryHidden"):
-                        sev = "medium" if state == "veryHidden" else "low"
+                        sev = "low" if state == "veryHidden" else "info"
                         findings.append(_finding("hidden_sheet", sev,
                                                  f"Sheet '{name}' is {state}", "xl/workbook.xml"))
         except Exception:  # noqa: BLE001
@@ -230,11 +231,12 @@ def _analyze_excel(zf: zipfile.ZipFile) -> dict[str, Any]:
     ext_links = [n for n in zf.namelist() if n.startswith("xl/externalLinks/")
                  and n.endswith(".xml")]
     if ext_links:
-        findings.append(_finding("external_workbook_link", "medium",
+        findings.append(_finding("external_workbook_link", "low",
                                  f"{len(ext_links)} external link part(s)", "xl/externalLinks/"))
 
     # Scan formulas in worksheets for suspicious functions.
     formula_hits = 0
+    seen_formulas: dict[tuple[str, str, str], list[str]] = {}
     formulas: list[str] = []
     for name in zf.namelist():
         if not re.match(r"xl/worksheets/sheet\d+\.xml$", name):
@@ -252,11 +254,12 @@ def _analyze_excel(zf: zipfile.ZipFile) -> dict[str, Any]:
             raw = f.text or ""
             if raw and len(formulas) < 500:
                 formulas.append(raw)
-            txt = raw.upper()
-            for kw, (rule, sev) in _EXCEL_FUNC_KEYWORDS.items():
-                if kw in txt:
-                    findings.append(_finding(rule, sev, f"Formula uses {kw}", name,
-                                             evidence=f"={raw}"))
+            for rule, sev, what, rx in _FORMULA_RULES:
+                if rx.search(raw):
+                    seen_formulas.setdefault((rule, sev, what), []).append(f"{name}: ={raw[:300]}")
+                    break
+    for (rule, sev, what), hits in seen_formulas.items():
+        findings.append(_finding(rule, sev, f"{len(hits)} {what}" if len(hits) > 1 else what, hits[0].split(":", 1)[0], evidence="\n".join(hits[:8])))
 
     return {
         "format": "excel",
@@ -318,7 +321,7 @@ def _maybe_unhide(original_path: Path, result: dict[str, Any],
         rel = dest.relative_to(extracted_dir.parent).as_posix()
         result["unhidden_copy"] = rel
         result.setdefault("findings", []).append(
-            _finding("hidden_sheets_unhidden", "medium",
+            _finding("hidden_sheets_unhidden", "info",
                      f"Produced an unhidden copy with {removed} sheet(s) revealed: {rel}",
                      "xl/workbook.xml"))
     except Exception as exc:  # noqa: BLE001
@@ -334,11 +337,13 @@ def analyze(original_path: Path, declared_ext: str,
     app = EXT_TO_APP.get((declared_ext or "").lower())
     if app is None:
         return None
-    if not zipfile.is_zipfile(original_path):
+    try:
+        package = zipfile.ZipFile(original_path)
+    except zipfile.BadZipFile:                    # also a package whose index is broken, which Office offers to repair
         return {"module": app, "format": app, "status": "error",
                 "findings": [_finding("not_a_zip", "high", "Not a valid OOXML package")]}
 
-    with zipfile.ZipFile(original_path) as zf:
+    with package as zf:
         result: dict[str, Any] = {"module": app, "status": "ok"}
         result["metadata"] = _parse_metadata(zf)
         result["vba"] = _detect_vba(zf)

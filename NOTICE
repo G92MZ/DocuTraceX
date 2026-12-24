@@ -11,6 +11,11 @@ This product bundles third-party tools and libraries under their own
 licenses; see the tool inventory in README.md for each component and its
 license.
 
+docutracex/attack_techniques.json has the names and tactics of the techniques of
+MITRE ATT&CK(R), (c) 2026 The MITRE Corporation. This work is reproduced and
+distributed with the permission of The MITRE Corporation (terms of use:
+https://attack.mitre.org/resources/legal-and-branding/terms-of-use/).
+
 docutracex/b2s_compat.py is a Python port of binary2strings 0.1.13
 (https://github.com/glmcdona/binary2strings), including its character tables:
 Copyright (c) 2022 Geoff McDonald, MIT License. Permission is hereby granted,

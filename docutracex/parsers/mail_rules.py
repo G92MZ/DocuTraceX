@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import html as _htmlmod
 import re
 import sys
 from datetime import datetime
@@ -30,7 +31,7 @@ from email.policy import compat32
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlparse
 
 from .. import quiet, toolrun, urlwrap
 from ..logging_config import get_logger
@@ -145,6 +146,35 @@ def _decode_links(links: list[str], res: dict[str, Any]) -> list[str]:
     return finals
 
 
+# where one signs in on behalf of another device, and where one gives an application access to the account
+_DEVICE_PAGE = re.compile(r"(?i)^https?://(?:(?:www\.)?microsoft\.com/(?:devicelogin|link)\b|aka\.ms/devicelogin|login\.microsoft(?:online)?\.com/(?:\w+/)?(?:oauth2/)?"
+                          r"device(?:auth|login)?\b|(?:www\.|accounts\.)?google\.com/device\b|github\.com/login/device\b)")
+_DEVICE_CODE = re.compile(r"(?i:code|c[oó]digo|clave|pin)\b.{0,80}?\b((?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{8,9}|[A-Z0-9]{4}-[A-Z0-9]{4}|\d{3}-\d{3}-\d{3})\b")
+_CONSENT = re.compile(r"(?i)^https://(?:login\.microsoftonline\.com/[^/]+/(?:oauth2/(?:v2\.0/)?authorize|(?:v2\.0/)?adminconsent)|accounts\.google\.com/(?:o/oauth2|signin/oauth))\b.*\?")
+
+
+def _account_access(links: list[str], text: str, res: dict[str, Any]) -> None:
+    """Phishing that needs no false page: the real one of Microsoft or Google, used so that the reader opens the account to the attacker."""
+    page = next((u for u in links if _DEVICE_PAGE.match(u)), "")
+    if page:
+        code = _DEVICE_CODE.search(" ".join(text.split()))
+        res["findings"].append(_finding(
+            "device_code_phishing", "high" if code else "medium", "asks to sign in on the real page for devices" + (
+                f" with the code {code[1]}: whoever sent it gets into the account, password and second factor included" if code else ""),
+            "links", page + (f"\n{code[0][:120]}" if code else "")))
+    for u in links:
+        if _CONSENT.match(u):
+            q = {k.lower(): v for k, v in parse_qsl(urlparse(u).query)}
+            back = urlparse(q.get("redirect_uri", "")).hostname or ""
+            wide = re.findall(r"(?i)\b(?:mail\.\w+(?:\.\w+)?|files\.\w+(?:\.\w+)?|offline_access|contacts\.\w+|full_access_as_user|directory\.\w+(?:\.\w+)?|"
+                              r"mail\.google\.com|auth/(?:gmail|drive)[\w.]*)", q.get("scope", ""))
+            if back and not re.search(r"(?i)(?:^|\.)(?:microsoft|microsoftonline|office|office365|live|azure|google|sharepoint)\.com$", back):
+                res["findings"].append(_finding(
+                    "oauth_consent_link", "high" if any(not w.lower().startswith("offline") for w in wide) else "medium",
+                    f"asks for access to the account for an application of {back}" + (f" ({', '.join(dict.fromkeys(wide))})" if wide else ""), "links", u[:600]))
+                break
+
+
 # --- HTML body ---------------------------------------------------------------------
 
 def analyze_html(html: str, location: str = "body") -> list[dict[str, Any]]:
@@ -153,6 +183,7 @@ def analyze_html(html: str, location: str = "body") -> list[dict[str, Any]]:
     if not html:
         return out
     low = html.lower()
+    web = not re.match(r"(?i)body|attachment", location)              # a page looked at on its own, not something that came by mail
     for m in re.finditer(r"<form\b[^>]*>", html, re.IGNORECASE):
         tag = m.group(0)
         action = re.search(r"action\s*=\s*[\"']?([^\"'\s>]+)", tag, re.IGNORECASE)
@@ -160,9 +191,13 @@ def analyze_html(html: str, location: str = "body") -> list[dict[str, Any]]:
         segment = low[m.start(): m.start() + 4000]
         has_pw = re.search(r"type\s*=\s*[\"']?password", segment) is not None
         if has_pw:
-            out.append(_finding("html_credential_form", "high",
+            # any website has a sign-in form; one that sends the password to another place, or that comes in a message, is another matter
+            out.append(_finding("html_credential_form", "high" if not web or re.match(r"(?i)\s*(?:https?:)?//|\s*mailto:|.*\.php\b", target) else "medium",
                                 "HTML form asking for a password" + (f" posted to {target}" if target else ""),
                                 location, tag[:300]))
+        elif re.search(r"method\s*=\s*[\"']?get\b", tag, re.IGNORECASE) or not re.search(r"method\s*=", tag, re.IGNORECASE):
+            if target.lower().startswith(("http:", "https:")):
+                out.append(_finding("html_search_form", "low", f"HTML form that opens {target} with what is typed (a search box)", location, tag[:300]))
         elif target.lower().startswith(("http:", "https:")):
             out.append(_finding("html_external_form", "medium", f"HTML form posts data to {target}",
                                 location, tag[:300]))
@@ -175,14 +210,14 @@ def analyze_html(html: str, location: str = "body") -> list[dict[str, Any]]:
     scripts = re.findall(r"<script\b[^>]*>(.*?)</script>", html, re.IGNORECASE | re.DOTALL)
     ext_scripts = re.findall(r"<script\b[^>]*\bsrc\s*=\s*[\"']?([^\"'\s>]+)", html, re.IGNORECASE)
     if scripts or ext_scripts:
-        out.append(_finding("html_script", "medium",
+        out.append(_finding("html_script", "info" if web else "medium",
                             f"{len(scripts)} inline script(s), {len(ext_scripts)} external script(s) in HTML",
                             location, "\n".join(ext_scripts[:5]) or (scripts[0][:300] if scripts else "")))
     js_links = re.findall(r"href\s*=\s*[\"']?\s*javascript:[^\"'>]{0,200}", html, re.IGNORECASE)
     if js_links:
         out.append(_finding("javascript_link", "medium", f"{len(js_links)} javascript: link(s)",
                             location, "\n".join(js_links[:5])))
-    data_uris = re.findall(r"data:(?!image/(?:png|jpe?g|gif|webp|svg\+xml))([\w.+-]+/[\w.+-]+)[^\"'\s>]{0,80}",
+    data_uris = re.findall(r"data:(?!image/|font/|audio/|video/|text/css|application/(?:x-)?(?:font|vnd\.ms-fontobject|json))([\w.+-]+/[\w.+-]+)(?=[;,])",
                            html, re.IGNORECASE)
     if data_uris:
         out.append(_finding("data_uri_payload", "high",
@@ -191,8 +226,11 @@ def analyze_html(html: str, location: str = "body") -> list[dict[str, Any]]:
     smuggle = [k for k in ("new blob(", "createobjecturl", "mssaveoropenblob", ".download", "atob(",
                            "uint8array", "fromcharcode") if k in low]
     if ("new blob(" in low or "mssaveoropenblob" in low) and ("createobjecturl" in low or "mssaveoropenblob" in low):
-        out.append(_finding("html_smuggling", "high",
-                            "HTML smuggling: script builds a file in the browser and triggers its download",
+        carries = re.search(r"[A-Za-z0-9+/]{200,}|(?:0x[0-9a-f]{1,2},\s*){40}|(?:\d{1,3},\s*){60}|(?:[0-9a-f]{2}){150}", html, re.IGNORECASE)
+        sure = carries or len(smuggle) >= 4 or not web
+        out.append(_finding("html_smuggling", "high" if sure else "medium",
+                            "HTML smuggling: script builds a file in the browser and triggers its download" if sure else
+                            "a script builds a file in the browser and offers it (web applications export this way)",
                             location, ", ".join(smuggle)))
     pixels = re.findall(r"<img\b[^>]*(?:width\s*=\s*[\"']?[01]\b[^>]*height\s*=\s*[\"']?[01]\b|"
                         r"height\s*=\s*[\"']?[01]\b[^>]*width\s*=\s*[\"']?[01]\b)[^>]*>", html, re.IGNORECASE)
@@ -238,6 +276,16 @@ _BAD_SCHEMES = re.compile(
     r"ms-(?:word|excel|powerpoint|visio|access|project|publisher):(?:ofe|ofv|nft)\||"
     r"file:(?://)?|\\\\[\w.-]+\\|shell:|itms-services:|mk:@MSITStore|ms-its:|"
     r"vbscript:|jar:|ldap:)[^\"'\s>]{0,160}", re.IGNORECASE)
+# what a page of ClickFix asks for: at least two of the steps, one of them opening something that runs commands
+_CLICKFIX_STEPS = (
+    ("run", r"(?i)\b(?:press|hold|pulse|presione|mantenga|appuyez|dr[uü]cken|premi)\b.{0,60}(?:\bwin(?:dows)?\b.{0,25}\bR\b|⊞.{0,10}\bR\b)|"
+            r"(?i:\bwin(?:dows)?(?:\s+key)?\s*\+\s*[rx]\b)|(?i:\b(?:run|ejecutar)\s+(?:dialog|window|box|command)\b)".replace("(?i:", "(?:")),
+    ("terminal", r"(?i)\bopen\s+(?:the\s+)?(?:terminal|powershell|command prompt|spotlight)\b|\babr[ae]\s+(?:la\s+|el\s+)?(?:terminal|powershell|s[ií]mbolo del sistema)\b|"
+                 r"(?:⌘|\bcmd|\bcommand)\s*\+\s*space\b"),
+    ("paste", r"(?i)\bctrl\s*\+\s*v\b|(?:⌘|\bcommand)\s*\+\s*v\b|\b(?:paste|pegue|pega|pegar|collez|einf[uü]gen)\b.{0,60}\b(?:enter|intro|code|command|c[oó]digo|comando|return)\b"),
+    ("human", r"(?i)verify\s+(?:that\s+)?you\s+are\s+(?:a\s+)?human|i.?m not a robot|no soy un robot|human verification|verificaci[oó]n humana|"
+              r"(?:fix|solve|solucionar)\s+(?:the|this|it|el)?\s*(?:issue|problem|problema|error)|complete (?:these|the) (?:verification )?steps"),
+)
 _ENTITY_RUN = re.compile(r"(?:&#x?[0-9a-fA-F]{2,6};){8,}")
 _HREF_ENTITY = re.compile(r"href\s*=\s*[\"']?[^\"'>]*(?:&#x?[0-9a-fA-F]{2,6};){3,}", re.IGNORECASE)
 
@@ -275,8 +323,8 @@ def _html_surface(html: str, low: str, location: str) -> list[dict[str, Any]]:
                             (chan[0] if chan else _EXFIL_SINKS.search(code).group(0))))
     # frames
     frames = re.findall(r"<iframe\b[^>]*>", html, re.IGNORECASE)
-    hidden_f = [f for f in frames if re.search(r"(?:width|height)\s*=\s*[\"']?0\b|display\s*:\s*none|"
-                                               r"visibility\s*:\s*hidden|(?:width|height)\s*:\s*0(?:px)?\b", f, re.IGNORECASE)]
+    hidden_f = [f for f in frames if re.search(r"(?<![\w-])(?:width|height)\s*=\s*[\"']?0\b|display\s*:\s*none|"
+                                               r"visibility\s*:\s*hidden|(?<![\w-])(?:width|height)\s*:\s*0(?:px)?\s*(?:[;\"']|$)", f, re.IGNORECASE)]
     if hidden_f:
         out.append(_finding("html_hidden_iframe", "medium",
                             f"{len(hidden_f)} invisible iframe(s): a page loads in the background", location, hidden_f[0][:300]))
@@ -303,6 +351,24 @@ def _html_surface(html: str, low: str, location: str) -> list[dict[str, Any]]:
         out.append(_finding("html_entity_obfuscation", "medium",
                             "Text or links written as runs of HTML character entities (hides words and URLs from filters)",
                             location, ent.group(0)[:200]))
+    text = " ".join(_htmlmod.unescape(re.sub(r"(?is)<(script|style)\b.*?</\1>|<[^>]+>", " ", html)).split())
+    steps = [n for n, rx in _CLICKFIX_STEPS if re.search(rx, text)]
+    if len(steps) >= 2 and ("run" in steps or "terminal" in steps):
+        out.append(_finding("html_clickfix", "high", "tells the reader to open the Run box or a console and paste something (ClickFix)", location,
+                            next(m[0] for n, rx in _CLICKFIX_STEPS if n == steps[0] for m in [re.search(rx, text)] if m)[:200]))
+    if has_pw:
+        shown = re.search(r"(?i)(?<![\w\"'=(/])https://(?:accounts\.google\.com|login\.(?:microsoftonline|live|yahoo)\.com|appleid\.apple\.com|"
+                          r"(?:www\.)?(?:facebook|paypal|dropbox|docusign|linkedin)\.com)/", text)
+        if shown:
+            out.append(_finding("html_fake_address_bar", "high", f"writes the address {shown[0]} as a text next to a password box: a false browser window "
+                                "(browser in the browser)", location, shown[0]))
+        logo = re.search(r"(?i)logo\.clearbit\.com/|google\.com/s2/favicons\?|icons\.duckduckgo\.com/ip3/|image\.thum\.io/get/|t\d\.gstatic\.com/faviconV2", html)
+        if logo:
+            out.append(_finding("html_logo_by_domain", "high", "puts the logo or the website of the victim's company next to a password box: a page made for any victim",
+                                location, logo[0]))
+    if re.search(r"(?i)-webkit-text-security\s*:\s*(?:disc|circle|square)", html) and re.search(r"(?i)<input\b", html):
+        out.append(_finding("html_disguised_password", "high", "a text box that hides what is typed without saying it is a password (so that filters do not see a sign-in form)",
+                            location, "-webkit-text-security"))
     # URI schemes that launch local programs or reach file shares
     bad = sorted({m.group(1)[:120] for m in _BAD_SCHEMES.finditer(html)})
     if bad:
@@ -428,13 +494,17 @@ def check_domain(host: str) -> list[tuple[str, str, str]]:
             hit = f"'{label}' imitates '{brand}' with look-alike characters"
         elif label != brand and (dist := similarity.lookalike_distance(norm, brand, th)):
             hit = f"'{label}' is {dist} edit{'s' if dist > 1 else ''} away from '{brand}'"
-        elif len(brand) >= 4 and (brand in words or brand in norm):
+        elif len(brand) >= 4 and (brand in words or similarity.name_inside(brand, norm)):
             how = " with look-alike characters" if brand not in label and brand in norm else ""
             hit = f"uses the brand '{brand}'{how} in a domain that is not {brand}'s ({reg})"
         if hit:
             if platform:
                 hit = hit.replace(".invalid", "." + platform) + f" (a tenant on {platform})"
-            out.append(("lookalike_domain", "high", f"Look-alike of {brand}: {hit}"))
+            # the brand only in the part before the domain (outlook.provider.example) names a product as often as it deceives
+            loose = brand in words and not similarity.name_inside(brand, norm) and "edit" not in hit and "imitates" not in hit
+            lures = words & similarity.LURE_WORDS
+            out.append(("brand_in_subdomain" if loose and not lures else "lookalike_domain", "medium" if loose and not lures else "high",
+                        f"Look-alike of {brand}: {hit}"))
             break
     return out
 
@@ -502,7 +572,9 @@ def _received(email: dict[str, Any], res: dict[str, Any]) -> None:
     for i, h in enumerate(hops):
         d = h.get("delta_seconds")
         if d is not None and d < -120:
-            res["findings"].append(_finding("received_time_reversed", "medium",
+            # minutes are a clock that is not on time and whole hours a badly set time zone
+            skew = abs(d) <= 1800 or (abs(d) <= 50400 and min(abs(d) % 3600, 3600 - abs(d) % 3600) <= 600)
+            res["findings"].append(_finding("received_clock_skew" if skew else "received_time_reversed", "low" if skew else "medium",
                                             f"Hop {i + 1} is timestamped {abs(d)}s before the previous hop "
                                             "(forged or clock-skewed Received header)", "received", h.get("timestamp", "")))
         elif d is not None and d > 86400:
@@ -574,6 +646,7 @@ def _fingerprint(email: dict[str, Any], res: dict[str, Any]) -> None:
 def _qr_images(email: dict[str, Any], case_root: Path | None, res: dict[str, Any]) -> None:
     if case_root is None:
         return
+    from ..qr import judge as qr_judge
     imgs = [a for a in email.get("attachments") or []
             if a.get("stored_path") and ((a.get("detected_mime") or "").startswith("image/")
                                          or (a.get("filename") or "").lower().endswith(_IMG_EXT))]
@@ -588,9 +661,9 @@ def _qr_images(email: dict[str, Any], case_root: Path | None, res: dict[str, Any
         for c in data.get("codes") or []:
             res["qr"].append({"image": a.get("filename"), "format": c.get("format"), "text": c.get("text")})
             url = re.match(r"(?i)^(https?://|www\.)", c.get("text") or "")
+            sev, why = qr_judge(c["text"], bait=True) if url else ("low", "")
             res["findings"].append(_finding(
-                "qr_code_url" if url else "qr_code", "high" if url else "low",
-                f"QR code in image '{a.get('filename')}'" + (" points to a URL (QR phishing)" if url else ""),
+                "qr_code_url" if url else "qr_code", sev, f"QR code in image '{a.get('filename')}'" + (f" {why}" if url else ""),
                 "attachment", c.get("text") or ""))
 
 
@@ -651,6 +724,7 @@ def analyze(original_path: Path, declared_ext: str, email: dict[str, Any],
     html_findings = analyze_html(email.get("html_source_sample") or "", "body")
     res["html"] = [{"rule": f["rule"], "detail": f["detail"]} for f in html_findings]
     res["findings"] += html_findings
+    _account_access(finals, " ".join(str(email.get(k) or "") for k in ("body_sample", "html_text_sample")), res)
     if ext != ".msg":
         try:
             raw = original_path.read_bytes()

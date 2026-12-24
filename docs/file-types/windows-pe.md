@@ -101,5 +101,7 @@ analysed.
     ![PyInstaller tab of sample_pyinstaller.exe](../assets/shots/windows-pe/pyinstaller.webp){ .shot }
 
 Resources (`RT_RCDATA`, bitmaps, icons) are extracted; files hidden in them — Base64, XOR,
-in the pixels of an image — become nested children. .NET and Go binaries get their own tabs:
+in the pixels of an image — become nested children. So do the programs a native loader seals next to their key:
+under a repeating XOR key that their own zero padding gives away, as arrays of numbers, one half byte per byte
+(ChaCha20-Poly1305 with an Argon2id key), as a false certificate, or with their sections encrypted. .NET and Go binaries get their own tabs:
 see [.NET](dotnet.md) and [Go](go.md).

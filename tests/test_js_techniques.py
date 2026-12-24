@@ -342,7 +342,7 @@ def test_ps_rules_reflective_hollowing_task_wmi() -> None:
         "Invoke-CimMethod -ClassName Win32_Process -MethodName Create",
     ])
     rules = {h["rule"] for h in script_rules.scan(code, script_rules.PS)}
-    assert {"ps_reflection_load", "ps_hollow_host", "ps_persist", "ps_scriptblock", "ps_wmi_exec"} <= rules
+    assert {"ps_reflection_load", "ps_hollow_host", "ps_persist", "ps_scriptblock", "cmd_wmi_process"} <= rules
 
 
 def test_nested_child_views(client) -> None:

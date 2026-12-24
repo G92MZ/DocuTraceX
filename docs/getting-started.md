@@ -110,6 +110,20 @@ them. Use the [backup of the configuration](configuration.md#backup-of-the-confi
 3. **Cases** → open it. **Components** has a tab per analysis: see the page for each
    [file type](file-types/email.md).
 
+### Paste a text instead of uploading a file
+
+A command someone was told to paste in the Run box, a PowerShell line from an alert, the headers of a message or a block
+of base64 do not need a file: open **Or paste a text** in **New analysis**, paste it and press **Analyze the text**. It is kept as a
+file and analysed like any other; nothing is run.
+
+- **Automatic** works out what it is (Windows command, PowerShell, VBScript, JavaScript, Python, Linux or macOS command, PHP, HTML,
+  e-mail headers) and says so. If it is wrong, choose the kind and analyse it again.
+- A block of **base64** or **hexadecimal** is decoded first: the case is about what was inside.
+- **Ctrl + V** anywhere in the page does the same. With a copied file or a **screenshot** (a QR code, for example) it fills the
+  file box instead.
+
+To try it, paste the content of `other/sample_encoded_block.txt`.
+
 !!! note "The samples are inert"
     They tell one story — an invoice-fraud campaign against a supplier — with harmless indicators
     only: `*.example` domains, RFC 5737 IP addresses and stub binaries. The password keeps antivirus

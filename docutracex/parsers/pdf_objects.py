@@ -787,7 +787,7 @@ def analyze(data: bytes) -> dict[str, Any]:
         if j["object"] not in ids:
             ids.append(j["object"])
     hidden = sorted({o.num for o in pdf.objects if o.container is not None
-                     and _keys(o) & {"JS", "JavaScript", "OpenAction", "AA", "Launch", "URI", "SubmitForm"}})
+                     and _keys(o) & {"JS", "JavaScript", "Launch"}})          # (links and page data live there in any PDF since 1.5)
     return {
         "objects": len(pdf.objects), "streams": sum(1 for o in pdf.objects if o.raw_stream is not None),
         "stream_errors": sorted({o.stream_error for o in pdf.objects if o.stream_error})[:20],

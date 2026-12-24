@@ -40,8 +40,8 @@ const FORMATS = [
     exts: [".js", ".jse", ".vbs", ".vbe", ".ps1", ".psm1", ".bat", ".cmd", ".hta", ".wsf", ".sct", ".html", ".svg", ".mht", ".py", ".pyc"],
     title: "JavaScript, VBScript, PowerShell, batch, HTA/WSF/HTML and Python (.py/.pyc: decompiled/disassembled): deobfuscated and scanned for malicious behaviour" },
   { name: "Shortcuts", color: "#2aa198", glyph: "LNK",
-    exts: [".lnk", ".url", ".website"],
-    title: "Windows shortcuts: target, arguments and metadata parsed; the launched command runs through the scripting engine (LOLBins, hidden windows, UNC icon NTLM leaks, remote-file URLs)" },
+    exts: [".lnk", ".url", ".website", ".rdp", ".library-ms", ".settingcontent-ms", ".appinstaller", ".iqy"],
+    title: "Windows shortcuts: target, arguments and metadata parsed; the launched command runs through the scripting engine (LOLBins, hidden windows, UNC icon NTLM leaks, remote-file URLs). Also the small files that act like one: Remote Desktop, Explorer libraries and searches, themes, app installers, Excel web queries" },
   { name: "Java", color: "#e76f51", glyph: "JAR",
     exts: [".jar", ".war", ".ear", ".class", ".jsp"],
     title: "Java archives and classes: MANIFEST, web.xml, signing, nested jars, and .class/JSP scanned for malicious behaviour (constant pool, or decompiled with CFR); JSP webshells, JNDI/Log4Shell, deserialization" },
@@ -232,17 +232,19 @@ function renderCases() {
 
   if (!page.length) {
     const msg = all.length ? "No cases match this filter." : "No cases yet.";
-    body.innerHTML = `<tr><td colspan="9" class="empty">${msg}</td></tr>`;
+    body.innerHTML = `<tr><td colspan="10" class="empty">${msg}</td></tr>`;
     return;
   }
   body.innerHTML = page.map((c) => {
+    const vd = CASE_VERDICT[c.verdict];
     const st = CASE_STATUS[c._status] || { label: c._status, cls: "muted", tip: "" };
     const rerun = c._status === "stuck" || c._status === "error"
       ? `<button class="btn btn-ghost btn-sm" type="button" data-rerun="${escapeHtml(c.analysis_id)}" title="Queue the full analysis again (marks are kept)">Re-run</button>` : "";
     return `
       <tr class="case-row" data-id="${escapeHtml(c.analysis_id)}" title="Open components">
         <td>${escapeHtml(c.created_utc || "")}</td>
-        <td class="file">${c.quick ? `${quickIconSvg(c.quick)} ` : ""}${escapeHtml(c.filename || "")}${c.quick ? ` <span class="badge badge-muted" title="Quick analysis from the ${escapeHtml(QUICK_NAMES[c.quick] || c.quick)} tab: only that engine ran">quick</span>` : ""}</td>
+        <td class="file">${c.quick ? `${quickIconSvg(c.quick)} ` : ""}${escapeHtml(c.filename || "")}${c.pasted ? ` <span class="badge badge-muted" title="A text pasted in New analysis, taken for: ${escapeHtml(c.pasted)}">pasted</span>` : ""}${c.quick ? ` <span class="badge badge-muted" title="Quick analysis from the ${escapeHtml(QUICK_NAMES[c.quick] || c.quick)} tab: only that engine ran">quick</span>` : ""}</td>
+        <td>${vd && c._status !== "running" && c._status !== "queued" ? `<span class="badge badge-${vd[0]}">${vd[1]}</span>` : ""}</td>
         <td>${escapeHtml(c.declared_extension || "")}</td>
         <td class="mono" title="${escapeHtml(c.detected_name || "")}">${escapeHtml(c.detected_mime || "")}</td>
         <td>${discrepancyBadge(c.discrepancy)}</td>
@@ -390,6 +392,56 @@ document.getElementById("upload-form").addEventListener("submit", async (e) => {
   if (submitBtn) submitBtn.disabled = false;
   loadCases();
   startTaskPoller();
+});
+
+// --- Paste text: a command, a script, the headers of a message, a block of base64 → a case ---
+const pasteForm = document.getElementById("paste-form");
+if (pasteForm) pasteForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const box = document.getElementById("paste-text");
+  const status = document.getElementById("paste-status");
+  const btn = pasteForm.querySelector('button[type="submit"]');
+  if (!box.value.trim()) { status.textContent = "Paste something first."; return; }
+  const engine = uploadKind ? uploadKind.value : "full";
+  const body = { text: box.value, kind: document.getElementById("paste-kind").value, name: document.getElementById("paste-name").value };
+  if (engine === "full") body.engines = "all";
+  else if (engine !== "standard") body.tool = engine;
+  btn.disabled = true;
+  status.textContent = "Creating the case…";
+  try {
+    const r = await fetch("/api/cases/text", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const m = await r.json();
+    if (!r.ok) throw new Error(m.detail || r.statusText);
+    const p = m.pasted || {};
+    status.textContent = `Queued as ${p.label}${p.decoded ? `, decoded from ${p.decoded}` : ""}: ${m.original.filename} (see Cases).` +
+      (p.guessed ? " Wrong kind? Pick it and analyse again." : "");
+    box.value = "";
+    loadCases();
+    startTaskPoller();
+  } catch (err) {
+    status.textContent = `Could not create the case: ${err.message || err}`;
+  } finally {
+    btn.disabled = false;
+  }
+});
+// Ctrl + V in New analysis: a copied file or a screenshot (a QR code) goes to the file box, a text to the text box
+document.addEventListener("paste", (e) => {
+  const view = document.querySelector('.view[data-view="new"]');
+  if (!view || view.hidden || !e.clipboardData || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target || {}).tagName || "")) return;
+  const files = Array.from(e.clipboardData.files || []);
+  if (files.length) {
+    const dt = new DataTransfer();
+    files.forEach((f) => dt.items.add(f));
+    fileInput.files = dt.files;
+    fileInput.dispatchEvent(new Event("change"));
+    e.preventDefault();
+    return;
+  }
+  const text = e.clipboardData.getData("text/plain");
+  if (!text) return;
+  document.getElementById("paste-box").open = true;
+  document.getElementById("paste-text").value = text;
+  e.preventDefault();
 });
 
 // --- concurrency control (how many files analysed at once) -------------------
@@ -644,7 +696,7 @@ async function saveMark(cell, analysisId, onSaved) {
     const txt = data.mark.reviewed_utc ? `reviewed ${data.mark.reviewed_utc}` : "";
     if (date) date.textContent = txt;
     else if (txt) cell.insertAdjacentHTML("beforeend", `<span class="hint-line mark-date">${escapeHtml(txt)}</span>`);
-    if (onSaved) onSaved(fid, data.mark);
+    if (onSaved) onSaved(fid, data.mark, data.verdict);
   } catch (err) {
     const badge = cell.querySelector(".mark-badge");
     if (badge) badge.insertAdjacentHTML("afterend", ' <span class="bad-text">save failed</span>');
@@ -733,7 +785,7 @@ function table(headers, rowsHtml, cls = "") {
 function collectFindings(mods, ooxml) {
   const out = [];
   (ooxml && ooxml.anomalies || []).forEach((a) => out.push({
-    severity: ANOMALY_SEVERITY[a.kind] || "medium",
+    severity: a.severity || ANOMALY_SEVERITY[a.kind] || "medium",
     source: "ooxml",
     rule: a.kind,
     detail: a.detail || a.target || "",
@@ -897,7 +949,7 @@ function wireAddMarks(root, analysisId) {
 }
 
 function findingRowsHtml(findings, ids) {
-  return findings.map((f) => {
+  return [...findings.filter((f) => !f.silenced), ...findings.filter((f) => f.silenced)].map((f) => {
     const ev = f.evidence
       ? `<div class="evidence mono" title="Matched content that produced this finding">${escapeHtml(f.evidence)}</div>` : "";
     const target = pivotTarget(f, ids);
@@ -905,13 +957,16 @@ function findingRowsHtml(findings, ids) {
       ? `<button class="btn btn-ghost btn-sm" data-pivot="${target}" title="Go to the ${target} evidence">↗ view</button>` : "";
     const hay = [f.severity, f.source, f.rule, f.detail, f.evidence, f.location, (f.mark && f.mark.state) || ""]
       .join(" ").toLowerCase();
-    return `<tr data-frow data-hay="${escapeHtml(hay)}">
+    const quiet = f.silenced
+      ? `<div class="hint-line silenced-why">Silenced by an exception: ${escapeHtml(f.silenced.why)} · <a href="#set-exceptions" data-exc-edit="${escapeHtml(f.silenced.id)}">edit</a></div>`
+      : (f.id && f.source !== "manual" && !_openViewId ? `<button class="btn btn-ghost btn-sm" type="button" data-exc-new="${escapeHtml(f.id)}" title="An exception: this rule stops counting here, for a signer, a file or always">Silence…</button>` : "");
+    return `<tr data-frow${f.silenced ? ' data-silenced class="silenced"' : ""} data-hay="${escapeHtml(hay)}">
       <td><span class="badge badge-${SEV_CLASS[f.severity] || "warn"}">${escapeHtml(f.severity)}</span></td>
       <td>${escapeHtml(f.source)}</td>
       <td class="mono">${escapeHtml(f.rule)}</td>
       <td>${escapeHtml(f.detail)}${ev}</td>
       <td class="mono">${escapeHtml(f.location)}<div>${pivot}</div></td>
-      <td>${markControlsHtml(f)}</td>
+      <td>${markControlsHtml(f)}${quiet}</td>
     </tr>`;
   }).join("");
 }
@@ -1000,7 +1055,7 @@ function paneFindingsBySource(findings, ids) {
                                               || a.localeCompare(b));
   const label = (k) => FINDING_SOURCE_LABEL[k] || k;
   const sevChips = (fs) => ["high", "medium", "low", "info"].map((sv) => {
-    const n = fs.filter((f) => f.severity === sv).length;
+    const n = fs.filter((f) => f.severity === sv && !f.silenced).length;
     return n ? `<span class="badge badge-${SEV_CLASS[sv] || "muted"}">${n} ${sv}</span>` : "";
   }).join(" ");
   const markLine = (fs) => {
@@ -1029,7 +1084,8 @@ function paneFindingsBySource(findings, ids) {
         <option value="0">high</option><option value="1">medium or higher</option><option value="2">low or higher</option></select>
       <select class="fg-mark" aria-label="Mark"><option value="">any mark</option><option value="unreviewed">unreviewed</option>
         <option value="true_positive">True positive</option><option value="false_positive">False positive</option>
-        <option value="suspicious">Suspicious</option><option value="informational">Informational</option></select>
+        <option value="suspicious">Suspicious</option><option value="informational">Informational</option>
+        ${findings.some((f) => f.silenced) ? '<option value="silenced">Silenced by an exception</option><option value="loud">Not silenced</option>' : ""}</select>
       <button class="btn btn-ghost btn-sm fg-reset" type="button">Reset</button>
       <button class="btn btn-ghost btn-sm fg-expand" type="button">Expand all</button>
       <button class="btn btn-ghost btn-sm fg-collapse" type="button">Collapse all</button>
@@ -1060,7 +1116,8 @@ function wireFindingGroups(root) {
         const rank = SEV_RANK[h.split(" ", 1)[0]] ?? 4;
         const msel = r.querySelector(".mark-select");      // live value: marks changed after load count
         const state = msel ? msel.value : "unreviewed";
-        const ok = (!needle || h.includes(needle)) && rank <= maxRank && (!mk || state === mk);
+        const quiet = "silenced" in r.dataset;
+        const ok = (!needle || h.includes(needle)) && rank <= maxRank && (!mk || (mk === "silenced" ? quiet : mk === "loud" ? !quiet : state === mk));
         r.hidden = !ok; if (ok) n++;
       });
       pane.querySelector(`[data-fg-gcount="${CSS.escape(k)}"]`).textContent = n;
@@ -1161,7 +1218,7 @@ function paneIocs(iocs, net) {
     const rmmTag = i.rmm ? ` <span class="badge badge-warn" title="${escapeHtml(`Remote-access / RMM tool (${i.rmm.category}): ${i.rmm.why}${i.rmm.lolrmm ? ` — LOLRMM: ${i.rmm.lolrmm}` : ""}. Context only: legitimate software, judged by who deployed it.`)}">RMM: ${escapeHtml(i.rmm.product)}</span>` : "";
     const victimTag = i.victim ? ` <span class="badge badge-ok" title="${escapeHtml(`Prefilled in a page (${i.victim.where}): the user's own mailbox, the person the page was made for — context, not an address to block.${i.victim.recipient === true ? " It is a recipient of the email: a page made for that person." : i.victim.recipient === false ? " It is not a recipient of the email: the page was reused or the email forwarded." : ""}`)}">victim${i.victim.recipient === true ? " · recipient" : i.victim.recipient === false ? " · not the recipient" : ""}</span>` : "";
     const tenantTag = i.tenant ? ` <span class="badge badge-warn" title="${escapeHtml(`Microsoft 365 tenant ${i.tenant.name} (${i.tenant.role}): ${i.tenant.why}${(i.tenant.names || []).length ? ` — names: ${i.tenant.names.join(", ")}` : ""}`)}">tenant: ${escapeHtml(i.tenant.why)}</span>` : "";
-    return `<tr data-ioc-row data-hay="${escapeHtml(hay + (i.rmm ? " rmm " + i.rmm.product.toLowerCase() : "") + (i.tenant ? ` tenant ${(i.tenant.names || []).join(" ").toLowerCase()}` : "") + (i.victim ? " victim" : ""))}">
+    return `<tr data-ioc-row data-kind="${escapeHtml(i.type)}" data-value="${escapeHtml(i.value)}" data-hay="${escapeHtml(hay + (i.rmm ? " rmm " + i.rmm.product.toLowerCase() : "") + (i.tenant ? ` tenant ${(i.tenant.names || []).join(" ").toLowerCase()}` : "") + (i.victim ? " victim" : ""))}">
       <td class="mono">${escapeHtml(i.value)}${rmmTag}${tenantTag}${victimTag}</td>
       <td>${i.count}</td>
       <td class="mono" title="${escapeHtml(where.join(", "))}">${escapeHtml(uniq)}</td>
@@ -1200,9 +1257,197 @@ function paneIocs(iocs, net) {
       <button class="btn btn-ghost btn-sm ioc-expand" type="button">Expand all</button>
       <button class="btn btn-ghost btn-sm ioc-collapse" type="button">Collapse all</button>
     </div>
+    <div class="ioc-toolbar ioc-export">
+      <label>Take out <select class="ioc-scope" title="Shown: the rows below, with the type and the filter you chose. Marked: the ones you marked True positive, Suspicious or Informational. Marked and all also carry the hashes of the file and the servers of its C2 configurations. A false positive never goes out.">
+        <option value="shown">the ones shown</option><option value="marked">the ones marked</option><option value="all">all of them</option></select></label>
+      <label title="hxxps://visor[.]example: so that nobody opens it by accident. STIX files are for machines and always keep the real address."><input type="checkbox" class="ioc-defang" checked> defanged</label>
+      <button class="btn btn-ghost btn-sm" type="button" data-ioc-out="copy">Copy</button>
+      <button class="btn btn-ghost btn-sm" type="button" data-ioc-out="csv">CSV</button>
+      <button class="btn btn-ghost btn-sm" type="button" data-ioc-out="txt">Text</button>
+      <button class="btn btn-ghost btn-sm" type="button" data-ioc-out="stix">STIX 2.1</button>
+      <span class="status ioc-out-status" role="status"></span>
+    </div>
     ${groups}
     <p class="hint-line ioc-empty" hidden>No IOC matches the filter.</p>
   </div>`;
+}
+
+// What the case adds up to (docutracex/verdict.py): the level, its proofs, what the file does and what could not be read
+const CASE_VERDICT = { malicious: ["bad", "Malicious"], suspicious: ["warn", "Suspicious"], inconclusive: ["muted", "Inconclusive"], none: ["ok", "No signs"] };
+function verdictCard(v) {
+  if (!v || !CASE_VERDICT[v.level]) return "";
+  const e = (x) => escapeHtml(String(x ?? ""));
+  const sev = { high: "bad", medium: "warn" };
+  const proofs = v.proofs.map((p) => `<li><span class="badge badge-${sev[p.severity] || "muted"}">${e(p.severity)}</span> ${e(p.text)}${p.confirmed ? ' <span class="badge badge-bad">confirmed</span>' : ""}
+      <span class="hint-line">${e(FINDING_SOURCE_LABEL[p.source] || p.source)}${p.location ? ` · ${e(p.location)}` : ""}${p.times > 1 ? ` · ${p.times} times` : ""}</span></li>`).join("");
+  const steps = v.steps.map((s) => `<li><b>${e(s.title)}</b>${s.items.map((i) => `<div class="verdict-item">${e(i.text)}</div>`).join("")}${s.more ? `<div class="hint-line">and ${s.more} more in Findings</div>` : ""}</li>`).join("");
+  return `<section class="case-verdict case-verdict-${v.level}" data-case-verdict>
+      <div class="verdict-head"><span class="badge badge-${CASE_VERDICT[v.level][0]} verdict-level">${CASE_VERDICT[v.level][1]}</span> <b>${e(v.summary)}</b></div>
+      <div class="hint-line">${e(v.why)}</div>
+      ${proofs ? `<div class="verdict-cols"><div><h3 class="formats-title">Why</h3><ul class="verdict-list">${proofs}</ul></div>` : '<div class="verdict-cols">'}
+      ${steps ? `<div><h3 class="formats-title">What it does</h3><ol class="verdict-list">${steps}</ol></div>` : ""}</div>
+      ${v.unread.length ? `<details class="disclose"${v.level === "inconclusive" ? " open" : ""}><summary>What could not be read (${v.unread.length})</summary><ul class="verdict-list">${v.unread.map((x) => `<li>${e(x)}</li>`).join("")}</ul></details>` : ""}
+      <div class="hint-line">Worked out from the findings with fixed rules, without AI. It changes when you mark them.</div>
+    </section>`;
+}
+function refreshVerdict(v) {
+  const now = document.querySelector("#comp-body [data-case-verdict]");
+  if (!v || !now || _openViewId) return;
+  _compState.header = _compState.header.replace(/<section class="case-verdict[\s\S]*?<\/section>/, () => verdictCard(v));
+  now.outerHTML = verdictCard(v);
+}
+
+// --- Exceptions (docutracex/exceptions.py): from a finding, and the list in Settings -------
+const EXC_WHEN = { signer: "the file is signed by", sha256: "the file is this one (SHA-256)", file: "the file is called", text: "the finding says", always: "always" };
+function exceptionForm(e, o) {
+  const v = (x) => escapeHtml(String(x ?? ""));
+  const opts = ["signer", "sha256", "file", "text", "always"].map((w) => `<option value="${w}"${e.when === w ? " selected" : ""}>${EXC_WHEN[w]}</option>`).join("");
+  const known = o ? [...(o.signers || []).map((s) => ["signer", s]), ...(o.sha256 ? [["sha256", o.sha256]] : []), ...(o.file ? [["file", o.file]] : [])] : [];
+  return `<div class="exc-form">
+      <label>Rule <input type="text" class="exc-rule" spellcheck="false" value="${v(e.rule)}" title="* stands for anything: js_* are all the JavaScript rules"></label>
+      <label>From <input type="text" class="exc-source" spellcheck="false" value="${v(e.source)}" placeholder="any analyser"></label>
+      <label>When <select class="exc-when">${opts}</select></label>
+      <label class="exc-value-row">Which <input type="text" class="exc-value" spellcheck="false" value="${v(e.value)}"></label>
+      ${known.length ? `<div class="hint-line">This file: ${known.map(([w, x]) => `<button type="button" class="btn btn-ghost btn-sm" data-exc-use="${w}" data-exc-value="${v(x)}">${w === "signer" ? "signed by " : ""}${v(x.length > 40 ? `${x.slice(0, 16)}…` : x)}</button>`).join(" ")}</div>` : ""}
+      ${o && !(o.signers || []).length ? '<div class="hint-line">No valid signature was read for this file.</div>' : ""}
+      <label>Why <input type="text" class="exc-note" value="${v(e.note)}" placeholder="so that you know in six months"></label>
+      <p class="hint-line">Applies to every case, also those already analysed. The finding stays in the list, in grey, and stops counting.</p></div>`;
+}
+async function askException(title, e, o) {
+  const answer = showModal(title, exceptionForm(e, o), [{ label: "Cancel", value: null }, { label: "Save", value: 1, primary: true }]);
+  const box = document.getElementById("modal-body");
+  const when = box.querySelector(".exc-when"), value = box.querySelector(".exc-value");
+  const show = () => { box.querySelector(".exc-value-row").hidden = when.value === "always"; };
+  when.addEventListener("change", show);
+  box.querySelectorAll("[data-exc-use]").forEach((b) => b.addEventListener("click", () => { when.value = b.dataset.excUse; value.value = b.dataset.excValue; show(); }));
+  show();
+  if (!(await answer)) return null;
+  const get = (c) => box.querySelector(c).value.trim();
+  return { rule: get(".exc-rule"), source: get(".exc-source"), when: when.value, value: get(".exc-value"), note: get(".exc-note") };
+}
+async function sendException(method, id, body) {
+  const r = await fetch(`/api/settings/exceptions${id ? `/${encodeURIComponent(id)}` : ""}`, { method, headers: { "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { await showModal("The exception was not saved", `<p>${escapeHtml(j.detail || r.statusText)}</p>`, [{ label: "OK", value: 1 }]); return null; }
+  return j;
+}
+async function loadExceptions(focus) {
+  const box = document.getElementById("exc-list");
+  if (!box) return;
+  const j = await fetch("/api/settings/exceptions").then((r) => r.json()).catch(() => ({}));
+  const items = j.exceptions || [];
+  box.innerHTML = items.length ? table(["Rule", "When", "Why", "Added", ""], items.map((e) => `<tr data-exc="${escapeHtml(e.id)}"${e.enabled ? "" : ' class="silenced"'}>
+      <td class="mono">${escapeHtml(e.source ? `${e.source}: ` : "")}${escapeHtml(e.rule)}</td>
+      <td>${escapeHtml(EXC_WHEN[e.when])} <span class="mono">${escapeHtml(e.value)}</span></td><td>${escapeHtml(e.note)}</td>
+      <td>${escapeHtml((e.created_utc || "").slice(0, 10))}${e.by ? ` · ${escapeHtml(e.by)}` : ""}</td>
+      <td><button class="btn btn-ghost btn-sm" type="button" data-exc-change>Edit</button>
+        <button class="btn btn-ghost btn-sm" type="button" data-exc-toggle>${e.enabled ? "Turn off" : "Turn on"}</button>
+        <button class="btn btn-ghost btn-sm" type="button" data-exc-remove>Remove</button></td></tr>`).join("")) : '<p class="hint-line">None yet. Add one here, or with <b>Silence…</b> beside a finding.</p>';
+  box.querySelectorAll("[data-exc]").forEach((row) => {
+    const e = items.find((x) => x.id === row.dataset.exc);
+    row.querySelector("[data-exc-change]").addEventListener("click", async () => {
+      const body = await askException("Edit the exception", e);
+      if (body && await sendException("PUT", e.id, body)) loadExceptions();
+    });
+    row.querySelector("[data-exc-toggle]").addEventListener("click", async () => { if (await sendException("PUT", e.id, { enabled: !e.enabled })) loadExceptions(); });
+    row.querySelector("[data-exc-remove]").addEventListener("click", async () => { if (await sendException("DELETE", e.id)) loadExceptions(); });
+    if (focus === e.id) row.scrollIntoView({ block: "center" });
+  });
+}
+document.getElementById("exc-add")?.addEventListener("click", async () => {
+  const body = await askException("New exception", { when: "signer" });
+  if (body && await sendException("POST", "", body)) loadExceptions();
+});
+document.addEventListener("click", async (ev) => {
+  const add = ev.target.closest && ev.target.closest("[data-exc-new]");
+  if (add) {
+    const o = await fetch(`/api/cases/${encodeURIComponent(_openCaseId)}/exception-options/${encodeURIComponent(add.dataset.excNew)}`).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+    const first = (o.signers || []).length ? ["signer", o.signers[0]] : o.sha256 ? ["sha256", o.sha256] : ["text", ""];
+    const body = await askException("Silence this finding", { rule: o.rule || "", source: o.source || "", when: first[0], value: first[1] }, o);
+    if (body && await sendException("POST", "", body)) openComponents(_openCaseId, _compState.active, _openViewId);
+    return;
+  }
+  const edit = ev.target.closest && ev.target.closest("[data-exc-edit]");
+  if (edit) { ev.preventDefault(); gotoSettings("set-exceptions"); await loadExceptions(edit.dataset.excEdit); }
+});
+
+// An extension or a package (docutracex/devpkg.py): what it is, what runs by itself and what it is allowed to do
+function paneDevpkg(p) {
+  const e = (x) => escapeHtml(String(x ?? ""));
+  const sev = (s) => `<span class="badge badge-${SEV_CLASS[s] || "muted"}">${e(s)}</span>`;
+  const facts = [["What", p.label + (p.format ? ` (${p.format})` : "")], ["Name", p.name], ["Version", p.version], ["Publisher", p.publisher], ["Id", p.id], ["Main program", p.entry], ["Manifest", p.manifest],
+    ["Starts with", (p.activation || []).join(", ")], ["Updates from", p.update_url]].filter(([, v]) => v)
+    .map(([k, v]) => `<tr><th>${e(k)}</th><td class="mono">${e(v)}</td></tr>`).join("");
+  const runs = (p.autorun || []).map((a) => `<tr><td>${sev(a.severity)}</td><td class="mono">${e(a.file)}</td><td>${e(a.when)}</td><td>${e(a.said)}</td></tr>`).join("");
+  const perms = (p.permissions || []).map((a) => `<tr><td>${sev(a.severity)}</td><td class="mono">${e(a.name)}${a.optional ? ' <span class="hint-line">asked later</span>' : ""}</td><td>${e(a.said)}</td></tr>`).join("");
+  return `<table class="cases kv"><tbody>${facts}</tbody></table>
+    <h3 class="formats-title">What runs by itself</h3>
+    ${runs ? table(["", "File", "When", "What it does"], runs) : '<p class="hint-line">Nothing: its code only runs when a program uses it.</p>'}
+    ${perms ? `<h3 class="formats-title">What it is allowed to do</h3>${table(["", "Permission", "What it means"], perms)}` : ""}
+    ${(p.remote || []).length ? `<h3 class="formats-title">What it takes from outside</h3><ul>${p.remote.map((x) => `<li class="mono">${e(x)}</li>`).join("")}</ul>` : ""}
+    ${p.light ? `<p class="hint-line">${p.light} library file(s) (node_modules…) were only looked at quickly, because nothing in them stood out: they are listed in Nested.</p>` : ""}
+    <p class="hint-line">Read from the manifest and the files, without installing it. What each file does is in Nested and in the code tabs.</p>`;
+}
+
+// ATT&CK techniques of the case by tactic (docutracex/attackview.py); a technique opens the findings behind it
+const ATTACK_SEV = { high: "bad", medium: "warn", low: "muted", info: "muted" };
+function paneAttack(a, caseId) {
+  const e = (x) => escapeHtml(String(x ?? ""));
+  const by = Object.fromEntries(a.techniques.map((t) => [t.id, t]));
+  const cols = a.tactics.map((c) => `<div class="atk-col"><div class="atk-tactic">${e(c.name)} <span class="hint-line">${c.techniques.length}</span></div>
+      ${c.techniques.map((id) => `<button type="button" class="atk-cell atk-${e(by[id].severity)}" data-atk="${e(id)}" title="${e(by[id].name)}: ${by[id].count} finding(s), highest ${e(by[id].severity)}">
+        <span class="mono">${e(id)}</span> ${e(by[id].name)}</button>`).join("")}</div>`).join("");
+  const list = a.techniques.map((t) => `<details class="disclose" data-atk-row="${e(t.id)}">
+      <summary><span class="badge badge-${ATTACK_SEV[t.severity]}">${e(t.severity)}</span> <span class="mono">${e(t.id)}</span> <b>${e(t.name)}</b>
+        ${t.confirmed ? '<span class="badge badge-bad">confirmed</span>' : ""}
+        <span class="hint-line">${t.count} finding(s) · <a href="https://attack.mitre.org/techniques/${e(t.id.replace(".", "/"))}/" target="_blank" rel="noopener noreferrer">attack.mitre.org ↗</a></span></summary>
+      <table class="cases"><thead><tr><th>Severity</th><th>Source</th><th>What was found</th><th>Where</th></tr></thead><tbody>
+      ${t.proofs.map((p) => `<tr><td><span class="badge badge-${ATTACK_SEV[p.severity] || "muted"}">${e(p.severity)}</span></td><td>${e(FINDING_SOURCE_LABEL[p.source] || p.source)}</td>
+        <td>${e(p.detail)}</td><td class="mono">${e(p.location)}</td></tr>`).join("")}</tbody></table></details>`).join("");
+  return `<div class="atk-pane"><div class="ioc-toolbar">
+      <span class="hint-line">ATT&amp;CK ${e(a.version)} · ${a.techniques.length} technique(s) in ${a.tactics.length} tactic(s). A technique with several tactics is in each of them. The colour is the highest severity of its findings; a false positive does not count.</span>
+      ${caseId ? `<a class="btn btn-ghost btn-sm" href="/api/cases/${encodeURIComponent(caseId)}/attack.json" title="Open it in ATT&amp;CK Navigator: Open Existing Layer → Upload from local">Navigator layer</a>` : ""}</div>
+    <div class="atk-grid">${cols}</div>${list}</div>`;
+}
+document.addEventListener("click", (ev) => {
+  const cell = ev.target.closest && ev.target.closest("[data-atk]");
+  if (!cell) return;
+  const row = cell.closest(".atk-pane").querySelector(`[data-atk-row="${CSS.escape(cell.dataset.atk)}"]`);
+  if (row) { row.open = true; row.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
+});
+
+// Copy or download the IOCs: the rows shown, the marked ones or all (docutracex/iocexport.py writes them)
+async function takeIocsOut(pane, btn) {
+  const how = btn.dataset.iocOut;
+  const scope = pane.querySelector(".ioc-scope").value;
+  const say = pane.querySelector(".ioc-out-status");
+  const items = scope !== "shown" ? [] : [...pane.querySelectorAll("[data-ioc-group]:not([hidden]) [data-ioc-row]")]
+    .filter((r) => !r.hidden).map((r) => [r.dataset.kind, r.dataset.value]);
+  btn.disabled = true;
+  try {
+    const r = await fetch(`/api/cases/${_openCaseId}/iocs/export`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ format: how === "copy" ? "txt" : how, scope, items, defang: pane.querySelector(".ioc-defang").checked }),
+    });
+    if (!r.ok) throw new Error(((await r.json().catch(() => ({}))).detail) || r.statusText);
+    const n = Number(r.headers.get("X-Count")) || 0;
+    if (!n) { say.textContent = scope === "marked" ? "Nothing marked yet: use + mark in the rows." : "Nothing to take out."; return; }
+    if (how === "copy") {
+      await navigator.clipboard.writeText(await r.text());
+      say.textContent = `${n} copied.`;
+    } else {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(await r.blob());
+      a.download = ((r.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/) || [])[1] || `iocs.${how}`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      say.textContent = `${n} in ${a.download}.`;
+    }
+  } catch (err) {
+    say.textContent = `Could not do it: ${err.message || err}`;
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 function wireIocs(root) {
@@ -1233,6 +1478,7 @@ function wireIocs(root) {
       `${shown} distinct IOC(s) across ${types} type(s)` + (type || needle ? " (filtered)" : "");
     pane.querySelector(".ioc-empty").hidden = shown > 0;
   };
+  pane.querySelectorAll("[data-ioc-out]").forEach((b) => b.addEventListener("click", () => takeIocsOut(pane, b)));
   sel.addEventListener("change", apply);
   q.addEventListener("input", apply);
   pane.querySelector(".ioc-reset").addEventListener("click", () => { sel.value = ""; q.value = ""; apply(); });
@@ -2679,9 +2925,12 @@ function paneShortcut(scm) {
         ["File", it.file], ["Target", it.target], ["Arguments", it.arguments],
         ["Command", it.command], ["Working dir", it.working_directory],
         ["Icon", it.icon_location], ["Show", it.show_command],
-        ["Size", it.file_size != null ? `${it.file_size} bytes` : ""],
+        ["Size of the shortcut", it.shortcut_size ? `${it.shortcut_size} bytes` : ""],
+        ["Size of its target", it.file_size ? `${it.file_size} bytes` : ""],
         ["Description", it.description], ["Creating machine ID", it.machine_id],
       ]);
+    } else if (it.kind === "bait") {
+      rows = kv([["File", it.file], ...(it.fields || [])]);
     } else {
       rows = kv([
         ["File", it.file], ["URL", it.url], ["Icon file", it.icon_file],
@@ -2689,7 +2938,7 @@ function paneShortcut(scm) {
       ]);
     }
     const err = it.error ? `<p class="bad-text">${escapeHtml(it.error)}</p>` : "";
-    return `<div class="sub-item"><div class="hint-line">${escapeHtml(it.kind === "lnk" ? "Shell Link (.lnk)" : "Internet shortcut (.url)")}</div>
+    return `<div class="sub-item"><div class="hint-line">${escapeHtml(it.kind === "lnk" ? "Shell Link (.lnk)" : it.kind === "bait" ? it.label : "Internet shortcut (.url)")}</div>
       ${rows}${err}${fingerprintsTable(it.fingerprints, "lnk fingerprint")}${netFindingsList(it.findings || [])}</div>`;
   }).join("");
   return `<p class="hint-line">Windows shortcut — target and metadata parsed; the launched command is run through the scripting engine.</p>${parts}`;
@@ -4196,8 +4445,9 @@ function renderSubtabs() {
   });
   // Wire the mark controls present in the active pane (Findings / YARA) and
   // keep the in-memory findings in sync so other panes show the new mark.
-  wireMarks(bodyEl, _openCaseId, (fid, mark) => {
+  wireMarks(bodyEl, _openCaseId, (fid, mark, verdict) => {
     (_compState.findings || []).forEach((f) => { if (f.id === fid) f.mark = mark; });
+    refreshVerdict(verdict);
   });
   wireFileActions(bodyEl, _openCaseId);
   wireAddMarks(bodyEl, _openCaseId);
@@ -4460,9 +4710,14 @@ async function openComponents(analysisId, keepTab, viewId) {
 
     // Build only the sub-tabs that have content.
     const sections = [];
-    const headerHtml = isolationLine(d.isolation) + lockBanner(mods) + (email ? hopsTable(email) : "");
-    sections.push({ id: "findings", label: `Findings (${findings.length})`, render: () => paneFindings(findings) });
+    const headerHtml = verdictCard(d.verdict) + isolationLine(d.isolation) + lockBanner(mods) + (email ? hopsTable(email) : "");
+    const loud = findings.filter((f) => !f.silenced).length;
+    sections.push({ id: "findings", label: `Findings (${loud}${loud < findings.length ? ` + ${findings.length - loud} silenced` : ""})`, render: () => paneFindings(findings) });
     sections.push({ id: "iocs", label: `IOCs (${ni})`, html: paneIocs(iocs, mods.netcheck) });
+    if (d.attack && (d.attack.techniques || []).length) {
+      sections.push({ id: "attack", label: `ATT&CK (${d.attack.techniques.length})`, html: paneAttack(d.attack, viewId ? "" : analysisId) });
+    }
+    if (mods.devpkg) sections.push({ id: "devpkg", label: `Package (${mods.devpkg.label})`, html: paneDevpkg(mods.devpkg) });
     const dsim = mods.domainsim || {};
     if ((dsim.matches || []).length) {
       sections.push({ id: "lookalikes", label: `Look-alike domains (${dsim.matches.length})`, html: paneDomainSim(dsim) });
@@ -4472,7 +4727,7 @@ async function openComponents(analysisId, keepTab, viewId) {
     }
     if (email) {
       const v = (mods.mailrules || {}).verdict;
-      if (v) sections.push({ id: "verdict", label: `Verdict: ${v.verdict}`, html: emailVerdictBox(mods.mailrules) + emailRuleMatches(mods.mailrules) });
+      if (v) sections.push({ id: "verdict", label: `E-mail verdict: ${v.verdict}`, html: emailVerdictBox(mods.mailrules) + emailRuleMatches(mods.mailrules) });
       sections.push({ id: "auth", label: "Authentication", html: paneAuth(email, mods.mailrules) });
       const ch = email.chain || {};
       if ((ch.messages || []).length) {
@@ -6508,6 +6763,7 @@ async function loadSettings() {
     renderTlds(n.tlds);
     loadMailintel();
     loadEmailOrg();
+    loadExceptions();
   } catch (err) { st.textContent = "Could not load settings."; }
 }
 
@@ -8789,7 +9045,7 @@ function c2Value(v) {
 function c2Help(c2) {
   const fams = (c2 && c2.families) || ["Cobalt Strike", "Metasploit / Meterpreter", "Remcos", "AsyncRAT", "DcRAT", "QuasarRAT",
     "njRAT", "XWorm", "AgentTesla", "NanoCore", "RedLine / META", "Snake Keylogger", "Raccoon Stealer v2", "StealC", "Vidar",
-    "Lumma Stealer", "Warzone / AveMaria", "DarkGate", "Brute Ratel C4", "Havoc (Demon)", "Kharon (AdaptixC2)", "Bumblebee", "Pure family", "Sliver", "Merlin",
+    "Lumma Stealer", "Warzone / AveMaria", "DarkGate", "Brute Ratel C4", "Havoc (Demon)", "Kharon (AdaptixC2)", "Bumblebee", "Pure family", "IceXLoader", "Latrodectus", "GuLoader", "PlugX", "Sliver", "Merlin",
     "Mythic (Go agent)", "Go implant", "macOS stealers (Atomic / MacSync)", "Discord-webhook grabbers", "RMM / remote access"];
   return `<div class="ml-pane">
     <p class="hint-line">Every object of the case — the original, everything extracted, nested children and decoded or decrypted
@@ -8815,7 +9071,12 @@ function c2Help(c2) {
       <tr><td>Brute Ratel C4</td><td>Badger configuration base64 + RC4 (the builder's default key first, then the binary's strings): C2 hosts and port, URIs, user agent.</td></tr>
       <tr><td>Havoc (Demon)</td><td>The Demon's configuration buffer (unencrypted build): sleep / jitter, injection, spawn-to, kill date, working hours, method, hosts and ports, TLS, user agent, headers, URIs, proxy; in current builds also sleep obfuscation, stack spoofing, proxy loading, indirect syscalls and the AMSI / ETW patch. SMB builds: the pipe.</td></tr>
       <tr><td>Kharon (AdaptixC2)</td><td>The agent's compiled-in web profile: hosts and ports, user agent, end points; agent ID, spawn-to program and pipe.</td></tr>
-      <tr><td>Pure family</td><td>PureCrypter / PureLogs / PureHVNC / PureRAT (.NET): settings as protobuf, GZip-compressed and base64 in the strings, read with a generic protobuf reader: C2 host:port and the numbered fields.</td></tr>
+      <tr><td>Pure family</td><td>PureCrypter / PureLogs / PureHVNC / PureRAT (.NET): settings as protobuf, GZip-compressed and base64 in the strings, read with a generic protobuf reader: C2 host:port and the numbered fields. The strings are found even when .NET Reactor or Babel hides them.</td></tr>
+      <tr><td>PlugX</td><td>The block of settings under RC4 (the key is the number before it): servers, campaign, decoy document.</td></tr>
+      <tr><td>GuLoader</td><td>Its shellcode, in a data file of the installer: the key of the body, the strings it builds from constants (address, user agent) and the key of what it downloads.</td></tr>
+      <tr><td>Latrodectus</td><td>Its strings, one record each (AES-256-CTR with the key of its decoder; XOR in the older ones): servers, campaign, RC4 key of the traffic, user agent.</td></tr>
+      <tr><td>Bumblebee</td><td>RC4 with the key kept beside the settings: servers (told from the decoys by the port), port, botnet.</td></tr>
+      <tr><td>IceXLoader</td><td>The string constants of a Nim program: addresses of the panel, version, mutex.</td></tr>
       <tr><td>Go implants</td><td>Sliver, Merlin, Mythic Go agents… identified by packages, functions and strings; C2 endpoints only with provenance.</td></tr>
       <tr><td>macOS stealers</td><td>Atomic (AMOS), MacSync and their relatives, written in AppleScript: where what they take is sent, the replacement wallets they download, build, version and API key.</td></tr>
       <tr><td>Discord-webhook grabbers</td><td>The webhook URL (exfiltration) and the stealer traits next to it.</td></tr>

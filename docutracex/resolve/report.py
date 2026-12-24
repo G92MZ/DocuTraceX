@@ -9,11 +9,15 @@ the same stage.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Any
 
 from . import decoy as decoy_mod
 from . import transforms
+
+# a file that runs, by the name it is written with
+_SCRIPT = re.compile(r"\.(?:ps1|psm1|bat|cmd|vbs|vbe|jse?|wsf|wsh|hta|sct|sh|py|pyw|lua|au3|a3x|reg|xsl|csproj|scpt)[\"' ]*$", re.IGNORECASE)
 
 
 def run(resolve: Callable[..., Any], code: str, loc: str, prefix: str, alt: str | None = None) -> dict[str, Any] | None:
@@ -32,9 +36,9 @@ def run(resolve: Callable[..., Any], code: str, loc: str, prefix: str, alt: str 
                      "sha256": st.sha256,
                      "type": transforms.magic(raw) or ("text" if isinstance(st.data, str) or transforms.is_text(raw) else "data"),
                      "line": st.line, "depth": st.depth, **({"target": st.target} if st.target else {})})
-    if rows:
-        binaries = [r for r in rows if r["type"] in ("pe", "elf", "zip", "macho") or r["kind"] == "load"]
-        codes = [r for r in rows if r["kind"] == "exec"]
+    binaries = [r for r in rows if r["type"] in ("pe", "elf", "zip", "macho") or r["kind"] == "load"]
+    codes = [r for r in rows if r["kind"] == "exec" or (r["kind"] == "write" and _SCRIPT.search(str(r.get("target") or "")))]
+    if binaries or codes:                 # a text put together or a log written is not a stage
         detail = (f"resolved statically: {len(codes)} code stage(s) and {len(binaries)} binary stage(s) "
                   "(→ Nested, each with its recipe)")
         ev = "\n".join(f"{r['sink']}: {r['size']} bytes {r['type']} · {' → '.join(r['recipe'])}" for r in rows[:10])

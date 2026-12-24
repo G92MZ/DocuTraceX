@@ -2427,6 +2427,16 @@ class Interp:  # noqa: PLR0904
         else:
             self.sinks.download(Value("str", to_str(url), rec(url)), method, use, line, dest)
 
+    def install_msi(self, args: list, node: Any) -> Any:
+        """``WindowsInstaller.Installer.InstallProduct``: the package can be an address, and its actions run."""
+        pkg = args[0] if args else ""
+        if isinstance(pkg, Unk) or re.match(r"(?i)https?://|[\\/]{2}[^\\/]", to_str(pkg)):
+            self.download(pkg, "WindowsInstaller.Installer.InstallProduct", "installs it (MSI)", self.line(node))
+            return UNDEF
+        rest = [f'"{to_str(pkg)}"', *(to_str(x) for x in args[1:2] if not isinstance(x, Unk) and x is not UNDEF)]
+        self.launch("msiexec /i " + " ".join(rest), "WindowsInstaller.Installer.InstallProduct", node)
+        return UNDEF
+
     def launch(self, cmd: Any, via: str, node: Any) -> Any:
         line = self.line(node)
         if isinstance(cmd, Unk):
@@ -2993,6 +3003,8 @@ class Interp:  # noqa: PLR0904
             if kl == "create" and "win32_process" in h.st.get("name", "").lower():
                 return mth(lambda a, n: self.launch(a[0] if a else "", "WMI Win32_Process.Create", n))
             return mth(lambda a, n: Unk("a WMI call on the victim's machine"))
+        if kind == "COM" and kl == "installproduct" and str(h.st.get("progid")).lower().startswith("windowsinstaller."):
+            return mth(self.install_msi)
         if kind == "COM":
             return mth(lambda a, n: Unk(f"{h.st.get('progid')}.{k}() on the victim's machine", quiet=True))
         if kind == "Symbol":

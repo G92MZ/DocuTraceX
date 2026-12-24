@@ -235,7 +235,7 @@ def _transport_findings(view: dict[str, Any], loc: str) -> list[dict[str, Any]]:
             except ValueError:
                 age = None
             if age is not None and age < 14:
-                out.append({"tool": "netcheck", "rule": "web_new_certificate", "severity": "medium",
+                out.append({"tool": "netcheck", "rule": "web_new_certificate", "severity": "low",
                             "detail": f"TLS certificate of {_host(h['url'])} issued {age} day(s) ago",
                             "location": loc, "evidence": f"{t.get('issuer')} · {t.get('not_before')} → {t.get('not_after')}"})
     return out
@@ -246,21 +246,30 @@ def _norm_text(v: dict[str, Any]) -> str:
 
 
 def _cloaking(desk: dict[str, Any], mob: dict[str, Any], loc: str) -> list[dict[str, Any]]:
-    diffs = []
+    diffs, serious = [], False
     if (desk.get("status") or 0) != (mob.get("status") or 0):
         diffs.append(f"status {desk.get('status')} vs {mob.get('status')}")
-    if _host(desk.get("final_url") or "") != _host(mob.get("final_url") or ""):
+        serious = True
+    from .domain import site
+    if site(_host(desk.get("final_url") or "")) != site(_host(mob.get("final_url") or "")):     # m.example is the same site
+        serious = True
         diffs.append(f"final host {_host(desk.get('final_url') or '')} vs {_host(mob.get('final_url') or '')}")
     dp, mp = desk.get("page") or {}, mob.get("page") or {}
     if bool(dp.get("forms")) != bool(mp.get("forms")):
+        serious = True
         diffs.append(f"forms {len(dp.get('forms') or [])} vs {len(mp.get('forms') or [])}")
     if dp and mp and difflib.SequenceMatcher(None, _norm_text(desk), _norm_text(mob)).ratio() < 0.6:
         diffs.append(f"content differs (titles: '{dp.get('title', '')}' vs '{mp.get('title', '')}')")
     if not diffs:
         return []
-    return [{"tool": "netcheck", "rule": "web_cloaking", "severity": "medium",
-             "detail": "The page serves different content to desktop and mobile browsers (cloaking)",
+    return [{"tool": "netcheck", "rule": "web_cloaking", "severity": "medium" if serious else "low",
+             "detail": "The page serves different content to desktop and mobile browsers"
+                       + (" (cloaking)" if serious else ": only its text changes, as in any site with a mobile version"),
              "location": loc, "evidence": "\n".join(diffs)}]
+
+
+_RUNS = re.compile(r"\.(?:exe|dll|scr|com|cpl|msi|msix|appx|appinstaller|application|bat|cmd|ps1|vbs|vbe|jse?|wsf|hta|lnk|url|jar|apk|dmg|pkg|"
+                   r"iso|img|vhdx?|zip|rar|7z|cab|gz|tgz|tar|ace|arj|docm|xlsm|pptm|xll|one|chm|sh|py|elf|search-ms|library-ms)$", re.I)
 
 
 def _downloads_nested(paths: CasePaths, downloads: list[dict[str, Any]], loc: str):
@@ -274,7 +283,8 @@ def _downloads_nested(paths: CasePaths, downloads: list[dict[str, Any]], loc: st
     res.pop("timings", None)        # per-child timings are for the Tasks tab, not the check record
     out = []
     for d in downloads:
-        out.append({"tool": "netcheck", "rule": "web_file_download", "severity": "high",
+        runs = _RUNS.search(d["filename"])          # what is inside is judged by its own analysis, below
+        out.append({"tool": "netcheck", "rule": "web_file_download", "severity": "medium" if runs else "low",
                     "detail": f"The URL serves a file: {d['filename']} ({d['size']} bytes)", "location": loc,
                     "evidence": f"{d['content_type']}\nsha256 {d['sha256']}\n{d['url']}"})
     for f in res.get("findings", []):

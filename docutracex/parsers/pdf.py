@@ -33,24 +33,25 @@ _MAX_EMBEDDED = 100
 
 # token -> (rule, severity, note)
 _KEYWORDS: dict[str, tuple[str, str, str]] = {
-    "/OpenAction": ("open_action", "medium", "Action runs automatically on open"),
+    "/OpenAction": ("open_action", "low", "Says where or how it opens (an action, when there is one, has its own finding)"),
     "/AA": ("additional_actions", "medium", "Additional (event) actions"),
-    "/JavaScript": ("javascript", "high", "Embedded JavaScript"),
-    "/JS": ("js", "high", "Embedded JavaScript (/JS)"),
+    "/JavaScript": ("javascript", "medium", "Embedded JavaScript"),
+    "/JS": ("js", "low", "Embedded JavaScript (/JS)"),
     "/Launch": ("launch", "high", "Launches an external program"),
-    "/EmbeddedFile": ("embedded_file", "high", "Carries an embedded file"),
-    "/XFA": ("xfa", "high", "XFA form (scriptable)"),
+    "/EmbeddedFile": ("embedded_file", "low", "Carries an embedded file"),
+    "/XFA": ("xfa", "medium", "XFA form (scriptable)"),
     "/AcroForm": ("acroform", "low", "Interactive form"),
     "/URI": ("uri", "low", "External URI action"),
     "/SubmitForm": ("submit_form", "medium", "Submits form data to a URL"),
     "/GoToR": ("goto_remote", "medium", "Jumps to a remote document"),
     "/RichMedia": ("rich_media", "medium", "Embedded multimedia (Flash/video)"),
     "/ObjStm": ("object_stream", "low", "Object streams (can hide content)"),
-    "/JBIG2Decode": ("jbig2", "medium", "JBIG2 codec (exploit-prone)"),
+    "/JBIG2Decode": ("jbig2", "info", "JBIG2 codec (what scanners use for black and white pages)"),
     "/Encrypt": ("encrypted", "low", "Encrypted document"),
 }
 # trace: gmzpt
-_HEX_NAME = re.compile(rb"/[A-Za-z]*#[0-9A-Fa-f]{2}")
+# the content of the streams is not the document's structure: three letters turn up by chance in compressed data
+_STREAMS = re.compile(rb"(?<!end)stream\r?\n.*?(?=endstream)", re.DOTALL)
 _URI_IN_PDF = re.compile(rb"/URI\s*\(([^)]{1,2000})\)")
 _HTTP_IN_PDF = re.compile(rb"https?://[^\s()<>\"'\]]{3,2000}")
 _PDF_HEADER = re.compile(rb"%PDF-(\d\.\d)")
@@ -67,7 +68,8 @@ def _finding(rule: str, severity: str, detail: str, location: str = "pdf") -> di
 
 
 def _count(data: bytes, token: bytes) -> int:
-    return data.count(token)
+    """How many times the name appears whole: ``/AA`` is not the start of a font called ``/AAAAAB+Calibri``."""
+    return len(re.findall(re.escape(token) + rb"(?![A-Za-z0-9+_#.\-])", data))
 
 
 def _extract_metadata(path: Path, result: dict[str, Any]) -> None:
@@ -143,15 +145,16 @@ def _extract_javascript(data: bytes, result: dict[str, Any]) -> None:
         if len(js) >= _MAX_JS:
             break
         try:
-            code = bytes.fromhex(m.group(1).decode().replace(" ", "").replace("\n", "")) \
-                .decode("utf-16-le", "replace") if len(m.group(1)) % 4 == 0 else ""
+            raw = bytes.fromhex(re.sub(rb"\s", b"", m.group(1)).decode())
+            # a text string: UTF-16BE behind its mark, one byte per character without it
+            code = raw[2:].decode("utf-16-be", "replace") if raw[:2] == b"\xfe\xff" else raw.decode("latin-1")
         except ValueError:
             code = ""
         if code.strip():
             js.append({"encoding": "hex", "code": code[:8000]})
     result["javascript"] = js
     if js:
-        result["findings"].append(_finding("javascript_extracted", "high",
+        result["findings"].append(_finding("javascript_extracted", "medium",
             f"{len(js)} JavaScript block(s) extracted", "javascript"))
 
 
@@ -229,8 +232,9 @@ def analyze(original_path: Path, extracted_dir: Path | None = None) -> dict[str,
 
     # Dangerous keyword counts + findings.
     counts: dict[str, int] = {}
+    bare = _STREAMS.sub(b"stream\n", data)
     for token, (rule, sev, note) in _KEYWORDS.items():
-        n = _count(data, token.encode())
+        n = _count(bare, token.encode())
         if n:
             counts[token] = n
             result["findings"].append(_finding(rule, sev, f"{note} (×{n})"))
@@ -241,15 +245,18 @@ def analyze(original_path: Path, extracted_dir: Path | None = None) -> dict[str,
         result["findings"].append(_finding("auto_javascript", "high",
             "/OpenAction together with JavaScript — code runs on open"))
 
-    # Name obfuscation via hex escapes (classic evasion of keyword scanners).
-    hexn = _HEX_NAME.findall(data)
-    if hexn:
-        sample = ", ".join(sorted({h.decode("latin-1") for h in hexn})[:6])
+    # Names written with escapes: a comma or an accent in the name of a font is ordinary, a letter of /JavaScript is not.
+    from . import pdf_rules
+    active, odd = pdf_rules.hidden_names(bare)
+    if active:
         result["findings"].append(_finding("hex_obfuscated_name", "high",
-            f"{len(hexn)} hex-escaped name token(s) (evasion): {sample}"))
+            f"{len(active)} active name(s) written with escapes so that scanners do not see them: {', '.join(active[:6])}"))
+    elif odd >= 5:
+        result["findings"].append(_finding("hex_obfuscated_name", "medium",
+            f"{odd} name(s) with plain letters written as escapes (evasion)"))
 
     # Incremental updates (each save appends an EOF marker).
-    eofs = _count(data, b"%%EOF")
+    eofs = data.count(b"%%EOF")
     result["incremental_updates"] = max(0, eofs - 1)
     if eofs - 1 >= 1:
         result["findings"].append(_finding("incremental_update", "low",
@@ -273,6 +280,12 @@ def analyze(original_path: Path, extracted_dir: Path | None = None) -> dict[str,
     except Exception:  # noqa: BLE001
         pass
     _extract_embedded(original_path, extracted_dir, result)
+    risky = [e["filename"] for e in result["embedded"] if e["filename"].rsplit(".", 1)[-1].lower() in
+             (*pdf_rules.PROGRAM_EXT, *pdf_rules.MACRO_EXT)]
+    packed = [e["filename"] for e in result["embedded"] if e["filename"].rsplit(".", 1)[-1].lower() in pdf_rules.ARCHIVE_EXT]
+    if risky or packed:
+        result["findings"].append(_finding("embedded_program", "high" if risky else "medium",
+            f"carries a {'program, script or document with macros' if risky else 'compressed file'}: {', '.join((risky or packed)[:6])}"))
     _extract_text(original_path, result)
 
     result["counts"] = {"findings": len(result["findings"])}

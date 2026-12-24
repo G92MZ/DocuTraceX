@@ -35,6 +35,14 @@ def registrable(host: str) -> str:
         return ".".join(parts[-2:])
 
 
+def site(host: str) -> str:
+    """The domain somebody registered; in an internal name, its last two words; in an address, the address."""
+    reg = registrable(host)
+    if reg or not host or ":" in host or host.rsplit(".", 1)[-1].isdigit():
+        return reg or host
+    return ".".join(host.split(".")[-2:])
+
+
 def is_reserved(host: str) -> bool:
     return host.rstrip(".").rsplit(".", 1)[-1].lower() in RESERVED_TLDS
 
@@ -156,13 +164,13 @@ def check(s, host: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     if age is not None and age < 30:
         add("domain_newly_registered", "high", f"{reg} was registered {age} day(s) ago", data["rdap"].get("created", ""))
     elif age is not None and age < 180:
-        add("domain_recently_registered", "medium", f"{reg} was registered {age} days ago", data["rdap"].get("created", ""))
+        add("domain_recently_registered", "medium" if age < 90 else "low", f"{reg} was registered {age} days ago", data["rdap"].get("created", ""))
     if data["dns"]["nxdomain"] and "error" in data["rdap"]:
         data["ct"] = {"note": "skipped: the domain does not exist"}
         return data, out
     data["ct"] = crtsh(s, reg)
     fs = data["ct"].get("first_seen_days")
     if fs is not None and fs < 30 and not (age is not None and age < 30):
-        add("domain_new_certificates", "medium", f"First certificate for {reg} issued {fs} day(s) ago",
+        add("domain_new_certificates", "low", f"First certificate for {reg} issued {fs} day(s) ago",
             data["ct"].get("first_seen") or "")
     return data, out

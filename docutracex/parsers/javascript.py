@@ -385,7 +385,7 @@ def _sandbox_findings(sb: dict[str, Any], loc: str, out: list[dict[str, Any]]) -
     # rev: gmzpt
     if ax:
         # gmzpt
-        out.append(_finding("js_sandbox_activex", "high",
+        out.append(_finding("js_sandbox_activex", "medium",
                             f"Sandbox: creates COM objects {', '.join(sorted({e['args'][0] for e in ax if e['args']})[:6])}",
                             loc, "\n".join(f"{e['name']}({', '.join(e['args'])})" for e in ax[:8])))
     urls = [e for e in logs if e["kind"] == "url" or (e["kind"] == "call" and re.search(r"\.(Open|launchURL|getURL)$", e["name"]))]
@@ -611,7 +611,7 @@ def analyze(original: Path, extracted_dir: Path, modules: dict[str, Any],
         if changed:
             methods = ", ".join(deob_methods) or "static decoding"
             scheme_note = f"; packer scheme(s): {', '.join(deob['schemes'])}" if deob["schemes"] else ""
-            out_findings.append(_finding("js_deobfuscated", "medium",
+            out_findings.append(_finding("js_deobfuscated", "info",
                                             f"[{it['origin']}] Deobfuscated before analysis ({methods}){scheme_note} — "
                                             f"findings below are from the recovered payload",
                                             loc, (code[:600] or "").strip()))

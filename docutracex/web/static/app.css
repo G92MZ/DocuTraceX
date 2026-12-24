@@ -266,6 +266,11 @@ table.cases td.case-actions { text-align: right; white-space: nowrap; }
 .file-name { color: var(--text-dim); font-size: 13px; }
 .file-name.has-file { color: var(--text); }
 .status { color: var(--text-dim); font-size: 13px; }
+.paste-box { margin-top: 12px; }
+.paste-box summary { cursor: pointer; }
+.paste-box textarea { width: 100%; box-sizing: border-box; margin-top: 10px; resize: vertical; font-family: var(--mono, ui-monospace, Consolas, monospace);
+  font-size: 13px; line-height: 1.45; padding: 10px 12px; color: var(--text); background: #0b0e12; border: 1px solid var(--panel-border); border-radius: 8px; }
+.paste-name { padding: 7px 10px; color: var(--text); background: #0b0e12; border: 1px solid var(--panel-border); border-radius: 8px; min-width: 180px; }
 .upload-conc { display: flex; align-items: center; gap: 8px; margin-top: 10px;
                color: var(--text-dim); font-size: 13px; }
 .conc-input { width: 54px; padding: 4px 6px; }
@@ -1318,3 +1323,33 @@ fieldset.plain { border: 0; margin: 0; padding: 0; min-width: 0; }
 .not-admin .admin-only-note { display: block; }
 .not-admin fieldset[data-admin-only] { opacity: .6; }
 .not-admin .diag-retry-btn, .not-admin [data-dyn-del], .not-admin #dyn-image { display: none; }
+
+/* ATT&CK tab: one column per tactic */
+.atk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; margin: 8px 0 14px; align-items: start; }
+.atk-col { border: 1px solid var(--panel-border); border-radius: 6px; padding: 6px; background: #0b0e12; }
+.atk-tactic { font-weight: 600; font-size: 13px; padding: 2px 4px 6px; }
+.atk-cell { display: block; width: 100%; text-align: left; margin: 0 0 5px; padding: 5px 7px; font: inherit; font-size: 12px; color: var(--text); cursor: pointer;
+  background: var(--panel); border: 1px solid var(--panel-border); border-left: 4px solid #55657a; border-radius: 4px; }
+.atk-cell:hover, .atk-cell:focus-visible { border-color: var(--accent); }
+.atk-high { border-left-color: #e5534b; }
+.atk-medium { border-left-color: #e0a03c; }
+.atk-low { border-left-color: #7fa8c9; }
+
+/* Verdict at the top of a case */
+.case-verdict { border: 1px solid var(--panel-border); border-left: 5px solid #55657a; border-radius: 6px; padding: 10px 14px; margin: 0 0 12px; background: var(--panel); }
+.case-verdict-malicious { border-left-color: #e5534b; }
+.case-verdict-suspicious { border-left-color: #e0a03c; }
+.case-verdict-none { border-left-color: #4f9a63; }
+.verdict-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.verdict-level { font-size: 14px; }
+.verdict-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 6px 26px; margin-top: 8px; }
+.verdict-list { margin: 4px 0 8px; padding-left: 20px; }
+.verdict-list li { margin: 0 0 6px; overflow-wrap: anywhere; }
+.verdict-item { font-size: 13px; }
+
+/* Exceptions: what they silence stays, in grey */
+tr.silenced > td { opacity: .5; }
+tr.silenced:hover > td, tr.silenced:focus-within > td { opacity: .85; }
+.silenced-why { margin-top: 4px; }
+.exc-form label { display: grid; grid-template-columns: 60px 1fr; gap: 8px; align-items: center; margin: 0 0 8px; }
+.exc-form label[hidden] { display: none; }
