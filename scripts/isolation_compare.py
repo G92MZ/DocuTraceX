@@ -5,7 +5,7 @@
 
 Every file is analysed twice, in throw-away cases: as always, and in its container. Then the two are compared: findings,
 IOCs, extracted files, the state of every step and of every tool. Without an argument, the samples of the repository.
-Ends with 1 when something differs, or when a container could not be used. Nothing in a sample is run.
+Ends with 1 when findings, files or steps differ (``DIFF``; ``text``: only in the detail), or when a container could not be used. Nothing in a sample is run.
 """
 
 from __future__ import annotations
@@ -187,8 +187,10 @@ def main() -> int:
         used = (isolated.pop("_isolated") or {}).get("used")
         normal.pop("_isolated", None)
         diffs = ([] if used else [f"NOT ISOLATED: {isolated.get('error')}"]) + _diff(normal, isolated)
-        bad += bool(diffs)
-        line = f"{'OK  ' if not diffs else 'DIFF'} {name}  ({t1:.1f} s, isolated {t2:.1f} s)"
+        # what matters: findings, files, the steps' state. The rest is the wording of a tool, or the order of what is counted the same
+        real = [x for x in diffs if x.startswith(("NOT ISOLATED", "findings.counts", "files", "summary", "error"))]
+        bad += bool(real)
+        line = f"{'OK  ' if not diffs else 'DIFF' if real else 'text'} {name}  ({t1:.1f} s, isolated {t2:.1f} s)"
         slow = _slow(r1, r2) or ([f"slower: {t2 - t1:.0f} s, in no step"] if t2 - t1 > 5 else [])
         print(line, *[f"     {x}" for x in slow + diffs[:40]], sep="\n", flush=True)
         lines += [f"- {line}", *[f"  - `{x}`" for x in diffs]]

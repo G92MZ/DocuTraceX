@@ -200,23 +200,46 @@ def as_json(text: str | None) -> Any:
 
 
 @contextlib.contextmanager
+def _turn(shared: Path, wait_s: float):
+    """The same between containers: a file they can all open and none can write. A byte far past its end, not to stop who
+    reads it."""
+    import msvcrt
+    t0 = time.monotonic()
+    with open(shared, "rb") as fh:
+        while True:
+            fh.seek(1 << 30)
+            try:
+                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)  # type: ignore[attr-defined]
+                break
+            except OSError:
+                if time.monotonic() - t0 > wait_s:
+                    raise TimeoutError("another code analysis is still running") from None
+                time.sleep(1)
+        try:
+            yield
+        finally:
+            fh.seek(1 << 30)
+            with contextlib.suppress(OSError):
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)  # type: ignore[attr-defined]
+
+
+@contextlib.contextmanager
 def exclusive(lock_path: Path, wait_s: float = 3600):
     """One code analysis at a time across all analysis processes."""
     from .. import isolation
-    if isolation.inside():                             # only to read: and far past its end, not to stop who reads it
-        at = 1 << 30
-        fh = open(lock_path, "rb")  # noqa: SIM115
-    else:
-        at = 0
-        lock_path.parent.mkdir(parents=True, exist_ok=True)
-        fh = open(lock_path, "a+b")  # noqa: SIM115
+    if isolation.inside():
+        with _turn(isolation.lock_file(), wait_s):
+            yield
+        return
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    fh = open(lock_path, "a+b")  # noqa: SIM115
     t0 = time.monotonic()
     try:
         while True:
             try:
                 if sys.platform.startswith("win"):
                     import msvcrt
-                    fh.seek(at)
+                    fh.seek(0)
                     msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
                 else:
                     import fcntl
@@ -231,7 +254,7 @@ def exclusive(lock_path: Path, wait_s: float = 3600):
         try:
             if sys.platform.startswith("win"):
                 import msvcrt
-                fh.seek(at)
+                fh.seek(0)
                 msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
             else:
                 import fcntl

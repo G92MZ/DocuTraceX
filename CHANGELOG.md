@@ -1,4 +1,4 @@
-## 1.461.0 — 2026-12-24 (#578)
+## 1.466.0 — 2026-12-24 (#578)
 
 **Every analysis in its own Windows container**
 
