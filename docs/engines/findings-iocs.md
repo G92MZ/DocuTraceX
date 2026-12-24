@@ -20,6 +20,21 @@ carry a badge.
 
 ![IOCs of sample.eml](../assets/shots/email/iocs.webp){ .shot }
 
+**Take them out** with the bar above the list: the rows **shown** (with the type and the filter you chose), the ones you
+**marked**, or **all**. *Marked* and *all* also carry the hashes of the file and the servers of its C2 configurations; an IOC
+marked as a false positive never goes out.
+
+| Button | What you get |
+|---|---|
+| **Copy** | One value per line, in the clipboard |
+| **Text** | The same, in a file |
+| **CSV** | Type, value, count, where it was found, your mark and comment |
+| **STIX 2.1** | A bundle of indicators for MISP, OpenCTI or a SIEM. Only what you marked *True positive* is called malicious; the rest is *unknown* |
+
+**Defanged** (on by default) writes `hxxps://visor[.]example`, so that nobody opens it by accident. STIX always keeps the real
+address, because a machine reads it. File paths go to STIX by their file name, and named pipes are left out: the standard has
+no object for them.
+
 **Check** visits one through your proxy ([network checks](network-checks.md)); **VT** and
 **urlscan** open a search in your browser — nothing is sent from the server.
 

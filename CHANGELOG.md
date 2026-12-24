@@ -1,3 +1,11 @@
+## 1.463.0 — 2026-12-24 (#593)
+
+**Copy the IOCs of a case, or take them out as CSV or STIX**
+
+- The IOCs tab has a bar to copy or download the ones shown, the ones you marked or all of them, as text, CSV or STIX 2.1.
+- Marked and all include the hashes of the file and the servers of its C2 configurations. False positives never go out.
+- Addresses are written defanged (`hxxps://visor[.]example`) unless you say otherwise.
+
 ## 1.462.0 — 2026-12-24 (#592)
 
 **Paste a text instead of uploading a file**

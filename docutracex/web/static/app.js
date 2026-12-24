@@ -1211,7 +1211,7 @@ function paneIocs(iocs, net) {
     const rmmTag = i.rmm ? ` <span class="badge badge-warn" title="${escapeHtml(`Remote-access / RMM tool (${i.rmm.category}): ${i.rmm.why}${i.rmm.lolrmm ? ` — LOLRMM: ${i.rmm.lolrmm}` : ""}. Context only: legitimate software, judged by who deployed it.`)}">RMM: ${escapeHtml(i.rmm.product)}</span>` : "";
     const victimTag = i.victim ? ` <span class="badge badge-ok" title="${escapeHtml(`Prefilled in a page (${i.victim.where}): the user's own mailbox, the person the page was made for — context, not an address to block.${i.victim.recipient === true ? " It is a recipient of the email: a page made for that person." : i.victim.recipient === false ? " It is not a recipient of the email: the page was reused or the email forwarded." : ""}`)}">victim${i.victim.recipient === true ? " · recipient" : i.victim.recipient === false ? " · not the recipient" : ""}</span>` : "";
     const tenantTag = i.tenant ? ` <span class="badge badge-warn" title="${escapeHtml(`Microsoft 365 tenant ${i.tenant.name} (${i.tenant.role}): ${i.tenant.why}${(i.tenant.names || []).length ? ` — names: ${i.tenant.names.join(", ")}` : ""}`)}">tenant: ${escapeHtml(i.tenant.why)}</span>` : "";
-    return `<tr data-ioc-row data-hay="${escapeHtml(hay + (i.rmm ? " rmm " + i.rmm.product.toLowerCase() : "") + (i.tenant ? ` tenant ${(i.tenant.names || []).join(" ").toLowerCase()}` : "") + (i.victim ? " victim" : ""))}">
+    return `<tr data-ioc-row data-kind="${escapeHtml(i.type)}" data-value="${escapeHtml(i.value)}" data-hay="${escapeHtml(hay + (i.rmm ? " rmm " + i.rmm.product.toLowerCase() : "") + (i.tenant ? ` tenant ${(i.tenant.names || []).join(" ").toLowerCase()}` : "") + (i.victim ? " victim" : ""))}">
       <td class="mono">${escapeHtml(i.value)}${rmmTag}${tenantTag}${victimTag}</td>
       <td>${i.count}</td>
       <td class="mono" title="${escapeHtml(where.join(", "))}">${escapeHtml(uniq)}</td>
@@ -1250,9 +1250,53 @@ function paneIocs(iocs, net) {
       <button class="btn btn-ghost btn-sm ioc-expand" type="button">Expand all</button>
       <button class="btn btn-ghost btn-sm ioc-collapse" type="button">Collapse all</button>
     </div>
+    <div class="ioc-toolbar ioc-export">
+      <label>Take out <select class="ioc-scope" title="Shown: the rows below, with the type and the filter you chose. Marked: the ones you marked True positive, Suspicious or Informational. Marked and all also carry the hashes of the file and the servers of its C2 configurations. A false positive never goes out.">
+        <option value="shown">the ones shown</option><option value="marked">the ones marked</option><option value="all">all of them</option></select></label>
+      <label title="hxxps://visor[.]example: so that nobody opens it by accident. STIX files are for machines and always keep the real address."><input type="checkbox" class="ioc-defang" checked> defanged</label>
+      <button class="btn btn-ghost btn-sm" type="button" data-ioc-out="copy">Copy</button>
+      <button class="btn btn-ghost btn-sm" type="button" data-ioc-out="csv">CSV</button>
+      <button class="btn btn-ghost btn-sm" type="button" data-ioc-out="txt">Text</button>
+      <button class="btn btn-ghost btn-sm" type="button" data-ioc-out="stix">STIX 2.1</button>
+      <span class="status ioc-out-status" role="status"></span>
+    </div>
     ${groups}
     <p class="hint-line ioc-empty" hidden>No IOC matches the filter.</p>
   </div>`;
+}
+
+// Copy or download the IOCs: the rows shown, the marked ones or all (docutracex/iocexport.py writes them)
+async function takeIocsOut(pane, btn) {
+  const how = btn.dataset.iocOut;
+  const scope = pane.querySelector(".ioc-scope").value;
+  const say = pane.querySelector(".ioc-out-status");
+  const items = scope !== "shown" ? [] : [...pane.querySelectorAll("[data-ioc-group]:not([hidden]) [data-ioc-row]")]
+    .filter((r) => !r.hidden).map((r) => [r.dataset.kind, r.dataset.value]);
+  btn.disabled = true;
+  try {
+    const r = await fetch(`/api/cases/${_openCaseId}/iocs/export`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ format: how === "copy" ? "txt" : how, scope, items, defang: pane.querySelector(".ioc-defang").checked }),
+    });
+    if (!r.ok) throw new Error(((await r.json().catch(() => ({}))).detail) || r.statusText);
+    const n = Number(r.headers.get("X-Count")) || 0;
+    if (!n) { say.textContent = scope === "marked" ? "Nothing marked yet: use + mark in the rows." : "Nothing to take out."; return; }
+    if (how === "copy") {
+      await navigator.clipboard.writeText(await r.text());
+      say.textContent = `${n} copied.`;
+    } else {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(await r.blob());
+      a.download = ((r.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/) || [])[1] || `iocs.${how}`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      say.textContent = `${n} in ${a.download}.`;
+    }
+  } catch (err) {
+    say.textContent = `Could not do it: ${err.message || err}`;
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 function wireIocs(root) {
@@ -1283,6 +1327,7 @@ function wireIocs(root) {
       `${shown} distinct IOC(s) across ${types} type(s)` + (type || needle ? " (filtered)" : "");
     pane.querySelector(".ioc-empty").hidden = shown > 0;
   };
+  pane.querySelectorAll("[data-ioc-out]").forEach((b) => b.addEventListener("click", () => takeIocsOut(pane, b)));
   sel.addEventListener("change", apply);
   q.addEventListener("input", apply);
   pane.querySelector(".ioc-reset").addEventListener("click", () => { sel.value = ""; q.value = ""; apply(); });

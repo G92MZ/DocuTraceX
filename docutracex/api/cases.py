@@ -512,6 +512,28 @@ async def case_c2_csv(analysis_id: str):
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
+@router.post("/{analysis_id}/iocs/export")
+async def case_iocs_export(analysis_id: str, payload: dict = Body(default={})):
+    """The case's indicators as ``txt``, ``csv`` or ``stix`` (2.1). ``{format, scope: shown | marked | all, items: [[type, value]…]
+    (what the page shows), defang}``. ``X-Count`` says how many went out."""
+    from fastapi.responses import Response
+
+    from .. import iocexport
+
+    try:
+        manifest = case_service.get_case(analysis_id)
+    except CaseError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    fmt = str(payload.get("format") or "csv")
+    try:
+        data, name, n = iocexport.export(analysis_id, manifest, fmt, str(payload.get("scope") or "all"), payload.get("items") or [],
+                                         bool(payload.get("defang", True)), cases_dir=settings.cases_dir)
+    except iocexport.ExportError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return Response(content=data, media_type=iocexport.FORMATS[fmt][0],
+                    headers={"Content-Disposition": f'attachment; filename="{name}"', "X-Count": str(n)})
+
+
 @router.get("/{analysis_id}/c2/runs/{run_id}/{name}")
 async def case_c2_raw(analysis_id: str, run_id: str, name: str):
     """One RAW record of a C2 run (every extractor's untouched output for one

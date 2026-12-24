@@ -51,6 +51,7 @@ _ACTIONS: list[tuple[str, str, str]] = [
     ("POST", r"^/api/cases/[^/]+/code/[^/]+/[^/]+/floss-full", "ran Deep FLOSS"),
     ("POST", r"^/api/cases/[^/]+/dotnet/[^/]+/decompile", "decompiled .NET code"),
     ("POST", r"^/api/cases/[^/]+/hex/extract", "extracted bytes from the hex view"),
+    ("POST", r"^/api/cases/[^/]+/iocs/export$", "exported the case's IOCs"),
     ("POST", r"^/api/cases/[^/]+/registry/sql$", "queried the registry (SQL)"),
     ("POST", r"^/api/cases/[^/]+/registry/export\.csv$", "exported registry rows (CSV)"),
     ("GET", r"^/api/cases/[^/]+/registry/export\.reg$", "exported a registry key (.reg)"),
