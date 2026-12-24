@@ -39,6 +39,7 @@ _CASE = re.compile(r"^/api/cases/([0-9A-Za-z_-]{6,})(?:/|$)")
 # (method, path pattern) → what the analyst did, in words. The first match wins.
 _ACTIONS: list[tuple[str, str, str]] = [
     ("POST", r"^/api/cases/?$", "uploaded a file for analysis"),
+    ("POST", r"^/api/cases/text$", "analysed a pasted text"),
     ("POST", r"^/api/cases/quick$", "analysed a loose file (quick)"),
     ("POST", r"^/api/cases/[^/]+/rerun$", "re-ran the analysis"),
     ("POST", r"^/api/cases/[^/]+/modules/([^/]+)", r"ran module \1"),
@@ -50,6 +51,8 @@ _ACTIONS: list[tuple[str, str, str]] = [
     ("POST", r"^/api/cases/[^/]+/code/[^/]+/[^/]+/floss-full", "ran Deep FLOSS"),
     ("POST", r"^/api/cases/[^/]+/dotnet/[^/]+/decompile", "decompiled .NET code"),
     ("POST", r"^/api/cases/[^/]+/hex/extract", "extracted bytes from the hex view"),
+    ("GET", r"^/api/cases/[^/]+/attack\.json$", "exported the case's ATT&CK techniques"),
+    ("POST", r"^/api/cases/[^/]+/iocs/export$", "exported the case's IOCs"),
     ("POST", r"^/api/cases/[^/]+/registry/sql$", "queried the registry (SQL)"),
     ("POST", r"^/api/cases/[^/]+/registry/export\.csv$", "exported registry rows (CSV)"),
     ("GET", r"^/api/cases/[^/]+/registry/export\.reg$", "exported a registry key (.reg)"),
@@ -68,6 +71,9 @@ _ACTIONS: list[tuple[str, str, str]] = [
     ("POST", r"^/api/settings/backup$", "made a backup of the configuration"),
     ("POST", r"^/api/settings/restore$", "restored the configuration from a backup"),
     ("PUT", r"^/api/settings/retention$", "changed when old cases are deleted"),
+    ("POST", r"^/api/settings/exceptions$", "added an exception"),
+    ("PUT", r"^/api/settings/exceptions/", "changed an exception"),
+    ("DELETE", r"^/api/settings/exceptions/", "removed an exception"),
     ("PUT", r"^/api/settings/", "changed settings"),
     ("POST", r"^/api/settings/", "ran a settings action"),
     ("POST", r"^/api/diagnostics/retry", "reinstalled a component (Diagnostics)"),
@@ -110,7 +116,7 @@ def audits_get(path: str) -> bool:
 
 def case_of(path: str) -> str:
     m = _CASE.match(path)
-    return m.group(1) if m and m.group(1) not in ("quick", "upload") else ""
+    return m.group(1) if m and m.group(1) not in ("quick", "upload", "unwrap") else ""
 
 
 def record(user: str, action: str, *, case: str = "", addr: str = "", request: str = "",

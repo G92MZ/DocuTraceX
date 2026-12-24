@@ -107,7 +107,7 @@ def test_dkim_body_hash_ok_then_tampered(tmp_path: Path) -> None:
 
 
 def test_received_reversed_and_fingerprint(tmp_path: Path) -> None:
-    bad = [RECEIVED_OK[0], RECEIVED_OK[1].replace("10:15:05", "10:30:00")]
+    bad = [RECEIVED_OK[0], RECEIVED_OK[1].replace("10:15:05", "12:46:00")]
     p, em = _eml(tmp_path, received=bad, x_mailer="PHPMailer 6.8.0", message_id="<x@bulk.example>")
     rules = _rules(mail_rules.analyze(p, ".eml", em, tmp_path))
     assert {"received_time_reversed", "mass_mailer_client", "messageid_domain_mismatch"} <= rules

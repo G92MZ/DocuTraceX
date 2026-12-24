@@ -84,6 +84,36 @@ async def create_case(request: Request, file: UploadFile = File(...), password: 
     return JSONResponse(status_code=201, content=manifest)
 
 
+@router.post("/text")
+async def create_text_case(request: Request, payload: dict = Body(...)) -> JSONResponse:
+    """New analysis → Paste text: ``{text, kind, name, engines, tool}``. The text becomes a file of its kind (``auto`` works it out,
+    and opens a block of base64 or hexadecimal) and a case like any upload. ``tool``: only that engine, as in ``/quick``."""
+    import io
+
+    from .. import pasted
+    from ..analyze import ON_DEMAND, set_case_engines
+    from ..tasks import manager
+
+    tool = str(payload.get("tool") or "")
+    if tool and tool not in case_service.QUICK_TOOLS:
+        raise HTTPException(status_code=400, detail=f"tool must be one of {', '.join(case_service.QUICK_TOOLS)}")
+    try:
+        made = pasted.to_file(str(payload.get("text") or ""), str(payload.get("kind") or "auto"), str(payload.get("name") or ""))
+    except pasted.PasteError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    manifest = case_service.create_case(io.BytesIO(made["data"]), made["name"], uploaded_by=_user(request), pasted=made["info"],
+                                        quick={"tool": tool, "extract": False} if tool else None)
+    _audit_upload(request, manifest, "analysed a pasted text")
+    aid, name = manifest["analysis_id"], manifest["original"]["filename"]
+    if tool:
+        task = manager.submit("rerun_module", aid, name, target=tool, cases_dir=settings.cases_dir) if tool != "hex" else None
+    else:
+        if str(payload.get("engines") or "").strip().lower() == "all":
+            set_case_engines(aid, ON_DEMAND)
+        task = manager.submit("analyze", aid, name, target="full", cases_dir=settings.cases_dir)
+    return JSONResponse(status_code=201, content={**case_service.get_case(aid), "task": {"id": task.id} if task else None})
+
+
 @router.post("/unwrap")
 async def create_unwrapped_cases(request: Request, file: UploadFile = File(...), password: str = Form(""),
                                  engines: str = Form("")) -> JSONResponse:
@@ -170,6 +200,7 @@ async def get_case(analysis_id: str) -> dict:
 @router.get("/{analysis_id}/components")
 async def get_components(analysis_id: str) -> JSONResponse:
     """Return the component/relationship analysis for a case (OOXML for now)."""
+    from .. import attackview, verdict
     from ..storage import CasePaths, read_json
 
     try:
@@ -207,6 +238,8 @@ async def get_components(analysis_id: str) -> JSONResponse:
         "modules": modules,
         "iocs": iocs,
         "findings": marked["findings"],
+        "attack": attackview.build(marked["findings"], modules),
+        "verdict": verdict.build(marked["findings"], modules, (read_json(paths.summary) or {}).get("steps")),
         "marks_counts": marked["counts"],
         "marks_orphans": marked["orphans"],
     })
@@ -218,6 +251,7 @@ async def get_nested_components(analysis_id: str, view_id: str) -> JSONResponse:
     open it like a case (its tabs), plus its place in the tree."""
     import re as _re
 
+    from .. import attackview, exceptions, verdict
     from .. import nested as nested_mod
     from ..storage import CasePaths, read_json
 
@@ -270,13 +304,15 @@ async def get_nested_components(analysis_id: str, view_id: str) -> JSONResponse:
     yara_view, yara_findings = _yara_for_file(analysis_id, paths, stored)
     if yara_view:
         modules["yara"] = yara_view
+    # nested findings carry "tool"; the findings table reads "source"
+    findings = [{**f, "source": f.get("source") or f.get("tool") or "nested"} for f in view.get("findings") or []]
+    findings = exceptions.apply(paths, findings, place=f"nested:{view.get('chain') or view.get('filename') or ''}")
     return JSONResponse(content={         # plain encoder, as in get_components
         "analysis_id": analysis_id, "view_id": view_id, "nested_view": True,
         "filename": view.get("filename"), "chain": view.get("chain"), "kind": view.get("kind"),
         "state": "nested", "modules": modules, "iocs": view.get("iocs"),
-        # nested findings carry "tool"; the findings table reads "source"
-        "findings": [{**f, "source": f.get("source") or f.get("tool") or "nested"}
-                     for f in view.get("findings") or []],
+        "findings": findings, "attack": attackview.build(findings, {k: v for k, v in modules.items() if k != "nested"}),
+        "verdict": verdict.build(findings, modules),
         "yara_findings": yara_findings,
     })
 
@@ -479,6 +515,43 @@ async def case_c2_csv(analysis_id: str):
     name = c2_csv.filename_for(manifest["original"]["filename"])
     return Response(content=data, media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.get("/{analysis_id}/attack.json")
+async def case_attack_layer(analysis_id: str):
+    """The case's ATT&CK techniques as a layer for ATT&CK Navigator."""
+    from fastapi.responses import Response
+
+    from .. import attackview
+
+    try:
+        manifest = case_service.get_case(analysis_id)
+    except CaseError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    data, name = attackview.layer_bytes(analysis_id, manifest)
+    return Response(content=data, media_type="application/json", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.post("/{analysis_id}/iocs/export")
+async def case_iocs_export(analysis_id: str, payload: dict = Body(default={})):
+    """The case's indicators as ``txt``, ``csv`` or ``stix`` (2.1). ``{format, scope: shown | marked | all, items: [[type, value]…]
+    (what the page shows), defang}``. ``X-Count`` says how many went out."""
+    from fastapi.responses import Response
+
+    from .. import iocexport
+
+    try:
+        manifest = case_service.get_case(analysis_id)
+    except CaseError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    fmt = str(payload.get("format") or "csv")
+    try:
+        data, name, n = iocexport.export(analysis_id, manifest, fmt, str(payload.get("scope") or "all"), payload.get("items") or [],
+                                         bool(payload.get("defang", True)), cases_dir=settings.cases_dir)
+    except iocexport.ExportError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return Response(content=data, media_type=iocexport.FORMATS[fmt][0],
+                    headers={"Content-Disposition": f'attachment; filename="{name}"', "X-Count": str(n)})
 
 
 @router.get("/{analysis_id}/c2/runs/{run_id}/{name}")
@@ -825,7 +898,8 @@ async def case_tasks(analysis_id: str) -> dict:
 @router.put("/{analysis_id}/marks/{finding_id}")
 async def set_mark(analysis_id: str, finding_id: str,
                    payload: dict = Body(...)) -> dict:
-    """Create or update the mark for one finding (TP/FP/Suspicious/...)."""
+    """Create or update the mark for one finding (TP/FP/Suspicious/...). Answers with the verdict as it is after it."""
+    from .. import verdict
     from ..storage import CasePaths
 
     try:
@@ -839,13 +913,31 @@ async def set_mark(analysis_id: str, finding_id: str,
         )
     except marks_service.MarkError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"finding_id": finding_id, "mark": mark}
+    return {"finding_id": finding_id, "mark": mark, "verdict": verdict.remember(CasePaths(analysis_id))}
+
+
+@router.get("/{analysis_id}/exception-options/{finding_id}")
+async def exception_options(analysis_id: str, finding_id: str) -> dict:
+    """What an exception for this finding can be tied to: its rule, the file's name, SHA-256 and publisher."""
+    from .. import exceptions
+    from ..storage import CasePaths
+
+    try:
+        case_service.get_case(analysis_id)
+    except CaseError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    paths = CasePaths(analysis_id)
+    f = next((x for x in marks_service.case_findings(paths, include_unreviewed_yara=True) if x.get("id") == finding_id), None)
+    if f is None:
+        raise HTTPException(status_code=404, detail="Finding not found")
+    return exceptions.options(paths, f)
 
 
 @router.post("/{analysis_id}/manual-findings")
 async def add_manual_finding(analysis_id: str, payload: dict = Body(...)) -> dict:
     """Add a component item (IOC, attachment, header, ...) as a finding by hand,
     optionally marking it right away (e.g. true_positive)."""
+    from .. import verdict
     from ..storage import CasePaths
 
     try:
@@ -866,11 +958,12 @@ async def add_manual_finding(analysis_id: str, payload: dict = Body(...)) -> dic
     except marks_service.MarkError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     # sJkzUVgDiA
-    return {"finding": f, "mark": mark}
+    return {"finding": f, "mark": mark, "verdict": verdict.remember(paths)}
 
 
 @router.delete("/{analysis_id}/manual-findings/{finding_id}")
 async def remove_manual_finding(analysis_id: str, finding_id: str) -> dict:
+    from .. import verdict
     from ..storage import CasePaths
 
     try:
@@ -879,7 +972,7 @@ async def remove_manual_finding(analysis_id: str, finding_id: str) -> dict:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     if not marks_service.remove_manual(CasePaths(analysis_id), finding_id):
         raise HTTPException(status_code=404, detail="Manual finding not found")
-    return {"removed": finding_id}
+    return {"removed": finding_id, "verdict": verdict.remember(CasePaths(analysis_id))}
 
 
 # --- network checks (on demand, through the configured proxy) -----------------------

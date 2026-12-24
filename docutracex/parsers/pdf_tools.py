@@ -31,8 +31,9 @@ from pathlib import Path
 from typing import Any
 
 from .. import quiet, toolrun
-from ..logging_config import get_logger
 from ..config import tmo
+from ..logging_config import get_logger
+from . import pdf, pdf_rules
 
 log = get_logger(__name__)
 
@@ -97,7 +98,7 @@ def _peepdf(path: Path, res: dict[str, Any]) -> None:
                                                "only_docutracex": sorted(own - theirs)}
     if theirs - own:
         cves = [(n, c) for n, c in cves if c not in own]
-        res["findings"].append(_finding("peepdf_known_cve", "high",
+        res["findings"].append(_finding("peepdf_known_cve", "high" if any("/" not in str(n) for n, _c in cves) else "low",
                                         f"peepdf associates {len(set(c for _, c in cves))} known CVE(s) "
                                         "with elements of this PDF", "peepdf",
                                         "\n".join(sorted({f"{c}: {n}" for n, c in cves}))[:1500]))
@@ -113,16 +114,21 @@ def _structure(data: bytes, res: dict[str, Any]) -> None:
         res["structure_error"] = str(exc)[:300]
         return
     res["structure"] = st
-    if st["cves"]:
-        res["findings"].append(_finding("pdf_known_cve", "high",
-                                        f"{len(st['cve_ids'])} known Acrobat CVE(s) tied to elements or "
-                                        "JavaScript APIs of this PDF", "structure", "\n".join(st["cves"])))
+    # a JavaScript call that only exploits make, or just a feature that once had a flaw (every scan has JBIG2)
+    calls = [c for c in st["cves"] if "(/" not in c]
+    parts = [c for c in st["cves"] if "(/" in c]
+    if calls:
+        res["findings"].append(_finding("pdf_known_cve", "high", f"JavaScript calls of {len(calls)} known Acrobat exploit(s)",
+                                        "structure", "\n".join(calls)))
+    if parts:
+        res["findings"].append(_finding("pdf_cve_element", "low", "has parts of a kind that had flaws in old versions of Acrobat "
+                                        "(they are ordinary by themselves)", "structure", "\n".join(parts)))
     if st["counts"].get("after_last_eof"):
-        res["findings"].append(_finding("data_after_eof", "medium",
+        res["findings"].append(_finding("data_after_eof", "medium" if st["counts"]["after_last_eof"] > 256 else "low",
                                         f"{st['counts']['after_last_eof']} byte(s) after the last %%EOF "
                                         "(appended data)", "structure"))
     if st["hidden_in_objstm"]:
-        res["findings"].append(_finding("active_content_in_object_stream", "high",
+        res["findings"].append(_finding("active_content_in_object_stream", "medium",
                                         "Active content (actions / JavaScript) packed inside compressed object "
                                         "streams, where byte scanners do not see it", "structure",
                                         "objects " + ", ".join(map(str, st["hidden_in_objstm"][:30]))))
@@ -174,13 +180,6 @@ def _qr(path: Path, res: dict[str, Any]) -> None:
     res["qr"] = data.get("codes") or []
     if data.get("error") or rec.get("error"):
         res["qr_error"] = data.get("error") or rec.get("error")
-    for c in res["qr"]:
-        url = re.match(r"(?i)^(https?://|www\.)", c.get("text", "") or "")
-        # trace: gmzpt
-        res["findings"].append(_finding(
-            "qr_code_url" if url else "qr_code", "high" if url else "low",
-            f"{c.get('format', 'QR')} code on page {c.get('page')}"
-            + (" points to a URL (QR phishing)" if url else ""), f"page {c.get('page')}", c.get("text", "")))
 
 
 # --- own rules -------------------------------------------------------------------------
@@ -190,7 +189,7 @@ def _rules(data: bytes, pdf_res: dict[str, Any], res: dict[str, Any]) -> None:
     for m in re.finditer(rb"/SubmitForm.{0,300}?/F\s*(?:<<.{0,200}?)?\(([^)]{4,500})\)", data, re.DOTALL):
         target = m.group(1).decode("latin-1", "replace")
         if re.match(r"(?i)https?://|mailto:", target):
-            res["findings"].append(_finding("form_submits_externally", "high",
+            res["findings"].append(_finding("form_submits_externally", "medium",
                                             "Form submits its fields to an external URL (credential phishing)",
                                             "AcroForm", target))
     for m in re.finditer(rb"<submit\b[^>]*target=\"([^\"]+)\"", data, re.IGNORECASE):
@@ -211,12 +210,12 @@ def _rules(data: bytes, pdf_res: dict[str, Any], res: dict[str, Any]) -> None:
     offset_signed = False
     for i, seg in enumerate(parts[:-1] if len(parts) > 1 else parts):
         objs = [(m.group(1).decode(), m.group(3)) for m in _OBJ_RE.finditer(seg)]
-        active = sorted({t.decode() for _, body in objs for t in _ACTIVE if t in body})
+        active = sorted({t.decode() for _, body in objs for t in _ACTIVE if pdf._count(body.split(b"stream", 1)[0], t)})
         signed = any(b"/ByteRange" in body for _, body in objs)
         revisions.append({"revision": i, "objects": len(objs), "active": active, "signed": signed})
         if i > 0 and active:
             res["findings"].append(_finding(
-                "update_adds_active_content", "high",
+                "update_adds_active_content", "high" if {"/JS", "/JavaScript", "/Launch"} & set(active) else "low",
                 f"Incremental update #{i} adds active content: {', '.join(active)}",
                 f"revision {i}", ", ".join(o for o, _ in objs[:30])))
         if i > 0 and offset_signed:
@@ -231,20 +230,23 @@ def _rules(data: bytes, pdf_res: dict[str, Any], res: dict[str, Any]) -> None:
     text_len = pdf_res.get("text_length")
     if text_len is None:
         text_len = len(pdf_res.get("text_sample") or "")
-    if 0 < pages <= 2 and text_len < 400 and (pdf_res.get("uris") or res.get("qr")):
+    # the links the reader can click; the addresses found in the bytes (metadata, colour profiles) only when the pages cannot be read
+    read = pdf_res.get("_links")
+    uris = read if read is not None else pdf_res.get("uris") or []
+    if 0 < pages <= 2 and text_len < 400 and (uris or res.get("qr")):
         res["findings"].append(_finding(
             "phishing_lure_layout", "medium",
             f"Phishing-lure layout: {pages} page(s), {text_len} chars of text and a link/QR",
-            "pdf", "\n".join((pdf_res.get("uris") or [])[:5] + [c.get("text", "") for c in res.get("qr", [])][:5])))
+            "pdf", "\n".join(uris[:5] + [c.get("text", "") for c in res.get("qr", [])][:5])))
     # Encrypted with an empty user password (encryption used only to evade scanners).
     if pdf_res.get("encrypted"):
         try:
             from pypdf import PdfReader
             r = PdfReader(str(pdf_res.get("_path")), strict=False) if pdf_res.get("_path") else None
             if r is not None and r.is_encrypted and r.decrypt("") != 0:
-                res["findings"].append(_finding("encrypted_empty_password", "medium",
-                                                "Encrypted with an empty user password (evasion: opens without a "
-                                                "password but hides content from scanners)", "Encrypt"))
+                res["findings"].append(_finding("encrypted_empty_password", "low",
+                                                "Encrypted, but it opens without a password (how printing or copying is restricted; "
+                                                "it also hides the content from scanners)", "Encrypt"))
         except Exception:  # noqa: BLE001
             pass
 
@@ -263,7 +265,11 @@ def analyze(original_path: Path, pdf_res: dict[str, Any] | None = None) -> dict[
     _peepdf(original_path, res)
     _signatures(original_path, res)
     _qr(original_path, res)
-    _rules(data, {**(pdf_res or {}), "_path": str(original_path)}, res)
+    pdf_res = dict(pdf_res or {})
+    res["links"] = pdf_rules.analyze(original_path, pdf_res, res.get("qr") or [],
+                                     lambda rule, sev, detail, loc, ev: res["findings"].append(_finding(rule, sev, detail, loc, ev)))
+    links = None if pdf_res.get("links_error") else [x["url"] for x in res["links"]["links"]]
+    _rules(data, {**pdf_res, "_path": str(original_path), "_links": links}, res)
     res["counts"] = {"findings": len(res["findings"])}
     if res["findings"]:
         res["status"] = "ok_with_findings"

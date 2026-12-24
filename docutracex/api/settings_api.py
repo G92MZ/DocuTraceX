@@ -434,6 +434,48 @@ async def email_settings_put(body: dict = Body(...)) -> dict:
                                           sim if isinstance(sim, dict) else None)
 
 
+@router.get("/exceptions")
+async def exceptions_get() -> dict:
+    from .. import exceptions
+    return {"exceptions": [{**e, "said": exceptions.said(e)} for e in exceptions.listed()], "when": list(exceptions.WHEN)}
+
+
+@router.post("/exceptions")
+async def exceptions_add(request: Request, body: dict = Body(...)) -> dict:
+    """``{rule, source, when: always | signer | sha256 | file | text, value, note}``."""
+    from .. import exceptions
+    try:
+        new = exceptions.add(body, str(getattr(request.state, "user", "") or ""))
+    except exceptions.ExceptionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    exceptions.refresh_soon()
+    return new
+
+
+@router.put("/exceptions/{eid}")
+async def exceptions_change(eid: str, body: dict = Body(...)) -> dict:
+    from .. import exceptions
+    try:
+        new = exceptions.change(eid, body)
+    except exceptions.ExceptionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="There is no such exception") from exc
+    exceptions.refresh_soon()
+    return new
+
+
+@router.delete("/exceptions/{eid}")
+async def exceptions_remove(eid: str) -> dict:
+    from .. import exceptions
+    try:
+        exceptions.remove(eid)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="There is no such exception") from exc
+    exceptions.refresh_soon()
+    return {"removed": eid}
+
+
 @router.get("/trusted-domains")
 async def trusted_domains_get() -> dict:
     return appsettings.trusted_domains()

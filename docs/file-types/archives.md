@@ -38,7 +38,7 @@ that language (`node.exe readme.txt`, `pythonw.exe notas.html`).
 **DLL side-loading.** A program next to a DLL with the name of a Windows system library
 (`version.dll`, `winhttp.dll`, `dbghelp.dll`, `uxtheme.dll`…) in the same folder of an archive or
 disk image loads that DLL instead of the one in System32 — the delivery of Bumblebee, PlugX,
-Latrodectus and many loaders. *dll_sideloading* (T1574.002) is **high** when the program imports
+Latrodectus and many loaders. *dll_sideloading* (T1574.001) is **high** when the program imports
 that library and the pair does not hold together: the program is signed and the DLL is not, the
 DLL has another signer, or the DLL is a **proxy** that forwards its exports to the real library
 (`C:\Windows\System32\version.GetFileVersionInfoW`) and adds its own. A copy signed by Microsoft

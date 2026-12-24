@@ -149,6 +149,23 @@ def brands(info: dict[str, Any], final_url: str) -> list[str]:
     return hits
 
 
+# "Sign in with Google", "Continue with Apple": the button of a real identity provider on somebody else's site
+_BUTTON = re.compile(r"\b(?:sign[ -]?in|log[ -]?in|sign[ -]?up|continue|register|iniciar sesi[oó]n|acceder|entrar|continuar|reg[ií]strate)"
+                     r"\s+(?:with|using|via|con)\s+\w+", re.I)
+
+
+def _claimed(info: dict[str, Any], named: list[str]) -> list[str]:
+    """Of the brands named in a page, those it presents itself as: in its title, its icon or its logo, or at the top of its text."""
+    front = f"{info['title']} {info['favicon']} {' '.join(info['images'][:3])}"
+    top = _BUTTON.sub(" ", info["text"][:200])
+    return [b for b in named if re.search(rf"\b{re.escape(b)}\b", f"{front} {top}", re.I)]
+
+
+def _same_site(a: str, b: str) -> bool:
+    from .domain import site
+    return bool(_host(a)) and site(_host(a)) == site(_host(b))
+
+
 def findings(info: dict[str, Any], final_url: str, loc: str) -> list[dict[str, Any]]:
     from ..parsers import mail_rules
 
@@ -158,18 +175,27 @@ def findings(info: dict[str, Any], final_url: str, loc: str) -> list[dict[str, A
         out.append({"tool": "netcheck", "rule": rule, "severity": sev, "detail": detail, "location": loc,
                     "evidence": evidence[:2000]})
 
+    b = brands(info, final_url)
+    claimed = _claimed(info, b)
+    insecure = final_url.lower().startswith("http://")
     for i, f in enumerate(info["forms"], 1):
         fields = ", ".join(f"{x['name'] or '?'}:{x['type']}" for x in f["inputs"] if x["type"] != "hidden")
         if f["has_password"]:
-            add("web_credential_form", "high",
-                f"Form #{i} asks for a password" + (f" and posts to another host ({_host(f['action'])})" if f["external"] else ""),
+            # any site with accounts asks for a password: what gives a fake one away is whose name it uses and where it sends it
+            away = f["external"] and not _same_site(f["action"], final_url)
+            add("web_credential_form", "high" if claimed or away or insecure else "medium",
+                f"Form #{i} asks for a password" + (f" and posts to another host ({_host(f['action'])})" if f["external"] else "")
+                + (f", under the name of {', '.join(claimed)}" if claimed else "") + (", without encryption (http)" if insecure else ""),
                 f"{f['method']} {f['action']}\nfields: {fields}")
         elif f["external"] and f["asks_user"]:
-            add("web_form_external", "medium", f"Form #{i} sends user data to another host ({_host(f['action'])})",
+            add("web_form_external", "low" if _same_site(f["action"], final_url) else "medium", f"Form #{i} sends user data to another host ({_host(f['action'])})",
                 f"{f['method']} {f['action']}\nfields: {fields}")
-    b = brands(info, final_url)
-    if b and (any(f["has_password"] or f["asks_user"] for f in info["forms"]) or "login" in info["text"].lower()):
-        add("web_brand_impersonation", "high", f"Page imitates {', '.join(b)} on a domain that is not theirs",
+    asks = any(f["has_password"] or f["asks_user"] for f in info["forms"])
+    if claimed and asks:
+        add("web_brand_impersonation", "high", f"Page imitates {', '.join(claimed)} on a domain that is not theirs",
+            f"title: {info['title']}\nhost: {_host(final_url)}")
+    elif b and any(f["has_password"] for f in info["forms"]) and not _BUTTON.search(info["text"]):
+        add("web_brand_impersonation", "medium", f"Page that asks for a password names {', '.join(b)} on a domain that is not theirs",
             f"title: {info['title']}\nhost: {_host(final_url)}")
     elif b:
         add("web_brand_mention", "low", f"Page mentions {', '.join(b)} on an unrelated domain", info["title"])
@@ -177,7 +203,7 @@ def findings(info: dict[str, Any], final_url: str, loc: str) -> list[dict[str, A
         ext = [u for u in info["iframes"] if _host(u) and _host(u) != _host(final_url)]
         # tag: gmzpt
         if ext:
-            add("web_external_iframe", "medium", f"{len(ext)} iframe(s) loading other hosts", "\n".join(ext[:5]))
+            add("web_external_iframe", "low", f"{len(ext)} iframe(s) loading other hosts", "\n".join(ext[:5]))
     for r in mail_rules.analyze_html(info.get("_html", ""), loc):
         if r["rule"] in ("html_credential_form", "html_script"):
             continue  # covered by web_credential_form / every web page has scripts

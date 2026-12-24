@@ -84,7 +84,7 @@ def analyze(original_path: Path, extracted_dir: Path | None = None) -> dict[str,
 
         # Embedded OLE objects / packages are a common delivery vector.
         if "\x01ole10native" in flat or any("objectpool" in e.lower() for e in entries):
-            result["findings"].append(_finding("embedded_ole_object", "medium",
+            result["findings"].append(_finding("embedded_ole_object", "low",
                 "Embedded OLE object(s)/ObjectPool present", "ObjectPool"))
     finally:
         ole.close()

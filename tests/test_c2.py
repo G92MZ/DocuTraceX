@@ -212,11 +212,12 @@ def test_no_configuration_in_the_rest_of_the_samples(tmp_path: Path) -> None:
             r = c2.scan_object(f, f.read_bytes())
             if r:
                 hits[rel] = [x["family"] for x in r]
-    # the .NET stealer sample exists to show its settings decrypted statically in the C2 tab;
+    # the .NET stealer and .NET Reactor samples exist to show their settings decrypted statically in the C2 tab;
     # the remote-support scam names AnyDesk's installer: RMM indicators only (no instance)
     # the memory dump holds the inert Metasploit exec shellcode on purpose (private RWX region);
     # hives / .reg files are left to the Registry rules (sample_more_rules.reg's AnyDesk service)
-    assert hits == {"dotnet/sample_dotnet_stealer.exe": ["AgentTesla-like stealer"],
+    assert hits == {"dotnet/sample_dotnet_reactor.exe": ["Pure family (PureLogs / PureHVNC / PureRAT)"],
+                    "dotnet/sample_dotnet_stealer.exe": ["AgentTesla-like stealer"],
                     "email/sample_rmm_support_scam.eml": ["RMM: AnyDesk"],
                     "memdump/sample_memdump_factura.dmp": ["Metasploit payload (exec)"]}
 

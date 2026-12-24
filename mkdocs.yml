@@ -93,6 +93,7 @@ nav:
       - Go: file-types/go.md
       - Linux, macOS and Android: file-types/other-binaries.md
       - Archives and disk images: file-types/archives.md
+      - Extensions and packages: file-types/packages.md
       - Images: file-types/images.md
       - Memory dumps: file-types/memdump.md
       - Registry hives and .reg: file-types/registry.md

@@ -47,6 +47,8 @@ DEFAULTS: dict[str, Any] = {
     # Email rules: the organisation's own domains (spoofing / look-alikes of
     # them weigh most) and extra brands to protect, besides the built-in ones.
     "email": {"own_domains": [], "brands": []},
+    # Findings the analyst does not want to count (exceptions.py)
+    "exceptions": [],
 }
 
 MIN_CONCURRENCY, MAX_CONCURRENCY = 1, 8

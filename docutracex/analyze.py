@@ -263,7 +263,8 @@ def _try_7z_archive(run, original: Path, paths: CasePaths, user_pw: str | None, 
         return False
     write_subresult(paths, "archive", arc)
     ran.append("archive")
-    items = [{"path": f, "filename": Path(n).name, "member": n} for f, n in files]
+    light = _package(paths, original, files, ran, run)
+    items = [{"path": f, "filename": Path(n).name, "member": n, "light": f in light} for f, n in files]
     if items:
         nested_res = run("nested: recursive scan of archive entries",
                          lambda: nested.scan_children(items, paths, unlock_ctx={"user": user_pw}))
@@ -271,6 +272,27 @@ def _try_7z_archive(run, original: Path, paths: CasePaths, user_pw: str | None, 
             write_subresult(paths, "nested", nested_res)
             ran.append("nested")
     return True
+
+
+def _package(paths: CasePaths, original: Path, files: list[tuple[str, str]], ran: list[str], run: Any) -> set[str]:
+    """An extension (VS Code, browser) or a package (npm, PyPI): what its manifest says, in ``devpkg.json``. Returns the library
+    files that only need a quick look."""
+    from . import devpkg
+    try:
+        with original.open("rb") as fh:
+            head = fh.read(1 << 20)
+        res = devpkg.read([(n, f) for f, n in files], original.name, head)
+        if not res:
+            return set()
+        res = run(f"package: {res['label']}: manifest, permissions and what runs by itself", lambda: res) or res
+        light = {f for f, n in files if devpkg.light(n, f)}
+    except Exception as exc:  # noqa: BLE001  (its files are analysed all the same)
+        log.warning("package manifest skipped: %s", exc)
+        return set()
+    res["light"] = len(light)
+    write_subresult(paths, "devpkg", res)
+    ran.append("devpkg")
+    return light
 
 
 def _interpreter_findings(arc: dict[str, Any], files: list[tuple[str, str]], where: str) -> None:
@@ -627,7 +649,7 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
         else:
             sem = run("office: semantic parser (metadata, DDE, formulas, hidden sheets)",
                       lambda: office.analyze(original, declared_ext, paths.extracted_dir))
-        if sem is not None:
+        if sem and sem.get("module"):        # without it, the parser failed: the step says why
             module = sem["module"]
             write_subresult(paths, module, sem)
             ran.append(module)
@@ -678,6 +700,8 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
         findings_total += emb_res.get("counts", {}).get("findings", 0)
 
         for extra in _office_extras(run, original, paths, "ooxml", declared_ext, ole_res):
+            if not extra.get("module"):
+                continue                         # that parser failed: its step says why
             write_subresult(paths, extra["module"], extra)
             ran.append(extra["module"])
             findings_total += extra.get("counts", {}).get("findings", 0)
@@ -869,6 +893,8 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
             ran.append("didier")
 
         for extra in _office_extras(run, original, paths, "ole", declared_ext, ole_res):
+            if not extra.get("module"):
+                continue                         # that parser failed: its step says why
             write_subresult(paths, extra["module"], extra)
             ran.append(extra["module"])
             findings_total += extra.get("counts", {}).get("findings", 0)
@@ -965,7 +991,8 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
             ran.append("archive")
             overall_counts["components"] = arc["counts"]["entries"]
             findings_total += arc["counts"]["findings"]
-        items = [{"path": f, "filename": Path(n).name, "member": n} for f, n in files]
+        light = _package(paths, original, files, ran, run)
+        items = [{"path": f, "filename": Path(n).name, "member": n, "light": f in light} for f, n in files]
         if items:
             nested_res = run("nested: recursive scan of archive entries",
                              lambda: nested.scan_children(items, paths, unlock_ctx={"user": user_pw}))
@@ -1271,10 +1298,12 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
         return scripting_fallback and (not fb_langs or lang in fb_langs)
 
     # JavaScript / JScript (PDF /JS, HTML body, attachments, OLE, nested, VBA).
+    # the scripts of an archive were analysed one by one in Nested (and are shown in the code tabs from there): not twice
+    loose = paths.extracted_dir / "_none" if family in ("zip", "7z", "rar", "container") and "nested" in ran else paths.extracted_dir
     if run_scripting:
         js_mods = {m: read_json(paths.subresult(m)) for m in ("pdf", "pdftools", "email", "oletools")}
         js_res = run("javascript: extraction · static analysis · STPyV8 sandbox",
-                     lambda: javascript.analyze(original, paths.extracted_dir,
+                     lambda: javascript.analyze(original, loose,
                                                 {k: v for k, v in js_mods.items() if v},
                                                 fallback=_fb("javascript"), fallback_text=fallback_text))
         if js_res.get("scripts"):
@@ -1292,14 +1321,14 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
                                "powerpoint", "rtf", "email", "shortcut", "msi")}
         code_mods = {k: v for k, v in code_mods.items() if v}
         vbs_res = run("vbscript: extraction · .vbe decode · deobfuscation (XOR loops, Execute) · ViperMonkey emulation",
-                      lambda: vbscript.analyze(original, paths.extracted_dir, code_mods,
+                      lambda: vbscript.analyze(original, loose, code_mods,
                                                    fallback=_fb("vbscript"), fallback_text=fallback_text))
         if vbs_res.get("scripts"):
             write_subresult(paths, "vbscript", vbs_res)
             ran.append("vbscript")
             findings_total += vbs_res.get("counts", {}).get("findings", 0)
         bat_res = run("batch: extraction · caret/set deobfuscation",
-                      lambda: batch.analyze(original, paths.extracted_dir, code_mods,
+                      lambda: batch.analyze(original, loose, code_mods,
                                                  fallback=_fb("batch"), fallback_text=fallback_text))
         if bat_res.get("scripts"):
             write_subresult(paths, "batch", bat_res)
@@ -1308,7 +1337,7 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
         # PowerShell last: it also mines the commands VBScript / batch launch.
         code_mods.update({k: v for k, v in (("vbscript", vbs_res), ("batch", bat_res)) if v.get("scripts")})
         ps_res = run("powershell: extraction · layered deobfuscation",
-                     lambda: powershell.analyze(original, paths.extracted_dir, code_mods,
+                     lambda: powershell.analyze(original, loose, code_mods,
                                                       fallback=_fb("powershell"), fallback_text=fallback_text))
         if ps_res.get("scripts"):
             write_subresult(paths, "powershell", ps_res)
@@ -1316,7 +1345,7 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
             findings_total += ps_res.get("counts", {}).get("findings", 0)
         from .parsers import python as python_parser
         py_res = run("python: .py/.pyc · bytecode reader · behaviour rules",
-                     lambda: python_parser.analyze(original, paths.extracted_dir, code_mods,
+                     lambda: python_parser.analyze(original, loose, code_mods,
                                                           fallback=_fb("python"), fallback_text=fallback_text))
         if py_res.get("scripts"):
             write_subresult(paths, "python", py_res)
@@ -1504,7 +1533,7 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
             if kres.get("tree"):
                 prev = read_json(paths.subresult("nested"))
                 had = bool(prev and prev.get("tree"))
-                merged = nested.merge(prev, kres)
+                merged = nested.merge(prev, kres, next_stage=stage_round > 0)
                 write_subresult(paths, "nested", merged)
                 if "nested" not in ran:
                     ran.append("nested")
@@ -1664,7 +1693,7 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
                                             "counts": {"total": len(consolidated)}})
         # YARA hits count only once the analyst marks them
         from . import marks as marks_mod
-        visible = len(marks_mod.case_findings(paths))
+        visible = len(marks_mod.counted(marks_mod.case_findings(paths)))
         overall_counts["findings"] = visible
         steps[-1]["findings"] = visible
 
@@ -1684,6 +1713,7 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
     summary["modules_run"] = ran
     summary["updated_utc"] = _now()
     write_json(paths.summary, summary)
+    _remember_verdict(paths)
 
     manifest["state"] = state
     manifest["updated_utc"] = _now()
@@ -1756,7 +1786,7 @@ _RERUNNABLE = ("ooxml", "word", "excel", "powerpoint", "oletools", "msoffcrypto"
                "officerules", "vbatools", "vipermonkey", "pdftools", "mailrules", "javascript", "rtf",
                "powershell", "vbscript", "batch", "shortcut", "msi", "python", "java", "onenote", "ml", "c2", "golang", "code", "dotnet")
 # Modules whose findings feed the consolidated view (includes derived ones).
-_COLLECTABLE = _RERUNNABLE + ("nested", "netcheck", "unlock", "archive", "file", "pyinstaller", "domainsim", "rmm",
+_COLLECTABLE = _RERUNNABLE + ("nested", "netcheck", "unlock", "archive", "devpkg", "file", "pyinstaller", "domainsim", "rmm",
                                "memdump", "registry", "qr", "html",
                                "officemalscanner")          # retired: analyses made before 1.414.0
 
@@ -1953,7 +1983,16 @@ def _recompute_derived(paths: CasePaths) -> tuple[int, int]:
     for m in codefiles.annotate(modules, paths):
         write_subresult(paths, m, modules[m])
     from . import marks as marks_mod      # YARA hits count once marked
-    return ioc_result.get("counts", {}).get("total", 0), len(marks_mod.case_findings(paths))
+    return ioc_result.get("counts", {}).get("total", 0), len(marks_mod.counted(marks_mod.case_findings(paths)))
+
+
+def _remember_verdict(paths: CasePaths) -> None:
+    """The level of the verdict, kept in the summary for the list of cases."""
+    from . import verdict
+    try:
+        verdict.remember(paths)
+    except Exception as exc:  # noqa: BLE001  (the case is analysed all the same)
+        log.warning("verdict skipped for %s: %s", paths.root.name, exc)
 
 
 def refresh_derived(paths: CasePaths, module: str) -> dict[str, Any]:
@@ -1970,6 +2009,7 @@ def refresh_derived(paths: CasePaths, module: str) -> dict[str, Any]:
     summary["counts"]["findings"] = findings_total
     summary["updated_utc"] = _now()
     write_json(paths.summary, summary)
+    _remember_verdict(paths)
     manifest = read_json(paths.manifest)
     if manifest is not None:
         manifest.setdefault("analysis", {})["modules_run"] = ran
@@ -2185,6 +2225,7 @@ def _run_module(case_root: Path, module: str) -> dict[str, Any]:
     summary["state"] = state
     summary["updated_utc"] = _now()
     write_json(paths.summary, summary)
+    _remember_verdict(paths)
 
     manifest["state"] = state
     manifest["updated_utc"] = _now()

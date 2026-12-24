@@ -10,6 +10,7 @@ would match half the internet). A distance is a maximum: 2 also catches 1.
 
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 from typing import Any
 
@@ -61,6 +62,29 @@ def max_distance(name: str, th: dict[str, int] | None = None) -> int:
     if n <= th["short_len"]:
         return th["short_dist"]
     return th["long_dist"] if n <= th.get("long_len", DEFAULTS["long_len"]) else th.get("xlong_dist", th["long_dist"])
+
+
+# what the names of deceptive domains put next to a brand
+LURE_WORDS = set("login logon signin sign secure security support account accounts verify verification verificar update actualizar service services servicio servicios "
+                 "mail webmail email online help helpdesk center centre centro billing invoice factura facturas pay payment payments pago pagos id auth oauth sso portal "
+                 "team cloud app apps web my mi get official oficial alert alerts notice notification notifications access acceso seguro seguridad cliente clientes "
+                 "customer care info store shop tienda docs document documents documentos share sharing file files drive storage password reset recovery unlock "
+                 "confirm confirmar user users admin office it corp com net org www ssl server gift card promo free wallet bank banco es us uk eu mx".split())
+
+
+def name_inside(name: str, label: str) -> bool:
+    """Whether ``name`` is a word of ``label``: whole (``name-login``), next to a number or to what such domains add (``securename``), or
+    anywhere when it is long. ``apple`` is not in ``pineapple`` nor in ``applecore``."""
+    if name not in label:
+        return False
+    if len(name) >= 8 or re.search(rf"(?:^|[-_.\d]){re.escape(name)}(?:$|[-_.\d])", label):
+        return True
+    for word in re.split(r"[-_.]", label):
+        if name in word:
+            before, after = re.sub(r"\d+", "", word).split(name, 1) if name in re.sub(r"\d+", "", word) else ("?", "?")
+            if all(not x or x in LURE_WORDS for x in (before, after)):
+                return True
+    return False
 
 
 def embedded_distance(ref: str, text: str, cap: int | None = None) -> int:

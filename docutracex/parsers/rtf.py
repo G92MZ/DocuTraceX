@@ -430,6 +430,13 @@ _FIELD = re.compile(r"^\s*(INCLUDEPICTURE|INCLUDETEXT|LINK|IMPORT|HYPERLINK|DDEA
 _REMOTE = re.compile(r"^(?:https?:|ftp:|file:|\\\\|//)|://", re.IGNORECASE)
 
 
+def _remote(target: str) -> bool:
+    """An address outside this computer (``file:///C:\\...`` is inside)."""
+    from . import office_rules as orules
+    t = target.strip().strip('"')
+    return orules.is_remote_path(t) if re.match(r"(?i)^(?:file:|\\\\|//)", t) else bool(_REMOTE.search(t))
+
+
 def _rules(res: dict[str, Any], declared_ext: str) -> None:
     from . import office_rules as orules
 
@@ -479,7 +486,7 @@ def _rules(res: dict[str, Any], declared_ext: str) -> None:
     tpl = res.get("template") or ""
     if tpl:
         kind = orules._remote_kind(tpl)
-        if _REMOTE.search(tpl) or kind:
+        if _remote(tpl) or kind:
             f.append(_finding("remote_template", "high", "Attached template loaded from a remote location "
                               "(template injection)", "\\*\\template", tpl))
         if kind:
@@ -495,8 +502,8 @@ def _rules(res: dict[str, Any], declared_ext: str) -> None:
         if name in ("DDE", "DDEAUTO"):
             f.append(_finding("dde_field", "high", f"{name} field (runs a command through DDE)", loc, instr))
             continue
-        if name in ("INCLUDEPICTURE", "INCLUDETEXT", "LINK", "IMPORT") and _REMOTE.search(target):
-            sev = "high" if name in ("INCLUDETEXT", "LINK") or target.startswith(("\\\\", "file:")) else "medium"
+        if name in ("INCLUDEPICTURE", "INCLUDETEXT", "LINK", "IMPORT") and _remote(target):
+            sev = "high" if name in ("INCLUDETEXT", "LINK") or orules.is_remote_path(target) else "medium"
             f.append(_finding("remote_field_resource", sev, f"{name} field loads a remote resource", loc, instr))
         kind = orules._remote_kind(target)
         if kind:

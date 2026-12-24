@@ -38,7 +38,7 @@ MAX_SIZE = 64 * 1024 * 1024
 FAMILIES = ("Cobalt Strike", "Metasploit / Meterpreter", "Remcos", "AsyncRAT", "DcRAT", "QuasarRAT",
             "njRAT", "XWorm", "AgentTesla", "NanoCore", "RedLine / META", "Snake Keylogger",
             "Raccoon Stealer v2", "StealC", "Vidar", "Lumma Stealer", "Warzone / AveMaria", "DarkGate", "DarkCloud", "Houdini / WSH RAT",
-            "Brute Ratel C4", "Havoc (Demon)", "Kharon (AdaptixC2)", "Bumblebee", "Pure family", "Sliver", "Merlin", "Mythic (Go agent)",
+            "Brute Ratel C4", "Havoc (Demon)", "Kharon (AdaptixC2)", "Bumblebee", "Pure family", "IceXLoader", "Latrodectus", "GuLoader", "PlugX", "Sliver", "Merlin", "Mythic (Go agent)",
             "Go implant", "macOS stealers (Atomic / MacSync)", "Discord-webhook grabbers", "RMM / remote access")
 
 
@@ -294,6 +294,11 @@ def _scan_worker(path_s: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]
         return [], [], _time.perf_counter() - t0, str(exc)[:200]
 
 
+def _recall(known: dict[str, list[str]]) -> None:
+    from ..dotnet import recall
+    recall(known)
+
+
 def _scan_all(todo: list[tuple[str, Path, str]], prog: Any) -> list[tuple[list[dict[str, Any]], list[dict[str, Any]]]]:
     """(configs, runs) of every object, in order; several worker processes when it
     pays (the extractors are pure Python: threads would share one CPU)."""
@@ -303,7 +308,8 @@ def _scan_all(todo: list[tuple[str, Path, str]], prog: Any) -> list[tuple[list[d
         try:
             from concurrent.futures import ProcessPoolExecutor
             out: list[tuple[list[dict[str, Any]], list[dict[str, Any]]]] = []
-            with ProcessPoolExecutor(max_workers=n) as ex:
+            from ..dotnet import remembered
+            with ProcessPoolExecutor(max_workers=n, initializer=_recall, initargs=(remembered(),)) as ex:
                 for (label, _p, _s), (found, runs, secs, err) in zip(todo, ex.map(_scan_worker, [str(t[1]) for t in todo])):
                     prog.record(label, secs, len(found), err or ", ".join(c["family"] for c in found)[:200])
                     out.append((found, runs))

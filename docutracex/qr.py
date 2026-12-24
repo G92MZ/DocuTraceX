@@ -80,21 +80,42 @@ def read(files: list[Path], timeout: int | None = None) -> dict[str, list[dict[s
     return out
 
 
-def findings(codes: list[dict[str, Any]], where: str, tool: str = "qr") -> list[dict[str, Any]]:
-    """One finding per code: high when it opens a URL (QR phishing), low otherwise."""
+# the tax authorities whose QR goes in every invoice (VeriFactu, TicketBAI, Portugal, Italy…)
+_OFFICIAL = re.compile(r"(?i)^https?://(?:[\w-]+\.)*(?:agenciatributaria\.gob\.es|aeat\.es|gob\.es|euskadi\.eus|gipuzkoa\.eus|araba\.eus|bizkaia\.eus|"
+                       r"batuz\.eus|navarra\.es|gov\.pt|gov\.it|gouv\.fr|bund\.de|europa\.eu)(?:[:/?]|$)")
+_USUAL = re.compile(r"(?i)^https?://(?:play\.google\.com|apps\.apple\.com|itunes\.apple\.com|wa\.me|maps\.app\.goo\.gl|(?:www\.)?google\.[a-z.]+/maps)(?:[/?]|$)")
+
+
+def judge(text: str, bait: bool) -> tuple[str, str]:
+    """(severity, where it leads) of the address in a code. ``bait``: it is the main thing in what the person sees."""
+    from .parsers.pdf_rules import link_kind
+    url = text if "://" in text else f"https://{text}"
+    kind = link_kind(url)
+    if _OFFICIAL.match(url):
+        return "info", "points to a public administration (tax QR of an invoice)"
+    if kind and kind[1] != "low":
+        return "high", kind[2].replace("link", "points", 1)
+    if _USUAL.match(url):
+        return "low", "points to an app store, a map or a chat"
+    return ("high", "points to a website and there is hardly anything else (QR phishing)") if bait else ("medium", "points to a website")
+
+
+def findings(codes: list[dict[str, Any]], where: str, tool: str = "qr", bait: bool = False) -> list[dict[str, Any]]:
+    """One finding per code, graded by where it leads (``judge``); low when it is not an address."""
     out = []
     for c in codes:
         url = bool(_URL.match(c.get("text") or ""))
+        sev, why = judge(c["text"], bait) if url else ("low", "")
         out.append({"tool": tool, "rule": "qr_code_url" if url else "qr_code",
-                    "severity": "high" if url else "low", "location": where,
+                    "severity": sev, "location": where,
                     "detail": f"{c.get('format') or 'QR'} code in {where}"
-                              + (" opens a URL (QR phishing)" if url else ""),
+                              + (f" {why}" if url else ""),
                     "evidence": c.get("text") or "", "attack": "T1566" if url else ""})
     return out
 
 
 def result(codes: list[dict[str, Any]], where: str) -> dict[str, Any]:
     """The ``qr`` sub-result of a case whose file is an image."""
-    f = findings(codes, where)
+    f = findings(codes, where, bait=True)
     return {"module": "qr", "status": "ok_with_findings" if f else "ok", "codes": codes,
             "findings": f, "counts": {"findings": len(f), "codes": len(codes)}}

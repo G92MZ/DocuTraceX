@@ -41,6 +41,8 @@ from pathlib import Path
 from typing import Any
 
 from ..logging_config import get_logger
+from .. import attack_ids
+from . import pe_rules
 
 log = get_logger(__name__)
 
@@ -71,36 +73,6 @@ _CAPA_MAX_RULES = 100000       # every capability
 # the file tail like analyze.py does.
 _PYI_MAGIC = b"MEI\014\013\012\013\016"
 _PYI_TAIL = 4 * 1024 * 1024
-
-_PACKER_SECTIONS = ("upx", "aspack", "petite", "nspack", "mpress", "themida",
-                    "vmp", ".enigma", "pebundle", "mew", "fsg", "molebox")
-
-# Suspicious imports grouped by behaviour → (rule, severity, attack, label).
-_IMPORT_GROUPS: list[tuple[str, str, str, str, tuple[str, ...]]] = [
-    ("pe_inject_imports", "high", "T1055", "process injection APIs",
-     ("virtualalloc", "virtualallocex", "writeprocessmemory", "createremotethread",
-      "ntwritevirtualmemory", "queueuserapc", "setthreadcontext", "virtualprotect",
-      "rtlcreateuserthread", "mapviewofsection", "ntmapviewofsection")),
-    ("pe_net_imports", "high", "T1105", "network / download APIs",
-     ("urldownloadtofile", "internetopen", "internetreadfile", "internetconnect",
-      "winhttpopen", "winhttpsendrequest", "httpsendrequest", "wsastartup", "connect",
-      "send", "recv", "getaddrinfo")),
-    ("pe_exec_imports", "high", "T1106", "process / command execution APIs",
-     ("winexec", "createprocess", "shellexecute", "shellexecuteex", "ntcreateprocess",
-      "system", "_wsystem")),
-    ("pe_dynamic_resolve", "medium", "T1027", "dynamic API resolution",
-     ("loadlibrary", "loadlibraryex", "getprocaddress", "ldrloaddll", "ldrgetprocedureaddress")),
-    ("pe_crypto_imports", "medium", "T1027", "crypto APIs",
-     ("cryptencrypt", "cryptdecrypt", "cryptacquirecontext", "bcryptencrypt", "cryptgenkey")),
-    ("pe_antidebug_imports", "medium", "T1622", "anti-debug / anti-analysis APIs",
-     ("isdebuggerpresent", "checkremotedebuggerpresent", "ntqueryinformationprocess",
-      "ntsetinformationthread", "outputdebugstringa", "debugactiveprocess")),
-    ("pe_persist_imports", "medium", "T1547.001", "persistence / registry APIs",
-     ("regsetvalue", "regsetvalueex", "regcreatekey", "regcreatekeyex")),
-    ("pe_cred_imports", "high", "T1555", "credential-access APIs",
-     ("cryptunprotectdata", "lsaretrieveprivatedata", "credenumerate", "credread")),
-]
-
 
 def _finding(rule: str, severity: str, detail: str, location: str,
              evidence: str = "", attack: str = "") -> dict[str, Any]:
@@ -252,6 +224,7 @@ def analyze(path: Path, rel: str, run_tools: bool = True, unpack_dir: Path | Non
         pe.parse_data_directories(directories=[
             pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"],
             pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_EXPORT"],
+            pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT"],
             pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_RESOURCE"],
             pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_TLS"],
             pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_SECURITY"],
@@ -300,9 +273,10 @@ def analyze(path: Path, rel: str, run_tools: bool = True, unpack_dir: Path | Non
             f.append(_finding("pe_section_wx", "medium",
                 f"section '{name}' is writable AND executable (self-modifying / unpacking)",
                 loc, name, "T1027"))
-        if any(p in name.lower() for p in _PACKER_SECTIONS):
-            f.append(_finding("pe_packer_section", "high",
-                f"packer section name '{name}'", loc, name, "T1027.002"))
+        packer = pe_rules.packer_of(name)
+        if packer and not any(x["rule"] == "pe_packer_section" for x in f):
+            f.append(_finding("pe_packer_section", "medium",
+                f"section '{name}' is named the way {packer} does (packed or protected program)", loc, name, "T1027.002"))
         if s.contains_rva(ep):
             ep_section = name
     item["sections"] = sections
@@ -315,25 +289,27 @@ def analyze(path: Path, rel: str, run_tools: bool = True, unpack_dir: Path | Non
             f"entry point is in section '{ep_section}', not .text (packer/anomaly)", loc, ep_section, "T1027"))
 
     # --- imports ---
-    imported: set[str] = set()
-    dlls: list[str] = []
-    for entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []) or []:
-        dll = (entry.dll or b"").decode("latin-1", "replace")
-        dlls.append(dll)
-        for imp in entry.imports:
-            if imp.name:
-                imported.add(imp.name.decode("latin-1", "replace").lower())
+    dlls = [(entry.dll or b"").decode("latin-1", "replace") for entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []) or []]
+    imported = pe_rules.import_names(pe)
     item["imports_dll"] = dlls
-    item["imports_count"] = len(imported)
-    for rule, sev, attack, label, apis in _IMPORT_GROUPS:
-        hit = sorted({a for a in apis if a in imported})
-        if hit and rule in _ROUTINE and set(hit) <= _ROUTINE[rule]:
-            sev = "low"          # what every C / C++ runtime imports: context, not a lead
-            f.append(_finding(rule, sev, f"{label}: {', '.join(hit[:8])}", loc, ", ".join(hit[:20]), attack))
+    item["imports_count"] = sum(len(entry.imports) for entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []) or [])
+    for rule, sev, attack, label, apis in pe_rules.by_imports(imported):
+        f.append(_finding(rule, sev, f"{label}: {', '.join(apis[:8])}", loc, ", ".join(apis[:20]), attack))
+    dotnet = bool(pe.OPTIONAL_HEADER.DATA_DIRECTORY[14].VirtualAddress) if len(pe.OPTIONAL_HEADER.DATA_DIRECTORY) > 14 else False
+    signed = bool(pe.OPTIONAL_HEADER.DATA_DIRECTORY[4].VirtualAddress)
+    for rule, sev, attack, detail, ev in pe_rules.structure(pe, imported, size, dotnet=dotnet, signed=signed):
+        f.append(_finding(rule, sev, detail, loc, ev, attack))
+    disguise = pe_rules.disguised_name(Path(rel).name)
+    if disguise:
+        f.append(_finding("pe_disguised_name", "high", disguise[0], loc, Path(rel).name, disguise[1]))
     if not imported and not is_dll:
         f.append(_finding("pe_no_imports", "medium",
             "no readable imports (packed, or imports resolved dynamically / shellcode stub)",
             loc, "", "T1027.002"))
+    try:
+        pe_rules.commands(blob, lambda rule, sev, detail, ev: f.append(_finding(rule, sev, detail, loc, ev)))
+    except Exception as exc:  # noqa: BLE001
+        log.debug("commands of %s: %s", rel, exc)
 
     # --- exports (DLL) ---
     exp = getattr(pe, "DIRECTORY_ENTRY_EXPORT", None)
@@ -347,7 +323,7 @@ def analyze(path: Path, rel: str, run_tools: bool = True, unpack_dir: Path | Non
     # --- TLS callbacks ---
     tls = getattr(pe, "DIRECTORY_ENTRY_TLS", None)
     if tls is not None and getattr(tls.struct, "AddressOfCallBacks", 0):
-        f.append(_finding("pe_tls_callback", "medium",
+        f.append(_finding("pe_tls_callback", "low",
             "TLS callback(s) present — code runs before the entry point (anti-debug/early exec)",
             loc, "", "T1574"))
 
@@ -435,9 +411,16 @@ def analyze(path: Path, rel: str, run_tools: bool = True, unpack_dir: Path | Non
                 "an embedded PE (MZ) was found in a resource — likely a dropper carrying a payload"
                 + (" (signed, but the signature could not be verified)" if item["signed"] else ""),
                 loc, "", "T1027.009"))
-    for p in lf.get("pdb") or []:
+    projects = [p for p in lf.get("pdb") or [] if p.get("path")]
+    if not projects:                                        # the debug entry was removed and the path stayed behind
+        projects = [{"path": m[0].decode("latin-1")} for m in re.finditer(rb"[A-Za-z]:\\[\x20-\x7e]{3,200}?\.pdb(?![\w.])", blob)][:3]
+    for p in projects:
         if p.get("path"):
             strings_for_ioc.append(p["path"])
+            word = pe_rules.pdb_words(p["path"])
+            if word:
+                f.append(_finding("pe_pdb_words", "high", f"the project it was built from says what it is ('{word}')",
+                                  loc, p["path"], "T1587.001"))
 
     # --- binary padding (T1027.001): strip the junk first; the real binary is
     # a nested child where the whole pipeline (unpack, FLOSS, capa…) runs.
@@ -624,12 +607,6 @@ def overlay_parts(overlay: int, size: int, cert_off: int, cert_size: int) -> tup
 
 
 # Imports every C / C++ runtime brings in: alone they are no lead.
-_ROUTINE: dict[str, set[str]] = {
-    "pe_dynamic_resolve": {"loadlibrary", "loadlibraryex", "getprocaddress"},
-    "pe_antidebug_imports": {"isdebuggerpresent", "outputdebugstringa"},
-}
-
-
 def _reproducible(pe: Any) -> bool:
     """A reproducible / deterministic build (debug entry IMAGE_DEBUG_TYPE_REPRO):
     the linker writes a hash where the compile timestamp would be."""
@@ -656,8 +633,8 @@ def _same_name(orig: str, name: str) -> bool:
     """OriginalFilename vs the file's name, tolerant of what extraction does to names:
     a prefix (resource namespace, ``<sha>_``), a cut from either end, another extension."""
     o, n = orig.lower().strip(), name.lower().strip()
-    if o == n or n.endswith(o) or o.endswith(n):
-        return True
+    if o == n or n.endswith(o) or o.endswith(n) or re.fullmatch(r"(?:[0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{64})", Path(n).stem):
+        return True                      # (a file called by its hash was renamed by whoever collected it)
     so, sn = Path(o).stem, Path(n).stem
     return len(so) >= 4 and (so in n or (len(sn) >= 6 and sn in so))
 
@@ -1454,7 +1431,7 @@ def _run_capa(path: Path, cancel: Any = None) -> dict[str, Any]:
         if (meta.get("lib") or meta.get("is_subscope_rule")
                 or meta.get("capa/subscope-rule")):
             continue  # helper rules, not capabilities
-        attack = [{"id": a.get("id", ""), "tactic": a.get("tactic", ""),
+        attack = [{"id": attack_ids.current(a.get("id", "")), "tactic": a.get("tactic", ""),
                    "technique": a.get("technique", ""), "subtechnique": a.get("subtechnique", "")}
                   for a in (meta.get("attack") or meta.get("att&ck") or []) if isinstance(a, dict)]
         mbc = [m.get("id", "") for m in (meta.get("mbc") or []) if isinstance(m, dict)]

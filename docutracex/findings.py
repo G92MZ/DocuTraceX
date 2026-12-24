@@ -18,7 +18,7 @@ from __future__ import annotations
 import hashlib
 from typing import Any
 
-# anomaly kind -> severity (OOXML engine anomalies have no severity of their own)
+# anomaly kind -> severity (when the OOXML engine does not give one)
 _ANOMALY_SEVERITY = {
     "external_relationship": "high",
     "broken_relationship_target": "medium",
@@ -66,7 +66,7 @@ def consolidate(modules: dict[str, Any]) -> list[dict[str, Any]]:
     if ooxml:
         for a in ooxml.get("anomalies", []) or []:
             kind = a.get("kind", "")
-            _add(out, _ANOMALY_SEVERITY.get(kind, "medium"), "ooxml", kind,
+            _add(out, a.get("severity") or _ANOMALY_SEVERITY.get(kind, "medium"), "ooxml", kind,
                  a.get("detail") or a.get("target") or "",
                  a.get("part") or a.get("rels_file") or a.get("target") or "")
 
@@ -86,7 +86,7 @@ def consolidate(modules: dict[str, Any]) -> list[dict[str, Any]]:
                  f.get("rule", ""), f.get("detail", ""), f.get("location", ""),
                  f.get("evidence", ""))
 
-    for mod_name, source in (("unlock", "unlock"), ("archive", "archive"),
+    for mod_name, source in (("unlock", "unlock"), ("archive", "archive"), ("devpkg", "devpkg"),
                              ("msoffcrypto", "msoffcrypto"), ("xlmdeobf", "xlmdeobf"),
                              ("embedscan", "embedscan"), ("officemalscanner", "officemalscanner"),
                              ("pdf", "pdf"), ("nested", "nested"), ("yara", "yara"), ("ml", "ml"), ("c2", "c2"), ("golang", "golang"), ("code", "code"), ("dotnet", "dotnet"),

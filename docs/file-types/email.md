@@ -20,7 +20,7 @@ each analysed with its own family's tools, many levels deep.
 
 ## Tabs
 
-??? abstract "Verdict — why this email is suspicious, signal by signal"
+??? abstract "E-mail verdict — why this email is suspicious, signal by signal"
 
     A score built from every email signal, with the thresholds that turn it into *clean*,
     *suspicious*, *phishing* or *malicious*. Each signal says what raised it and how much, so the

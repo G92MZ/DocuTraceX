@@ -45,8 +45,10 @@ _HTML_EXT = {".hta", ".htm", ".html", ".wsf", ".wsc", ".sct", ".mht", ".mhtml"}
 
 # A VBScript custom action of an MSI reads and sets the installer's properties through Session.
 _MSI_CA = re.compile(r"(?i)\bSession\.(?:Property|Installer|TargetPath|SourcePath|Database|Message|Mode)\b")
-_CA_STAYS_HIGH = re.compile(r"download|url|http|base64|b64|encod|xor|iex|webclient|xmlhttp|adodb|shellcode|inject|"
-                            r"payload|dropper|amsi|defender|disable|ransom|exfil")
+# What installers do through one: registry values, services, tasks, programs started. Any other high rule stays high.
+_CA_ORDINARY = {"vbs_exec", "vbs_shell", "vbs_activex", "vbs_file", "vbs_lolbin", "wsh_run_key", "cmd_autostart",
+                "cmd_service_loose", "cmd_task_loose", "cmd_startup_folder", "cmd_wmi_process", "cmd_open_command", "cmd_com_hijack",
+                "cmd_lolbin_proxy", "cmd_firewall_rule"}
 
 def _finding(rule: str, severity: str, detail: str, location: str, evidence: str = "") -> dict:
     return {"tool": "vbscript", "rule": rule, "severity": severity, "detail": detail,
@@ -619,9 +621,9 @@ def analyze(original: Path, extracted_dir: Path, modules: dict[str, Any],
 
         if _MSI_CA.search(code):
             # a Windows Installer custom action (it talks to the MSI Session): COM objects, WMI and
-            # registry writes are what installers do; only a download / decode / external payload stays high
+            # registry writes are what installers do; what steals, downloads or turns the defences off stays high
             for h in hits:
-                if h["severity"] == "high" and not _CA_STAYS_HIGH.search(h["rule"]):
+                if h["severity"] == "high" and h["rule"] in _CA_ORDINARY:
                     h["severity"] = "medium"
                     h["label"] = h["label"] + " (installer custom action: Session object)"
         by_rule: dict[str, list[dict[str, Any]]] = {}
@@ -636,7 +638,7 @@ def analyze(original: Path, extracted_dir: Path, modules: dict[str, Any],
                                             f"[{it['origin']}] {chain['label']}", loc, chain["detail"]))
         if deob["changed"]:
             methods = ", ".join(deob["methods"]) or "static decoding"
-            res["findings"].append(_finding("vbs_deobfuscated", "medium",
+            res["findings"].append(_finding("vbs_deobfuscated", "info",
                                             f"[{it['origin']}] VBScript deobfuscated before analysis ({methods})",
                                             loc, (code[:600] or "").strip()))
     _vba_project(res, original, modules)
