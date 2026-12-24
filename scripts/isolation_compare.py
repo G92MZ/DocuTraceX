@@ -59,7 +59,7 @@ def _same(module: str, v: Any) -> Any:
         if module == "pdftools" and "output" in v and "peepdf" in str(v.get("command")):
             v = {k: x for k, x in v.items() if k != "output"}
         if module == "summary":
-            v = {k: x for k, x in v.items() if k not in ("counts", "iocs", "slowest_tool")}
+            v = {k: x for k, x in v.items() if k not in ("counts", "iocs", "slowest_tool", "note")}
         elif module == "vipermonkey":
             v = {k: x for k, x in v.items() if not k.startswith("stderr")}
         elif module == "iocs":
@@ -72,6 +72,7 @@ def _same(module: str, v: Any) -> Any:
         v = [x for x in v if not (isinstance(x, dict) and (
             (x.get("type") == "filepath" and re.search("TMP|CASE", str(x.get("value"))))
             or x.get("text") in ("network", "file_system") or "BehaviorId" in str(x.get("context")) or x.get("type") == "hash_like"
+            or "TIMEOUT /?" in str(x.get("value"))                             # how ViperMonkey complains, whole or cut
             or str(x.get("location")).endswith(("tool/stderr", "mraptor/output"))))]
         return [_same(module, x) for x in v]
     if isinstance(v, str) and "BehaviorId" in v:
