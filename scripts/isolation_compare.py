@@ -236,7 +236,7 @@ def _code_checks(name: str, root: Path, f: Path) -> list[tuple[str, Any]]:
     analyze.run_analysis(root)
     out: list[tuple[str, Any]] = []
     for r in sorted((root / "code").glob("*.json")):
-        m = re.fullmatch(r"([0-9a-f]{64})\.(\w+)\.json", r.name)
+        m = re.fullmatch(r"([0-9a-f]{64})\.(go|native)\.json", r.name)
         at = code.locate(root, f, [], m[1]) if m else None
         fns = [x["addr"] for x in (code.load(root, m[1], m[2]) or {}).get("functions") or [] if x.get("user")][:2] if m and at else []
         if fns:
