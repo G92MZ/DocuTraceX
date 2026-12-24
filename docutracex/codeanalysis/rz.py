@@ -57,6 +57,11 @@ def env(exe: Path) -> dict[str, str]:
         e["DYLD_LIBRARY_PATH"] = lib + os.pathsep + e.get("DYLD_LIBRARY_PATH", "")
     else:
         e["PATH"] = str(exe.parent) + os.pathsep + e.get("PATH", "")
+        from .. import isolation
+        if isolation.inside():                         # it asks Windows where it is, which a container may not
+            for name, sub in (("RZ_LIB_PLUGINS", "lib/rizin/plugins"), ("RZ_SIGDB", "share/rizin/sigdb"), ("RZ_SIGDB", "share/sigdb")):
+                if (pre / sub).is_dir():
+                    e[name] = str(pre / sub)
     e.pop("RZ_RCFILE", None)
     e["RZ_NORC"] = "1"
     return e

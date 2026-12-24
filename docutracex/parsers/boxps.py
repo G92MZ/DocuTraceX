@@ -17,13 +17,14 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
 import shutil
 import tempfile
 from pathlib import Path
 from typing import Any
 
-from .. import toolrun
+from .. import isolation, toolrun
 from ..config import settings
 from ..logging_config import get_logger
 from ..config import tmo
@@ -155,11 +156,20 @@ def analyze(code: str, location: str = "powershell") -> dict[str, Any]:
         infile = work / "in.ps1"
         outdir = work / "out"
         infile.write_text(code, encoding="utf-8")
+        opts = {"POWERSHELL_TELEMETRY_OPTOUT": "1", "POWERSHELL_UPDATECHECK": "Off"}
+        there = work
+        if isolation.inside():
+            moved = [isolation.on_drive(p) for p in (Path(pwsh), Path(box), work)]
+            if None in moved:
+                result["error"] = "PowerShell has no drive to work on in the isolated analysis"
+                return result
+            pwsh, box, there = moved
+            opts["PATH"] = str(pwsh.parent) + os.pathsep + os.environ.get("PATH", "")
         rec = toolrun.run(
             [str(pwsh), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(box),
-             "-InFile", str(infile), "-OutDir", str(outdir)],
-            f"box-ps {location}", timeout=PROCESS_TIMEOUT, cwd=work,          # it writes where it is started
-            extra_env={"POWERSHELL_TELEMETRY_OPTOUT": "1", "POWERSHELL_UPDATECHECK": "Off"})
+             "-InFile", str(there / infile.name), "-OutDir", str(there / outdir.name)],
+            f"box-ps {location}", timeout=PROCESS_TIMEOUT, cwd=there,         # it writes where it is started
+            extra_env=opts)
         result["tool"] = rec
         report = _load_report(outdir) if outdir.is_dir() else _unfinished(work)
         if rec.get("timed_out"):

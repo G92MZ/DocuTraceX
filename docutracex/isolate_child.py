@@ -45,21 +45,3 @@ def enter() -> None:
     old = mc.arbitrary_address
     mc.arbitrary_address = lambda family: (rf"\\.\pipe\LOCAL\dtx-{os.getpid()}-{next(n)}-{os.urandom(6).hex()}"  # type: ignore[assignment]
                                            if family == "AF_PIPE" else old(family))
-
-
-def asyncio_pipes() -> None:
-    """The same for asyncio's pipes (Playwright): before it starts a process."""
-    if os.name != "nt" or not os.environ.get("DOCUTRACEX_ISOLATED"):
-        return
-    import _winapi
-    import asyncio.windows_utils as wu
-
-    class Winapi:
-        """``_winapi`` with the pipes under the name a container may use."""
-
-        def __getattr__(self, name: str):  # noqa: ANN204
-            f = getattr(_winapi, name)
-            if name not in ("CreateNamedPipe", "CreateFile"):
-                return f
-            return lambda path, *a: f(path.replace("\\\\.\\pipe\\python", "\\\\.\\pipe\\LOCAL\\python"), *a)
-    wu._winapi = Winapi()  # type: ignore[attr-defined]

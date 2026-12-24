@@ -170,6 +170,39 @@ def test_the_desk_answers_one_question_about_its_own_case(case: Path, tmp_path: 
         desk.close()
 
 
+def test_the_desk_starts_kuna_only_with_the_options_it_knows(case: Path, tmp_path: Path, monkeypatch) -> None:
+    from docutracex.codeanalysis import kuna
+    ok = ["decompile-all", "--json", "--omit", "line_mappings,types", "--max-fn-seconds", "30", "--addr", "0x401000", "--deobfuscate", "devirtualize"]
+    assert kuna._valid(ok) and kuna._valid(["decompile-project", "--max-fn-seconds", "30"])
+    for bad in (["decompile-all", "-o", "x"], ["decompile-all", "--addr"], ["decompile-all", "--addr", "0x1 --json"], ["fid"], [], "decompile-all",
+                ["decompile-all", "--decomp-dbg", "a"], ["decompile-project", "--addr", "0x1"], ["decompile-all", "other.exe"], ["decompile-all", 7]):
+        assert not kuna._valid(bad), bad
+    tool = tmp_path / "kuna.py"
+    tool.write_text("import sys, os\nprint('|'.join(os.path.basename(a) for a in sys.argv[1:]))\n"
+                    "if '-o' in sys.argv: open(os.path.join(sys.argv[-1], 'a.c'), 'w').write('int main;')\n")
+    root = case.resolve()
+    (root / "a.exe").write_bytes(b"MZ")
+    run = tmp_path / "run"
+    for d in ("tmp", "ask", "answers"):
+        (run / d).mkdir(parents=True)
+    from docutracex import proctools
+    start = proctools.run_bounded
+    monkeypatch.setattr(kuna, "executable", lambda: Path(sys.executable))
+    monkeypatch.setattr(kuna, "_dir", lambda: tmp_path)
+    monkeypatch.setattr(proctools, "run_bounded", lambda cmd, *a, **k: start([cmd[0], str(tool), *cmd[1:]], *a, **k))
+    desk = isolation.Desk(run, root)
+    try:
+        monkeypatch.setenv(isolation.ENV, str(root))
+        monkeypatch.setenv(isolation.ENV_DESK, str(run))
+        r = kuna._run(["decompile-all", str(root / "a.exe"), "--json"], 30)
+        assert r is not None and r.returncode == 0 and r.stdout.strip() == "decompile-all|a.exe|--json"
+        r = kuna._run(["decompile-project", str(root / "a.exe"), "-o", str(tmp_path / "out"), "--max-fn-seconds", "5"], 30)
+        assert r is not None and (tmp_path / "out" / "a.c").read_text() == "int main;"
+        assert kuna._run(["decompile-all", str(tmp_path / "kuna.py"), "--json"], 30) is None          # not of its case
+    finally:
+        desk.close()
+
+
 @win
 def test_a_program_inside(case: Path) -> None:
     """Exit code, output, its own case and not another's, no secret in its environment, processes and pools inside."""

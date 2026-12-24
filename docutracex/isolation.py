@@ -23,6 +23,7 @@ service reads it (:func:`sweep`), and pickles of the tools stay in the case, for
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import json
 import os
 import re
@@ -46,6 +47,7 @@ log = get_logger(__name__)
 MODES = ("on", "required", "off")
 ENV = "DOCUTRACEX_ISOLATED"            # set inside: the case's folder
 ENV_TMP = "DOCUTRACEX_ISOLATED_TMP"    # Windows points TEMP at a folder of the container that does not exist
+ENV_DRIVE = "DOCUTRACEX_ISOLATED_DRIVE"
 ENV_DESK = "DOCUTRACEX_ISOLATED_DESK"  # where it asks for what only the system can say: Desk
 FAILED, RC_FAILED = launcher.FAILED, launcher.RC_FAILED
 APP_READ = "docutracexAppRead"         # the capability that opens the app's folders
@@ -197,6 +199,73 @@ def forget_old() -> int:
     return len(old)
 
 
+def _work_dir() -> Path:
+    """The folder of one run. In the app's, for :class:`_Drive`; each container is let into its own only."""
+    base = APP_ROOT / ".isolation"
+    try:
+        if not base.is_dir():
+            base.mkdir()
+        _icacls(base, "/grant", f"*{launcher.capability_sid(APP_READ)}:(RA,X,S)")       # that it exists, not what it holds
+        return Path(tempfile.mkdtemp(prefix="run-", dir=base)).resolve()
+    except OSError:
+        return Path(tempfile.mkdtemp(prefix="dtx-iso-")).resolve()
+
+
+class _Drive:
+    """A letter for the app's folder while something is analysed. PowerShell works only on drives whose root it can look at,
+    and the root of the disk is not the container's to look at: on this one it finds itself, box-ps and its work."""
+
+    def __init__(self) -> None:
+        self.users, self.root = 0, ""
+
+    def _define(self, flags: int, letter: str) -> bool:
+        k = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+        return bool(k.DefineDosDeviceW(ctypes.c_uint32(flags), ctypes.c_wchar_p(letter), ctypes.c_wchar_p("\\??\\" + str(APP_ROOT))))
+
+    def take(self) -> str:
+        """``X:\\``, or nothing when there is no letter to give."""
+        with _LOCK:
+            self.users += 1
+            if self.root and os.path.isdir(self.root + "docutracex"):
+                return self.root
+            self.root = ""
+            if str(APP_ROOT).startswith("\\\\"):
+                return ""
+            used = ctypes.WinDLL("kernel32").GetLogicalDrives()  # type: ignore[attr-defined]
+            for c in "YXWVUTSRQPONMLKJIHG":
+                if not used >> (ord(c) - 65) & 1 and self._define(0x9, f"{c}:"):         # raw path, and without telling every window
+                    self.root = f"{c}:\\"
+                    break
+            return self.root
+
+    def leave(self) -> None:
+        with _LOCK:
+            self.users = max(0, self.users - 1)
+            if self.root and not self.users:
+                self._define(0xF, self.root[:2])                   # that one definition, and no other of the letter
+                self.root = ""
+
+    def forget_old(self) -> None:
+        """Letters a closed app left."""
+        k = ctypes.WinDLL("kernel32")  # type: ignore[attr-defined]
+        for c in "YXWVUTSRQPONMLKJIHG":
+            b = ctypes.create_unicode_buffer(4096)
+            if k.QueryDosDeviceW(ctypes.c_wchar_p(f"{c}:"), b, 4000) and b.value.lower() == ("\\??\\" + str(APP_ROOT)).lower() and not self.users:
+                self._define(0xF, f"{c}:")
+
+
+_DRIVE = _Drive()
+
+
+def on_drive(path: Path) -> Path | None:
+    """Inside: ``path``, one of the app's folder, on its letter (:class:`_Drive`)."""
+    root = os.environ.get(ENV_DRIVE)
+    try:
+        return Path(root) / Path(path).relative_to(APP_ROOT) if root else None
+    except ValueError:
+        return None
+
+
 class Run:
     """What one isolated process needs. ``cmd`` and ``env`` are ready to start; :meth:`close` removes the rest."""
 
@@ -206,7 +275,8 @@ class Run:
         open_case(case_root)
         seed(case_root)
         self.case_root = case_root
-        self.dir = Path(tempfile.mkdtemp(prefix="dtx-iso-")).resolve()
+        self.dir = _work_dir()
+        self._drive = False
         self.name = name = container_name(case_root)
         self._registered = False
         self._desk: Desk | None = None
@@ -228,6 +298,8 @@ class Run:
             raise
         e = {k: v for k, v in (env if env is not None else os.environ).items() if not any(s in k.upper() for s in _SECRET_ENV)}
         tmp = str(self.dir / "tmp")
+        self._drive = True
+        e[ENV_DRIVE] = _DRIVE.take()
         e.update({ENV: str(case_root), ENV_TMP: tmp, ENV_DESK: str(self.dir), "TEMP": tmp, "TMP": tmp, "DOCUTRACEX_CONFIG_DIR": str(self.dir / "config"),
                   "DOTNET_EnableDiagnostics": "0", "DOTNET_CLI_HOME": tmp, "POWERSHELL_TELEMETRY_OPTOUT": "1",
                   # Node looks at every folder above its script, and those are not the container's to look at
@@ -239,6 +311,9 @@ class Run:
     def close(self) -> None:
         if self._desk:
             self._desk.close()
+        if self._drive:
+            self._drive = False
+            _DRIVE.leave()
         if self._registered:
             self._registered = False
             _profile(self.name, False)
@@ -250,18 +325,23 @@ class Run:
 
 
 class Desk:
-    """The one thing a container asks outside: what Windows says of the signature of a file of its case. That is checked
-    against the system's catalogs and, for revoked certificates, online, and a container has neither.
+    """What a container asks outside, because Windows does not let it work inside:
 
-    It leaves ``ask/<id>.json`` and reads ``answers/<id>.json``, a folder it cannot write in. What it asks is untrusted: one
-    fixed question about a regular file in its own case or temporary folder, reached through no link."""
+    - ``signature``: what Windows says of a file's signature. It is checked against the system's catalogs and online.
+    - ``shot``: the picture of a page. Chromium cannot start in there; outside it does with its own sandbox, scripts off and
+      no request allowed.
+    - ``kuna``: the decompiler, a program that asks Windows for the full path of its file, which no container may. With a
+      memory limit.
+
+    It leaves ``ask/<id>.json`` and reads ``answers/<id>.json``, a folder it cannot write in. What it asks is untrusted: only
+    these, with arguments of a fixed form, about a regular file in its own case or temporary folder, reached through no link."""
 
     MAX, EVERY_S = 2000, 0.15
     _ID = re.compile(r"[0-9a-f]{16}\.json")
 
     def __init__(self, run_dir: Path, case_root: Path) -> None:
         self.dir, self.roots = run_dir, (case_root, run_dir / "tmp")
-        self._stop = threading.Event()
+        self._stop, self._few = threading.Event(), threading.Semaphore(3)
         threading.Thread(target=self._serve, name="dtx-isolation-desk", daemon=True).start()
 
     def close(self) -> None:
@@ -286,14 +366,23 @@ class Desk:
         except OSError:
             return None
 
-    def answer(self, q: Any) -> dict[str, Any] | None:
-        if not isinstance(q, dict) or q.get("what") != "signature":
+    def answer(self, q: Any, name: str = "") -> dict[str, Any] | None:
+        f = self.file(q.get("file")) if isinstance(q, dict) and q.get("what") in ("signature", "shot", "kuna") else None
+        if f is None:
             return None
-        f, digest = self.file(q.get("file")), q.get("digest")
-        if f is None or not isinstance(digest, str) or not re.fullmatch(r"[\w. -]{0,40}", digest):
-            return None
-        from .parsers import authenticode
-        return authenticode.verify(f, content_digest_algorithm=digest)
+        if q["what"] == "signature":
+            digest = q.get("digest")
+            if not isinstance(digest, str) or not re.fullmatch(r"[\w. -]{0,40}", digest):
+                return None
+            from .parsers import authenticode
+            return authenticode.verify(f, content_digest_algorithm=digest)
+        if q["what"] == "shot":
+            from .netcheck import _shot
+            out = self.dir / "answers" / (name.partition(".")[0] + ".png")
+            res = _shot("offline", str(f), out, sandbox=True)
+            return {"ok": bool(res.get("ok")), "error": str(res.get("error") or "")[:300], "picture": out.name if res.get("ok") else ""}
+        from .codeanalysis import kuna
+        return kuna.for_container(f, q.get("args"), q.get("seconds"), self._stop)
 
     def _serve(self) -> None:
         done: set[str] = set()
@@ -305,15 +394,22 @@ class Desk:
                     if name in done or not self._ID.fullmatch(name):
                         continue
                     done.add(name)
-                    res = None
-                    try:
-                        with open(self.dir / "ask" / name, encoding="utf-8") as fh:
-                            res = self.answer(json.loads(fh.read(10_000)))
-                    except Exception as exc:  # noqa: BLE001 - whatever it wrote there
-                        log.warning("isolation: a question that could not be answered: %s", type(exc).__name__)
-                    tmp = self.dir / "answers" / (name + ".part")
-                    tmp.write_text(json.dumps(res), encoding="utf-8")
-                    os.replace(tmp, self.dir / "answers" / name)
+                    threading.Thread(target=self._one, args=(name,), name="dtx-isolation-answer", daemon=True).start()
+
+    def _one(self, name: str) -> None:
+        with self._few:
+            if self._stop.is_set():
+                return
+            res = None
+            try:
+                with open(self.dir / "ask" / name, encoding="utf-8") as fh:
+                    res = self.answer(json.loads(fh.read(20_000)), name)
+            except Exception as exc:  # noqa: BLE001 - whatever it wrote there
+                log.warning("isolation: a question that could not be answered: %s", type(exc).__name__)
+            with contextlib.suppress(OSError):                     # its run may have ended
+                tmp = self.dir / "answers" / (name + ".part")
+                tmp.write_text(json.dumps(res), encoding="utf-8")
+                os.replace(tmp, self.dir / "answers" / name)
 
 
 def ask(what: str, timeout: float = 30, **q: Any) -> dict[str, Any] | None:
@@ -335,6 +431,13 @@ def ask(what: str, timeout: float = 30, **q: Any) -> dict[str, Any] | None:
     except (OSError, ValueError) as exc:
         log.warning("isolation: no answer about %s: %s", what, exc)
     return None
+
+
+def answered(name: Any) -> Path | None:
+    """Inside: a file the :class:`Desk` left with its answer."""
+    d = os.environ.get(ENV_DESK)
+    p = Path(d) / "answers" / str(name) if d and re.fullmatch(r"[0-9a-f]{16}\.png", str(name)) else None
+    return p if p and p.is_file() else None
 
 
 def _writable(f: Any, p: str, _e: Any) -> None:
@@ -640,6 +743,9 @@ def on_start() -> None:
     if supported():
         with contextlib.suppress(OSError):
             forget_old()
+            _DRIVE.forget_old()
+            for d in (APP_ROOT / ".isolation").glob("run-*") if not _USERS else ():
+                shutil.rmtree(d, ignore_errors=True)
         if mode() != "off":
             check()
 

@@ -67,6 +67,8 @@ def _fallback_executable() -> str | None:
 
 
 def _launch(p, proxy):
+    if os.environ.get("DOCUTRACEX_SHOT_SANDBOX"):          # for an isolated analysis: with its own sandbox, or not at all
+        return p.chromium.launch(proxy=proxy, chromium_sandbox=True)
     try:
         return p.chromium.launch(proxy=proxy)
     except Exception:
@@ -77,8 +79,6 @@ def _launch(p, proxy):
 
 
 def main(argv: list[str]) -> int:
-    from .. import isolate_child
-    isolate_child.asyncio_pipes()
     from playwright.sync_api import sync_playwright
 
     mode, target, out = argv[0], argv[1], argv[2]

@@ -72,17 +72,22 @@ def group() -> dict[str, Any]:
 
 
 def run_bounded(cmd: list[str], timeout: int | None, cwd: Path | None = None,
-                env: dict[str, str] | None = None, cancel: Any = None) -> dict[str, Any]:
+                env: dict[str, str] | None = None, cancel: Any = None, limits: Any = None) -> dict[str, Any]:
     """Run ``cmd`` with a hard ``timeout`` (seconds; None: no limit). ``cancel`` (a
     threading.Event) stops it at any time, killing the tree like a timeout
-    (``cancelled`` in the record). See the module docstring."""
+    (``cancelled`` in the record). ``limits`` (:class:`docutracex.limits.Limits`): what the system holds it to. See the module docstring."""
     t0 = time.perf_counter()
     rec: dict[str, Any] = {"rc": None, "out": "", "err": "", "timed_out": False}
     kw = group()
     with tempfile.TemporaryFile() as fo, tempfile.TemporaryFile() as fe:
         try:
-            proc = subprocess.Popen(cmd, stdout=fo, stderr=fe, stdin=subprocess.DEVNULL,
-                                    cwd=str(cwd) if cwd else None, env=env, **kw)
+            opts = dict(stdout=fo, stderr=fe, stdin=subprocess.DEVNULL, cwd=str(cwd) if cwd else None, env=env, **kw)
+            if limits is not None:
+                from .limits import spawn
+                held = spawn(cmd, limits, **opts)
+                proc = held.proc
+            else:
+                held, proc = None, subprocess.Popen(cmd, **opts)
         except Exception as exc:  # noqa: BLE001
             rec["error"] = str(exc)
             rec["duration_s"] = round(time.perf_counter() - t0, 2)
@@ -112,6 +117,8 @@ def run_bounded(cmd: list[str], timeout: int | None, cwd: Path | None = None,
         except Exception as exc:  # noqa: BLE001
             rec["error"] = str(exc)
             kill_tree(proc)
+        if held is not None:
+            held.close()
         rec["out"] = _read(fo, _OUT_CAP)
         rec["err"] = _read(fe, 1024 * 1024)[-4000:]
     rec["duration_s"] = round(time.perf_counter() - t0, 2)
