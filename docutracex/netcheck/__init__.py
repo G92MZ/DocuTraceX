@@ -138,7 +138,10 @@ def _shot(mode: str, target: str, out: Path, proxy: str | None = None, ua: str |
 
     from . import http as _http
     strict = "strict" if getattr(_http, "_STRICT_DEFAULT", False) else ""
-    cmd = [sys.executable, "-m", "docutracex.netcheck.shot", mode, target, str(out), proxy or "", ua or "", strict]
+    # asked for by an isolated analysis, this is the web service: Chromium's driver is in the portable Python
+    from ..config import settings
+    python = str(settings.portable_python() or sys.executable) if sandbox else sys.executable
+    cmd = [python, "-m", "docutracex.netcheck.shot", mode, target, str(out), proxy or "", ua or "", strict]
     env = {**native.subprocess_env(), **{k: v for k, v in shot.env().items() if k == "PLAYWRIGHT_BROWSERS_PATH"}}
     root = str(Path(__file__).resolve().parents[2])
     if sandbox:

@@ -192,6 +192,15 @@ Windows uses for its Store apps):
 There is nothing to install and no administrator rights are needed. The first start after installing or updating takes
 a little longer: DocuTraceX adds to the permissions of its own folders an entry that lets the containers read them.
 
+Three things cannot work in there, and DocuTraceX does them outside, on request and always in the same way:
+
+- **the signature of a program**, which Windows checks against its catalogs and online;
+- **the picture of an HTML page**, that Chromium draws in its own sandbox, with scripts off and no request allowed;
+- **the Kuna decompiler**, with a memory limit and only two of its commands.
+
+While a case is analysed, a drive letter (`Y:` or the next free one) points to DocuTraceX's folder: PowerShell needs one to
+start in the container. It goes away with the last analysis.
+
 **Settings → Isolation** says if it works on this computer (it starts a container and tries), and has three modes:
 
 - **On** (default): a case that cannot be isolated is analysed as before, and the case says so.

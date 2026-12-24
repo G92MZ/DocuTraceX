@@ -52,6 +52,26 @@ def _clean(v: Any, root: Path) -> Any:
     return v
 
 
+def _same(module: str, v: Any) -> Any:
+    """Without what differs between two normal runs: box-ps writes its records in any order, and the folders of the run itself."""
+    if isinstance(v, dict):
+        if module == "summary":
+            v = {k: x for k, x in v.items() if k not in ("counts", "iocs", "slowest_tool")}
+        elif module == "iocs":
+            v = {k: x for k, x in v.items() if k != "counts"}
+        return {k: _same(module, x) for k, x in v.items()}
+    if isinstance(v, list):
+        if len(v) == 2 and set(map(str, v)) == {"network", "file_system"}:
+            return ["file_system", "network"]
+        v = [x for x in v if not (isinstance(x, dict) and (
+            (x.get("type") == "filepath" and re.search("TMP|CASE", str(x.get("value"))))
+            or x.get("text") in ("network", "file_system") or "BehaviorId" in str(x.get("context"))))]
+        return [_same(module, x) for x in v]
+    if isinstance(v, str) and "BehaviorId" in v:
+        return "".join(sorted(v))
+    return v
+
+
 def _analyse(name: str, data: bytes, how: str, cases: Path) -> tuple[Path, dict[str, Any], float, str]:
     from docutracex import analyze
     from docutracex.cases import create_case
@@ -66,7 +86,7 @@ def _analyse(name: str, data: bytes, how: str, cases: Path) -> tuple[Path, dict[
     out: dict[str, Any] = {"error": err}
     for f in sorted((root / "results").glob("*.json")):
         with open(f, encoding="utf-8") as fh:
-            out[f.stem] = _clean(json.load(fh), root)
+            out[f.stem] = _same(f.stem, _clean(json.load(fh), root))
     out["files"] = sorted(p.relative_to(root).as_posix().replace(root.name, "CASE") for p in (root / "extracted").rglob("*") if p.is_file())
     man = json.loads((root / "case.json").read_text(encoding="utf-8"))
     out["_isolated"] = (man.get("analysis") or {}).get("isolation")
@@ -96,6 +116,8 @@ def _diff(a: Any, b: Any, at: str = "") -> list[str]:
             return [d for i, (x, y) in enumerate(zip(a, b)) for d in _diff(x, y, f"{at}[{i}]")]
         ja, jb = ({json.dumps(x, sort_keys=True, default=str) for x in v} for v in (a, b))
         return [f"{at}: only normal: {x[:240]}" for x in sorted(ja - jb)[:5]] + [f"{at}: only isolated: {x[:240]}" for x in sorted(jb - ja)[:5]]
+    if "Traceback" in str(b):
+        return [f"{at}: normal {str(a)[:200]!r} · isolated … {str(b)[-700:]!r}"]
     return [f"{at}: normal {str(a)[:200]!r} · isolated {str(b)[:200]!r}"]
 
 
@@ -145,7 +167,7 @@ def main() -> int:
         bad += bool(diffs)
         line = f"{'OK  ' if not diffs else 'DIFF'} {name}  ({t1:.1f} s, isolated {t2:.1f} s)"
         slow = _slow(r1, r2) or ([f"slower: {t2 - t1:.0f} s, in no step"] if t2 - t1 > 5 else [])
-        print(line, *[f"     {x}" for x in slow + diffs[:25]], sep="\n", flush=True)
+        print(line, *[f"     {x}" for x in slow + diffs[:40]], sep="\n", flush=True)
         lines += [f"- {line}", *[f"  - `{x}`" for x in diffs]]
         for r in (r1, r2):
             shutil.rmtree(r, ignore_errors=True)

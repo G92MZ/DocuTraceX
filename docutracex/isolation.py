@@ -109,12 +109,20 @@ def container_name(case_root: Path) -> str:
     return f"DocuTraceX.{case_root.name}"[:64]
 
 
+def _open_already() -> list[Path]:
+    """Windows lets every container read these."""
+    return [Path(os.environ[k]) for k in ("SystemRoot", "ProgramFiles", "ProgramFiles(x86)") if os.environ.get(k)]
+
+
 def app_folders() -> list[Path]:
     """What every analysis may read: the code, the tools and the YARA rules. Never ``config/`` nor ``cases/``."""
     out = [APP_ROOT / "docutracex", settings.tools_dir, settings.yara_dir, APP_ROOT / "VERSION"]
     py = settings.portable_python()
     if py and settings.tools_dir not in py.parents:
         out.append(py.parent)                       # DOCUTRACEX_PYTHON: another folder
+    java = settings.java_executable()
+    if java and not any(java.is_relative_to(d) for d in _open_already() + [settings.tools_dir]):
+        out.append(java.parent.parent)              # JAVA_HOME in a folder of the user
     return [p for p in out if p.exists()]
 
 
@@ -150,7 +158,12 @@ def open_app_folders(force: bool = False) -> None:
         if done is None:
             _icacls(APP_ROOT, "/grant", f"*{cap}:(RX)")                   # this folder only: to find the package in it
             for p in app_folders():
-                _icacls(p, "/grant", f"*{cap}:(OI)(CI)(RX)" if p.is_dir() else f"*{cap}:(R)")
+                try:
+                    _icacls(p, "/grant", f"*{cap}:(OI)(CI)(RX)" if p.is_dir() else f"*{cap}:(R)")
+                except OSError as exc:
+                    if p.is_relative_to(APP_ROOT):
+                        raise
+                    log.warning("isolation: %s stays closed to the isolated analyses: %s", p, exc)
         for name in now:
             if (done or {}).get(name) != now[name]:
                 with contextlib.suppress(OSError):
@@ -197,6 +210,22 @@ def forget_old() -> int:
     for n in old:
         launcher.profile(n, False)
     return len(old)
+
+
+def _capa_cache() -> Path:
+    """capa's compiled rules, 4 s less in each program. It is a pickle: containers get a copy, and none comes back."""
+    return Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()) / "flare" / "capa" / "cache"
+
+
+def _warm_capa() -> None:
+    """Have it written once, with a program of the app."""
+    py, rules, cache = settings.portable_python(), settings.capa_rules_dir(), _capa_cache()
+    if inside() or not py or not rules or (cache.is_dir() and any(cache.glob("*.cache"))):
+        return
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        subprocess.run([str(py), "-I", str(settings.vivtools_script()), "capa", "--rules", str(rules), "--", "-j", "-q", str(py)],
+                       capture_output=True, timeout=600, check=False,
+                       stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))
 
 
 def _work_dir() -> Path:
@@ -286,6 +315,8 @@ class Run:
             for d in ("tmp", "ask", "answers"):
                 (self.dir / d).mkdir()
             _config_copy(self.dir / "config")
+            if (rules := _capa_cache()).is_dir():
+                shutil.copytree(rules, self.dir / "tmp" / "local" / "flare" / "capa" / "cache", dirs_exist_ok=True)
             (self.dir / "spec.json").write_text(json.dumps({
                 "name": name, "capabilities": [launcher.capability_sid(APP_READ)], "cwd": str(cwd or APP_ROOT)}), encoding="utf-8")
             sid = launcher.package_sid(name)
@@ -746,8 +777,8 @@ def on_start() -> None:
             _DRIVE.forget_old()
             for d in (APP_ROOT / ".isolation").glob("run-*") if not _USERS else ():
                 shutil.rmtree(d, ignore_errors=True)
-        if mode() != "off":
-            check()
+        if mode() != "off" and check()["ok"]:
+            _warm_capa()
 
 
 if __name__ == "__main__":

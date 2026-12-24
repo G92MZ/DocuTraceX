@@ -25,6 +25,7 @@ def enter() -> None:
     tempfile.tempdir = tmp
     if os.name != "nt":
         return
+    os.environ["LOCALAPPDATA"] = os.path.join(tmp, "local")        # with capa's compiled rules in it (isolation.Run)
     # mode 0o700 (tempfile.mkdtemp) is, on Windows, "only this user": and the container is not the user. The temporary
     # folder is already private to the container, and what is made in it takes the same permissions.
     mkdir = os.mkdir
