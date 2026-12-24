@@ -242,7 +242,7 @@ function renderCases() {
     return `
       <tr class="case-row" data-id="${escapeHtml(c.analysis_id)}" title="Open components">
         <td>${escapeHtml(c.created_utc || "")}</td>
-        <td class="file">${c.quick ? `${quickIconSvg(c.quick)} ` : ""}${escapeHtml(c.filename || "")}${c.quick ? ` <span class="badge badge-muted" title="Quick analysis from the ${escapeHtml(QUICK_NAMES[c.quick] || c.quick)} tab: only that engine ran">quick</span>` : ""}</td>
+        <td class="file">${c.quick ? `${quickIconSvg(c.quick)} ` : ""}${escapeHtml(c.filename || "")}${c.pasted ? ` <span class="badge badge-muted" title="A text pasted in New analysis, taken for: ${escapeHtml(c.pasted)}">pasted</span>` : ""}${c.quick ? ` <span class="badge badge-muted" title="Quick analysis from the ${escapeHtml(QUICK_NAMES[c.quick] || c.quick)} tab: only that engine ran">quick</span>` : ""}</td>
         <td>${escapeHtml(c.declared_extension || "")}</td>
         <td class="mono" title="${escapeHtml(c.detected_name || "")}">${escapeHtml(c.detected_mime || "")}</td>
         <td>${discrepancyBadge(c.discrepancy)}</td>
@@ -390,6 +390,56 @@ document.getElementById("upload-form").addEventListener("submit", async (e) => {
   if (submitBtn) submitBtn.disabled = false;
   loadCases();
   startTaskPoller();
+});
+
+// --- Paste text: a command, a script, the headers of a message, a block of base64 → a case ---
+const pasteForm = document.getElementById("paste-form");
+if (pasteForm) pasteForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const box = document.getElementById("paste-text");
+  const status = document.getElementById("paste-status");
+  const btn = pasteForm.querySelector('button[type="submit"]');
+  if (!box.value.trim()) { status.textContent = "Paste something first."; return; }
+  const engine = uploadKind ? uploadKind.value : "full";
+  const body = { text: box.value, kind: document.getElementById("paste-kind").value, name: document.getElementById("paste-name").value };
+  if (engine === "full") body.engines = "all";
+  else if (engine !== "standard") body.tool = engine;
+  btn.disabled = true;
+  status.textContent = "Creating the case…";
+  try {
+    const r = await fetch("/api/cases/text", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const m = await r.json();
+    if (!r.ok) throw new Error(m.detail || r.statusText);
+    const p = m.pasted || {};
+    status.textContent = `Queued as ${p.label}${p.decoded ? `, decoded from ${p.decoded}` : ""}: ${m.original.filename} (see Cases).` +
+      (p.guessed ? " Wrong kind? Pick it and analyse again." : "");
+    box.value = "";
+    loadCases();
+    startTaskPoller();
+  } catch (err) {
+    status.textContent = `Could not create the case: ${err.message || err}`;
+  } finally {
+    btn.disabled = false;
+  }
+});
+// Ctrl + V in New analysis: a copied file or a screenshot (a QR code) goes to the file box, a text to the text box
+document.addEventListener("paste", (e) => {
+  const view = document.querySelector('.view[data-view="new"]');
+  if (!view || view.hidden || !e.clipboardData || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target || {}).tagName || "")) return;
+  const files = Array.from(e.clipboardData.files || []);
+  if (files.length) {
+    const dt = new DataTransfer();
+    files.forEach((f) => dt.items.add(f));
+    fileInput.files = dt.files;
+    fileInput.dispatchEvent(new Event("change"));
+    e.preventDefault();
+    return;
+  }
+  const text = e.clipboardData.getData("text/plain");
+  if (!text) return;
+  document.getElementById("paste-box").open = true;
+  document.getElementById("paste-text").value = text;
+  e.preventDefault();
 });
 
 // --- concurrency control (how many files analysed at once) -------------------

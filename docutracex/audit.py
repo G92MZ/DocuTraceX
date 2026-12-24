@@ -39,6 +39,7 @@ _CASE = re.compile(r"^/api/cases/([0-9A-Za-z_-]{6,})(?:/|$)")
 # (method, path pattern) → what the analyst did, in words. The first match wins.
 _ACTIONS: list[tuple[str, str, str]] = [
     ("POST", r"^/api/cases/?$", "uploaded a file for analysis"),
+    ("POST", r"^/api/cases/text$", "analysed a pasted text"),
     ("POST", r"^/api/cases/quick$", "analysed a loose file (quick)"),
     ("POST", r"^/api/cases/[^/]+/rerun$", "re-ran the analysis"),
     ("POST", r"^/api/cases/[^/]+/modules/([^/]+)", r"ran module \1"),
@@ -110,7 +111,7 @@ def audits_get(path: str) -> bool:
 
 def case_of(path: str) -> str:
     m = _CASE.match(path)
-    return m.group(1) if m and m.group(1) not in ("quick", "upload") else ""
+    return m.group(1) if m and m.group(1) not in ("quick", "upload", "unwrap") else ""
 
 
 def record(user: str, action: str, *, case: str = "", addr: str = "", request: str = "",

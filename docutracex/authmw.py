@@ -30,7 +30,7 @@ from . import audit, users
 _OPEN = ("/health", "/login", "/favicon.ico", "/api/auth/status", "/api/auth/login", "/api/auth/setup")
 _UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
 # audited by their own handlers (they know the case created / the user name typed)
-_SELF_AUDITED = ("/api/auth/", "/api/cases/quick")
+_SELF_AUDITED = ("/api/auth/", "/api/cases/quick", "/api/cases/text")
 _MAX_BODY = 64 * 1024
 # bodies never looked at (they hold passwords, keys or proxy credentials)
 _SECRET_BODIES = ("/api/auth/", "/api/users", "/api/settings/network", "/api/settings/abusech",

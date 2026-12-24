@@ -1,3 +1,11 @@
+## 1.462.0 — 2026-12-24 (#592)
+
+**Paste a text instead of uploading a file**
+
+- New analysis → **Or paste a text**: a command, a script, the headers of an e-mail or a block of base64 becomes a case. It works out what it is and says so; you can also choose it.
+- A block of base64 or hexadecimal is decoded first.
+- **Ctrl + V** in the page works too, also with a copied file or a screenshot of a QR code.
+
 ## 1.460.0 — 2026-12-24 (#591)
 
 **ATT&CK technique numbers brought up to date**

@@ -84,6 +84,37 @@ async def create_case(request: Request, file: UploadFile = File(...), password: 
     return JSONResponse(status_code=201, content=manifest)
 
 
+@router.post("/text")
+async def create_text_case(request: Request, payload: dict = Body(...)) -> JSONResponse:
+    """New analysis → Paste text: ``{text, kind, name, engines, tool}``. The text becomes a file of its kind (``auto`` works it out,
+    and opens a block of base64 or hexadecimal) and a case like any upload. ``tool``: only that engine, as in ``/quick``."""
+    import io
+
+    from .. import pasted
+    from ..analyze import ON_DEMAND, set_case_engines
+    from ..tasks import manager
+
+    tool = str(payload.get("tool") or "")
+    if tool and tool not in case_service.QUICK_TOOLS:
+        raise HTTPException(status_code=400, detail=f"tool must be one of {', '.join(case_service.QUICK_TOOLS)}")
+    try:
+        made = pasted.to_file(str(payload.get("text") or ""), str(payload.get("kind") or "auto"), str(payload.get("name") or ""))
+    except pasted.PasteError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    manifest = case_service.create_case(io.BytesIO(made["data"]), made["name"], uploaded_by=_user(request), pasted=made["info"],
+                                        quick={"tool": tool, "extract": False} if tool else None)
+    _audit_upload(request, manifest, "analysed a pasted text")
+    aid, name = manifest["analysis_id"], manifest["original"]["filename"]
+    if tool:
+        task = manager.submit("rerun_module", aid, name, target=tool, cases_dir=settings.cases_dir) if tool != "hex" else None
+    else:
+        if str(payload.get("engines") or "").strip().lower() == "all":
+            set_case_engines(aid, ON_DEMAND)
+        task = manager.submit("analyze", aid, name, target="full", cases_dir=settings.cases_dir)
+    manifest["task"] = task.public() if task else None
+    return JSONResponse(status_code=201, content=manifest)
+
+
 @router.post("/unwrap")
 async def create_unwrapped_cases(request: Request, file: UploadFile = File(...), password: str = Form(""),
                                  engines: str = Form("")) -> JSONResponse:

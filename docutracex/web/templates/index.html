@@ -94,6 +94,33 @@
           <button type="submit" class="btn btn-primary">Analyze</button>
           <span id="upload-status" class="status"></span>
         </form>
+        <details id="paste-box" class="paste-box">
+          <summary>Or paste a text: a command, a script, the headers of an e-mail, a block of base64</summary>
+          <form id="paste-form" autocomplete="off">
+            <textarea id="paste-text" rows="8" spellcheck="false" aria-label="Text to analyse"
+                      placeholder="Paste it here. It is kept as a file and analysed; nothing is run."></textarea>
+            <div class="upload">
+              <label for="paste-kind">It is</label>
+              <select id="paste-kind" class="conc-input" style="width:auto"
+                      title="Automatic works it out from the text; a block of base64 or hexadecimal is decoded first">
+              <option value="auto">Automatic</option>
+              <option value="batch">Windows command / batch</option>
+              <option value="powershell">PowerShell</option>
+              <option value="vbscript">VBScript</option>
+              <option value="javascript">JavaScript</option>
+              <option value="python">Python</option>
+              <option value="shell">Linux / macOS command</option>
+              <option value="php">PHP</option>
+              <option value="html">HTML</option>
+              <option value="email">E-mail headers or source</option>
+              <option value="text">Plain text</option>
+              </select>
+              <input type="text" id="paste-name" class="paste-name" maxlength="120" placeholder="Name (optional)" aria-label="Name of the case">
+              <button type="submit" class="btn btn-primary">Analyze the text</button>
+              <span id="paste-status" class="status" role="status"></span>
+            </div>
+          </form>
+        </details>
         <div class="upload-conc">
           <label for="conc-input">Analyze at a time:</label>
           <input type="number" id="conc-input" data-admin-only min="1" max="8" step="1" class="conc-input"
