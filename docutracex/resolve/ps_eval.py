@@ -2269,6 +2269,12 @@ class Interp:
             self.sinks.step(line, f"Shell.Application.ShellExecute {cmd[:200]}", self.to_value(cmd))
             self.external(cmd, line, ())
             return None
+        if pid == "windowsinstaller.installer" and n == "installproduct" and args:
+            if re.match(r"(?i)https?://|\\\\", self.text(args[0])):
+                self._download(args[0], "WindowsInstaller.Installer.InstallProduct", "installs it (MSI)", line)
+            else:
+                self.external(f'msiexec /i "{self.text(args[0])}"', line, rec(args[0]))
+            return None
         if re.fullmatch(r"(?:msxml2\.(?:server)?xmlhttp|microsoft\.xmlhttp)(?:\.\d\.0)?|winhttp\.winhttprequest\.5(?:\.1)?", pid):
             if n == "open" and len(args) >= 2:
                 o.props["url"] = args[1]
@@ -2470,6 +2476,8 @@ class Interp:
                 named_as = f"{resolved} (called as {raw.strip()[:60]})"   # a script's alias, backticks
         low = (resolved or raw).lower()
         base = raw.replace("`", "").strip().lower().rsplit("\\", 1)[-1]
+        if re.search(r"[\\/]|\.[a-z0-9]{2,4}$", base) or "\\" in raw:             # & C:\…\x.exe, .\x.ps1: a file by its path
+            self.sinks.ran(raw, raw.strip()[:80])
         self.call_depth += 1
         try:
             if self.call_depth > MAX_CALL_DEPTH:
@@ -2676,7 +2684,7 @@ class Interp:
             if low == "get-member":
                 return None
             # not a known command: an external program (or a name the script did not define)
-            txt = " ".join(self.text(a[-1]) for a in args)
+            txt = " ".join(f"-{a[1]}" + ("" if a[2] is _SWITCH else f" {self.text(a[2])}") if a[0] == "named" else self.text(a[-1]) for a in args)
             if not resolved and re.search(r"(?i)\.(exe|com|bat|cmd|vbs|js|hta|msi|dll)$|^(mshta|rundll32|regsvr32|wscript|cscript|certutil|bitsadmin|msiexec|schtasks|reg|wmic|curl|wget)$", base):
                 self.sinks.step(line, f"runs {raw} {txt[:200]}", Value.of(txt))
                 self.external(f"{raw} {txt}", line, ())
@@ -2773,6 +2781,7 @@ class Interp:
 
     def external(self, cmd: str, line: int | None, recipe: tuple[str, ...]) -> None:
         """A command line the script launches: a PowerShell in it is followed (``-enc``)."""
+        self.sinks.ran(cmd, cmd.strip()[:80])
         m = re.search(r"(?i)\b(?:powershell|pwsh)(?:\.exe)?\b(.*)", cmd)
         if m:
             tail = m.group(1)

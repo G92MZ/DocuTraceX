@@ -72,6 +72,34 @@ def ioc_marks(findings: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return out
 
 
+def _verdict_section(paths: CasePaths) -> str:
+    """What the case adds up to, with its proofs and steps."""
+    from . import verdict
+    v = verdict.of_case(paths)
+    color = {"malicious": "#e5534b", "suspicious": "#e0a03c", "inconclusive": "#9bb0c9", "none": "#6fae7c"}[v["level"]]
+    proofs = "".join(f"<li><b>{_e(p['severity'])}</b> {_e(p['text'])} <span class='muted'>{_e(p['location'])}</span></li>" for p in v["proofs"])
+    does = "".join(f"<li><b>{_e(s['title'])}</b><br>" + "<br>".join(_e(i["text"]) for i in s["items"][:3]) + "</li>" for s in v["steps"])
+    unread = "".join(f"<li>{_e(x)}</li>" for x in v["unread"])
+    return (f"<h2>Verdict: <span style='color:{color}'>{_e(v['label'])}</span></h2><p>{_e(v['summary'])} {_e(v['why'])}</p>"
+            + (f"<p class='muted'>Why</p><ul>{proofs}</ul>" if proofs else "") + (f"<p class='muted'>What it does</p><ol>{does}</ol>" if does else "")
+            + (f"<p class='muted'>What could not be read</p><ul>{unread}</ul>" if unread else "")
+            + "<p class='muted'>Worked out by fixed rules from every finding that was not marked as a false positive, confirmed or not.</p>")
+
+
+def _attack_section(findings: list[dict[str, Any]]) -> str:
+    """The ATT&CK techniques of the confirmed findings, by tactic."""
+    from . import attackview
+    v = attackview.build(findings)
+    if not v["techniques"]:
+        return ""
+    by = {t["id"]: t for t in v["techniques"]}
+    rows = "".join(_row([_e(x["name"]) if n == 0 else "", f"<code>{_e(t)}</code> {_e(by[t]['name'])}", _e(by[t]["severity"]),
+                         "<br>".join(_e(p["detail"]) for p in by[t]["proofs"][:3])])
+                   for x in v["tactics"] for n, t in enumerate(x["techniques"]))
+    return (f"<h2>ATT&amp;CK techniques of the confirmed findings ({len(by)})</h2><table><thead><tr><th>Tactic</th><th>Technique</th>"
+            f"<th>Severity</th><th>From</th></tr></thead><tbody>{rows}</tbody></table>")
+
+
 def _iocs_section(iocs: dict[str, Any] | None, marks: dict[str, dict[str, Any]] | None = None,
                   all_iocs: bool = False) -> str:
     """IOCs table. By default only the IOCs the analyst marked (True positive,
@@ -397,9 +425,11 @@ def build_report_html(analysis_id: str, cases_dir=None, all_iocs: bool = False) 
   <span class="chip">{ioc_total if all_iocs else ioc_marked} IOCs</span></div>
 <h2>Case</h2>
 <table><tbody>{header_rows}</tbody></table>
+{_verdict_section(paths)}
 <h2>Confirmed findings — True positive ({tp_count} of {len(findings)})</h2>
 <p class="muted">This report lists only the findings marked <b>True positive</b>, from any source (YARA included). The other {len(findings) - tp_count} finding(s) were reviewed and not confirmed.</p>
 {_findings_section(tp_findings)}
+{_attack_section(tp_findings)}
 <h2>{ioc_title}</h2>
 {ioc_note}
 {_iocs_section(iocs, imarks, all_iocs)}

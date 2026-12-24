@@ -55,6 +55,7 @@ _ATTRIBUTE = re.compile(r"\[\s*(?:Parameter|Validate\w*|Alias|Allow\w*|CmdletBin
                         re.I)
 _TYPE = re.compile(r"\[\s*([A-Za-z_][\w.`]*(?:\s*\[[\w.,\s\[\]]*\])*)\s*\]")
 _WORD = re.compile(r"[A-Za-z_\u0080-\uffff](?:`(?=[\w-])|[\w\-\u0080-\uffff])*(?:\.[A-Za-z]\w*)*|[?%]")
+_PATH_CMD = re.compile(r"(?:\.{1,2}[\\/]|~[\\/]|[A-Za-z]:[\\/]|\\\\[\w.-]+\\)[^\s;|&(){}\"'`,<>$]+")   # a file run by its path, unquoted
 _DASHWORD = re.compile(r"-([A-Za-z][\w]*)(:)?")
 _PUNCT = ("+=", "-=", "*=", "/=", "%=", "++", "--", "..", "::", "$(", "@(", "@{", "&&", "||", "2>&1", "2>", ">>",
           "=", "+", "-", "*", "/", "%", "(", ")", "{", "}", "[", "]", ",", ";", ".", "|", "&", "!", ">", "<", "@")
@@ -201,6 +202,13 @@ def tokenize(code: str) -> list[Tok]:
             out.append(Tok("WORD", c, line, sp, i))          # ForEach-Object / Where-Object aliases
             i, sp = i + 1, False
             continue
+        if (c in ".~\\" or c.isalpha()) and (not out or out[-1].kind == "NL" or (
+                out[-1].kind == "PUNCT" and out[-1].value in ("&", ".", ";", "|", "{", "(", "&&", "||", "$("))):
+            m = _PATH_CMD.match(code, i)
+            if m and (sp or not out or out[-1].value != "."):
+                out.append(Tok("WORD", m.group(0), line, sp, i))
+                i, sp = m.end(), False
+                continue
         if c.isalpha() or c == "_" or ord(c) > 0x7F:
             m = _WORD.match(code, i)
             if m:
@@ -627,6 +635,9 @@ class Parser:
             if self.cur.kind == "WORD":
                 name: Any = ("str", self.cur.line, self.cur.value)
                 self.i += 1
+            elif self.cur.kind == "VAR" and self._glued_tail(self.i + 1) and self.t[self.i + 1].value in ("\\", "/"):
+                atom = self.cmd_atom()                    # & $env:TEMP\x.exe
+                name = (atom[0], atom[1], atom[2].rstrip())
             else:
                 name = self.postfix()
         else:

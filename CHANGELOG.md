@@ -1,4 +1,4 @@
-## 1.454.0 — 2026-12-23 (#585)
+## 1.471.0 — 2026-12-24 (#585)
 
 **PowerShell with the sandbox (box-ps): analyses of minutes that take seconds, and none that never ends**
 
@@ -6,6 +6,171 @@
 - On Windows, a script that never ends (one that waits for its server, for example) held the whole analysis until its own limit. The sandbox is now stopped on time, with all it started, and what it had seen until then is kept. The same for every other tool with a time limit.
 - What the script really runs in a second step is kept as one stage each, instead of all in one text.
 - PowerShell no longer sends its usage statistics to Microsoft from the sandbox.
+
+## 1.470.0 — 2026-12-24 (#599)
+
+**Fewer warnings about ordinary things in network checks, .NET programs, Go and native code**
+
+- Network checks: a password form is high only when it uses somebody else's brand, sends the password elsewhere or travels without encryption. Mobile versions and "Sign in with Google" are no longer warnings.
+- .NET: loading an assembly from memory is told from loading it by name, merged libraries are not an obfuscator, and text that anyone can read is not reported as decrypted.
+- Go and native code: connecting, running a program or reading the keyboard state is context; it weighs more when the text beside it says what for.
+- That a script was deobfuscated, or has a call that could not be worked out, is said without raising the case.
+
+## 1.469.0 — 2026-12-24 (#598)
+
+**VS Code and browser extensions, npm and PyPI packages: what runs by itself and what they can do**
+
+- `.vsix`, `.crx`, `.xpi`, npm `.tgz`, Python `.whl` and source packages get a **Package** tab: install scripts, code that starts by itself, permissions in plain words, and what is taken from outside the official stores.
+- Text hidden in invisible characters is found, and so is a Python wheel altered after it was built.
+- The scripts of an archive are analysed once, not twice: large ones finish sooner and findings are not repeated.
+- Look-alike domains: ordinary words such as `finance` or `chromedriver` are no longer taken for copies of a brand.
+
+## 1.468.0 — 2026-12-24 (#597)
+
+**Your own exceptions: silence what you know, without losing it**
+
+- "Silence…" beside a finding makes an exception: that rule stops counting when the file is signed by somebody, is one exact file, has a name, or the finding has a text.
+- What is silenced stays in Findings, in grey, and says which exception did it.
+- Settings → Detection rules → Exceptions lists them all: edit, turn off or remove. They apply to every case at once, also to those already analysed.
+
+## 1.467.0 — 2026-12-24 (#596)
+
+**Every case starts with a verdict: what it adds up to, why, and what the file does**
+
+- Malicious, suspicious, inconclusive or no signs, with the findings that support it and what the file does, step by step.
+- It also says what could not be read, so that silence is not taken for clean.
+- Fixed rules, without AI. It changes when you mark a finding, and the list of cases has it in a column.
+- It is in the report, in the Markdown export and in the overview that the AI chat and MCP read.
+
+## 1.465.0 — 2026-12-24 (#595)
+
+**Fewer false alarms, and a check that keeps them down**
+
+- An Office file with a broken index no longer stops the analysis of the case.
+- A script that only downloads a plain address, to read it or save it, is medium. It stays high when it runs, decodes or hides what it downloads, or asks a bare IP address.
+- Scripts that install an MSI from an address through Windows Installer, and PowerShell that runs a file by its unquoted path, are now followed without the JavaScript sandbox.
+- A domain two letters away from a short brand (`jmason` and `amazon`) is medium, not high. So is creating a COM object in the JavaScript sandbox.
+- Every change to the app now goes through some 300 ordinary files before it is merged.
+
+## 1.464.0 — 2026-12-24 (#594)
+
+**The ATT&CK techniques of a case, by tactic**
+
+- New ATT&CK tab: every technique under its tactic, coloured by severity. Click one to see the findings behind it.
+- "Navigator layer" downloads them for ATT&CK Navigator.
+- The report lists the techniques of what you confirmed, and the Markdown export has a section with all of them.
+
+## 1.463.0 — 2026-12-24 (#593)
+
+**Copy the IOCs of a case, or take them out as CSV or STIX**
+
+- The IOCs tab has a bar to copy or download the ones shown, the ones you marked or all of them, as text, CSV or STIX 2.1.
+- Marked and all include the hashes of the file and the servers of its C2 configurations. False positives never go out.
+- Addresses are written defanged (`hxxps://visor[.]example`) unless you say otherwise.
+
+## 1.462.0 — 2026-12-24 (#592)
+
+**Paste a text instead of uploading a file**
+
+- New analysis → **Or paste a text**: a command, a script, the headers of an e-mail or a block of base64 becomes a case. It works out what it is and says so; you can also choose it.
+- A block of base64 or hexadecimal is decoded first.
+- **Ctrl + V** in the page works too, also with a copied file or a screenshot of a QR code.
+
+## 1.460.0 — 2026-12-24 (#591)
+
+**ATT&CK technique numbers brought up to date**
+
+- MITRE withdrew some of the numbers the findings used: turning the defences off (T1562 is now T1685 to T1689), clearing the logs (T1070.001 and .002 are T1685.005 and .006), DLL side-loading (T1574.002 is T1574.001) and impersonation (T1656 is T1684.001).
+- What capa reports is shown with the current number too. Cases already analysed keep the old ones until they are run again.
+
+## 1.459.0 — 2026-12-23 (#590)
+
+**E-mail and web pages: fewer false alarms, and ClickFix, device codes and false browser windows are recognised**
+
+- A message with a date without time zone in its headers was not analysed at all: now it is read whole (12 of 119 ordinary messages had it).
+- New: pages that ask to paste a command (ClickFix), phishing with Microsoft's or Google's own page for devices, links that give an application access to the account, false browser windows, pages that take the logo of the victim's company, disguised password boxes, odd compressed formats and `.rdp` or `.msc` attachments.
+- A brand is looked for as a word: `applecore` or `pineapple` are not Apple. A wrong clock is not a forged header, and a new person in a mailing list is not a hijacked thread.
+- Pages of their own: a sign-in form or a script is no longer high just for being there. Of 214 ordinary pages, 13 had a high finding and now 1 does, which is a test of an attack.
+
+## 1.458.0 — 2026-12-23 (#589)
+
+**Office, RTF and OneNote: what loads by itself is told apart from an ordinary link**
+
+- A document is no longer red for having hyperlinks, a linked workbook of the file server, a local template, a hidden sheet or an old equation. Of 200 ordinary documents, 21 had a high finding and now 9 do, some of them damaged on purpose.
+- Fields are read whole: `DDEAUTO` cut in pieces or written as numbers is found, also in footnotes and comments.
+- New: .NET add-ins (VSTO), documents pasted with altChunk, DDE in formulas and links, formulas that send cells to a website, data connections, ribbons that call a remote macro, actions when the mouse passes over a slide, links to programs or network shares, and the text that asks to enable the content.
+- Equation Editor: a real equation and an exploit are told apart. A damaged part no longer hides what the others say. QR codes are judged by where they lead.
+
+## 1.457.0 — 2026-12-23 (#588)
+
+**PDF: the bait of today's PDFs is recognised, and ordinary documents are quiet**
+
+- New: a link that covers the page, an address that opens by itself, links to programs, archives, network shares (they leak the Windows password hash), bare IP addresses or misleading ones, a sentence that asks to click with nothing else around, and an attached program.
+- A QR code is judged by where it leads: the tax QR of an invoice is no longer an alarm.
+- A scanned page, an embedded XML invoice, a font with a comma in its name or a form are not high findings any more. Of 130 ordinary PDFs, 24 had one and now 2 do.
+- JavaScript written in hexadecimal is read correctly.
+
+## 1.456.0 — 2026-12-23 (#587)
+
+**Programs, installers and shortcuts: rules reviewed, and Remote Desktop files, Explorer libraries and others are now read**
+
+- New files read as shortcuts: `.rdp`, `.library-ms`, `.searchConnector-ms`, `.settingcontent-ms`, `.scf`, `.theme`, `.appinstaller`, `.application`, `.iqy` and `desktop.ini`. A Remote Desktop file that hands your disks to an outside server, or a library that leaks the Windows credentials, is a high finding.
+- Programs: the import rules work again (they were being lost) and say what the program can do; commands kept inside a program are found by the same rules as in a script; packers, code that only exists in memory, names that imitate a document and project paths that give the program away.
+- Installers: what each action runs is judged by its command. New: a product installed and started from the temporary or user folder, and a real installer used as a decoy.
+- Shortcuts: an ordinary console or a shortcut to a large program is no longer high. New: icon or target on another computer, a payload inside the shortcut itself, a false description.
+
+## 1.455.0 — 2026-12-23 (#586)
+
+**Script rules reviewed one by one, and 110 new ones for commands**
+
+- Windows and Unix commands have their own rules (shadow copies deleted, LSASS dumped, hidden accounts, tasks from temporary folders, tunnels, exfiltration, miners, container escapes…), found the same in PowerShell, batch, VBScript, JavaScript, Python and any other script.
+- The severity now means something: high is hardly ever legitimate, medium is what administrators do too, low is context. Ordinary scripts stop being red: of 1,678 public PowerShell scripts, 420 had a high finding and now 23 do; of 5,210 JavaScript files, 286 and now 11.
+- New: ClickFix (a command copied for the user to paste), reverse shells, wallets, Telegram and Discord as a way out, web shells in Java, and an attack chain that names its steps.
+- The full list, with ATT&CK and severity, is in the detection rules document and is written from the code.
+
+## 1.453.0 — 2026-12-23 (#584)
+
+**Three more loaders are opened, and the C2 behind them is read**
+
+- Programs that a native loader keeps one half byte per byte, a program disguised as a certificate and one whose sections are encrypted come out in Nested, with the key and how each one was opened.
+- .NET: a resource under AES or 3DES is opened when its key is written in base64 among the strings of the program.
+- Programs under a repeating XOR key are looked for in the data sections too.
+
+## 1.452.0 — 2026-12-23 (#583)
+
+**PlugX: its servers are read from the DLL**
+
+- C2: servers and ports, campaign, the decoy document it opens and the other names of its settings. New family card.
+
+## 1.451.0 — 2026-12-23 (#582)
+
+**GuLoader: the address it downloads from is read from its shellcode**
+
+- C2: from the data file its installer leaves, the address, the user agent and the rest of its strings. The shellcode is only disassembled, never run.
+- The key of the file it downloads is given too: with a copy of that file, the malware behind it can be decrypted.
+
+## 1.450.0 — 2026-12-23 (#581)
+
+**Bumblebee: one of its crypters is undone, and its servers are told from the decoys**
+
+- A program kept as arrays of numbers in the data of another one is put back together and goes to Nested: the constant of each array and the key come out of the numbers themselves.
+- C2: servers, port, botnet and RC4 key of Bumblebee. The addresses it mixes in and never uses are listed apart.
+
+## 1.449.0 — 2026-12-23 (#580)
+
+**Latrodectus: its installers are followed to the payload, and its servers are read**
+
+- Programs hidden under a repeating XOR key are found in any resource, after the last section or in a data file next to the program: the key is read from their own padding. The payload goes to Nested, with the key.
+- C2: the servers, the campaign, the RC4 key of the traffic and all the strings of Latrodectus, in both of its string formats (AES-256-CTR and XOR).
+
+## 1.448.0 — 2026-12-23 (#579)
+
+**.NET Reactor and Babel .NET are undone, and the address behind them is read**
+
+- The .NET tab lists the strings they hide, and Nested has the hidden assemblies, the next stage and the program with its method bodies back in place. Nothing is run: their own routines are interpreted, up to 150 seconds per assembly.
+- C2: the settings of PureLogs, PureHVNC and PureCrypter are read behind them, also in the builds that report over HTTP, with every port they try. New family: IceXLoader, often labelled XLoader.
+- Resources stored backwards are opened.
+- Nested keeps every stage of a loader; the ones in the middle disappeared when the next one came out.
 
 ## 1.447.0 — 2026-12-23 (#577)
 

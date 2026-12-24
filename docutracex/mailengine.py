@@ -462,6 +462,9 @@ def _brand_in_display(display: str, domain: str, brands: list[str]) -> str:
         BRANDS, _OFFICIAL = {}, set()
     disp = (display or "").lower()
     reg = _registrable(domain)
+    own = re.sub(r"[^a-z0-9]", "", reg.split(".")[0])
+    if len(own) >= 5 and own in re.sub(r"[^a-z0-9]", "", disp):      # it says who it is: "Visor News for Apple" <a@visor.example>
+        return ""
     for b in list(BRANDS) + list(brands):
         if len(b) >= 4 and re.search(rf"(?<![a-z]){re.escape(b)}(?![a-z])", disp):
             official = set(BRANDS.get(b, ())) | {d for d in _OFFICIAL if b in d}
@@ -507,7 +510,9 @@ def _esp(email: dict[str, Any]) -> dict[str, Any]:
         esp = "ESP (Feedback-ID)"
     unsub = "list-unsubscribe" in names
     return {"known": bool(esp) or (unsub and "list-id" in names), "name": esp or ("mailing list" if unsub else ""),
-            "list_unsubscribe": unsub}
+            "list_unsubscribe": unsub,
+            "mailing_list": bool({"list-id", "list-post", "x-beenthere", "x-mailman-version"} & set(names))
+            or names.get("precedence", "").strip().lower() == "list"}
 
 
 def _attachments(email: dict[str, Any], case_root: Path | None) -> dict[str, Any]:

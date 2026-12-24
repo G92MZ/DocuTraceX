@@ -52,6 +52,20 @@ def _cap(text: str, n: int | None = None) -> str:
 
 
 # --- sections ---------------------------------------------------------------------
+def _verdict(cid: str) -> list[str]:
+    """What the case adds up to, as lines of Markdown."""
+    from . import verdict
+    v = verdict.of_case(ai_tools._paths(cid))
+    out = ["", f"## Verdict: {v['label']}", "", f"{v['summary']} {v['why']}", ""]
+    if v["proofs"]:
+        out += ["**Why:**", "", *[f"- [{p['severity']}] {p['text']}" + (f" (`{p['location']}`)" if p["location"] else "") for p in v["proofs"]], ""]
+    if v["steps"]:
+        out += ["**What it does:**", "", *[f"{n}. **{s['title']}**: {'; '.join(i['text'] for i in s['items'][:3])}" for n, s in enumerate(v["steps"], 1)], ""]
+    if v["unread"]:
+        out += ["**What could not be read:**", "", *[f"- {x}" for x in v["unread"]], ""]
+    return out
+
+
 def _summary(cid: str) -> str:
     s = ai_tools.case_summary(cid)
     h = s.get("hashes") or {}
@@ -60,7 +74,7 @@ def _summary(cid: str) -> str:
              f"- **Detected:** {det.get('name') or ''} ({det.get('mime') or ''}) · declared `{s.get('declared_extension')}` · {det.get('match') or ''}",
              *[f"- **{k.upper()}:** `{v}`" for k, v in h.items() if v],
              f"- **State:** {s.get('state')}", f"- **Counts:** {json.dumps(s.get('counts') or {})}",
-             f"- **Modules:** {', '.join(s.get('modules_run') or [])}", "", "## Steps", "",
+             f"- **Modules:** {', '.join(s.get('modules_run') or [])}", *_verdict(cid), "## Steps", "",
              _table(["Step", "Status", "Findings", "Note"],
                     [[x.get("step"), x.get("status"), x.get("findings"), x.get("note")] for x in s.get("steps") or []])]
     return "\n".join(lines)
@@ -71,11 +85,16 @@ def _findings(cid: str) -> str:
     paths = ai_tools._paths(cid)
     items = marks_service.apply(marks_service.case_findings(paths), marks_service.read_marks(paths))["findings"]
     items = sorted(items, key=lambda f: ai_tools._SEV_ORDER.get(f.get("severity"), 9))
+    quiet = [f for f in items if f.get("silenced")]
+    items = [f for f in items if not f.get("silenced")]
     rows = [[f.get("severity"), (f.get("mark") or {}).get("state", "unreviewed"), f.get("source"), f.get("rule"),
              ai_tools._clip(f.get("detail"), 500), ai_tools._clip(f.get("location"), 200),
              ai_tools._clip(f.get("evidence"), 600), (f.get("mark") or {}).get("comment") or ""] for f in items]
     return f"# Findings ({len(items)})\n\n" + _table(
-        ["Severity", "Mark", "Source", "Rule", "Detail", "Location", "Evidence", "Analyst comment"], rows)
+        ["Severity", "Mark", "Source", "Rule", "Detail", "Location", "Evidence", "Analyst comment"], rows) + (
+        f"\n\n## Silenced by your exceptions ({len(quiet)})\n\n" + _table(["Severity", "Source", "Rule", "Detail", "Location", "Exception"], [
+            [f.get("severity"), f.get("source"), f.get("rule"), ai_tools._clip(f.get("detail"), 300), ai_tools._clip(f.get("location"), 200),
+             f["silenced"]["why"]] for f in quiet]) if quiet else "")
 
 
 def _iocs(cid: str) -> str:
@@ -754,6 +773,19 @@ def _dynamic(cid: str) -> str:
     return "\n".join(out)
 
 
+def _attack(cid: str) -> str:
+    from . import attackview
+    v = attackview.of_case(cid)
+    label: dict[str, str] = {}
+    for x in v["tactics"]:
+        for t in x["techniques"]:
+            label[t] = f"{label[t]}, {x['name']}" if t in label else x["name"]
+    rows = [[t["id"], t["name"], label.get(t["id"], ""), t["severity"], t["count"], "confirmed" if t["confirmed"] else "",
+             "; ".join(dict.fromkeys(f"{p['source']}: {ai_tools._clip(p['detail'], 160)}" for p in t["proofs"][:4]))] for t in v["techniques"]]
+    return f"# ATT&CK techniques ({len(rows)})\n\nVersion {v['version']}. False positives are left out.\n\n" + _table(
+        ["ID", "Technique", "Tactics", "Highest severity", "Findings", "Analyst", "From"], rows)
+
+
 def _rmm(cid: str) -> str:
     paths = ai_tools._paths(cid)
     r = read_json(paths.subresult("rmm")) or {}
@@ -787,6 +819,7 @@ log = logging.getLogger(__name__)
 
 SECTIONS: list[tuple[str, str, Callable[[str], str]]] = [
     ("summary", "Summary", _summary), ("findings", "Findings", _findings), ("iocs", "IOCs", _iocs),
+    ("attack", "ATT&CK", _attack),
     ("reputation", "Reputation", _reputation),
     ("email", "Email", _email),
     ("nested", "Nested / stages", _nested), ("decrypted", "Decrypted", _decrypted), ("code", "Code", _code),

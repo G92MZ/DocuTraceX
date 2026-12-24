@@ -1092,6 +1092,7 @@ class Interp:
     def external(self, cmd: str, line: int | None, recipe: tuple[str, ...]) -> None:
         from . import commands
         commands.launch(self.sinks, cmd, recipe, line, "command")
+        self.sinks.ran(cmd, cmd.strip()[:80])
 
     def _span(self, line: int | None) -> str:
         lines = self.source.splitlines()

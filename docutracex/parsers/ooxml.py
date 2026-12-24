@@ -216,8 +216,11 @@ def analyze(original_path: Path, extracted_dir: Path) -> dict[str, Any]:
 
     external = [r for r in rels if r["mode"] == "External"]
     for r in external:
-        anomalies.append({"kind": "external_relationship", "target": r["target"],
-                          "type": r.get("type")})
+        # a hyperlink is only a link; what loads by itself (a template, an object, a frame) has its own rule in office_rules
+        kind = str(r.get("type") or "").rsplit("/", 1)[-1]
+        anomalies.append({"kind": "external_relationship", "target": r["target"], "type": r.get("type"),
+                          "severity": "info" if kind in ("hyperlink", "hlinkHover", "externalLinkPath", "image") else "low"
+                          if kind in ("attachedTemplate", "oleObject", "frame", "subDocument", "video", "audio", "media", "linkedVideo") else "medium"})
 
     # tag: gmzpt
     result["counts"] = {

@@ -75,6 +75,7 @@ QUICK_TOOLS = ("yara", "ml", "c2", "hex")
 def create_case(
     src: BinaryIO, original_filename: str, cases_dir: Path | None = None, quick: dict[str, Any] | None = None,
     uploaded_by: str = "", unwrapped_from: dict[str, Any] | None = None, origin: str = "",
+    pasted: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Create a new case from an open binary stream. Returns the manifest.
     ``unwrapped_from`` = the archive the file was taken out of (New analysis → Unwrap).
@@ -144,6 +145,8 @@ def create_case(
         manifest["uploaded_by"] = uploaded_by
     if unwrapped_from:
         manifest["unwrapped_from"] = unwrapped_from
+    if pasted:  # a text pasted in New analysis: what it was taken for (``pasted.to_file``)
+        manifest["pasted"] = pasted
     if origin:  # "dynamic": uploaded from the Dynamic tab, so it is clear the sample was run
         manifest["origin"] = origin
     write_json(paths.manifest, manifest)
@@ -173,6 +176,7 @@ def _summary_from_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
         "discrepancy": discrepancy.get("status"),
         "counts": {"components": 0, "findings": 0, "iocs": 0},
         "quick": (manifest.get("quick") or {}).get("tool") or "",
+        "pasted": (manifest.get("pasted") or {}).get("label") or "",
         "uploaded_by": manifest.get("uploaded_by", ""),
     }
 

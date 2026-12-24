@@ -19,6 +19,7 @@ from . import similarity
 
 MAX_DOMAINS = 2000
 MAX_CASE_PAIRS = 200
+_FAR = 0.72               # below this score, a brand of seven letters or fewer with two edits (or ten with three)
 _LOOKALIKE_RULES = ("lookalike_domain", "own_domain_lookalike", "homoglyph_domain", "idn_domain")
 
 
@@ -50,6 +51,10 @@ def _label(reg: str) -> str:
     return reg.split(".")[0]
 
 
+# Words of every day that are one letter away from a brand (binance, gmail)
+_ORDINARY = frozenset({"finance", "financed", "finances", "email", "emails", "gmails", "mail", "drive", "driver", "apply", "applet", "stream", "team", "teams", "office", "chase", "chases"})
+
+
 def _embedded(host: str, reg: str, ref_label: str, th: dict[str, int]) -> tuple[str, int] | None:
     """``ref_label`` written inside the name (subdomains included, TLD excluded):
     as a whole word or a word's prefix; anywhere in it for names of
@@ -60,16 +65,22 @@ def _embedded(host: str, reg: str, ref_label: str, th: dict[str, int]) -> tuple[
         return None
     body = similarity.homoglyph_fold(host.removesuffix("." + reg.split(".", 1)[1]))
     words = [w for w in re.split(r"[.-]", body) if w]
-    if any(w == ref_label or w.startswith(ref_label) for w in words):   # microsoft-login; not pineapple
+    if any(similarity.name_inside(ref_label, w) for w in words):          # microsoft-login; not pineapple nor applecore
         return "word", 0
     if len(ref_label) < similarity.EMBED_LEN:
         return None
     joined = re.sub(r"[.-]", "", body)
     if ref_label in joined:                                             # secureoutlook, loginmicrosoftonline
         return "inside", 0
-    d = min([similarity.levenshtein(w, ref_label, cap=similarity.EMBED_DIST) for w in words]
-            + ([similarity.embedded_distance(ref_label, joined, cap=similarity.EMBED_DIST)] if len(ref_label) >= similarity.FUZZY_INSIDE_LEN
-               else []))
+    words = [w for w in words if w not in _ORDINARY]
+    d = min((similarity.levenshtein(w, ref_label, cap=similarity.EMBED_DIST) for w in words), default=99)
+    if d > similarity.EMBED_DIST and len(ref_label) >= similarity.FUZZY_INSIDE_LEN:
+        # with an edit it must begin or end a word: myoutlok365 does, chromedriver only has «omedrive» in the middle
+        n = len(ref_label)
+        plain = [w for w in re.split(r"[.-]", host.removesuffix("." + reg.split(".", 1)[1])) if w and w not in _ORDINARY]
+        parts = [similarity.homoglyph_fold(p) for x in {*plain, "".join(plain)} for p in {x, *re.split(r"\d+", x)}]
+        parts = [p for p in parts if len(p) >= n - 1 and p not in _ORDINARY]
+        d = min((similarity.levenshtein(side, ref_label, cap=similarity.EMBED_DIST) for w in parts for k in (n - 1, n, n + 1) for side in (w[:k], w[-k:])), default=99)
     return ("inside", d) if 0 < d <= similarity.EMBED_DIST else None
 
 
@@ -153,6 +164,10 @@ def compare(candidate: str, reference: str, kind: str, th: dict[str, int],
     if platform and label == ref_label:
         return None                                       # contoso.sharepoint.com for contoso.com: its own tenant
     limit = similarity.max_distance(ref_label, th)
+    if len(label) <= th["short_len"]:                     # of a name of four letters, two edits leave another word (pypa is not paypal)
+        limit = min(limit, th["short_dist"])
+    if label in _ORDINARY and label != ref_label and kind == "brand":
+        limit = 0
     if not limit and len(ref_label) < th["min_len"]:
         return None
     raw = re.sub(r"^[a-z][a-z0-9+.-]*://", "", (candidate or "").strip().lower()).split("/", 1)[0]
@@ -271,6 +286,15 @@ def run(iocs: dict[str, Any], own_domains: list[str], brands: list[str],
             continue
         sev, rule = {"own": ("high", "domain_lookalike_own"), "brand": ("high", "domain_lookalike_brand"),
                      "case": ("low", "domain_similar_in_case")}[m["reference_kind"]]
+        if m["reference_kind"] == "brand" and m["algorithm"] == "embedded name":
+            # outlook.provider.example: the brand in front of a domain with a name of its own is often the product it talks about
+            host = m["candidate"].lower()
+            front = host.removesuffix("." + registrable(host)) if host != registrable(host) else ""
+            ref = _label(registrable(m["reference"].lower()) or m["reference"].lower())
+            if front and not similarity.name_inside(ref, _label(registrable(host))) and not set(re.split(r"[-_.]", front)) & similarity.LURE_WORDS:
+                sev = "medium"
+        elif m["reference_kind"] == "brand" and "Levenshtein" in m["algorithm"] and m["score"] < _FAR:
+            sev = "medium"                   # jmason and amazon: two letters of six are a word of its own as often as a copy
         what = {"own": "your domain", "brand": "the brand", "case": "another domain of this case"}[m["reference_kind"]]
         findings.append({
             "rule": rule, "severity": sev,

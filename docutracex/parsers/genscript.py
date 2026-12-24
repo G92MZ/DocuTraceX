@@ -14,6 +14,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from . import script_rules
+
 LANGS = {".au3": "AutoIt", ".ahk": "AutoHotkey", ".lua": "Lua", ".rb": "Ruby", ".rbw": "Ruby",
          ".pl": "Perl", ".pm": "Perl", ".tcl": "Tcl", ".tk": "Tcl", ".sh": "shell", ".bash": "shell",
          ".php": "PHP", ".cjs": "JavaScript (Node.js)", ".r": "R", ".jl": "Julia",
@@ -33,7 +35,7 @@ RULES: list[tuple[str, str, str, re.Pattern[str]]] = [
     ("script_download", "medium", "downloads from the network",
      re.compile(r"(?i)\b(?:URLDownloadToFile|InetGet|InetRead|HttpRequest|WinHttp|Net::HTTP|open-uri|LWP::|HTTP::Tiny|"
                 r"curl\s|wget\s|Invoke-WebRequest|http\.request|https\.get|fetch\(|socket\.http|file_get_contents\s*\(\s*['\"]https?:|"
-                r"http::geturl|download\.file)\b")),
+                r"http::geturl|download\.file)")),
     ("script_exec", "medium", "runs commands or programs",
      re.compile(r"(?i)\b(?:Run(?:Wait)?\s*[,(]|ShellExecute(?:Wait)?\s*\(|system\s*\(|exec\s*[\s(]|popen\s*\(|os\.execute|"
                 r"io\.popen|shell_exec|passthru|proc_open|child_process|spawn\s*\(|execSync|IO\.popen|Open3|"
@@ -45,7 +47,7 @@ RULES: list[tuple[str, str, str, re.Pattern[str]]] = [
     ("script_decode", "low", "decodes base64 / hex / packed data",
      re.compile(r"(?i)\b(?:BinaryToString|_Base64Decode|Base64\.decode64|unpack\s*\(\s*['\"]m|decode_base64|"
                 r"base64_decode|gzinflate|gzuncompress|str_rot13|Buffer\.from\s*\([^)]*['\"](?:base64|hex)|"
-                r"binary\s+decode\s+base64|mime\.unb64|base64\s+-d)\b")),
+                r"binary\s+decode\s+base64|mime\.unb64|base64\s+-d)")),
     ("script_unhook", "medium", "reads a clean ntdll (KnownDlls / disk) to unhook security products",
      re.compile(r"(?i)\\KnownDlls(?:32)?\\ntdll\.dll|System32\\ntdll\.dll.{0,200}(?:CreateFileMapping|MapViewOfFile)")),
     ("script_av_check", "medium", "looks for security products' processes",
@@ -78,6 +80,11 @@ _ALL_OF: list[tuple[str, str, str, list[re.Pattern[str]]]] = [
      [re.compile(r"\b(?:VirtualProtect|NtProtectVirtualMemory)\b"),
       re.compile(r"(?i)\b(?:AmsiScanBuffer|amsi\.dll|EtwEventWrite\w*|NtTraceEvent)\b")]),
 ]
+
+
+# the general rule stays quiet when a precise one already says the same
+_SAID_BY = {"script_persistence": ("cmd_task", "cmd_task_loose", "cmd_startup_folder", "cmd_autostart", "sh_cron", "sh_service"),
+            "script_download": ("sh_download", "sh_download_run", "sh_raw_ip_download", "cmd_download", "cmd_lolbin_download")}
 
 
 def _all_of(code: str, parts: list[re.Pattern[str]]) -> re.Match[str] | None:
@@ -260,7 +267,19 @@ def analyze(original: Path, extracted_dir: Path | None = None,
         if deob.get("decoded"):
             code = deob["code"]
     hits = []
+    # what its commands do (Windows and Unix): the rules every language shares
+    known = script_rules.scan(code[:4_000_000], script_rules.GEN)
+    by_rule: dict[str, list[dict[str, Any]]] = {}
+    for h in known:
+        by_rule.setdefault(h["rule"], []).append(h)
+    for rule, hs in by_rule.items():
+        hits.extend({**h, "match": h["line"][:200]} for h in hs)
+        res["findings"].append({"tool": "script", "rule": rule, "severity": hs[0]["severity"], "detail": f"{lang} script {hs[0]['label']}",
+                                "location": f"file:{original.name}:{hs[0]['line_no']}", "attack": hs[0]["attack"],
+                                "evidence": "\n".join(f"line {h['line_no']}: {h['line']}" for h in hs[:5])})
     for rule, sev, what, rx in RULES + _ALL_OF:
+        if any(r in by_rule for r in _SAID_BY.get(rule, ())):
+            continue
         m = rx.search(code[:4_000_000]) if not isinstance(rx, list) else _all_of(code[:4_000_000], rx)
         if m:
             line = code.count("\n", 0, m.start()) + 1
@@ -300,11 +319,11 @@ def analyze(original: Path, extracted_dir: Path | None = None,
         res["findings"].append({"tool": "script", "rule": "script_lua_host", "severity": "high",
                                 "detail": f"{lang} script {lua}", "location": f"file:{original.name}",
                                 "evidence": lua, "attack": "T1059"})
-    if len({h["rule"] for h in hits} & {"script_shellcode_loader", "script_download", "script_exec", "script_eval"}) >= 2:
-        res["findings"].append({"tool": "script", "rule": "script_attack_chain", "severity": "high",
-                                "detail": f"{lang} script chains "
-                                          + ", ".join(sorted({h['rule'][7:] for h in hits})),
-                                "location": f"file:{original.name}", "evidence": ""})
+    chain = script_rules.risk_escalation(hits)
+    if chain:
+        res["findings"].append({"tool": "script", "rule": chain["rule"], "severity": chain["severity"],
+                                "detail": f"{lang} script: {chain['label']}", "location": f"file:{original.name}",
+                                "evidence": chain["detail"], "attack": chain["attack"]})
     sc = {"id": 1, "kind": lang + (" (compiled, reconstructed)" if compiled else " (by content)" if res.get("sniffed") else ""), "origin": f"file:{original.name}",
           "location": f"file:{original.name}", "size": len(orig),
           "code": code[:_KEEP], "code_truncated": len(code) > _KEEP,

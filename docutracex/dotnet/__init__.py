@@ -163,6 +163,9 @@ def parse(data: bytes) -> dict[str, Any]:
                 cls = mr.Class.row
                 full = f"{_s(cls.TypeNamespace)}.{_s(cls.TypeName)}".strip(".")
                 members.setdefault(full, set()).add(_s(mr.Name))
+                if full in ("System.Reflection.Assembly", "System.AppDomain") and _s(mr.Name) in ("Load", "ReflectionOnlyLoad") \
+                        and b"\x1d\x05" in bytes(getattr(mr.Signature, "value", mr.Signature) or b""):       # Load(byte[] …)
+                    out["loads_bytes"] = True
             except AttributeError:
                 continue
         for full in sorted(refs):
@@ -235,11 +238,48 @@ def parse(data: bytes) -> dict[str, Any]:
                          "input": x["id"], "output": x["output"][:4000], "how": cx["how"]} for x in cx["strings"])
             except Exception as exc:  # noqa: BLE001
                 c["confuser_error"] = f"ConfuserEx constants: {exc}"[:200]
+            # .NET Reactor: its strings and resources, behind two routines that its own virtual machine runs
+            rx = None
+            try:
+                from . import reactor
+                rx = reactor.open_assembly(data)
+            except Exception as exc:  # noqa: BLE001
+                c["reactor_error"] = f".NET Reactor: {exc}"[:200]
+            if rx:
+                if not any(o["name"] == ".NET Reactor" for o in out["obfuscators"]):
+                    out["obfuscators"].append({"name": ".NET Reactor", "evidence": f"string decoder over the resource {rx['resource']}"[:80]})
+                c["reactor"] = {"decoder": rx["decoder"], "resource": rx["resource"], "strings": len(rx["strings"]),
+                                "assemblies": len(rx["assemblies"]), "payloads": len(rx["payloads"]), "methods": rx["methods"],
+                                "how": rx["how"], **({"stopped": rx["error"]} if rx["error"] else {})}
+                c.setdefault("decrypted", []).extend(
+                    {"decryptor": ".NET Reactor strings", "caller": rx["decoder"], "input": f"string {i}", "output": s[:MAX_LITERAL],
+                     "how": rx["how"]} for i, s in enumerate(rx["strings"], 1))
+                out["_reactor"] = rx
+            # Babel .NET: strings, assemblies and methods in encrypted resources with a header of their own
+            bx = None
+            if not (rx and rx["payloads"]) and any(x["_data"][:2] == b"\x30\0" for x in out["resources"]):
+                try:
+                    from . import babel
+                    bx = babel.open_assembly(data)
+                except Exception as exc:  # noqa: BLE001
+                    c["babel_error"] = f"Babel .NET: {exc}"[:200]
+            if bx and (bx["strings"] or bx["assemblies"]):
+                if not any(o["name"] == "Babel .NET" for o in out["obfuscators"]):
+                    out["obfuscators"].append({"name": "Babel .NET", "evidence": ("encrypted resource(s) " + ", ".join(bx["resources"]))[:80]})
+                c["babel"] = {"resources": bx["resources"], "strings": len(bx["strings"]), "assemblies": len(bx["assemblies"]),
+                              "how": bx["how"]}
+                c.setdefault("decrypted", []).extend(
+                    {"decryptor": "Babel .NET strings", "caller": ", ".join(bx["resources"]), "input": f"string {i}",
+                     "output": s[:MAX_LITERAL], "how": bx["how"]} for i, s in enumerate(bx["strings"], 1))
+                out["_babel_assemblies"] = bx["assemblies"]
             # mutated ConfuserEx (flattened control flow, the key derivation inlined in the module
             # initializer): the constants come out by interpreting the CIL, not by its patterns
             confuser = any(o["name"] == "ConfuserEx" for o in out["obfuscators"])
             encoded = _encoded_literals(out["strings"])
-            if ((confuser and (c.get("confuser_constants") or {}).get("mode") != "Normal")
+            # (Reactor's strings alone do not close the case: a large resource still encrypted goes on to be read)
+            opened = rx and (rx["assemblies"] or rx["payloads"] or (rx["strings"] and not _resource_payload(t, out["resources"])))
+            if not opened and not c.get("babel") and (
+                    (confuser and (c.get("confuser_constants") or {}).get("mode") != "Normal")
                     or encoded >= 5 or _resource_table(t, out["strings"]) or _resource_payload(t, out["resources"])
                     or _string_pool(data, out["strings"])):
                 try:
@@ -247,6 +287,8 @@ def parse(data: bytes) -> dict[str, Any]:
                     em = confuser_strings(data)
                     if em and em.get("readers"):
                         out["_payload_readers"] = em["readers"]
+                    if em and (rx or (not confuser and not _really_decoded(em["strings"], out["strings"], data))):
+                        em["strings"] = []   # out already, or text that anyone can read in the file
                     if em and (em["strings"] or em["assemblies"]):
                         if confuser:
                             c["confuser_constants"] = {
@@ -270,7 +312,8 @@ def parse(data: bytes) -> dict[str, Any]:
                 except Exception as exc:  # noqa: BLE001
                     c["confuser_error"] = f"ConfuserEx constants (CIL emulation): {exc}"[:200]
             # a packer's payload compiled in as a static array and decrypted in place by its own code
-            if not out.get("_confuser_payloads"):
+            # (a program behind .NET Reactor can be a packer itself: its strings alone do not close the case)
+            if not out.get("_confuser_payloads") and not (rx and (rx["payloads"] or rx["assemblies"])) and not c.get("babel"):
                 try:
                     from .cilemu import keyed_arrays, packed_array, unpack_payloads
                     size = packed_array(pe)
@@ -331,6 +374,20 @@ def _resource_payload(t, resources: list[dict[str, Any]]) -> bool:  # noqa: ANN0
     return bool(names & _READ_CALLS) and bool(names & _RUN_CALLS)
 
 
+def _really_decoded(got: list[dict[str, Any]], literals: list[Any], data: bytes) -> bool:
+    """Did the method decode anything? Ordinary code also has methods that return a string for another one: a text of its
+    resources, a message with colours around it, an expression put together from pieces. What those return can be read in
+    the file as it is, whole or in part."""
+    plain = [v for v in (_s(x) for x in literals) if len(v) >= 6 and " " in v.strip() or len(v) >= 12][:4000]
+    hidden = 0
+    for x in got:
+        t = x["output"]
+        if t.encode("utf-8", "replace") in data or t.encode("utf-16-le", "replace") in data or any(v in t for v in plain):
+            continue
+        hidden += 1
+    return hidden > 0 and hidden * 4 >= len(got)
+
+
 def _encoded_literals(strings: list[str]) -> int:
     """User strings that read as encoded text rather than words: 16+ characters, no space, and a fifth
     of them symbols — or one long run of capital letters (hex written with other letters)."""
@@ -351,6 +408,10 @@ def _findings(item: dict[str, Any]) -> list[dict[str, Any]]:
             "detail": f".NET assembly {((r.get('assembly') or {}).get('name') or r.get('module') or '')} "
                       f"(runtime {r.get('runtime', '?')}, {r.get('counts', {}).get('types', 0)} types)", "evidence": ""}]
     for o in r.get("obfuscators") or []:
+        if o["name"].startswith(("ILMerge", "Costura")):    # hides nothing: ordinary programs are put in one file that way
+            out.append({"rule": "dotnet:merged_libraries", "severity": "info", "tool": "dotnet", "location": loc,
+                        "detail": f"libraries put inside the program with {o['name']}", "evidence": o["evidence"]})
+            continue
         out.append({"rule": "dotnet:obfuscator", "severity": "medium", "tool": "dotnet", "location": loc,
                     "detail": f"obfuscator / packer: {o['name']}", "evidence": o["evidence"], "attack": "T1027"})
     inj = [p for p in r.get("pinvoke") or [] if p["injection"]]
@@ -358,10 +419,13 @@ def _findings(item: dict[str, Any]) -> list[dict[str, Any]]:
         out.append({"rule": "dotnet:pinvoke_injection", "severity": "high", "tool": "dotnet", "location": loc,
                     "detail": "P/Invoke of memory / thread APIs used for shellcode loading or injection (T1055)",
                     "evidence": ", ".join(f"{p['dll']}!{p['entry']}" for p in inj[:8]), "attack": "T1055"})
-    if any(a["type"] == "System.Reflection.Assembly" and ({"Load", "LoadFile", "LoadFrom"} & set(a["members"]))
-           for a in r.get("apis") or []):
-        out.append({"rule": "dotnet:assembly_load", "severity": "medium", "tool": "dotnet", "location": loc,
-                    "detail": "loads an assembly at run time (Assembly.Load: in-memory payload?) (T1620)",
+    if r.get("loads_bytes") or any(a["type"] == "System.Reflection.Assembly" and ({"Load", "LoadFile", "LoadFrom"} & set(a["members"]))
+                                   for a in r.get("apis") or []):
+        # by name or from a file is how any program with plug-ins works; from bytes in memory, few
+        mem = bool(r.get("loads_bytes"))
+        out.append({"rule": "dotnet:assembly_load", "severity": "medium" if mem else "low", "tool": "dotnet", "location": loc,
+                    "detail": "loads an assembly from bytes in memory (Assembly.Load(byte[])) (T1620)" if mem
+                              else "loads an assembly at run time, by its name or from a file (Assembly.Load) (T1620)",
                     "evidence": "System.Reflection.Assembly.Load", "attack": "T1620"})
     cil = r.get("cil") or {}
     loaders = [m for m in cil.get("interesting") or [] if "loader" in m["categories"]
@@ -417,6 +481,22 @@ def _findings(item: dict[str, Any]) -> list[dict[str, Any]]:
                     "attack": "T1027",
                     "detail": f"{em['encoded_literals']} encoded literal(s) and the assembly's own decoder: "
                               f"{em['strings']} string(s) recovered by CIL emulation", "evidence": em["how"]})
+    rx = cil.get("reactor")
+    if rx:
+        got = [f"{rx[k]} {what}" for k, what in (("strings", "string(s)"), ("assemblies", "hidden assembly(ies)"),
+                                                 ("payloads", "payload(s) opened with the keys among them"),
+                                                 ("methods", "method body(ies) put back")) if rx.get(k)]
+        out.append({"rule": "dotnet:reactor", "severity": "high" if rx.get("payloads") else "medium", "tool": "dotnet",
+                    "location": loc, "attack": "T1140",
+                    "detail": ".NET Reactor undone by interpreting its own routines: " + ", ".join(got) if got
+                              else ".NET Reactor: its strings could not be read" + (f" ({rx['stopped']})" if rx.get("stopped") else ""),
+                    "evidence": f"{rx['how']} — {rx['decoder']}, resource {rx['resource']}"})
+    bx = cil.get("babel")
+    if bx:
+        out.append({"rule": "dotnet:babel", "severity": "medium", "tool": "dotnet", "location": loc, "attack": "T1140",
+                    "detail": f"Babel .NET undone by interpreting its own routines: {bx['strings']} string(s)"
+                              + (f", {bx['assemblies']} hidden assembly(ies)" if bx["assemblies"] else ""),
+                    "evidence": f"{bx['how']} — {', '.join(bx['resources'][:6])}"})
     dec = cil.get("decrypted") or []
     if dec:
         out.append({"rule": "dotnet:strings_decrypted", "severity": "medium", "tool": "dotnet", "location": loc,
@@ -426,14 +506,21 @@ def _findings(item: dict[str, Any]) -> list[dict[str, Any]]:
     for x in r.get("resources") or []:
         for e in x.get("entries") or []:
             if e.get("pe"):
-                out.append({"rule": "dotnet:resource_pe", "severity": "high", "tool": "dotnet", "location": loc,
-                            "detail": f"PE embedded in managed resource {x['name']} › {e['name']} ({e['type']})",
+                lib = bool(e.get("library"))      # a program that brings its libraries inside is common; another program, not
+                out.append({"rule": "dotnet:resource_pe", "severity": "medium" if lib else "high", "tool": "dotnet", "location": loc,
+                            "detail": f"{'library (DLL)' if lib else 'program (EXE)'} embedded in managed resource {x['name']} › {e['name']} ({e['type']})",
                             "evidence": f"{e['size']} bytes", "attack": "T1027.009"})
     return out
 
 
+def _is_dll(blob: bytes) -> bool:
+    at = int.from_bytes(blob[0x3C:0x40], "little")
+    return blob[at:at + 4] == b"PE\0\0" and bool(int.from_bytes(blob[at + 22:at + 24], "little") & 0x2000)
+
+
 RES_DIR = "dotnet_resources"
 MIN_RESOURCE = 16
+MAX_LITERAL = 1 << 16        # a decrypted literal may be a whole configuration
 MAX_CHILDREN = 10**9   # every resource carved becomes a nested child (no cap)
 
 
@@ -476,6 +563,55 @@ from .resources import is_resources, parse as parse_resources  # noqa: E402
 _STATIC: dict[str, list[str]] = {}
 
 
+def _backwards(raw: bytes) -> tuple[str, bytes, str] | None:
+    """(how, plain, ext) of a resource stored from its last byte to its first: ``Reverse()`` and GZip, or the program."""
+    import zlib
+
+    from .. import inflate
+    flip = raw[::-1]
+    if flip[:3] == b"\x1f\x8b\x08":
+        try:
+            flip, how = inflate.ungzip(flip), "bytes in reverse order, GZip"
+        except (zlib.error, OSError, EOFError, ValueError):
+            return None
+    elif flip[:2] == b"MZ" and b"PE\0\0" in flip[:4096]:
+        how = "bytes in reverse order"
+    else:
+        return None
+    return how, flip, "exe" if flip[:2] == b"MZ" else "bin"
+
+
+def _keyed(raw: bytes, strings: list[Any]) -> tuple[str, bytes, str] | None:
+    """(how, plain, ext) of a resource under AES or 3DES whose key and IV the program has written in base64 among its strings."""
+    import base64
+    import binascii
+
+    from .. import decrypted
+    keys: list[bytes] = []
+    for s in strings:
+        if isinstance(s, str) and 12 <= len(s) <= 44 and len(s) % 4 == 0:
+            try:
+                k = base64.b64decode(s, validate=True)
+            except (binascii.Error, ValueError):
+                continue
+            # (a word of the right length decodes too: a key has few repeated bytes and is not text)
+            if len(k) in (8, 16, 24, 32) and k not in keys and len(set(k)) >= len(k) * 3 // 4:
+                keys.append(k)
+    if len(raw) < 1024 or not any(len(k) > 8 for k in keys):
+        return None
+    got = decrypted.try_keys(raw, {"arrays": keys[:12], "strings": []})
+    if not got:
+        return None
+    plain, steps = got
+    if decrypted.sized_gzip(plain):
+        plain = plain[4:]
+    plain = decrypted._inflate(plain) or plain
+    ext = decrypted._magic_ext(plain)
+    if not ext:
+        return None
+    return f"{steps[0]}, key among the program's strings in base64", plain, (decrypted._pe_ext(plain) if ext == ".exe" else ext).lstrip(".")
+
+
 def _string_pool(data: bytes, strings: list[Any]) -> bool:
     """An assembly with (almost) no plain strings whose code calls one static method many times with
     constant arguments: the strings live in an encrypted pool that getter decodes (XWorm builds of 2025:
@@ -507,17 +643,35 @@ def static_strings(data: bytes) -> list[str]:
                 r = parse(data)
             except Exception:  # noqa: BLE001
                 r = {}
-            out += [d["output"] for d in (r.get("cil") or {}).get("decrypted") or []]
-            out += r.get("_decoder_inputs") or []      # a chained decoder's input (XWorm: the AES settings)
-            for x in r.get("resources") or []:
-                raw = x.get("_data") or b""
-                if is_resources(raw):
-                    out += [e["value"] for e in parse_resources(raw).get("entries") or [] if e.get("type") == "string"
-                            and e.get("value")]
-    if len(_STATIC) > 64:
+            out = _hidden(r)
+    return _remember(key, out)
+
+
+def _hidden(r: dict[str, Any]) -> list[str]:
+    out = [d["output"] for d in (r.get("cil") or {}).get("decrypted") or []]
+    out += r.get("_decoder_inputs") or []              # a chained decoder's input (XWorm: the AES settings)
+    for x in r.get("resources") or []:
+        raw = x.get("_data") or b""
+        if is_resources(raw):
+            out += [e["value"] for e in parse_resources(raw).get("entries") or [] if e.get("type") == "string"
+                    and e.get("value")]
+    return list(dict.fromkeys(out))
+
+
+def _remember(key: str, strings: list[str]) -> list[str]:
+    if len(_STATIC) > 256:
         _STATIC.clear()
-    _STATIC[key] = list(dict.fromkeys(out))
-    return _STATIC[key]
+    _STATIC[key] = strings
+    return strings
+
+
+def remembered() -> dict[str, list[str]]:
+    """What is already known, for a worker process that would read it all again."""
+    return dict(_STATIC)
+
+
+def recall(known: dict[str, list[str]]) -> None:
+    _STATIC.update(known)
 
 
 def analyze_case(root: Path, original: Path, nested_tree: list[dict[str, Any]]) -> dict[str, Any]:
@@ -528,6 +682,8 @@ def analyze_case(root: Path, original: Path, nested_tree: list[dict[str, Any]]) 
         res.update(status="unavailable")
         res["warnings"].append("dnfile is not installed in the portable Python (Diagnostics → Retry tool-deps)")
         return res
+    from . import reactor
+    reactor.new_case(str(root))
     seen: set[str] = set()
     for t in golang.targets(root, original, nested_tree):
         p: Path = t["path"]
@@ -552,9 +708,26 @@ def analyze_case(root: Path, original: Path, nested_tree: list[dict[str, Any]]) 
         except Exception as exc:  # noqa: BLE001  (a malformed assembly never breaks the case)
             log.warning(".NET metadata failed on %s: %s", p.name, exc)
             r = {"error": f"metadata parser: {exc}"[:300]}
+        _remember(sha, _hidden(r))                      # the C2 step asks for them
         res_strings: list[tuple[str, str]] = []
         meths = r.pop("_cil_methods", None) or []
         r.pop("_decoder_inputs", None)
+        rx = r.pop("_reactor", None) or {}
+        for name, what, recipe, blobs in (
+                ("reactor_assembly", "assembly with the resources .NET Reactor hides in", ["the ResourceResolve handler (CIL emulation)"],
+                 [(b, []) for b in rx.get("assemblies") or []]),
+                ("reactor_payload", "payload opened with the keys among the strings of", [".NET Reactor strings (CIL emulation)"],
+                 rx.get("payloads") or []),
+                ("reactor_methods", "the program with the method bodies .NET Reactor took out of", ["method bodies put back"],
+                 [(rx["bodies"], [])] if rx.get("bodies") else []),
+                ("babel_assembly", "assembly hidden in an encrypted Babel .NET resource of", ["Babel .NET resource (CIL emulation)"],
+                 [(b, []) for b in r.pop("_babel_assemblies", None) or []])):
+            for n_rx, (blob, steps) in enumerate(blobs, 1):
+                child = _resource_child(root, sha, t["label"], {"name": f"{name}_{n_rx}.{'exe' if blob[:2] == b'MZ' else 'bin'}"}, blob)
+                if child:
+                    child["origin"] = f"{what} {t['label']}"
+                    child["recipe"] = [*recipe, *steps]
+                    res.setdefault("_children", []).append(child)
         for n_asm, blob in enumerate(r.pop("_confuser_assemblies", None) or [], 1):
             child = _resource_child(root, sha, t["label"], {"name": f"confuser_assembly_{n_asm}.dll"}, blob)
             if child:
@@ -577,7 +750,7 @@ def analyze_case(root: Path, original: Path, nested_tree: list[dict[str, Any]]) 
             raw = x.pop("_data", b"")
             if meths and x.get("entropy", 0) >= 7.0 and not is_resources(raw) and not x["name"].lower().startswith("costura."):
                 from .strdec import decrypt_blob
-                got = decrypt_blob(raw, meths)
+                got = decrypt_blob(raw, meths) or _backwards(raw) or _keyed(raw, r.get("strings") or [])
                 if got:
                     how, plain, ext = got
                     x["decrypted"] = {"how": how, "size": len(plain), "type": ext}
@@ -612,7 +785,7 @@ def analyze_case(root: Path, original: Path, nested_tree: list[dict[str, Any]]) 
                         if blob and meths and not e.get("carved") and blob[:2] != b"MZ" and len(blob) >= 64 \
                                 and _entropy(blob) >= 7.0:
                             from .strdec import decrypt_blob
-                            got = decrypt_blob(blob, meths)
+                            got = decrypt_blob(blob, meths) or _backwards(blob)
                             if got:
                                 how, plain, ext = got
                                 e["decrypted"] = {"how": how, "size": len(plain), "type": ext}
@@ -625,6 +798,7 @@ def analyze_case(root: Path, original: Path, nested_tree: list[dict[str, Any]]) 
                                     res.setdefault("_children", []).append(child)
                         if blob:
                             e["pe"] = blob[:2] == b"MZ"
+                            e["library"] = e["pe"] and _is_dll(blob)
                             ext = e.get("carved") or ("exe" if e["pe"] else "bin")
                             sub = {"name": f"{x['name']}.{e['name']}.{ext}"}
                             child = _resource_child(root, sha, t["label"], sub, blob)

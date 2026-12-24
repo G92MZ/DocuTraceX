@@ -22,7 +22,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import script_rules
+from . import bait_files, script_rules
 
 _LNK_EXT = {".lnk"}
 _URL_EXT = {".url", ".website"}
@@ -31,7 +31,7 @@ _LOLBIN = re.compile(
     r"(?i)\b(?:powershell|pwsh|cmd|mshta|rundll32|regsvr32|certutil|bitsadmin|wscript|cscript|"
     r"msiexec|installutil|regasm|regsvcs|forfiles|wmic|curl|wget|conhost)\b(?:\.exe)?")
 _DOC_ICON = re.compile(r"(?i)\.(?:pdf|docx?|xlsx?|pptx?|jpe?g|png|txt)\b")
-_DOUBLE_EXT = re.compile(r"(?i)\.(?:pdf|docx?|xlsx?|pptx?|jpe?g|png|txt|rtf|csv)\.(?:lnk|url|website)$")
+_DOUBLE_EXT = re.compile(r"(?i)\.(?:pdf|docx?|xlsx?|pptx?|jpe?g|png|txt|rtf|csv)\.(?:lnk|url|website|rdp|library-ms|searchconnector-ms|search-ms|settingcontent-ms|scf|theme|appinstaller|application|iqy)$")
 
 
 def _name_findings(rel: str, loc: str) -> list[dict[str, Any]]:
@@ -94,6 +94,45 @@ def _read_lnk(path: Path) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     return own, info
 
 
+# what the shortcuts of Windows and of development kits pass to a shell
+_ORDINARY_ARGS = re.compile(r"""(?ix)^\s*(?:/x\s*\{[0-9a-f-]{36}\} | [-/]noexit\s+-command\s+["']?&?\s*\{?\s*import-module\s+["'\w].{0,300}
+    | /[ek]\s+["']*(?:[a-z]:\\(?:program\ files(?:\ \(x86\))?|windows)\\|%(?:comspec|programfiles(?:\(x86\))?|windir|systemroot)%)[^&|<>]*)$""")
+
+
+def _more_lnk(item: dict[str, Any], path: Path, data: dict[str, Any], target: str, args: str, icon: str, loc: str) -> list[dict[str, Any]]:
+    """The shortcut's own tricks, apart from the command it runs."""
+    out: list[dict[str, Any]] = []
+    try:
+        size = path.stat().st_size
+    except OSError:
+        size = 0
+    item["shortcut_size"] = size
+    whole = f"{target} {args}"
+    # (the size in the header is the one of the program it points to; an ordinary shortcut takes one to three KB)
+    if size > 20000 and not (item.get("appended") or {}).get("size"):
+        out.append(_finding("lnk_appended_payload", "high", f"unusually large shortcut ({size} bytes): it may carry a payload",
+                            loc, str(size), "T1027.009"))
+    far = re.search(r"(?i)(?:\\\\(?!localhost\\|127\.|\?\\|\.\\)[\w.-]+(?:@ssl)?(?:@\d+)?\\[^\s\"']*|\bfile:/{2,}[^/\s\"']+/[^\s\"']*)", whole)
+    if far:
+        web = re.search(r"(?i)@ssl|@\d+\\|davwwwroot", far[0])
+        out.append(_finding("lnk_remote_target", "high" if web or re.search(r"(?i)\.(?:exe|dll|js|vbs|hta|bat|cmd|ps1|cpl|msi|scr)\b", far[0]) else "medium",
+                            "takes what it opens from another computer" + (" over WebDAV" if web else " (network share)"), loc, far[0], "T1105"))
+    if re.match(r"(?i)^(?:\\\\(?!localhost\\|\?\\)[\w.@-]+\\|https?:)", icon):
+        out.append(_finding("lnk_remote_icon", "high", "takes its icon from another computer: seeing the folder is enough to send the user's Windows "
+                            "credentials (NTLM hash)", loc, icon, "T1187"))
+    if re.search(r"(?i)\.lnk\b", args) and re.search(r"(?i)findstr|select-string|readallbytes|get-content|\bgc\b|get-childitem|\bgci\b|\bdir\b|-length|copy\s+/b|\bseek\b|\btail\b", args):
+        out.append(_finding("lnk_reads_itself", "high", "the command looks for the shortcut itself: a payload is hidden in it", loc, args[:400], "T1027.012"))
+    if re.search(r"(?i)\.(?:hta|jse?|vb[es]|wsf|ps1|bat|cmd|scr|cpl|pif)\s*[\"']?\s*$", target):
+        out.append(_finding("lnk_script_target", "medium", "opens a script", loc, target, "T1204.002"))
+    desc = str(data.get("description") or "")
+    if re.search(r"(?is)\b(?:type|tipo)\s*:.{1,60}\b(?:size|tamaño|date modified|fecha)\b.{0,20}:", desc):
+        out.append(_finding("lnk_fake_description", "high", "its description imitates the box Explorer shows for a document (type, size, date)", loc, desc[:300], "T1036"))
+    if re.search(r"(?i)\bexplorer(?:\.exe)?\b", whole) and re.search(r"(?i)\bcmd\b|\bstart\b", whole) and re.search(r"(?i)&", args):
+        out.append(_finding("lnk_opens_folder_too", "high", "opens the folder or document the user expects and runs something else next to it (USB worm)",
+                            loc, whole[:400], "T1091"))
+    return out
+
+
 def analyze_lnk(path: Path, rel: str) -> dict[str, Any]:
     loc = f"file:{rel}"
     item: dict[str, Any] = {"kind": "lnk", "file": rel, "findings": []}
@@ -137,19 +176,18 @@ def analyze_lnk(path: Path, rel: str) -> dict[str, Any]:
 
     f = item["findings"]
     f.extend(_name_findings(rel, loc))
-    if _LOLBIN.search(command):
-        f.append(_finding("lnk_lolbin_target", "high", "shortcut target is a LOLBin / shell",
-                          loc, command[:400], "T1204.002"))
+    if _LOLBIN.search(target) or (args and _LOLBIN.search(args)):
+        # "Command Prompt" and the consoles of the development kits are shortcuts too: what is passed to it decides
+        plain = not args.strip() or _ORDINARY_ARGS.match(args)
+        f.append(_finding("lnk_lolbin_target", "low" if plain else "high", "shortcut to a Windows shell" + (" (an ordinary console)" if plain else
+                          " or program that runs other code, with a command"), loc, command[:400], "T1204.002"))
     if re.search(r"(?i)hidden|minimized|minnoactive", show) or re.search(r"(?i)-w(?:indowstyle)?\s+hidden|-nop\b", args):
         f.append(_finding("lnk_hidden_window", "medium", "runs with a hidden/minimized window",
                           loc, (show or args)[:200], "T1564.003"))
     if _DOC_ICON.search(icon) and (_LOLBIN.search(command) or args):
         f.append(_finding("lnk_icon_spoof", "high", "icon disguises the shortcut as a document",
                           loc, icon, "T1036.008"))
-    if size > 20000:
-        f.append(_finding("lnk_appended_payload", "high",
-                          f"unusually large shortcut ({size} bytes) — may carry an appended payload",
-                          loc, str(size), "T1027.009"))
+    f.extend(_more_lnk(item, path, data, target, args, icon, loc))
     for note in item.get("anomalies") or []:
         f.append(_finding("lnk_truncated_string", "high",
                           "a text field longer than Windows reads: what follows it is taken as the next field "
@@ -199,10 +237,11 @@ def analyze_url(path: Path, rel: str) -> dict[str, Any]:
     item.update(url=url, icon_file=icon, working_directory=workdir)
     f = item["findings"]
     f.extend(_name_findings(rel, loc))
-    if url.startswith("\\\\") or re.match(r"(?i)^file:", url):
+    # (file:///C:/... is a file of the same computer)
+    if re.match(r"(?i)^(?:\\\\|file:/*\\{2,}|file:/{2}(?!/|localhost/)|file:/{4,})", url):
         f.append(_finding("url_remote_file_target", "high",
                           "internet shortcut points to a remote file (WebDAV/SMB)", loc, url, "T1105"))
-    if re.match(r"(?i)^(?:search-ms|ms-[a-z]+|ldap|its|mhtml|res|vbscript|javascript):", url):
+    if re.match(r"(?i)^(?:search-ms|search|ms-(?!settings\b|windows-store\b|photos\b|clock\b)[a-z]+|ldap|its|mhtml|res|vbscript|javascript|data):", url):
         f.append(_finding("url_protocol_handler", "high",
                           "uses a protocol handler often abused for execution", loc, url, "T1218"))
     if icon.startswith("\\\\") or re.match(r"(?i)^file:////", icon):
@@ -211,7 +250,27 @@ def analyze_url(path: Path, rel: str) -> dict[str, Any]:
     if re.search(r"(?i)\.(?:exe|scr|dll|hta|ps1|bat|cmd|jse?|vbe?|msi|lnk)(?:\?|$)", url):
         f.append(_finding("url_executable_target", "high",
                           "points to an executable/script payload", loc, url, "T1204.001"))
+    if re.match(r"(?i)^(?:\\\\|file:/*\\{2,}|https?:)", workdir):
+        f.append(_finding("url_remote_workdir", "high", "works from a folder of another computer: the program it opens, even one of Windows, loads its "
+                          "parts from there", loc, workdir, "T1574"))
+    if re.match(r"(?i)^https?://(?:\d{1,3}(?:\.\d{1,3}){3}|[^/]*\.(?:trycloudflare\.com|ngrok(?:-free)?\.(?:app|io)|duckdns\.org))(?:[:/]|$)", url):
+        f.append(_finding("url_odd_host", "medium", "leads to a bare address or a temporary tunnel", loc, url, "T1102"))
+    if re.search(r"(?i)\.(?:zip|rar|7z|iso|img|vhdx?|cab)(?:\?|$)", url):
+        f.append(_finding("url_archive_target", "medium", "points to a compressed file or disk image", loc, url, "T1204.001"))
     return item
+
+
+def analyze_bait(path: Path, rel: str) -> dict[str, Any]:
+    """The other small files that act like a shortcut (``bait_files``)."""
+    item = bait_files.read(path, rel, _scan_command)
+    item["findings"][:0] = _name_findings(rel, f"file:{rel}")
+    return item
+
+
+def analyze_any(path: Path, rel: str) -> dict[str, Any]:
+    if rel.lower().endswith(".lnk"):
+        return analyze_lnk(path, rel)
+    return analyze_bait(path, rel) if bait_files.handles(rel) else analyze_url(path, rel)
 
 
 def analyze(original: Path, extracted_dir: Path | None = None,
@@ -222,6 +281,8 @@ def analyze(original: Path, extracted_dir: Path | None = None,
         item = analyze_lnk(original, original.name)
     elif ext in _URL_EXT:
         item = analyze_url(original, original.name)
+    elif bait_files.handles(original.name):
+        item = analyze_bait(original, original.name)
     else:
         return res
     res["items"].append(item)

@@ -341,14 +341,70 @@ FAMILIES: list[dict[str, Any]] = [
         "limits": "A build with its name and its messages removed is not recognised.",
     },
     {
+        "id": "icexloader",
+        "name": "IceXLoader",
+        "match": ("IceXLoader",),
+        "what": "Commercial downloader, written in Nim since its version 3: it reports the computer to a web panel and downloads "
+                "and starts what the panel says (a RAT, a miner). Its name gets it mistaken for XLoader, which is another family.",
+        "arrives": "Phishing with a ZIP; one or two .NET loaders in front of it.",
+        "reads": ["the addresses of its panel, the version and the mutex"],
+        "next": "Look for its copy in the Startup folder and the Run key, for the Defender exclusions it adds, and for what it "
+                "downloaded.",
+        "limits": "The program has to be out of its loaders: it is recognised by its messages, which are plain text in it.",
+    },
+    {
+        "id": "plugx",
+        "name": "PlugX (Korplug)",
+        "match": ("PlugX",),
+        "what": "Remote-access tool of several espionage groups since 2008 (Mustang Panda among them); one of its branches copies "
+                "itself to USB drives.",
+        "arrives": "A legitimate signed program, a DLL that it loads from its own folder and, often, an encrypted data file; a decoy "
+                   "document is opened meanwhile.",
+        "reads": ["the servers and their ports, the campaign, the name of the decoy document and the other names it uses"],
+        "next": "Look for the three files together in ProgramData or AppData and for the Run key; the decoy tells who it was meant for. "
+                "Check the USB drives that were plugged in.",
+        "limits": "The variants whose settings are in the data file, or under another scheme, are not read. In sample feeds it is often "
+                  "under another name.",
+    },
+    {
+        "id": "guloader",
+        "name": "GuLoader (CloudEyE)",
+        "match": ("GuLoader",),
+        "what": "Downloader sold as a protector: a shellcode with many checks against analysis that downloads the real malware "
+                "(Remcos, Agent Tesla, Formbook…), decrypts it and starts it inside another program.",
+        "arrives": "Attached NSIS installers, and VBScript / PowerShell chains; the shellcode is in one of the data files they leave, "
+                   "among others that are filling.",
+        "reads": ["the address it downloads from, the user agent and the rest of its strings",
+                  "the key of the file it downloads: with it, a copy of that file can be decrypted (XOR)"],
+        "next": "Block the address and ask the proxy who downloaded it; what matters is the malware behind it, so get that file and "
+                "decrypt it with the key.",
+        "limits": "Needs capstone. A shellcode inside an encrypted script has to come out of it first.",
+    },
+    {
+        "id": "latrodectus",
+        "name": "Latrodectus",
+        "match": ("Latrodectus",),
+        "what": "Downloader that took IcedID's place in 2024: it describes the computer to its server and runs the commands, the "
+                "programs and the DLLs it answers with.",
+        "arrives": "An MSI that brings a signed program and the DLL it loads from its own folder, which is a real library with "
+                   "the payload in a resource; before that, a JavaScript or a ClickFix page.",
+        "reads": ["the addresses of its servers, the campaign, the RC4 key of its traffic and the user agent",
+                  "all its strings (AES-256-CTR since 1.4, XOR before)"],
+        "next": "Look for the scheduled task and the copy of the DLL in AppData, and for rundll32 with its exports; the "
+                "campaign name groups the computers of one wave.",
+        "limits": "A version that keeps the strings in another way gives nothing.",
+    },
+    {
         "id": "bumblebee",
         "name": "Bumblebee",
         "match": ("Bumblebee",),
         "what": "Native loader that brings Cobalt Strike, Sliver and ransomware crews' tools.",
         "arrives": "ISO / UDF images with a shortcut and a DLL, trojanised MSI installers with a side-loaded DLL.",
-        "reads": ["named by the family YARA rules on its DLL"],
+        "reads": ["the servers (told from the decoys mixed with them), the port, the botnet and the RC4 key, when its payload comes "
+                  "out of its crypter", "otherwise, named by the family YARA rules on its DLL"],
         "next": "Look for the scheduled task and the injected Windows binaries; get the C2 from a dynamic analysis.",
-        "limits": "Its configuration (RC4) is in a payload its loader decrypts only in memory: not read statically.",
+        "limits": "Of its crypters, the one that keeps the payload as arrays of numbers under a growing key is opened; the others decrypt "
+                  "it only in memory. The versions of 2024 that make their domains up are not read.",
     },
     {
         "id": "macos-stealers",

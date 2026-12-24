@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -31,6 +32,17 @@ MAX_STAGES = 64
 _SCRIPT_EXT = {".js", ".jse", ".vbs", ".vbe", ".wsf", ".hta", ".ps1", ".psm1", ".bat", ".cmd", ".py", ".pl",
                ".php", ".rb", ".lua", ".sh", ".html", ".htm", ".svg", ".au3", ".ahk", ".tcl", ".applescript"}
 MAX_TEXT = 8 * 1024 * 1024
+
+
+_PLAIN_USE = re.compile(r"(?:returns it(?: to the script)?|saves it(?: to .+)?|saved to a file|navigates the browser to it)$", re.S)
+
+
+def _download_severity(d: dict[str, Any]) -> str:
+    """High when the script runs, loads, decodes or hides what it fetches, or asks a bare public IP address for it. A plain address written
+    as it is and only read, saved or opened is what installers do too: medium."""
+    plain = d.get("resolved") and _PLAIN_USE.match(d["use"]) and "runs it" not in d["use"] and not d.get("then") and not d["recipe"]
+    bare = re.match(r"(?i)\w+://(?!(?:10|127|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.)(?:\d{1,3}(?:\.\d{1,3}){3}|\[)", d["url"])
+    return "medium" if plain and not bare else "high"
 
 
 @dataclass
@@ -128,6 +140,15 @@ class Sinks:
         if rec not in self.downloads:
             self.downloads.append(rec)
 
+    def ran(self, cmd: str, via: str) -> None:
+        """A command line the script launches: says so in the download that brought that file."""
+        if re.match(r"(?i)\s*(?:cmd(?:\.exe)?\s+/c\s+)?(?:del|erase|attrib|copy|move|ren|rm|icacls|certutil|type)\b", cmd):
+            return
+        for d in self.downloads:
+            name = re.split(r"[\\/]", d.get("saved_to") or "")[-1].lower()
+            if len(name) > 2 and name in cmd.lower() and "runs it" not in d["use"]:
+                d["use"] += f", then runs it ({via})"
+
     def unresolved_(self, expr: str, depends: str, why: str, line: int | None = None) -> None:
         rec = {"expression": expr[:400], "depends_on": depends or "unknown", "why": why, "line": line}
         if rec not in self.unresolved and len(self.unresolved) < 200:
@@ -183,12 +204,12 @@ class Sinks:
             detail = (f"downloads {d['url']} ({d['method']}) and {d['use']}"
                       + (f"; saved to {d['saved_to']}" if d.get("saved_to") else "")
                       + (f"; then {' → '.join(d['then'])}" if d.get("then") else ""))
-            out.append({"rule": f"{self.lang}_resolved_download", "severity": "high", "attack": "T1105",
+            out.append({"rule": f"{self.lang}_resolved_download", "severity": _download_severity(d), "attack": "T1105",
                         "detail": detail, "location": loc,
                         "evidence": f"line {d.get('line')}: not fetched — get it and analyse it as a new case "
                                     f"(or add it to this one); recipe of the URL: {' → '.join(d['recipe']) or 'literal'}"})
         for u in self.unresolved[:50]:
-            out.append({"rule": f"{self.lang}_unresolved_dynamic_call", "severity": "medium", "attack": "T1027",
+            out.append({"rule": f"{self.lang}_unresolved_dynamic_call", "severity": "low", "attack": "T1027",
                         "detail": f"dynamic call not resolved: {u['expression']}",
                         "location": loc,
                         "evidence": (f"line {u.get('line')}: it depends on {u['depends_on']} — {u['why']}. "

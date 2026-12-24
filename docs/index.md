@@ -31,7 +31,7 @@ really is, what it would do, what it carries inside, and where it would connect.
     [Email](file-types/email.md) · [Office](file-types/office.md) · [RTF](file-types/rtf.md) ·
     [PDF](file-types/pdf.md) · [OneNote and shortcuts](file-types/onenote-shortcuts.md) ·
     [Scripts](file-types/scripts.md) · [Java](file-types/java.md) · [MSI](file-types/installers.md) ·
-    [Archives](file-types/archives.md) · [Images](file-types/images.md)
+    [Archives](file-types/archives.md) · [Extensions and packages](file-types/packages.md) · [Images](file-types/images.md)
 
 -   :material-chip:{ .lg .middle } **Binaries**
 

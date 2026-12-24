@@ -27,6 +27,7 @@ lifecycle (create, reopen, manifest validation) is built in a later phase.
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -45,12 +46,12 @@ class CasePaths:
     def __init__(self, analysis_id: str, cases_dir: Path | None = None) -> None:
         if not analysis_id or any(sep in analysis_id for sep in ("/", "\\", "..")):
             raise StorageError(f"Invalid analysis_id: {analysis_id!r}")
-        base = (cases_dir or settings.cases_dir).resolve()
-        # tag: iOA1JtNL0m
-        self.root = (base / analysis_id).resolve()
-        # Defence in depth: the resolved case root must stay under the cases dir.
-        if base not in self.root.parents and self.root != base:
+        # The normalised path must be a folder inside the cases directory, and still be one once links are followed.
+        base = os.path.realpath(cases_dir or settings.cases_dir)
+        root = os.path.realpath(os.path.join(base, analysis_id))
+        if not root.startswith(base.rstrip(os.sep) + os.sep):
             raise StorageError("Resolved case path escapes the cases directory")
+        self.root = Path(root)
 
     @property
     def manifest(self) -> Path:
