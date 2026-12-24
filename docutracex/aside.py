@@ -94,16 +94,18 @@ def _full(v: Any) -> Any:
 
 
 def apart(root: Callable[..., Path | None] | None = None, timeout: int = 120, mem_mb: int = 2048, writes: bool = False,
-          check: Callable[[Any, Path], Any] | None = None) -> Callable:
+          check: Callable[[Any, Path], Any] | None = None, plain: bool = True) -> Callable:
     """``root(*args)``: the folder it works on, the only one it is let into (none: an empty one of its own). ``writes``: it
-    changes the case's results, so one at a time in each case. ``check(result, root)``: returns the result to use."""
+    changes the case's results, so one at a time in each case. ``check(result, root)``: returns the result to use.
+    ``plain=False``: without a container it is the function itself, that has its own way to reach the portable Python."""
     def deco(f: Callable) -> Callable:
         @functools.wraps(f)
         def call(*a: Any, **k: Any) -> Any:
             if isolation.inside() or os.environ.get(ENV):
                 return f(*a, **k)
             isolation.first_check()
-            if not isolation.usable() and _other_python() is None:
+            other = _other_python() if plain else None
+            if not isolation.usable() and other is None:
                 return f(*a, **k)
             a, k = tuple(map(_full, a)), {n: _full(v) for n, v in k.items()}
             own = None
@@ -117,7 +119,7 @@ def apart(root: Callable[..., Path | None] | None = None, timeout: int = 120, me
             try:
                 done, value = _run(f, a, k, where, timeout, mem_mb)
                 if not done:                           # no container here, and Settings allow to go on without it
-                    if _other_python() is None:
+                    if other is None:
                         return f(*a, **k)
                     _, value = _run(f, a, k, where, timeout, mem_mb, contained=False)
                 return check(value, where) if check else value

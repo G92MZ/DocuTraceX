@@ -75,7 +75,7 @@ def call(fn: str, **kw: Any) -> Any:
     return _call(fn, **kw)
 
 
-@aside.apart(root=lambda _fn, path, **_kw: aside.of_case(path), timeout=150)
+@aside.apart(root=lambda _fn, path, **_kw: aside.of_case(path), timeout=150, plain=False)
 def _call(fn: str, **kw: Any) -> Any:
     from . import store
     if isolation.inside():
