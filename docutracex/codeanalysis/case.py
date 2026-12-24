@@ -21,6 +21,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .. import aside
 from ..logging_config import get_logger
 
 log = get_logger(__name__)
@@ -361,17 +362,40 @@ def locate(root: Path, original: Path, nested_tree: list[dict[str, Any]], sha256
     return None
 
 
+def _of_the_case(root: Path, *_a: Any, **_k: Any) -> Path:
+    return root
+
+
+@aside.apart(root=_of_the_case, timeout=5400, mem_mb=6144)
+def _decompile(root: Path, path: Path, mode: str, addrs: list[int]) -> dict[int, dict[str, Any]]:
+    from . import decompile_many, decompile_one
+    names = _go_names_for(path, mode)
+    if len(addrs) == 1:
+        return {addrs[0]: decompile_one(path, addrs[0], mode=mode, names=names, lock_path=lock_path(root))}
+    return decompile_many(path, addrs, mode=mode, names=names, lock_path=lock_path(root))
+
+
+@aside.apart(root=_of_the_case, timeout=2400, mem_mb=6144)
+def _cfg(root: Path, path: Path, mode: str, addr: int) -> dict[str, Any]:
+    from . import cfg_one
+    return cfg_one(path, addr, mode=mode, names=_go_names_for(path, mode), lock_path=lock_path(root))
+
+
+def _sound(res: Any, addrs: list[int]) -> dict[int, dict[str, Any]]:
+    """What :func:`_decompile` says of the functions it was asked for, in the form the case keeps."""
+    out = {}
+    for a in addrs:
+        r = res.get(a) if isinstance(res, dict) else None
+        r = r if isinstance(r, dict) and (r.get("status") != "ok" or isinstance(r.get("code"), str)) else {"status": "failed", "detail": "no result"}
+        out[a] = {**r, "ops": r["ops"]} if isinstance(r.get("ops"), list) else {k: v for k, v in r.items() if k != "ops"}
+    return out
+
+
 def decompile_on_demand(root: Path, path: Path, sha256: str, mode: str, addr: int) -> dict[str, Any]:
-    from . import decompile_one
     full = load(root, sha256, mode)
     if full is None:
         raise FileNotFoundError("no code analysis for this object")
-    names = None
-    if mode == "go":
-        from ..golang import detect
-        data = path.read_bytes()
-        names = go_names(data, detect.identify(data))
-    r = decompile_one(path, addr, mode=mode, names=names, lock_path=lock_path(root))
+    r = _sound(_decompile(root, path, mode, [addr]), [addr])[addr]
     if r.get("status") == "ok" or r.get("ops"):
         _merge(root, sha256, mode, {addr: r if r.get("status") == "ok" else {"ops": r["ops"]}})
     return r
@@ -448,7 +472,6 @@ def _merge(root: Path, sha256: str, mode: str, results: dict[int, dict[str, Any]
 
 
 def start_batch(root: Path, path: Path, sha256: str, mode: str, which: str = "large") -> dict[str, Any]:
-    from . import decompile_many
     full = load(root, sha256, mode)
     if full is None:
         raise FileNotFoundError("no code analysis for this object")
@@ -468,14 +491,13 @@ def start_batch(root: Path, path: Path, sha256: str, mode: str, which: str = "la
 
     def run() -> None:
         try:
-            names = _go_names_for(path, mode)
             for i in range(0, len(todo), BATCH_CHUNK):
                 if job["_cancel"]:
                     job["state"] = "cancelled"
                     break
                 chunk = todo[i:i + BATCH_CHUNK]
                 job["current"] = [hex(a) for a in chunk]
-                res = decompile_many(path, chunk, mode=mode, names=names, lock_path=lock_path(root))
+                res = _sound(_decompile(root, path, mode, chunk), chunk)
                 _merge(root, sha256, mode, res)
                 job["done"] += len(chunk)
                 job["ok"] += sum(1 for r in res.values() if r.get("status") == "ok")
@@ -513,17 +535,20 @@ def _go_names_for(path: Path, mode: str) -> list[dict[str, Any]] | None:
 
 def cfg_on_demand(root: Path, path: Path, sha256: str, mode: str, addr: int) -> dict[str, Any]:
     """CFG of one function, computed once and kept in the result file."""
-    from . import cfg_one
     full = load(root, sha256, mode)
     if full is None:
         raise FileNotFoundError("no code analysis for this object")
     cached = (full.get("cfg") or {}).get(str(addr))
     if cached:
         return cached
-    r = cfg_one(path, addr, mode=mode, names=_go_names_for(path, mode), lock_path=lock_path(root))
+    r = _cfg(root, path, mode, addr)
+    if not isinstance(r, dict):
+        r = {"status": "failed", "detail": "no result"}
     if r.get("status") == "ok":
-        full.setdefault("cfg", {})[str(addr)] = r
-        result_file(root, sha256, mode).write_text(json.dumps(full), encoding="utf-8")
+        with _write_lock:                      # it took a while: what was decompiled meanwhile stays
+            full = load(root, sha256, mode) or full
+            full.setdefault("cfg", {})[str(addr)] = r
+            result_file(root, sha256, mode).write_text(json.dumps(full), encoding="utf-8")
     return r
 
 
