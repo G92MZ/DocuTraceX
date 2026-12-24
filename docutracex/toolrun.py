@@ -139,6 +139,7 @@ def _run_tree(cmd: list[str], timeout: float, input_text: Any, **kw: Any) -> sub
     from . import proctools
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           stdin=subprocess.PIPE if input_text is not None else subprocess.DEVNULL, **proctools.group(), **kw) as proc:
+        proctools.hold(proc)
         try:
             out, err = proc.communicate(input_text, timeout=timeout)
         except subprocess.TimeoutExpired as exc:
@@ -149,6 +150,7 @@ def _run_tree(cmd: list[str], timeout: float, input_text: Any, **kw: Any) -> sub
         except BaseException:
             proctools.kill_tree(proc)
             raise
+        proctools.let_go(proc)
     return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
 

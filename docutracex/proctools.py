@@ -36,10 +36,37 @@ _WIN = sys.platform.startswith("win")
 _OUT_CAP = 64 * 1024 * 1024   # never read more than this from a tool's stdout
 
 
+_JOBS: dict[int, tuple[Any, Any]] = {}
+
+
+def hold(proc: subprocess.Popen) -> subprocess.Popen:
+    """Windows: ``proc`` and all it starts in a job, that ends them when it is closed: :func:`kill_tree` does not have to find
+    them (``taskkill`` cannot, where the analysis runs with few permissions). :func:`let_go` when it is over."""
+    if _WIN:
+        from .limits import Limits, _job
+        try:
+            job = _job(proc, Limits())
+        except Exception:  # noqa: BLE001
+            job = None
+        if job:
+            _JOBS[proc.pid] = job
+    return proc
+
+
+def let_go(proc: subprocess.Popen) -> bool:
+    """Close the job of :func:`hold`; whatever was still running in it ends. False: there was none."""
+    job = _JOBS.pop(proc.pid, None)
+    if job:
+        job[0].CloseHandle(job[1])
+    return bool(job)
+
+
 def kill_tree(proc: subprocess.Popen) -> None:
     """Kill ``proc`` and every process it started."""
     try:
-        if _WIN:
+        if let_go(proc):
+            pass
+        elif _WIN:
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
                            capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
         else:
@@ -85,9 +112,9 @@ def run_bounded(cmd: list[str], timeout: int | None, cwd: Path | None = None,
             if limits is not None:
                 from .limits import spawn
                 held = spawn(cmd, limits, **opts)
-                proc = held.proc
+                proc = hold(held.proc)
             else:
-                held, proc = None, subprocess.Popen(cmd, **opts)
+                held, proc = None, hold(subprocess.Popen(cmd, **opts))
         except Exception as exc:  # noqa: BLE001
             rec["error"] = str(exc)
             rec["duration_s"] = round(time.perf_counter() - t0, 2)
@@ -117,8 +144,12 @@ def run_bounded(cmd: list[str], timeout: int | None, cwd: Path | None = None,
         except Exception as exc:  # noqa: BLE001
             rec["error"] = str(exc)
             kill_tree(proc)
+<<<<<<< HEAD
         if held is not None:
             held.close()
+=======
+        let_go(proc)
+>>>>>>> fix/boxps-layers
         rec["out"] = _read(fo, _OUT_CAP)
         rec["err"] = _read(fe, 1024 * 1024)[-4000:]
     rec["duration_s"] = round(time.perf_counter() - t0, 2)
