@@ -769,6 +769,10 @@ def _innoextract(path: Path, out: Path) -> dict[str, Any]:
     if exe is None:
         return {"status": "not_provisioned", "tool": "innoextract",
                 "detail": "innoextract not installed (Diagnostics → Retry innoextract)"}
+    from .. import isolation
+    if isolation.inside() and os.name == "nt":         # a program with a fixed address: see _upx
+        return {"status": "error", "tool": "innoextract", "detail": "this Inno Setup needs innoextract, which Windows does not start in "
+                "the isolated analysis: to extract it, turn Settings → Isolation off and analyse the case again"}
     out.mkdir(parents=True, exist_ok=True)
     r = _run([str(exe), "--extract", "--quiet", "--output-dir", str(out), str(path)], UNPACK_TIMEOUT)
     rec = {"tool": "innoextract", "duration_s": r["duration_s"]}

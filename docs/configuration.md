@@ -201,6 +201,9 @@ Four things cannot work in there, and DocuTraceX does them outside, on request a
 While a case is analysed, a drive letter (`Y:` or the next free one) points to DocuTraceX's folder: PowerShell needs one to
 start in the container. It goes away with the last analysis.
 
+One thing is lost: installers made with Inno Setup before 5.4.2 need innoextract, which Windows does not start in a
+container. The case says so: turn the isolation off to extract one, and analyse the case again.
+
 **Settings → Isolation** says if it works on this computer (it starts a container and tries), and has three modes:
 
 - **On** (default): a case that cannot be isolated is analysed as before, and the case says so.
