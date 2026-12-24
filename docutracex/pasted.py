@@ -24,7 +24,7 @@ _HEADER = re.compile(r"^(?:Received|From|To|Subject|Date|Message-ID|Return-Path|
 _WIN_FIRST = re.compile(r"(?i)(?:@?echo\s+off|[\"']?(?:%\w+%\\|[a-z]:\\)?[\w\\ ]{0,260}?\b(?:cmd|powershell|pwsh|mshta|rundll32|regsvr32|certutil|bitsadmin|wmic|schtasks|"
                         r"reg|net1?|netsh|msiexec|wscript|cscript|vssadmin|bcdedit|wevtutil|sc|start|forfiles|conhost|finger|nslookup|taskkill|copy|del|ping|"
                         r"ipconfig|whoami|systeminfo|tasklist|cmdkey|icacls|attrib)(?:\.exe)?\b)")
-_NIX_FIRST = re.compile(r"(?:#!.*\b(?:ba|z|da|k)?sh\b|(?:sudo\s+)?(?:/(?:usr/)?bin/)?(?:bash|sh|zsh|wget|chmod|chown|crontab|systemctl|osascript|nohup|export|unset|apt|yum|"
+_NIX_FIRST = re.compile(r"(?:(?:sudo\s+)?(?:/(?:usr/)?bin/)?(?:bash|sh|zsh|wget|chmod|chown|crontab|systemctl|osascript|nohup|export|unset|apt|yum|"
                         r"rm|mkdir|cat|dd|launchctl|xattr|open)\s)")
 _CUES: dict[str, list[str]] = {
     "powershell": [r"(?i)\$env:", r"(?i)\b(?:Invoke|New|Get|Set|Add|Start|Remove|Out|Import|ConvertTo|ConvertFrom|Write)-[A-Z]\w+", r"\$\w+\s*=", r"(?i)\biex\b|\biwr\b|\birm\b",
@@ -61,7 +61,7 @@ def guess(text: str) -> str:
             return "email"
     if _WIN_FIRST.match(first):
         return "batch"
-    if _NIX_FIRST.match(first):
+    if _NIX_FIRST.match(first) or (first.startswith("#!") and re.search(r"\b(?:ba|z|da|k)?sh\b", first)):
         return "shell"
     if re.search(r"\|\s*(?:sudo\s+)?(?:/bin/)?(?:ba|z)?sh\b", head):
         return "shell"
