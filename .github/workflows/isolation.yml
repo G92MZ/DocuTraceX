@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1]
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,18 +32,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: python install.py
-      - shell: pwsh
-        run: |
-          pip install -q py-spy
-          $p = Start-Process python -ArgumentList 'scripts/isolation_compare.py --match sample_encoded_block' -PassThru -NoNewWindow -RedirectStandardOutput out.txt -RedirectStandardError err.txt
-          Start-Sleep 150
-          "exited: $($p.HasExited)"
-          Get-Content out.txt, err.txt -Tail 40
-          $all = Get-CimInstance Win32_Process
-          $all | Where-Object { $_.CommandLine -match 'docutracex|dtx|boxps|box-ps' } | ForEach-Object { "$($_.ProcessId) <- $($_.ParentProcessId) cpu $([math]::Round(($_.UserModeTime+$_.KernelModeTime)/1e7,1)) :: $($_.CommandLine.Substring(0,[math]::Min(260,$_.CommandLine.Length)))" }
-          $all | Where-Object { $_.Name -match 'python|pwsh|powershell|node|cmd|conhost' } | ForEach-Object { "$($_.ProcessId) <- $($_.ParentProcessId) $($_.Name)" }
-          $all | Where-Object { $_.Name -match 'python' } | ForEach-Object { "== $($_.ProcessId)"; py-spy dump --pid $_.ProcessId 2>&1 | Select-Object -First 90 }
-          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+      - run: python scripts/isolation_compare.py --limit 6 --shard ${{ matrix.part }}/4 --out isolation.md
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
