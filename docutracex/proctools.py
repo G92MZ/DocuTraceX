@@ -144,12 +144,9 @@ def run_bounded(cmd: list[str], timeout: int | None, cwd: Path | None = None,
         except Exception as exc:  # noqa: BLE001
             rec["error"] = str(exc)
             kill_tree(proc)
-<<<<<<< HEAD
         if held is not None:
             held.close()
-=======
         let_go(proc)
->>>>>>> fix/boxps-layers
         rec["out"] = _read(fo, _OUT_CAP)
         rec["err"] = _read(fe, 1024 * 1024)[-4000:]
     rec["duration_s"] = round(time.perf_counter() - t0, 2)
