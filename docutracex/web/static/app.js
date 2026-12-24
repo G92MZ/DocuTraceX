@@ -1371,6 +1371,24 @@ document.addEventListener("click", async (ev) => {
   if (edit) { ev.preventDefault(); gotoSettings("set-exceptions"); await loadExceptions(edit.dataset.excEdit); }
 });
 
+// An extension or a package (docutracex/devpkg.py): what it is, what runs by itself and what it is allowed to do
+function paneDevpkg(p) {
+  const e = (x) => escapeHtml(String(x ?? ""));
+  const sev = (s) => `<span class="badge badge-${SEV_CLASS[s] || "muted"}">${e(s)}</span>`;
+  const facts = [["What", p.label + (p.format ? ` (${p.format})` : "")], ["Name", p.name], ["Version", p.version], ["Publisher", p.publisher], ["Id", p.id], ["Main program", p.entry], ["Manifest", p.manifest],
+    ["Starts with", (p.activation || []).join(", ")], ["Updates from", p.update_url]].filter(([, v]) => v)
+    .map(([k, v]) => `<tr><th>${e(k)}</th><td class="mono">${e(v)}</td></tr>`).join("");
+  const runs = (p.autorun || []).map((a) => `<tr><td>${sev(a.severity)}</td><td class="mono">${e(a.file)}</td><td>${e(a.when)}</td><td>${e(a.said)}</td></tr>`).join("");
+  const perms = (p.permissions || []).map((a) => `<tr><td>${sev(a.severity)}</td><td class="mono">${e(a.name)}${a.optional ? ' <span class="hint-line">asked later</span>' : ""}</td><td>${e(a.said)}</td></tr>`).join("");
+  return `<table class="cases kv"><tbody>${facts}</tbody></table>
+    <h3 class="formats-title">What runs by itself</h3>
+    ${runs ? table(["", "File", "When", "What it does"], runs) : '<p class="hint-line">Nothing: its code only runs when a program uses it.</p>'}
+    ${perms ? `<h3 class="formats-title">What it is allowed to do</h3>${table(["", "Permission", "What it means"], perms)}` : ""}
+    ${(p.remote || []).length ? `<h3 class="formats-title">What it takes from outside</h3><ul>${p.remote.map((x) => `<li class="mono">${e(x)}</li>`).join("")}</ul>` : ""}
+    ${p.light ? `<p class="hint-line">${p.light} library file(s) (node_modules…) were only looked at quickly, because nothing in them stood out: they are listed in Nested.</p>` : ""}
+    <p class="hint-line">Read from the manifest and the files, without installing it. What each file does is in Nested and in the code tabs.</p>`;
+}
+
 // ATT&CK techniques of the case by tactic (docutracex/attackview.py); a technique opens the findings behind it
 const ATTACK_SEV = { high: "bad", medium: "warn", low: "muted", info: "muted" };
 function paneAttack(a, caseId) {
@@ -4699,6 +4717,7 @@ async function openComponents(analysisId, keepTab, viewId) {
     if (d.attack && (d.attack.techniques || []).length) {
       sections.push({ id: "attack", label: `ATT&CK (${d.attack.techniques.length})`, html: paneAttack(d.attack, viewId ? "" : analysisId) });
     }
+    if (mods.devpkg) sections.push({ id: "devpkg", label: `Package (${mods.devpkg.label})`, html: paneDevpkg(mods.devpkg) });
     const dsim = mods.domainsim || {};
     if ((dsim.matches || []).length) {
       sections.push({ id: "lookalikes", label: `Look-alike domains (${dsim.matches.length})`, html: paneDomainSim(dsim) });

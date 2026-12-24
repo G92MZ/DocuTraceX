@@ -271,7 +271,7 @@ def _kind(path: Path, name: str) -> str:
         return "python"
     if ext in (".class", ".jsp", ".jspx", ".jspf"):
         return "java"
-    if ext in (".tar", ".gz", ".tgz", ".bz2", ".tbz2", ".xz", ".txz", ".cab", ".iso", ".img", ".udf", ".rar",
+    if ext in (".tar", ".gz", ".tgz", ".bz2", ".tbz2", ".xz", ".txz", ".cab", ".iso", ".img", ".udf", ".rar", ".vsix", ".crx", ".xpi", ".whl",
                ".pkg", ".mpkg", ".xar", ".cpio"):
         return "archive"
     if ext in (".one", ".onepkg"):
@@ -330,10 +330,12 @@ def _kind(path: Path, name: str) -> str:
         return "java"  # JVM class magic (not a Mach-O fat binary in this case)
     if _python_source(path, head):
         return "python"
+    if head[:4] == b"Cr24":
+        return "archive"                  # a Chrome extension: a ZIP behind its signature
     if head[:4] == b"PK\x03\x04":
         try:
             with zipfile.ZipFile(path) as zf:
-                if "[Content_Types].xml" in zf.namelist():
+                if "[Content_Types].xml" in zf.namelist() and "extension.vsixmanifest" not in zf.namelist():
                     return "ooxml"
         except Exception:  # noqa: BLE001
             return "other"
@@ -478,6 +480,12 @@ def _scan_node(abs_path: Path, name: str, paths: CasePaths, depth: int, chain: s
             add_findings(macpkg.findings(ents, f"nested:{this_chain}", name), "archive")
             from . import macplist
             add_findings(macplist.findings(ents, f"nested:{this_chain}"), "archive")
+            from . import devpkg
+            pkg = devpkg.read(ents, f"nested:{this_chain}", data[:1 << 20])
+            if pkg:                           # an extension or a package: its manifest, and its libraries only looked at
+                mods["devpkg"] = pkg
+                add_findings(pkg["findings"], "devpkg")
+                ctx.setdefault("_light", set()).update(str(Path(f)) for n, f in ents if f and devpkg.light(n, f))
         elif kind in ("ooxml", "ole"):
             from .parsers import oletools_suite
             with timed("oletools"):
@@ -815,8 +823,9 @@ def _scan_node(abs_path: Path, name: str, paths: CasePaths, depth: int, chain: s
     if depth < MAX_DEPTH:
         _prefetch_tools([c for c, _ in kids[:MAX_CHILDREN]] if not stdlib else [])
         for i, (cpath, cname) in enumerate(kids[:MAX_LISTED]):
-            deep = i < MAX_CHILDREN and ctx["_budget"][0] > 0 and not stdlib
-            if not deep and not stdlib and i < MAX_CHILDREN and "truncated_reason" not in node:
+            light = str(cpath) in ctx.get("_light", ())
+            deep = i < MAX_CHILDREN and ctx["_budget"][0] > 0 and not stdlib and not light
+            if not deep and not stdlib and not light and i < MAX_CHILDREN and "truncated_reason" not in node:
                 node["truncated_reason"] = f"node limit ({MAX_NODES}) reached: the rest is listed, not analysed"
             if not cpath.is_file():
                 # Tools store paths relative to the parent of their output dir
@@ -831,7 +840,7 @@ def _scan_node(abs_path: Path, name: str, paths: CasePaths, depth: int, chain: s
                     child = _scan_one(cpath, cname, paths, depth + 1, this_chain, ctx, sources_out)
                 else:
                     child = _listed_node(cpath, cname, paths, depth + 1,
-                                         "Python standard library" if stdlib else
+                                         "Python standard library" if stdlib else LIBRARY if light else
                                          f"more than {MAX_CHILDREN} files here" if i >= MAX_CHILDREN
                                          else f"node limit ({MAX_NODES})")
                     node["listed_children"] = node.get("listed_children", 0) + 1
@@ -1102,6 +1111,9 @@ _compression _markupbase _osx_support _pydecimal _pyio _py_abc _sitebuiltins _st
 __future__""".split())
 
 
+LIBRARY = "a library file of the package: looked at quickly, nothing stood out"
+
+
 def _is_python_stdlib(name: str, kids: list[str]) -> str:
     """'' or why an archive is the Python runtime's own library (python3xx.zip / Lib folder)."""
     stems = {Path(str(k).replace("\\", "/")).name.rsplit(".", 1)[0].lower() for k in kids
@@ -1136,13 +1148,14 @@ def scan_children(items: list[dict[str, Any]], paths: CasePaths,
     for i, it in enumerate(todo):
         tracer.index = i + 1
         p = Path(it["path"])
-        deep = i < MAX_CHILDREN and unlock_ctx["_budget"][0] > 0
+        light = bool(it.get("light"))
+        deep = i < MAX_CHILDREN and unlock_ctx["_budget"][0] > 0 and not light
         if p.is_file():
             if deep:
                 child = _scan_one(p, it.get("filename") or p.name, paths, 1, "", unlock_ctx, isrc)
             else:
                 child = _listed_node(p, it.get("filename") or p.name, paths, 1,
-                                     f"more than {MAX_CHILDREN} files" if i >= MAX_CHILDREN else f"node limit ({MAX_NODES})")
+                                     LIBRARY if light else f"more than {MAX_CHILDREN} files" if i >= MAX_CHILDREN else f"node limit ({MAX_NODES})")
                 result["listed_children"] = result.get("listed_children", 0) + 1
                 try:                          # its own (empty) analysis: opened like any other node
                     _save_view(paths, child, child["filename"], {})

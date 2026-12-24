@@ -34,14 +34,15 @@ _SCRIPT_EXT = {".js", ".jse", ".vbs", ".vbe", ".wsf", ".hta", ".ps1", ".psm1", "
 MAX_TEXT = 8 * 1024 * 1024
 
 
-_PLAIN_USE = re.compile(r"(?:returns it(?: to the script)?|saves it(?: to .+)?|saved to a file)$", re.S)
+_PLAIN_USE = re.compile(r"(?:returns it(?: to the script)?|saves it(?: to .+)?|saved to a file|navigates the browser to it)$", re.S)
 
 
 def _download_severity(d: dict[str, Any]) -> str:
-    """High when the script runs, loads, decodes or hides what it fetches, or asks a bare IP address for it. A plain address written
-    as it is and only read or saved is what installers do too: medium."""
+    """High when the script runs, loads, decodes or hides what it fetches, or asks a bare public IP address for it. A plain address written
+    as it is and only read, saved or opened is what installers do too: medium."""
     plain = d.get("resolved") and _PLAIN_USE.match(d["use"]) and "runs it" not in d["use"] and not d.get("then") and not d["recipe"]
-    return "medium" if plain and not re.match(r"(?i)\w+://(?:\d{1,3}(?:\.\d{1,3}){3}|\[)", d["url"]) else "high"
+    bare = re.match(r"(?i)\w+://(?!(?:10|127|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.)(?:\d{1,3}(?:\.\d{1,3}){3}|\[)", d["url"])
+    return "medium" if plain and not bare else "high"
 
 
 @dataclass

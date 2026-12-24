@@ -51,6 +51,10 @@ def _label(reg: str) -> str:
     return reg.split(".")[0]
 
 
+# Words of every day that are one letter away from a brand (binance, gmail)
+_ORDINARY = frozenset({"finance", "financed", "finances", "email", "emails", "gmails", "mail", "drive", "driver", "apply", "applet", "stream", "team", "teams", "office", "chase", "chases"})
+
+
 def _embedded(host: str, reg: str, ref_label: str, th: dict[str, int]) -> tuple[str, int] | None:
     """``ref_label`` written inside the name (subdomains included, TLD excluded):
     as a whole word or a word's prefix; anywhere in it for names of
@@ -68,9 +72,15 @@ def _embedded(host: str, reg: str, ref_label: str, th: dict[str, int]) -> tuple[
     joined = re.sub(r"[.-]", "", body)
     if ref_label in joined:                                             # secureoutlook, loginmicrosoftonline
         return "inside", 0
-    d = min([similarity.levenshtein(w, ref_label, cap=similarity.EMBED_DIST) for w in words]
-            + ([similarity.embedded_distance(ref_label, joined, cap=similarity.EMBED_DIST)] if len(ref_label) >= similarity.FUZZY_INSIDE_LEN
-               else []))
+    words = [w for w in words if w not in _ORDINARY]
+    d = min((similarity.levenshtein(w, ref_label, cap=similarity.EMBED_DIST) for w in words), default=99)
+    if d > similarity.EMBED_DIST and len(ref_label) >= similarity.FUZZY_INSIDE_LEN:
+        # with an edit it must begin or end a word: myoutlok365 does, chromedriver only has «omedrive» in the middle
+        n = len(ref_label)
+        plain = [w for w in re.split(r"[.-]", host.removesuffix("." + reg.split(".", 1)[1])) if w and w not in _ORDINARY]
+        parts = [similarity.homoglyph_fold(p) for x in {*plain, "".join(plain)} for p in {x, *re.split(r"\d+", x)}]
+        parts = [p for p in parts if len(p) >= n - 1 and p not in _ORDINARY]
+        d = min((similarity.levenshtein(side, ref_label, cap=similarity.EMBED_DIST) for w in parts for k in (n - 1, n, n + 1) for side in (w[:k], w[-k:])), default=99)
     return ("inside", d) if 0 < d <= similarity.EMBED_DIST else None
 
 
@@ -154,6 +164,8 @@ def compare(candidate: str, reference: str, kind: str, th: dict[str, int],
     if platform and label == ref_label:
         return None                                       # contoso.sharepoint.com for contoso.com: its own tenant
     limit = similarity.max_distance(ref_label, th)
+    if label in _ORDINARY and label != ref_label and kind == "brand":
+        limit = 0
     if not limit and len(ref_label) < th["min_len"]:
         return None
     raw = re.sub(r"^[a-z][a-z0-9+.-]*://", "", (candidate or "").strip().lower()).split("/", 1)[0]

@@ -1,3 +1,12 @@
+## 1.469.0 — 2026-12-24 (#598)
+
+**VS Code and browser extensions, npm and PyPI packages: what runs by itself and what they can do**
+
+- `.vsix`, `.crx`, `.xpi`, npm `.tgz`, Python `.whl` and source packages get a **Package** tab: install scripts, code that starts by itself, permissions in plain words, and what is taken from outside the official stores.
+- Text hidden in invisible characters is found, and so is a Python wheel altered after it was built.
+- The scripts of an archive are analysed once, not twice: large ones finish sooner and findings are not repeated.
+- Look-alike domains: ordinary words such as `finance` or `chromedriver` are no longer taken for copies of a brand.
+
 ## 1.468.0 — 2026-12-24 (#597)
 
 **Your own exceptions: silence what you know, without losing it**

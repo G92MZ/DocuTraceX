@@ -69,6 +69,15 @@ def test_a_download_that_is_only_deleted_is_not() -> None:
     assert [f["severity"] for f in got if f["rule"].endswith("_resolved_download")] == ["medium"]
 
 
+@pytest.mark.parametrize(("host", "brand", "like"), [
+    ("chromedriver.example.org", "onedrive", False), ("finance.organismo.example", "binance", False), ("email.example", "gmail", False), ("finance.example", "binance", False),
+    ("myoutlok365.example", "outlook", True), ("secure-onedrlve.example", "onedrive", True), ("onedrlvefiles.example", "onedrive", True), ("blnance.example", "binance", True),
+    ("bnance.example", "binance", True), ("emaill.example", "gmail", False)])
+def test_ordinary_words_are_not_copies_of_a_brand(host: str, brand: str, like: bool) -> None:
+    th = {"short_len": 5, "short_dist": 1, "long_len": 9, "long_dist": 2, "xlong_dist": 3, "min_len": 4}
+    assert bool(domainsim.compare(host, brand, "brand", th)) is like
+
+
 def test_two_letters_of_a_short_brand_are_not_a_copy() -> None:
     th = {"short_len": 5, "short_dist": 1, "long_len": 9, "long_dist": 2, "xlong_dist": 3, "min_len": 4}
     assert domainsim.compare("jmason.example", "amazon", "brand", th)["score"] < domainsim._FAR

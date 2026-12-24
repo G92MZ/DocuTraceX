@@ -46,6 +46,8 @@ _EXT_FAMILY: dict[str, str] = {
     ".zip": "zip",
     ".7z": "7z",
     ".rar": "rar",
+    # Extensions and packages for developers: archives with a manifest (devpkg.py)
+    **{e: "zip" for e in (".vsix", ".crx", ".xpi", ".whl")},
     # Containers: tarballs, Microsoft Cabinets and optical/disk images (ISO/UDF).
     # Images especially are a Mark-of-the-Web bypass carrying a LNK + payload.
     **{e: "container" for e in (

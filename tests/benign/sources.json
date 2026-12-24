@@ -514,6 +514,31 @@
      "package/_baseToPairs.js": "78bc3c33291a79f9a06be05c51b8cadbcb4d843d390a0e56dac402f9212c9a22"
     }
    }
+  },
+  {
+   "name": "whole packages (npm)",
+   "base": "https://registry.npmjs.org/",
+   "files": {
+    "package": {
+     "husky/-/husky-9.1.7.tgz": "720e354eba8b12afd32ac5844499753375916a721ee47ea7194e9b32ed44fe0c",
+     "esbuild/-/esbuild-0.28.2.tgz": "e045f94c235c7adc50e77ba2a579c7bec41b496b6b47c3a7845f7c1e19959a88",
+     "vue-demi/-/vue-demi-0.14.10.tgz": "b239890af0797bac06350b2e78d9030aff37824b03f74711130bd9dcf3198e19",
+     "nodemon/-/nodemon-3.1.14.tgz": "6f8851bd80d32526612f6dd6703b65603cef497944a7c081580ae49ce3a2f252",
+     "chromedriver/-/chromedriver-159.0.3.tgz": "6d46e9b0af0be15f4266ed2550808cc08607061effb3bbdf87bbee3b2c7f3571",
+     "keytar/-/keytar-7.9.0.tgz": "3b0faf5e59063f0cfc90d2ca3122568966cd9404fc5f761c7b2b2b2addea1973"
+    }
+   }
+  },
+  {
+   "name": "whole packages (PyPI)",
+   "base": "https://files.pythonhosted.org/",
+   "files": {
+    "package": {
+     "packages/1d/d5/c1a09b870fda9602ec8fd697dbf9db64c326221326739df18e40dc3c8e25/distlib-0.4.5-py2.py3-none-any.whl": "5ecb9de421959c555a9c322614685c4584c5875030047663ae54042ffca80a61",
+     "packages/cc/0e/d095533037fc9468f947b19f2da53f869804632b508808de41e86e801797/editables-0.6-py3-none-any.whl": "d70e4698078a1d033e7786d9c64e5be070d058a67c21417024d38a58ac20aa43",
+     "packages/17/f6/f3064179ce394e3013e95d0c04b9c479893b0ae59cba2a3da35e82618065/coverage-7.18.0-py3-none-any.whl": "b4f867fe47373534b6caed43cbe3882a0f14766aa272e448a1cfc78595538185"
+    }
+   }
   }
  ]
 }

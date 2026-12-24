@@ -635,6 +635,34 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | `html_loader_page` | medium | T1027 | The page is a loader: almost no visible content, built by script from an encoded blob — … layer(s) recovered statically |
 | `html_victim_prefilled` | medium | T1566 | The page carries the victim's address prefilled (…) — made for that person |
 
+### Extensions and packages for developers (23)
+
+| Rule | Severity | ATT&CK | What it says |
+|---|---|---|---|
+| `browser_remote_code` | high | T1105 | … downloads code and runs it: what the extension does is decided from outside and can change after its review |
+| `browser_removes_protection` | high | T1176.001 | It takes the security headers (Content-Security-Policy, X-Frame-Options) off the pages, so that its code can run in them |
+| `devpkg_invisible_code` | high | T1027 | Text hidden in characters that are not seen, in …: an editor shows a blank line where there is code or data |
+| `npm_entry_hidden_code` | high | T1027 | The code that runs when the package is used (…) … |
+| `npm_install_command` | high | T1059.007 | npm runs this by itself when the package is installed (…): … |
+| `npm_remote_dependency` | high / medium | T1195.002 | It takes dependencies from an address outside the registry / a dependency from an address outside the registry, which npm downloads at install time and whose contents can change: … |
+| `pypi_import_code` | high | T1059.006 | The code that runs when the package is imported (…) … |
+| `pypi_pth_code` | high / medium | T1546.018 | … has code that Python runs every time it starts, whatever program it opens |
+| `pypi_sitecustomize` | high | T1546.018 | It installs …, which Python runs by itself every time it starts |
+| `browser_csp_open` | medium | T1059.007 | Its security policy allows running text as code or loading scripts from the internet |
+| `browser_own_updates` | medium | T1176.001 | It updates itself from outside the browser's store: … |
+| `browser_wide_access` | medium | T1176.001 | It can read and change every page / what the browser does, with …: enough to take open sessions and what is typed. Password managers and blockers ask for this too |
+| `npm_command_hijack` | medium | T1036.005 | It installs commands with the name of well-known ones: … |
+| `npm_gyp_command` | medium | T1059.007 | binding.gyp runs a command when the package is installed, without an install script: … |
+| `pypi_record_mismatch` | medium | T1195.002 | The files are not those of its own list (RECORD): …. The package was altered after it was built |
+| `pypi_remote_dependency` | medium | T1195.002 | It takes dependencies from an address outside PyPI: … |
+| `vscode_theme_with_code` | medium | T1176.002 | It says it is only a theme or snippets, which need no code, but it has a program that runs … |
+| `browser_unsigned` | low | — | It has no Mozilla signature: Firefox only accepts it in its developer versions or if the policy allows it |
+| `npm_install_script` | low | T1059.007 | npm runs a script by itself when the package is installed (…): … |
+| `devpkg_identified` | info | — | …: ……, by … (id …) |
+| `vscode_extension_pack` | info | — | It installs other extensions with it: … |
+| `vscode_starts_alone` | info | T1176.002 | It starts by itself every time VS Code opens (…) |
+| `pypi_setup_code` | varies | T1059.006 | … runs by itself when the package is installed and …, from its own … step |
+
 ### E-mail and the HTML it brings (53)
 
 | Rule | Severity | ATT&CK | What it says |

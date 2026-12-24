@@ -498,6 +498,19 @@ buffer in place → a function that hands the invoice C2 URL
 | `windows-pe/sample_rust_strings.exe` | x64 PE laid out like a **Rust** binary: its strings back to back in `.rdata` with no NUL (and the `&str` slices pointing at them in `.data`). FLOSS identifies **rustc 1.74.0** and splits the 7 strings (the Binary tab's FLOSS line says *7 rust (split)*): the C2 URL `https://facturas-cdn.example/gate.php`, the user agent, the cargo crate path (`reqwest-0.11.27`) and the author's `C:\Users\builder\proyectos\factura-loader\src\main.rs` come out whole, and the IOCs get the URL as it is — not run into the next string (`…/gate.phpC:\Users…`), as the plain strings read the blob. Works without binary2strings (no Windows wheel): DocuTraceX's Python stand-in does the same. The **Rust** tab shows rustc 1.74.0, 4 crates with their role (`reqwest` HTTP, `obfstr` string obfuscation, `aes-gcm` encryption, `sysinfo` reconnaissance), the build user `builder` and the project `factura-loader` (`src\\main.rs`, `src\\modules\\exfil.rs`); findings *Rust crates for string obfuscation* (medium), *HTTP client and encryption* (low), *Build machine user*. |
 | ↳ Decompile all (background) | Analyse it with `DOCUTRACEX_CODE_DECOMPILE=1` (only the top function decompiled automatically): **Functions** shows *Decompile all 2 without pseudocode*. The job runs on the server (one Rizin session per 5 functions), the list gets its **C** badges as chunks land, and the tab can be left and re-opened (progress and *Stop* while running; *last run: 2 decompiled* after). Functions the automatic pass left as *too large* get their own *Decompile the N large function(s)* button. |
 
+## Extensions and packages (`packages/`)
+
+Inert packages of the kinds developers install, each with what the **Package** tab looks for. Nothing is installed or run.
+
+| File | What it has |
+|---|---|
+| `packages/sample_npm_invoice.tgz` | npm: a `preinstall` that reads the developer's tokens and sends them, a dependency from outside the registry, a command called `npm` |
+| `packages/sample_vscode_theme.vsix` | VS Code: says it is only a theme and has a program that starts with the editor, with text hidden in characters that are not seen |
+| `packages/sample_browser.crx` | Chrome (CRX3): every page and the cookies, code brought from outside, its own updates, and a rule that takes the security headers off the pages |
+| `packages/sample_firefox.xpi` | Firefox, with nothing serious: one site and no background program. To compare |
+| `packages/sample_wheel.whl` | PyPI wheel: a `.pth` that runs code when Python starts, and a module that is not the one of its `RECORD` |
+| `packages/sample_sdist.tar.gz` | PyPI source: a `setup.py` that downloads, decodes and runs text when it is installed |
+
 ## Images with a hidden file (any image of a case)
 
 Every image that reaches **Nested** (archive members, attachments, resources,

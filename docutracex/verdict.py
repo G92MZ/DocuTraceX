@@ -28,10 +28,10 @@ _STEPS: list[tuple[str, str, str, str, tuple[str, ...]]] = [
     ("talk", "Talks to its server", "talks to its own server", r"^c2:|exfil", ("T1071", "T1095", "T1571", "T1572", "T1573", "T1090", "T1102", "T1132", "T1568", "T1041", "T1567")),
     ("carry", "Carries another program inside", "carries another program inside",
      r"stego|payload|embedded_(?:pe|exe|file)|resource_decrypted|_carrier|smuggl|dll_sideloading|binary_in|pe_in_|appended_p", ("T1027.003", "T1027.006", "T1027.009", "T1574")),
-    ("fetch", "Downloads from the internet", "downloads from the internet", r"download|remote_template|external_relationship|_url_fetch|dde", ("T1105", "T1221")),
+    ("fetch", "Downloads from the internet", "downloads from the internet", r"download|remote_template|external_relationship|_url_fetch|dde|remote_dependency|own_updates|remote_code", ("T1105", "T1221")),
     ("inject", "Runs code in memory", "runs code in memory", r"inject|shellcode|assembly_load|hollow|amsi", ("T1055", "T1620")),
     ("persist", "Stays on the computer", "stays on the computer", r"persist|run_key|schtask|startup|autostart|service_install", ("T1547", "T1053", "T1543", "T1546", "T1037", "T1136", "T1505")),
-    ("steal", "Collects data or credentials", "collects data or credentials", r"credential|password_prompt|keychain|login_form|payment_form|keylog|stealer|html_exfil|harvest|clipboard",
+    ("steal", "Collects data or credentials", "collects data or credentials", r"credential|wide_access|password_prompt|keychain|login_form|payment_form|keylog|stealer|html_exfil|harvest|clipboard",
      ("Credential Access", "Collection", "T1598")),
     ("damage", "Damages the system", "damages the system", r"ransom|shadow|wipe|vssadmin|kill_services", ("Impact",)),
     ("lure", "Pretends to be something else", "pretends to be something else",
@@ -137,6 +137,10 @@ def build(findings: list[dict[str, Any]], modules: dict[str, Any] | None = None,
     strong = [p for p in proofs if p["severity"] == "high" or p["rule"] in named or p["rule"] == "c2:dynamic_analysis"]
     acts = [p for p in strong if p["step"] in _ACTS]
     medium = [p for p in proofs if p["severity"] == "medium" and p not in strong]
+    package = bool(modules.get("devpkg"))
+    if package:                               # hundreds of files, each for a thing: two findings agree when they are about the same one
+        strong, medium = _same_file(kept, strong), _same_file(kept, medium)
+        acts = [p for p in strong if p["step"] in _ACTS]
 
     if read:
         level = "malicious"
@@ -147,7 +151,7 @@ def build(findings: list[dict[str, Any]], modules: dict[str, Any] | None = None,
     elif mail == "malicious":
         level, why = "malicious", "The message adds up to malicious with the e-mail rules, payload included."
     elif len(strong) >= 2 and acts:
-        level, why = "malicious", f"{len(strong)} serious findings of different kinds agree."
+        level, why = "malicious", f"{len(strong)} serious findings of different kinds agree{' about the same file' if package else ''}."
     elif strong:
         level, why = "suspicious", ("One serious finding, with nothing else of that weight to back it." if len(strong) == 1
                                     else "Serious findings, but all about how it looks and none about what it does.")
@@ -176,6 +180,18 @@ def build(findings: list[dict[str, Any]], modules: dict[str, Any] | None = None,
     story = _story(ranked, _downloads(modules), families)
     return {"level": level, "label": LABEL[level], "why": why, "summary": _sentence(level, story, families, unread), "proofs": shown, "steps": story, "unread": unread,
             "families": families, "counts": {"high": sum(p["severity"] == "high" for p in proofs), "medium": sum(p["severity"] == "medium" for p in proofs)}}
+
+
+def _same_file(kept: list[dict[str, Any]], proofs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The proofs of the file that has most of them. What the manifest of a package says goes with every file."""
+    rules = {p["rule"] for p in proofs}
+    at: dict[str, set[str]] = {}
+    for f in kept:
+        if f.get("rule") in rules:
+            at.setdefault("" if f.get("source") == "devpkg" else str(f.get("location") or ""), set()).add(str(f["rule"]))
+    whole = at.pop("", set())
+    best = max(at.values(), key=len, default=set()) | whole
+    return [p for p in proofs if p["rule"] in best]
 
 
 def _unread(findings: list[dict[str, Any]], dropped: set[str], steps_run: list[dict[str, Any]]) -> list[str]:
@@ -230,7 +246,7 @@ def of_case(paths: Any) -> dict[str, Any]:
 
 
 # The results it reads besides the findings: the families, the e-mail rules and the scripts with their downloads
-_MODULES = ("c2", "mailrules", "powershell", "vbscript", "javascript", "batch", "python", "script")
+_MODULES = ("c2", "mailrules", "devpkg", "powershell", "vbscript", "javascript", "batch", "python", "script")
 
 
 def remember(paths: Any) -> dict[str, Any]:

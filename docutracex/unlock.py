@@ -144,11 +144,11 @@ def detect(path: Path) -> dict[str, Any]:
             enc = "password" in str(exc).lower() or "encrypt" in str(exc).lower()
             return {"encrypted": enc, "kind": "7z",
                     "detail": "7-Zip archive (encrypted headers)" if enc else f"7-Zip archive ({exc})"[:200]}
-    if head.startswith((b"PK\x03\x04", b"PK\x05\x06")):
+    if head.startswith((b"PK\x03\x04", b"PK\x05\x06", b"Cr24")):                  # Cr24: a Chrome extension, a ZIP behind its signature
         try:
             with zipfile.ZipFile(path) as zf:
                 names = zf.namelist()
-                if "[Content_Types].xml" in names:
+                if "[Content_Types].xml" in names and "extension.vsixmanifest" not in names:
                     return {"encrypted": False, "kind": None, "detail": "OOXML package"}
                 enc = any(i.flag_bits & 0x1 for i in zf.infolist())
                 aes = any(i.compress_type == 99 for i in zf.infolist())

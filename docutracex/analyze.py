@@ -263,7 +263,8 @@ def _try_7z_archive(run, original: Path, paths: CasePaths, user_pw: str | None, 
         return False
     write_subresult(paths, "archive", arc)
     ran.append("archive")
-    items = [{"path": f, "filename": Path(n).name, "member": n} for f, n in files]
+    light = _package(paths, original, files, ran, run)
+    items = [{"path": f, "filename": Path(n).name, "member": n, "light": f in light} for f, n in files]
     if items:
         nested_res = run("nested: recursive scan of archive entries",
                          lambda: nested.scan_children(items, paths, unlock_ctx={"user": user_pw}))
@@ -271,6 +272,27 @@ def _try_7z_archive(run, original: Path, paths: CasePaths, user_pw: str | None, 
             write_subresult(paths, "nested", nested_res)
             ran.append("nested")
     return True
+
+
+def _package(paths: CasePaths, original: Path, files: list[tuple[str, str]], ran: list[str], run: Any) -> set[str]:
+    """An extension (VS Code, browser) or a package (npm, PyPI): what its manifest says, in ``devpkg.json``. Returns the library
+    files that only need a quick look."""
+    from . import devpkg
+    try:
+        with original.open("rb") as fh:
+            head = fh.read(1 << 20)
+        res = devpkg.read([(n, f) for f, n in files], original.name, head)
+        if not res:
+            return set()
+        res = run(f"package: {res['label']}: manifest, permissions and what runs by itself", lambda: res) or res
+        light = {f for f, n in files if devpkg.light(n, f)}
+    except Exception as exc:  # noqa: BLE001  (its files are analysed all the same)
+        log.warning("package manifest skipped: %s", exc)
+        return set()
+    res["light"] = len(light)
+    write_subresult(paths, "devpkg", res)
+    ran.append("devpkg")
+    return light
 
 
 def _interpreter_findings(arc: dict[str, Any], files: list[tuple[str, str]], where: str) -> None:
@@ -969,7 +991,8 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
             ran.append("archive")
             overall_counts["components"] = arc["counts"]["entries"]
             findings_total += arc["counts"]["findings"]
-        items = [{"path": f, "filename": Path(n).name, "member": n} for f, n in files]
+        light = _package(paths, original, files, ran, run)
+        items = [{"path": f, "filename": Path(n).name, "member": n, "light": f in light} for f, n in files]
         if items:
             nested_res = run("nested: recursive scan of archive entries",
                              lambda: nested.scan_children(items, paths, unlock_ctx={"user": user_pw}))
@@ -1275,10 +1298,12 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
         return scripting_fallback and (not fb_langs or lang in fb_langs)
 
     # JavaScript / JScript (PDF /JS, HTML body, attachments, OLE, nested, VBA).
+    # the scripts of an archive were analysed one by one in Nested (and are shown in the code tabs from there): not twice
+    loose = paths.extracted_dir / "_none" if family in ("zip", "7z", "rar", "container") and "nested" in ran else paths.extracted_dir
     if run_scripting:
         js_mods = {m: read_json(paths.subresult(m)) for m in ("pdf", "pdftools", "email", "oletools")}
         js_res = run("javascript: extraction · static analysis · STPyV8 sandbox",
-                     lambda: javascript.analyze(original, paths.extracted_dir,
+                     lambda: javascript.analyze(original, loose,
                                                 {k: v for k, v in js_mods.items() if v},
                                                 fallback=_fb("javascript"), fallback_text=fallback_text))
         if js_res.get("scripts"):
@@ -1296,14 +1321,14 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
                                "powerpoint", "rtf", "email", "shortcut", "msi")}
         code_mods = {k: v for k, v in code_mods.items() if v}
         vbs_res = run("vbscript: extraction · .vbe decode · deobfuscation (XOR loops, Execute) · ViperMonkey emulation",
-                      lambda: vbscript.analyze(original, paths.extracted_dir, code_mods,
+                      lambda: vbscript.analyze(original, loose, code_mods,
                                                    fallback=_fb("vbscript"), fallback_text=fallback_text))
         if vbs_res.get("scripts"):
             write_subresult(paths, "vbscript", vbs_res)
             ran.append("vbscript")
             findings_total += vbs_res.get("counts", {}).get("findings", 0)
         bat_res = run("batch: extraction · caret/set deobfuscation",
-                      lambda: batch.analyze(original, paths.extracted_dir, code_mods,
+                      lambda: batch.analyze(original, loose, code_mods,
                                                  fallback=_fb("batch"), fallback_text=fallback_text))
         if bat_res.get("scripts"):
             write_subresult(paths, "batch", bat_res)
@@ -1312,7 +1337,7 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
         # PowerShell last: it also mines the commands VBScript / batch launch.
         code_mods.update({k: v for k, v in (("vbscript", vbs_res), ("batch", bat_res)) if v.get("scripts")})
         ps_res = run("powershell: extraction · layered deobfuscation",
-                     lambda: powershell.analyze(original, paths.extracted_dir, code_mods,
+                     lambda: powershell.analyze(original, loose, code_mods,
                                                       fallback=_fb("powershell"), fallback_text=fallback_text))
         if ps_res.get("scripts"):
             write_subresult(paths, "powershell", ps_res)
@@ -1320,7 +1345,7 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
             findings_total += ps_res.get("counts", {}).get("findings", 0)
         from .parsers import python as python_parser
         py_res = run("python: .py/.pyc · bytecode reader · behaviour rules",
-                     lambda: python_parser.analyze(original, paths.extracted_dir, code_mods,
+                     lambda: python_parser.analyze(original, loose, code_mods,
                                                           fallback=_fb("python"), fallback_text=fallback_text))
         if py_res.get("scripts"):
             write_subresult(paths, "python", py_res)
@@ -1761,7 +1786,7 @@ _RERUNNABLE = ("ooxml", "word", "excel", "powerpoint", "oletools", "msoffcrypto"
                "officerules", "vbatools", "vipermonkey", "pdftools", "mailrules", "javascript", "rtf",
                "powershell", "vbscript", "batch", "shortcut", "msi", "python", "java", "onenote", "ml", "c2", "golang", "code", "dotnet")
 # Modules whose findings feed the consolidated view (includes derived ones).
-_COLLECTABLE = _RERUNNABLE + ("nested", "netcheck", "unlock", "archive", "file", "pyinstaller", "domainsim", "rmm",
+_COLLECTABLE = _RERUNNABLE + ("nested", "netcheck", "unlock", "archive", "devpkg", "file", "pyinstaller", "domainsim", "rmm",
                                "memdump", "registry", "qr", "html",
                                "officemalscanner")          # retired: analyses made before 1.414.0
 

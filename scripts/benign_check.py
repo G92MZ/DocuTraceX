@@ -93,7 +93,7 @@ def download(sources: dict[str, Any], folder: Path, only: set[str]) -> dict[str,
     def one(job: tuple[str, list[tuple[str, str, str]]]) -> None:
         url, want = job
         data = _get(url)
-        got = _members(_checked(data, by_url[url], url), {w[1] for w in want}) if url in by_url else {"": data}
+        got = _members(_checked(data, by_url[url], url), {w[1] for w in want}) if want[0][1] else {"": data}
         for fid, member, sha in want:
             tmp = folder / f"{sha}.part"
             tmp.write_bytes(_checked(got[member], sha, fid))
