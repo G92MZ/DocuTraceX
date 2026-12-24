@@ -168,11 +168,12 @@ def fixed(folder: Path) -> list[Path]:
 
 
 def _data(v: Any, root: Path) -> Any:
-    """A result with every file and block of bytes told by its hash."""
+    """A result with every file and block of bytes told by its size and checksum."""
+    import zlib
     if isinstance(v, Path):
-        return ["file", v.name if not v.is_file() else hashlib.sha256(v.read_bytes()).hexdigest()]
+        return ["file", _data(v.read_bytes(), root) if v.is_file() else v.name]
     if isinstance(v, (bytes, bytearray)):
-        return ["bytes", len(v), hashlib.sha256(v).hexdigest()]
+        return ["bytes", len(v), zlib.crc32(v)]
     if isinstance(v, dict):
         return {str(k): _data(x, root) for k, x in v.items()}
     if isinstance(v, (list, tuple)):
