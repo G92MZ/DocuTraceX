@@ -947,12 +947,16 @@ class Interp:
     def without_lines(self, rest: str) -> bytes | None:
         """``findstr /V "mark" file``: the file without the lines that have the mark (the usual way to keep a program in a
         text file whose first line is not its own)."""
-        m = re.search(r"""(?i)/v\b(?:\s+/[a-z](?::\S*)?)*\s+(?:/c:)?("[^"]*"|\S+)\s+("[^"]+"|\S+)\s*$""", rest)
-        raw = self._bytes(m[2].strip('"')) if m else None
+        words = [w.replace('"', "") if w[:1] == "/" else w for w in re.findall(r'(?:"[^"]*"|[^\s"])+', rest)]
+        options = [w for w in words if w[:1] == "/"]
+        others = [w.strip('"') for w in words if w[:1] != "/"]
+        literal = next((w[3:] for w in options if w[:3].lower() == "/c:"), None)            # /c:"several words": one mark
+        if not any(w.lower() == "/v" for w in options) or len(others) != (1 if literal is not None else 2):
+            return None
+        raw = self._bytes(others[-1])
         if raw is None:
             return None
-        quoted = m[1].strip('"')
-        marks = [x.encode("latin-1", "replace") for x in ([quoted] if "/c:" in rest.lower() else quoted.split()) if x]
+        marks = [x.encode("latin-1", "replace") for x in ([literal] if literal is not None else others[0].split()) if x]
         return b"\n".join(x for x in raw.split(b"\n") if not any(k in x for k in marks))
 
     def _rec(self, path: str) -> tuple[str, ...]:
