@@ -1,4 +1,4 @@
-## 1.473.0 — 2026-12-24 (#PRNUM)
+## 1.473.0 — 2026-12-24 (#600)
 
 **The container also opens uploads, archives, the registry and what Dynamic runs**
 
