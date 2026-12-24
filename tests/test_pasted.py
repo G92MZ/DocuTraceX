@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import base64
 
 import pytest
@@ -69,3 +70,12 @@ def test_the_whole_way(tmp_path, monkeypatch) -> None:
         assert m["original"]["filename"] == "pasted.bat" and m["pasted"]["label"].startswith("Windows")
         assert c.get("/api/cases").json()[0]["pasted"].startswith("Windows")
         assert c.post("/api/cases/text", json={"text": ""}).status_code == 400
+
+
+@pytest.mark.parametrize("text", ["\n" * 300_000 + "x", "x" + "\n" * 300_000, "x" + " " * 300_000, "A" * 300_000, "+" * 300_000 + "!", "function" + " " * 300_000,
+                                  "def a(" * 50_000, "a: b\n" * 60_000, "|" + "\t" * 300_000, "cmd " * 70_000, "data:" + "+" * 300_000, "\r\n \t" * 70_000])
+def test_a_text_made_to_be_slow_is_read_at_once(text: str) -> None:
+    t = time.monotonic()
+    pasted.guess(text)
+    pasted._decode(text)
+    assert time.monotonic() - t < 2

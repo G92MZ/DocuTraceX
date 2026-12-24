@@ -111,8 +111,7 @@ async def create_text_case(request: Request, payload: dict = Body(...)) -> JSONR
         if str(payload.get("engines") or "").strip().lower() == "all":
             set_case_engines(aid, ON_DEMAND)
         task = manager.submit("analyze", aid, name, target="full", cases_dir=settings.cases_dir)
-    manifest["task"] = task.public() if task else None
-    return JSONResponse(status_code=201, content=manifest)
+    return JSONResponse(status_code=201, content={**case_service.get_case(aid), "task": {"id": task.id} if task else None})
 
 
 @router.post("/unwrap")
