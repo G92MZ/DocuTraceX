@@ -251,7 +251,7 @@ async def get_nested_components(analysis_id: str, view_id: str) -> JSONResponse:
     open it like a case (its tabs), plus its place in the tree."""
     import re as _re
 
-    from .. import attackview, verdict
+    from .. import attackview, exceptions, verdict
     from .. import nested as nested_mod
     from ..storage import CasePaths, read_json
 
@@ -306,6 +306,7 @@ async def get_nested_components(analysis_id: str, view_id: str) -> JSONResponse:
         modules["yara"] = yara_view
     # nested findings carry "tool"; the findings table reads "source"
     findings = [{**f, "source": f.get("source") or f.get("tool") or "nested"} for f in view.get("findings") or []]
+    findings = exceptions.apply(paths, findings, place=f"nested:{view.get('chain') or view.get('filename') or ''}")
     return JSONResponse(content={         # plain encoder, as in get_components
         "analysis_id": analysis_id, "view_id": view_id, "nested_view": True,
         "filename": view.get("filename"), "chain": view.get("chain"), "kind": view.get("kind"),
@@ -913,6 +914,23 @@ async def set_mark(analysis_id: str, finding_id: str,
     except marks_service.MarkError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"finding_id": finding_id, "mark": mark, "verdict": verdict.remember(CasePaths(analysis_id))}
+
+
+@router.get("/{analysis_id}/exception-options/{finding_id}")
+async def exception_options(analysis_id: str, finding_id: str) -> dict:
+    """What an exception for this finding can be tied to: its rule, the file's name, SHA-256 and publisher."""
+    from .. import exceptions
+    from ..storage import CasePaths
+
+    try:
+        case_service.get_case(analysis_id)
+    except CaseError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    paths = CasePaths(analysis_id)
+    f = next((x for x in marks_service.case_findings(paths, include_unreviewed_yara=True) if x.get("id") == finding_id), None)
+    if f is None:
+        raise HTTPException(status_code=404, detail="Finding not found")
+    return exceptions.options(paths, f)
 
 
 @router.post("/{analysis_id}/manual-findings")

@@ -815,6 +815,14 @@
             <div id="yara-errors"></div>
             <div id="yara-body"></div>
           </div>
+          <div class="settings-card" id="set-exceptions">
+            <h4 class="settings-card-title">Exceptions</h4>
+            <p class="hint-line">Findings that are known and need no attention here: a rule, and when it does not matter (the file is signed by
+              somebody, is one exact file, has a name, or the finding has a text). What an exception silences stays in Findings, in grey, and does
+              not count in the verdict. They apply to every case, also to those already analysed. What you mark in a case wins.</p>
+            <div class="settings-row"><button id="exc-add" class="btn btn-ghost btn-sm" type="button" data-admin-only>Add an exception</button></div>
+            <div id="exc-list"></div>
+          </div>
         </section>
         <section class="settings-group" id="set-data">
           <h3 class="settings-group-title">Data</h3>

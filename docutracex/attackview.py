@@ -74,7 +74,7 @@ def build(findings: list[dict[str, Any]], modules: dict[str, Any] | None = None)
 
     for f in findings:
         mark = (f.get("mark") or {}).get("state", "unreviewed")
-        if mark == "false_positive":
+        if mark == "false_positive" or f.get("silenced"):
             continue
         for t in of(f):
             add(t, {"severity": str(f.get("severity") or "info"), "source": str(f.get("source") or ""), "rule": str(f.get("rule") or ""),

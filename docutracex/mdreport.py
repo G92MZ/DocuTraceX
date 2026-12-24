@@ -85,11 +85,16 @@ def _findings(cid: str) -> str:
     paths = ai_tools._paths(cid)
     items = marks_service.apply(marks_service.case_findings(paths), marks_service.read_marks(paths))["findings"]
     items = sorted(items, key=lambda f: ai_tools._SEV_ORDER.get(f.get("severity"), 9))
+    quiet = [f for f in items if f.get("silenced")]
+    items = [f for f in items if not f.get("silenced")]
     rows = [[f.get("severity"), (f.get("mark") or {}).get("state", "unreviewed"), f.get("source"), f.get("rule"),
              ai_tools._clip(f.get("detail"), 500), ai_tools._clip(f.get("location"), 200),
              ai_tools._clip(f.get("evidence"), 600), (f.get("mark") or {}).get("comment") or ""] for f in items]
     return f"# Findings ({len(items)})\n\n" + _table(
-        ["Severity", "Mark", "Source", "Rule", "Detail", "Location", "Evidence", "Analyst comment"], rows)
+        ["Severity", "Mark", "Source", "Rule", "Detail", "Location", "Evidence", "Analyst comment"], rows) + (
+        f"\n\n## Silenced by your exceptions ({len(quiet)})\n\n" + _table(["Severity", "Source", "Rule", "Detail", "Location", "Exception"], [
+            [f.get("severity"), f.get("source"), f.get("rule"), ai_tools._clip(f.get("detail"), 300), ai_tools._clip(f.get("location"), 200),
+             f["silenced"]["why"]] for f in quiet]) if quiet else "")
 
 
 def _iocs(cid: str) -> str:

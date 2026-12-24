@@ -1668,7 +1668,7 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
                                             "counts": {"total": len(consolidated)}})
         # YARA hits count only once the analyst marks them
         from . import marks as marks_mod
-        visible = len(marks_mod.case_findings(paths))
+        visible = len(marks_mod.counted(marks_mod.case_findings(paths)))
         overall_counts["findings"] = visible
         steps[-1]["findings"] = visible
 
@@ -1958,7 +1958,7 @@ def _recompute_derived(paths: CasePaths) -> tuple[int, int]:
     for m in codefiles.annotate(modules, paths):
         write_subresult(paths, m, modules[m])
     from . import marks as marks_mod      # YARA hits count once marked
-    return ioc_result.get("counts", {}).get("total", 0), len(marks_mod.case_findings(paths))
+    return ioc_result.get("counts", {}).get("total", 0), len(marks_mod.counted(marks_mod.case_findings(paths)))
 
 
 def _remember_verdict(paths: CasePaths) -> None:

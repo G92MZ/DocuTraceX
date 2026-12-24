@@ -949,7 +949,7 @@ function wireAddMarks(root, analysisId) {
 }
 
 function findingRowsHtml(findings, ids) {
-  return findings.map((f) => {
+  return [...findings.filter((f) => !f.silenced), ...findings.filter((f) => f.silenced)].map((f) => {
     const ev = f.evidence
       ? `<div class="evidence mono" title="Matched content that produced this finding">${escapeHtml(f.evidence)}</div>` : "";
     const target = pivotTarget(f, ids);
@@ -957,13 +957,16 @@ function findingRowsHtml(findings, ids) {
       ? `<button class="btn btn-ghost btn-sm" data-pivot="${target}" title="Go to the ${target} evidence">↗ view</button>` : "";
     const hay = [f.severity, f.source, f.rule, f.detail, f.evidence, f.location, (f.mark && f.mark.state) || ""]
       .join(" ").toLowerCase();
-    return `<tr data-frow data-hay="${escapeHtml(hay)}">
+    const quiet = f.silenced
+      ? `<div class="hint-line silenced-why">Silenced by an exception: ${escapeHtml(f.silenced.why)} · <a href="#set-exceptions" data-exc-edit="${escapeHtml(f.silenced.id)}">edit</a></div>`
+      : (f.id && f.source !== "manual" && !_openViewId ? `<button class="btn btn-ghost btn-sm" type="button" data-exc-new="${escapeHtml(f.id)}" title="An exception: this rule stops counting here, for a signer, a file or always">Silence…</button>` : "");
+    return `<tr data-frow${f.silenced ? ' data-silenced class="silenced"' : ""} data-hay="${escapeHtml(hay)}">
       <td><span class="badge badge-${SEV_CLASS[f.severity] || "warn"}">${escapeHtml(f.severity)}</span></td>
       <td>${escapeHtml(f.source)}</td>
       <td class="mono">${escapeHtml(f.rule)}</td>
       <td>${escapeHtml(f.detail)}${ev}</td>
       <td class="mono">${escapeHtml(f.location)}<div>${pivot}</div></td>
-      <td>${markControlsHtml(f)}</td>
+      <td>${markControlsHtml(f)}${quiet}</td>
     </tr>`;
   }).join("");
 }
@@ -1052,7 +1055,7 @@ function paneFindingsBySource(findings, ids) {
                                               || a.localeCompare(b));
   const label = (k) => FINDING_SOURCE_LABEL[k] || k;
   const sevChips = (fs) => ["high", "medium", "low", "info"].map((sv) => {
-    const n = fs.filter((f) => f.severity === sv).length;
+    const n = fs.filter((f) => f.severity === sv && !f.silenced).length;
     return n ? `<span class="badge badge-${SEV_CLASS[sv] || "muted"}">${n} ${sv}</span>` : "";
   }).join(" ");
   const markLine = (fs) => {
@@ -1081,7 +1084,8 @@ function paneFindingsBySource(findings, ids) {
         <option value="0">high</option><option value="1">medium or higher</option><option value="2">low or higher</option></select>
       <select class="fg-mark" aria-label="Mark"><option value="">any mark</option><option value="unreviewed">unreviewed</option>
         <option value="true_positive">True positive</option><option value="false_positive">False positive</option>
-        <option value="suspicious">Suspicious</option><option value="informational">Informational</option></select>
+        <option value="suspicious">Suspicious</option><option value="informational">Informational</option>
+        ${findings.some((f) => f.silenced) ? '<option value="silenced">Silenced by an exception</option><option value="loud">Not silenced</option>' : ""}</select>
       <button class="btn btn-ghost btn-sm fg-reset" type="button">Reset</button>
       <button class="btn btn-ghost btn-sm fg-expand" type="button">Expand all</button>
       <button class="btn btn-ghost btn-sm fg-collapse" type="button">Collapse all</button>
@@ -1112,7 +1116,8 @@ function wireFindingGroups(root) {
         const rank = SEV_RANK[h.split(" ", 1)[0]] ?? 4;
         const msel = r.querySelector(".mark-select");      // live value: marks changed after load count
         const state = msel ? msel.value : "unreviewed";
-        const ok = (!needle || h.includes(needle)) && rank <= maxRank && (!mk || state === mk);
+        const quiet = "silenced" in r.dataset;
+        const ok = (!needle || h.includes(needle)) && rank <= maxRank && (!mk || (mk === "silenced" ? quiet : mk === "loud" ? !quiet : state === mk));
         r.hidden = !ok; if (ok) n++;
       });
       pane.querySelector(`[data-fg-gcount="${CSS.escape(k)}"]`).textContent = n;
@@ -1291,6 +1296,80 @@ function refreshVerdict(v) {
   _compState.header = _compState.header.replace(/<section class="case-verdict[\s\S]*?<\/section>/, () => verdictCard(v));
   now.outerHTML = verdictCard(v);
 }
+
+// --- Exceptions (docutracex/exceptions.py): from a finding, and the list in Settings -------
+const EXC_WHEN = { signer: "the file is signed by", sha256: "the file is this one (SHA-256)", file: "the file is called", text: "the finding says", always: "always" };
+function exceptionForm(e, o) {
+  const v = (x) => escapeHtml(String(x ?? ""));
+  const opts = ["signer", "sha256", "file", "text", "always"].map((w) => `<option value="${w}"${e.when === w ? " selected" : ""}>${EXC_WHEN[w]}</option>`).join("");
+  const known = o ? [...(o.signers || []).map((s) => ["signer", s]), ...(o.sha256 ? [["sha256", o.sha256]] : []), ...(o.file ? [["file", o.file]] : [])] : [];
+  return `<div class="exc-form">
+      <label>Rule <input type="text" class="exc-rule" spellcheck="false" value="${v(e.rule)}" title="* stands for anything: js_* are all the JavaScript rules"></label>
+      <label>From <input type="text" class="exc-source" spellcheck="false" value="${v(e.source)}" placeholder="any analyser"></label>
+      <label>When <select class="exc-when">${opts}</select></label>
+      <label class="exc-value-row">Which <input type="text" class="exc-value" spellcheck="false" value="${v(e.value)}"></label>
+      ${known.length ? `<div class="hint-line">This file: ${known.map(([w, x]) => `<button type="button" class="btn btn-ghost btn-sm" data-exc-use="${w}" data-exc-value="${v(x)}">${w === "signer" ? "signed by " : ""}${v(x.length > 40 ? `${x.slice(0, 16)}…` : x)}</button>`).join(" ")}</div>` : ""}
+      ${o && !(o.signers || []).length ? '<div class="hint-line">No valid signature was read for this file.</div>' : ""}
+      <label>Why <input type="text" class="exc-note" value="${v(e.note)}" placeholder="so that you know in six months"></label>
+      <p class="hint-line">Applies to every case, also those already analysed. The finding stays in the list, in grey, and stops counting.</p></div>`;
+}
+async function askException(title, e, o) {
+  const answer = showModal(title, exceptionForm(e, o), [{ label: "Cancel", value: null }, { label: "Save", value: 1, primary: true }]);
+  const box = document.getElementById("modal-body");
+  const when = box.querySelector(".exc-when"), value = box.querySelector(".exc-value");
+  const show = () => { box.querySelector(".exc-value-row").hidden = when.value === "always"; };
+  when.addEventListener("change", show);
+  box.querySelectorAll("[data-exc-use]").forEach((b) => b.addEventListener("click", () => { when.value = b.dataset.excUse; value.value = b.dataset.excValue; show(); }));
+  show();
+  if (!(await answer)) return null;
+  const get = (c) => box.querySelector(c).value.trim();
+  return { rule: get(".exc-rule"), source: get(".exc-source"), when: when.value, value: get(".exc-value"), note: get(".exc-note") };
+}
+async function sendException(method, id, body) {
+  const r = await fetch(`/api/settings/exceptions${id ? `/${encodeURIComponent(id)}` : ""}`, { method, headers: { "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { await showModal("The exception was not saved", `<p>${escapeHtml(j.detail || r.statusText)}</p>`, [{ label: "OK", value: 1 }]); return null; }
+  return j;
+}
+async function loadExceptions(focus) {
+  const box = document.getElementById("exc-list");
+  if (!box) return;
+  const j = await fetch("/api/settings/exceptions").then((r) => r.json()).catch(() => ({}));
+  const items = j.exceptions || [];
+  box.innerHTML = items.length ? table(["Rule", "When", "Why", "Added", ""], items.map((e) => `<tr data-exc="${escapeHtml(e.id)}"${e.enabled ? "" : ' class="silenced"'}>
+      <td class="mono">${escapeHtml(e.source ? `${e.source}: ` : "")}${escapeHtml(e.rule)}</td>
+      <td>${escapeHtml(EXC_WHEN[e.when])} <span class="mono">${escapeHtml(e.value)}</span></td><td>${escapeHtml(e.note)}</td>
+      <td>${escapeHtml((e.created_utc || "").slice(0, 10))}${e.by ? ` · ${escapeHtml(e.by)}` : ""}</td>
+      <td><button class="btn btn-ghost btn-sm" type="button" data-exc-change>Edit</button>
+        <button class="btn btn-ghost btn-sm" type="button" data-exc-toggle>${e.enabled ? "Turn off" : "Turn on"}</button>
+        <button class="btn btn-ghost btn-sm" type="button" data-exc-remove>Remove</button></td></tr>`).join("")) : '<p class="hint-line">None yet. Add one here, or with <b>Silence…</b> beside a finding.</p>';
+  box.querySelectorAll("[data-exc]").forEach((row) => {
+    const e = items.find((x) => x.id === row.dataset.exc);
+    row.querySelector("[data-exc-change]").addEventListener("click", async () => {
+      const body = await askException("Edit the exception", e);
+      if (body && await sendException("PUT", e.id, body)) loadExceptions();
+    });
+    row.querySelector("[data-exc-toggle]").addEventListener("click", async () => { if (await sendException("PUT", e.id, { enabled: !e.enabled })) loadExceptions(); });
+    row.querySelector("[data-exc-remove]").addEventListener("click", async () => { if (await sendException("DELETE", e.id)) loadExceptions(); });
+    if (focus === e.id) row.scrollIntoView({ block: "center" });
+  });
+}
+document.getElementById("exc-add")?.addEventListener("click", async () => {
+  const body = await askException("New exception", { when: "signer" });
+  if (body && await sendException("POST", "", body)) loadExceptions();
+});
+document.addEventListener("click", async (ev) => {
+  const add = ev.target.closest && ev.target.closest("[data-exc-new]");
+  if (add) {
+    const o = await fetch(`/api/cases/${encodeURIComponent(_openCaseId)}/exception-options/${encodeURIComponent(add.dataset.excNew)}`).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+    const first = (o.signers || []).length ? ["signer", o.signers[0]] : o.sha256 ? ["sha256", o.sha256] : ["text", ""];
+    const body = await askException("Silence this finding", { rule: o.rule || "", source: o.source || "", when: first[0], value: first[1] }, o);
+    if (body && await sendException("POST", "", body)) openComponents(_openCaseId, _compState.active, _openViewId);
+    return;
+  }
+  const edit = ev.target.closest && ev.target.closest("[data-exc-edit]");
+  if (edit) { ev.preventDefault(); gotoSettings("set-exceptions"); await loadExceptions(edit.dataset.excEdit); }
+});
 
 // ATT&CK techniques of the case by tactic (docutracex/attackview.py); a technique opens the findings behind it
 const ATTACK_SEV = { high: "bad", medium: "warn", low: "muted", info: "muted" };
@@ -4614,7 +4693,8 @@ async function openComponents(analysisId, keepTab, viewId) {
     // Build only the sub-tabs that have content.
     const sections = [];
     const headerHtml = verdictCard(d.verdict) + lockBanner(mods) + (email ? hopsTable(email) : "");
-    sections.push({ id: "findings", label: `Findings (${findings.length})`, render: () => paneFindings(findings) });
+    const loud = findings.filter((f) => !f.silenced).length;
+    sections.push({ id: "findings", label: `Findings (${loud}${loud < findings.length ? ` + ${findings.length - loud} silenced` : ""})`, render: () => paneFindings(findings) });
     sections.push({ id: "iocs", label: `IOCs (${ni})`, html: paneIocs(iocs, mods.netcheck) });
     if (d.attack && (d.attack.techniques || []).length) {
       sections.push({ id: "attack", label: `ATT&CK (${d.attack.techniques.length})`, html: paneAttack(d.attack, viewId ? "" : analysisId) });
@@ -6664,6 +6744,7 @@ async function loadSettings() {
     renderTlds(n.tlds);
     loadMailintel();
     loadEmailOrg();
+    loadExceptions();
   } catch (err) { st.textContent = "Could not load settings."; }
 }
 

@@ -28,6 +28,29 @@ Group them **by source**, **by file** or as a **list**, filter by severity, sour
 
 ![Findings of sample.eml](../assets/shots/email/findings.webp){ .shot }
 
+### Exceptions
+
+A finding that you know and that needs no attention here (a rule that a tool of your company always sets off, say) can be
+silenced with **Silence…** beside it, or in *Settings → Detection rules → Exceptions*. An exception is a rule and **when it does
+not matter**:
+
+| When | What it looks at |
+|---|---|
+| The file is signed by | The publisher (CN or O) of a signature that Windows found **valid**. A broken or copied signature does not count |
+| The file is this one | Its SHA-256, or that of the file that contains it |
+| The file is called | Its name, with `*` for anything |
+| The finding says | A text in the finding or its evidence, such as a domain |
+| Always | Every time. Not allowed for every rule at once |
+
+`*` in the rule stands for anything: `js_*` are all the JavaScript rules.
+
+- **Nothing disappears.** The finding stays in the list, in grey, with the exception that silenced it, and can be filtered. It
+  stops counting in the verdict, in ATT&CK and in the totals.
+- They apply when a case is read, so adding, turning off or removing one changes every case, also those already analysed.
+- What you mark in a case wins: a finding marked *True positive*, *Suspicious* or *Informational* is not silenced.
+- If the same name belongs to several files, all of them must meet the condition.
+- They do not change the score of the e-mail rules, which is worked out during the analysis.
+
 ## IOCs
 
 URLs, domains, IPs, email addresses, file paths, registry keys, named pipes, mutexes, commands

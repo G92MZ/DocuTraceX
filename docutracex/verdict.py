@@ -117,6 +117,7 @@ def _families(modules: dict[str, Any], dropped: set[str]) -> list[dict[str, Any]
 def build(findings: list[dict[str, Any]], modules: dict[str, Any] | None = None, steps_run: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """``{level, label, summary, why, proofs, steps, unread, families, counts}`` from the marked findings of a case."""
     modules = modules or {}
+    findings = [f for f in findings if not f.get("silenced")]
     dropped = {str(f.get("id")) for f in findings if (f.get("mark") or {}).get("state") in ("false_positive", "informational")}
     kept = [f for f in findings if str(f.get("id")) not in dropped and f.get("severity") in ("high", "medium")
             and ((f.get("mark") or {}).get("state") == "true_positive" or not _CONTEXT.search(str(f.get("rule") or "")))]

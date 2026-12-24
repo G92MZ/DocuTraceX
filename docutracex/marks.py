@@ -169,7 +169,8 @@ def case_findings(paths: CasePaths, include_unreviewed_yara: bool = False) -> li
     """Automatic (consolidated) findings plus the analyst's manual ones.
 
     YARA hits are left out until the analyst marks them (any state but
-    unreviewed); ``include_unreviewed_yara`` returns them all (YARA tab)."""
+    unreviewed); ``include_unreviewed_yara`` returns them all (YARA tab).
+    The ones an exception of Settings silences come with ``silenced``."""
     stored = read_json(paths.subresult("findings")) or {}
     findings = stored.get("findings", []) if isinstance(stored, dict) else []
     if not include_unreviewed_yara:
@@ -183,4 +184,10 @@ def case_findings(paths: CasePaths, include_unreviewed_yara: bool = False) -> li
     except Exception:  # noqa: BLE001  (never lose the case's findings over it)
         rep = []
     seen |= {f["id"] for f in rep}
-    return list(findings) + rep + [f for f in read_manual(paths) if f.get("id") not in seen]
+    from . import exceptions
+    return exceptions.apply(paths, list(findings) + rep, read_marks(paths)) + [f for f in read_manual(paths) if f.get("id") not in seen]
+
+
+def counted(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The findings without those that an exception of Settings silences."""
+    return [f for f in findings if not f.get("silenced")]

@@ -90,6 +90,8 @@ def _detail(path: str, body: bytes) -> str:
         return f"{data.get('kind') or ''} {data.get('target') or ''}".strip()[:200]
     if "/marks/" in path:
         return " ".join(str(data.get(k)) for k in ("state", "comment") if data.get(k))[:200]
+    if path.startswith("/api/settings/exceptions"):
+        return " ".join(str(data[k]) for k in ("source", "rule", "when", "value", "enabled") if data.get(k) not in (None, ""))[:200]
     if path.startswith("/api/settings/"):
         return "fields: " + ", ".join(sorted(map(str, data)))[:200]
     if "/registry/" in path:

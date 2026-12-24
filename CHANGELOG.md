@@ -1,3 +1,11 @@
+## 1.468.0 — 2026-12-24 (#597)
+
+**Your own exceptions: silence what you know, without losing it**
+
+- "Silence…" beside a finding makes an exception: that rule stops counting when the file is signed by somebody, is one exact file, has a name, or the finding has a text.
+- What is silenced stays in Findings, in grey, and says which exception did it.
+- Settings → Detection rules → Exceptions lists them all: edit, turn off or remove. They apply to every case at once, also to those already analysed.
+
 ## 1.467.0 — 2026-12-24 (#596)
 
 **Every case starts with a verdict: what it adds up to, why, and what the file does**

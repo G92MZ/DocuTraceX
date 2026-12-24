@@ -1346,3 +1346,10 @@ fieldset.plain { border: 0; margin: 0; padding: 0; min-width: 0; }
 .verdict-list { margin: 4px 0 8px; padding-left: 20px; }
 .verdict-list li { margin: 0 0 6px; overflow-wrap: anywhere; }
 .verdict-item { font-size: 13px; }
+
+/* Exceptions: what they silence stays, in grey */
+tr.silenced > td { opacity: .5; }
+tr.silenced:hover > td, tr.silenced:focus-within > td { opacity: .85; }
+.silenced-why { margin-top: 4px; }
+.exc-form label { display: grid; grid-template-columns: 60px 1fr; gap: 8px; align-items: center; margin: 0 0 8px; }
+.exc-form label[hidden] { display: none; }

@@ -82,7 +82,8 @@ def _case_verdict(cid: str, paths: CasePaths) -> dict[str, Any]:
 def _findings(cid: str, paths: CasePaths) -> dict[str, Any]:
     from . import marks
     got = marks.apply(marks.case_findings(paths), marks.read_marks(paths))
-    kept = [f for f in got["findings"] if f["mark"]["state"] != "false_positive"]
+    silenced = sum(1 for f in got["findings"] if f.get("silenced"))
+    kept = [f for f in got["findings"] if f["mark"]["state"] != "false_positive" and not f.get("silenced")]
     groups: dict[tuple[str, str, str], dict[str, Any]] = {}
     attack: Counter[str] = Counter()
     for f in kept:
@@ -101,7 +102,7 @@ def _findings(cid: str, paths: CasePaths) -> dict[str, Any]:
             attack[t] += 1
     ranked = sorted(groups.values(), key=lambda g: (_SEV.get(g["severity"], 9), not g.get("confirmed_by_analyst"), -g["times"]))
     marked = {k: v for k, v in got["counts"].items() if v and k not in ("total", "reviewed")}
-    return _clean({"total": len(kept), "by_severity": dict(Counter(str(f.get("severity")) for f in kept)),
+    return _clean({"total": len(kept), "silenced_by_exceptions": silenced or None, "by_severity": dict(Counter(str(f.get("severity")) for f in kept)),
                    "marks": marked, "attack": dict(attack.most_common(25)),
                    "top": Few([_clean(g) for g in ranked if g["severity"] in ("high", "medium")], 24),
                    "minor_rules": Few([f"{g['source']}: {g['rule']} ×{g['times']}" for g in ranked
