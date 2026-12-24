@@ -16,6 +16,8 @@ from __future__ import annotations
 import re
 import shlex
 
+from .. import aside
+
 _HASH_PREFIX = re.compile(r"^[0-9a-f]{8}_(.+)$", re.IGNORECASE)
 _SAFE = re.compile(r"[^A-Za-z0-9._ -]+")
 # Visual C++ runtimes: not part of Windows and only partly emulated, so the real one is better in the set.
@@ -85,6 +87,11 @@ def _arg_names(arguments: str) -> list[str]:
     return [p.strip('"').replace("/", "\\").rsplit("\\", 1)[-1] for p in parts if p.strip('"')]
 
 
+@aside.apart(timeout=300)
+def _own_names(main: bytes, others: list[bytes]) -> tuple[list[str], list[str]]:
+    return imports(main), [internal_name(b) for b in others]
+
+
 def fix(main: bytes, companions: list[tuple[str, bytes]], arguments: str = "") -> tuple[list[tuple[str, bytes]], list[str], list[str]]:
     """Returns (companions with the names the program needs, notes on each rename, imports nothing provides:
     neither the set nor Windows; Visual C++ runtimes included, see ``RUNTIME``)."""
@@ -101,13 +108,12 @@ def fix(main: bytes, companions: list[tuple[str, bytes]], arguments: str = "") -
         notes.append(f"{names[i]} → {new} ({why})")
         names[i] = new
 
-    inner = [internal_name(b) for _n, b in companions]
+    wanted, inner = _own_names(main, [b for _n, b in companions])
     # 1. a DLL that is not even called .dll: its own name
     for i, n in enumerate(names):
         if inner[i] and not n.lower().endswith(".dll"):
             rename(i, inner[i], "its internal name; it is a DLL")
     # 2. an import of the main EXE that no file has: the DLL that says it is that one, or that only carries a hash prefix
-    wanted = imports(main)
     for imp in wanted:
         if imp.lower() in taken:
             continue

@@ -32,6 +32,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from .. import aside
+
 TIMEOUT = 120                     # seconds per tool run
 MEMORY_MB = 1024                  # per tool run
 MAX_MODULE = 15                   # prioritised methods per "Decompile module"
@@ -235,6 +237,12 @@ def _save(case_root: Path, sha256: str, data: dict[str, Any]) -> None:
     (_store(case_root) / f"{sha256}.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
+def _whole(data: Any, _root: Path) -> dict[str, Any]:
+    if not isinstance(data, dict) or not isinstance(data.get("methods"), dict):
+        raise RuntimeError("the decompiler gave no result")
+    return data
+
+
 def priority_methods(obj: dict[str, Any]) -> list[str]:
     """The methods worth decompiling, best first (from the CIL pass)."""
     return list(_priority_rids(obj))
@@ -319,6 +327,7 @@ def _cleaned(case_root: Path, target: Path, sha: str, obfuscated: bool, data: di
     return out
 
 
+@aside.apart(root=lambda case_root, *_a, **_k: case_root, timeout=3600, mem_mb=4096, writes=True, check=_whole)
 def decompile(case_root: Path, target: Path, obj: dict[str, Any], methods: list[str]) -> dict[str, Any]:
     """Decompile ``methods`` (owner names from the CIL pass, which must be
     prioritised ones) of the assembly at ``target``; results are kept in the

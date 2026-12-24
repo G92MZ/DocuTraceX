@@ -15,7 +15,6 @@
 - AutoIt loaders: the program they carry as encrypted text is opened with the key that the script has, and scripts that hide their strings behind `Call` and negative numbers are read.
 - Files named as Office documents are analysed as what they are: a script, a piece of a program.
 - Self-extracting 7-Zip and RAR files with a signature or other data at the end are opened too, and what they run is said.
-
 ## 1.475.0 — 2026-12-24 (#602)
 
 **Loaders that looked like ordinary programs are recognised**
@@ -24,6 +23,23 @@
 - .NET: a program that decrypts or downloads another one and starts it in memory is reported as what it is, and payloads kept as base64 text are opened with the key beside them.
 - Go: programs that load another one in memory by hand, and crypters with random function names.
 - Programs filled with text without words, to look less packed, are reported. 64-bit .NET programs are no longer said to have no imports.
+
+## 1.474.0 — 2026-12-24 (#601)
+
+**Decompiling from the page, in the container too**
+
+- On Windows, the code you ask for later runs in the isolated container of its case: one more function, its graph, Decompile all, and the .NET methods.
+- Outside it stay only the network checks and the four things that do not work in there (a program's signature, the picture of a page, UPX and the Kuna decompiler).
+- A graph asked for while functions were being decompiled could undo what had just been saved. It no longer does.
+
+## 1.473.0 — 2026-12-24 (#600)
+
+**The container also opens uploads, archives, the registry and what Dynamic runs**
+
+- On Windows, more of what reads a file happens in its isolated container: identifying it when you upload it, opening an archive with Unwrap, the structures and decoding of the Hex tab, the queries of the Registry tab, and what Dynamic takes out of an ISO, an installer, a document or a packed Python program before running it.
+- Each of those takes about half a second more. While one is running, the rest of the app no longer waits for it.
+- Fixed, when DocuTraceX starts with a Python that has only what the web page needs (the usual installation): Dynamic could not read the macros of an Office document, an MSI package or an Excel 4.0 workbook, nor give a DLL its real name, and the Hex tab showed almost nothing of a program's structure.
+- With the isolation set to Required, none of them is done without the container.
 
 ## 1.472.0 — 2026-12-24 (#578)
 
