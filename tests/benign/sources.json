@@ -1,0 +1,519 @@
+{
+ "about": "Public files that the false-positive check analyses (scripts/benign_check.py). Only their address and SHA-256 are here.",
+ "sources": [
+  {
+   "name": "poi",
+   "base": "https://raw.githubusercontent.com/apache/poi/151e4e506deff3af73197e709c1933b772b5f016/",
+   "files": {
+    "ole": {
+     "test-data/document/Bug46817.doc": "a68a9879503f3d65c90759d4b76719743aac048d56e7b1eb9affd63d17d78d8b",
+     "test-data/document/Bug49919.doc": "075b675d0fafb8cfe1f685a69333d7f8a918d0f5cd7d51b8fe1b59a58fd90096",
+     "test-data/document/Bug50075.doc": "e162ef16d7d4b934a786260b835e3c0d9440b14c347618075ec6c073df6bfd4e",
+     "test-data/document/Bug50936_1.doc": "9169e7a5f5aa865579ceb803bd91bd840134e9292c8a56e81c35913b47e218c7",
+     "test-data/document/Bug52583.doc": "d0b0fe4601c2ce10a440a75e398da93f9737ea39fc36a81d2f30311d264fb97c",
+     "test-data/document/Bug60942b.doc": "183379e7c855aeed2c496f1170e4e2bec16bfde9fddc49ae0fa14f765947430f",
+     "test-data/document/Fuzzed.doc": "b65cbabab6985cf7d64b8f4dd868ab3c9f9500df6616c92286d267bc5b64482d",
+     "test-data/document/HeaderFooterUnicode.doc": "8bd7fc9552bccb7b71a0dc34ffd801e7d3547d1317fd75d0c35fca3572f6fa4b",
+     "test-data/document/WithArtShapes.doc": "7ea17063facd200d340f2d076727e819f557d307f506c640896e968d9bcab5c0",
+     "test-data/document/table-merges.doc": "bceea684bbf492fae57da88a133c3fd7ea9abd8355a89c6b9f31b9b0e2d68d3e",
+     "test-data/hsmf/58214_extracted_attachment.msg": "f442583a3aae625d2255063558ee9057c6d9b06419aa74d204dce5f20cb23926",
+     "test-data/hsmf/logsat.com_signatures_valid.msg": "c32b01dcae2f347d10b94a560d16d055007c492ac92d174e080e5c97201fda65",
+     "test-data/slideshow/bug58144-headers-footers-2007.ppt": "696bdc294290c1f48c47966426bebd5b0281e3e0b9c5d6da6f96adf99a9a53b3",
+     "test-data/slideshow/ppt_with_png_encrypted.ppt": "35dc3cbf31660872a3c1bb26f4200dfb94736a7bc95e72ac626b2d033c250eb3",
+     "test-data/spreadsheet/15228.xls": "ceb03c0228ad73cc382ea3d4e98223fcb6406887936f0e89b9acd2c8eb87d8fe",
+     "test-data/spreadsheet/39234.xls": "f9b09fb517f8a6470e35b45febb49cf93e1f549add6100e1d94a0a0f6256eab2",
+     "test-data/spreadsheet/42464-ExpPtg-ok.xls": "5d70dbb3744abd41c543aba4064fd8bbf1c2961ac4c1de0c9e9a7aa4e6372f59",
+     "test-data/spreadsheet/42726.xls": "3a85176d692eb529009bc98367d5d1195faa88d17a5f78a09e0bbba0317cdd02",
+     "test-data/spreadsheet/49751.xls": "62cef873e0cd78976e60acb14e62c407f7db97f111a7be042cac0dae0d62686c",
+     "test-data/spreadsheet/53972.xls": "9c51b8911e1721fc78f46b87196d1088dee6cb07c9b2aacc768b8e9cfb47be14",
+     "test-data/spreadsheet/55982.xls": "bfb6f337be7d4cf0f7f78beccf2c782d13e56b59be80e80508673f881e99b9df",
+     "test-data/spreadsheet/IfFunctionTestCaseData.xls": "cc757102a22d88304bc71dd43a5bc7dfbc34788cc6531875cbc580d68fcaf579",
+     "test-data/spreadsheet/QuotientFunctionTestCaseData.xls": "3770fe8f5a3f910501d9ba6772860fb604b5e75449e3943e894a58e536fe2a3c",
+     "test-data/spreadsheet/SimpleWithComments.xls": "e3f2cc5b39c78c27fc6ab9dcc7a68ab61c5d63e1f2d2bb7fa5bd41e466e34639",
+     "test-data/spreadsheet/clusterfuzz-testcase-minimized-POIHSSFFuzzer-5175219985448960.xls": "8157e14dbf2dbd376602ae44a000c15c552495daf0b188301b089ec5ea2c9cd2",
+     "test-data/spreadsheet/ex45672.xls": "c361a9b6ab1dd3929535c9da8f238cf2d897e3fad25d1a869e4dffe3df8650a9"
+    },
+    "ooxml": {
+     "test-data/document/60329.docx": "e5b4e66038f92ef589e12ea870b24cc7a3e0005cd7a53817abff1307404f7aa3",
+     "test-data/document/61787.docx": "eaea73fcee1225c17d55fdd363444ee34ce8a4eb2358b2ec2e5d835f24691227",
+     "test-data/document/Bug62859.docx": "9a2af7058bb7f2c77a6591ecffd72f8b45983659ea59b9b5d7acf92b1daea513",
+     "test-data/document/FieldCodes.docx": "9247f85ab90b15f11d0cf14d0070fdcb5cdf47c65d6bc77cc32cb7ee682aad24",
+     "test-data/document/bookmarks.docx": "9b93eef9e2ce1ad0e28dc65beab73a896d5d1631a0b7fc73ec6ac279cf36b218",
+     "test-data/document/bug53475-password-is-solrcell.docx": "cde5752f65238b42fefeaa28c0a10ef3b75bd6232cd6427b3920113c91c5909d",
+     "test-data/document/bug56075-changeTracking_on.docx": "9c837e12aaf3deac10ac20ac1bc08dc6bebdec14b553698063742b9bc12f8920",
+     "test-data/document/clusterfuzz-testcase-minimized-POIFuzzer-6709287337197568.docx": "dda9dd500d6922d60205d5045adb7496bc3ff431a4dad702da1c26af030766fc",
+     "test-data/document/clusterfuzz-testcase-minimized-POIXWPFFuzzer-4959857092198400.docx": "f45e20bb8d8c4ed61413c9874927a784307b75e22a6d7be775e6485dc60e1abb",
+     "test-data/document/issue_51265_1.docx": "711adad4316f4a1937b08f4647e679aac00a42dc134d205e81759777a0cda8a7",
+     "test-data/document/issue_51265_2.docx": "f06f14a64bd7bb58cc93a832059f722c7af0c7854e0f3bebe5945e7d23e149ae",
+     "test-data/document/tika-3816.docx": "ab5b32d15d2fd14c633452cc5a8b1cd27cd65038cd208a11ede29d6f8fe24259",
+     "test-data/document/zero-length.docx": "8e39d68e61deed4d3afcbfc3bcea9b1c3d5a1e50ee0e0af3e15a705c8d186bbe",
+     "test-data/slideshow/49386-null_dates.pptx": "64ef06e6d3869a8eea90ea28ddf35f20ff59578d09d04611343f32aa56ac196e",
+     "test-data/slideshow/EmbeddedVideo.pptx": "7940e3b1a339db11f00b65399a2fe77e0e85a5da3a30ac8d6c8a0a77527b2ab2",
+     "test-data/slideshow/OverlappingRelations.pptx": "1ea1c979983ddafa798da32f7fd12a72b6262478aae1c7e021354226e0a8790f",
+     "test-data/slideshow/clusterfuzz-testcase-minimized-POIXSLFFuzzer-6254434927378432.pptx": "27fb0d0641003899ab36e96e1aa1811eac43c5e1ac496a148b9d1f217db31ffc",
+     "test-data/slideshow/crop-to-0.pptx": "5d6aa3a226c6257592e3d97d4a4a4e4832c16411116d97e70676f38dc5a525c5",
+     "test-data/spreadsheet/45540_classic_Header.xlsx": "f1096655276b5cb2301c830f190017499b4e5a6aefb113cff434868b85178e7a",
+     "test-data/spreadsheet/45540_form_Header.xlsx": "5e9a5cc4f70614fa4db4b8d87718f0e1bf6110e26046af251db8dc62a22ae7eb",
+     "test-data/spreadsheet/50795.xlsx": "3c997b1d8529219326dd8191512751de7b50fd4b1215b59f659fe2fd933764de",
+     "test-data/spreadsheet/51470.xlsx": "df58c4d9a0ca30dc3e4c451125e12b8890c309abd7d2abe536ee0ca6138d8746",
+     "test-data/spreadsheet/55927.xlsx": "7237c5703405b1ad6f53bf50375042de2c22d070dbf0a05fd4f44280493b7170",
+     "test-data/spreadsheet/56737.xlsx": "454c2baa4359ab4ba7c9b840bf470c9d0a0d15b681809e497fb6b2f818d2ef97",
+     "test-data/spreadsheet/57176.xlsx": "868c2f942c3bfea112363df9409092075d2377b09da16d925c86761cdf662078",
+     "test-data/spreadsheet/57482-OnlyNumeric.xlsx": "c2e538a986540f9ebb3056284a04cd9e58403a1141be2d3ab195db50166fdec7",
+     "test-data/spreadsheet/57798.xlsx": "95932fd86315566576e06b484b8bafe5fb83d0a0cafc9d3a1580a5c4ec324797",
+     "test-data/spreadsheet/58325_lt.xlsx": "0f8733f7948f5d343e958d1f5b698506825ba531879fe64a4a9a37497bc82fa7",
+     "test-data/spreadsheet/58616.xlsx": "32613e96db73590cb63c9194e5b1190ba7eb4552f4638afecd584dfd5931988f",
+     "test-data/spreadsheet/60825.xlsx": "5edd00c29d528fc987f50b86dd8ac407ec4e49f5a0d0b282662156ac726f4fa1",
+     "test-data/spreadsheet/CVLKRA-KYC_Download_File_Structure_V3.1.xlsx": "a6a7bf557df8048108502973ecedc31d96f27d09ac166eedeae32fc96c13e8db",
+     "test-data/spreadsheet/FillWithoutColor.xlsx": "95d1e35be1ab210c1e9ac29e53fe53c764379931b1df8ab9f98a71c060ef143e",
+     "test-data/spreadsheet/bug66675.xlsx": "3a1ad731e168ebec18a2ddee93455511d70d8ca8b489c44bbd189ef9cd8ed403",
+     "test-data/spreadsheet/clusterfuzz-testcase-minimized-POIXSSFFuzzer-6123461607817216.xlsx": "759df2993da5c960644be3f51e01073502a8a80b2d63c52253f4ec853bf32f5d",
+     "test-data/spreadsheet/simple-table-named-range.xlsx": "e0ee2fee568358edffac97ad935966b09664625283af2797e4fc4657479f0645",
+     "test-data/spreadsheet/workbookProtection_worksheet_protected.xlsx": "95a35c2e6b9a3f73539a67c63105b6a69d68f52a39eb768ed47f419e7fb8f7cd"
+    },
+    "msg": {
+     "test-data/hsmf/ASCII_CP1251_LCID1049.msg": "591eb7aab7d3a16dc64845fec7c211c245eaa6489ba6df39602df5ca93180649",
+     "test-data/hsmf/attachment_msg_pdf.msg": "439a1fb117edd4c84b780fcf44bf1d5167166694130ced5743a70132a83c6970",
+     "test-data/hsmf/chinese-traditional.msg": "b84c12748155dc57b41de02c6d43aa47e82b879020df070290633e9fd5ce7fdd",
+     "test-data/hsmf/cyrillic_message.msg": "8378273915639c4affdbe74a07105a653e3da752cd61882444deb5df771562c8",
+     "test-data/hsmf/msgClassPost.msg": "2129a9a2b9d984319c7996bece611b7a9a59b5bc4a69e233685f6170d2737512",
+     "test-data/hsmf/no_recipient_address.msg": "ba3c378c3612a1a72a030f3c198ddede9304ffe466f871585956cb87b553d0b3",
+     "test-data/poifs/MailSentPropertyMultiple.msg": "af1e2789f0b73384c84acf3616fb1c3a6af89e7150029505f223367e434e474a",
+     "test-data/poifs/unknown_properties.msg": "f14e95e2d02bb5aff56eba522e683541eb15d012eba4dcd5e276102e20a0f7d3"
+    },
+    "rtf": {
+     "test-data/hmef/quick-contents/message.rtf": "81f0340e47351ec2472303af15d31381169b0d9caad489d4b24383eb727671a0"
+    }
+   }
+  },
+  {
+   "name": "pdf.js",
+   "base": "https://raw.githubusercontent.com/mozilla/pdf.js/7204814331937410c6ba1b45f4fdc4c9aace24f9/",
+   "files": {
+    "pdf": {
+     "test/pdfs/annotation-line.pdf": "cea9ed8cf5726fa643da0c083bc8db8df790ab5e7ee9a2b62224aab73d9fa742",
+     "test/pdfs/arabic-fit.pdf": "92ab077c43831fec1b126c7e57225f499598c8d4ff9195896c782663b996599b",
+     "test/pdfs/arial_unicode_en_cidfont.pdf": "1c4a08108d8074f543c04e9b2ea2b93a842e2b29eb05ee9d99766f430fd365ab",
+     "test/pdfs/bitmap-composite-or-xor-replace.pdf": "ba8dfa7f3879d2c851287769c0503cf84441e871a93e312e46253e9238dca737",
+     "test/pdfs/bitmap-symbol-texthuffrefinecustomposdims.pdf": "342d06ad5f3d6843ea77d9a03117f5a3df663d22375a68e50a71109eaea6c4c1",
+     "test/pdfs/bitmap-trailing-7fff-stripped.pdf": "1fb303a7eaa11933f3f1e5c3b554375649ea4a5f1226efa97a7534cac768b8fb",
+     "test/pdfs/bug1020226.pdf": "50e91d373aa313537972519c65b050f8d4d5bd996859fa20756432c2029c3ff6",
+     "test/pdfs/doc_3_3_pages.pdf": "3cf0390d93e09a4d29babe75670b85b039ac934cb115a62de693f931c10b3a3b",
+     "test/pdfs/issue10572.pdf": "5a68f8cd68c301254af84f1472708f19640982bfde4ce560ae090e05f6c091bb",
+     "test/pdfs/issue11045.pdf": "16e57e98a1a5560f2dcaa8315570da1193d5f52e20393ea8572ce37c54c7a755",
+     "test/pdfs/issue11150_reduced.pdf": "39b6f068dccd68989952f5aa1d412933f1157fecb001b1428aa672e7b257ba8f",
+     "test/pdfs/issue14297.pdf": "4041c1e3e2446bd236d536ce88fe5e97b30605f04813e600a00c58bf19e8c89b",
+     "test/pdfs/issue15629.pdf": "bfe8d9b35c5e6dafc99e1ccf5ff1e49e41e325b59559bf7af93ebf3af0d56551",
+     "test/pdfs/issue16287.pdf": "b816ed55ac696e3345c978983b192e4921ddfcc1cbdb77918fe06d6ec303f377",
+     "test/pdfs/issue17333.pdf": "3144759cc34b7aad7ea6a11090e20a81d850921349eaf018d482f787cdc0f9ae",
+     "test/pdfs/issue17554.pdf": "2dc1f90970388bba5a28beaeb21199839aa0d2c1058b60e49c9728acf462d10c",
+     "test/pdfs/issue17871_top_right.pdf": "e97382739e44085f7ed8d8670eedc27685873bdd548e2281fae90763fed97881",
+     "test/pdfs/issue20439.pdf": "83141bcca434c38c3ae8f634b9f06fe17847b2380cdd64168949077f88c79f85",
+     "test/pdfs/issue21878.pdf": "7016aec4c3fd9195f28f00bd2c885fae25bf7a73420ad1fd5e22f79acbf818f9",
+     "test/pdfs/issue21890.pdf": "af85d64204186f08919b27d9523ddded437d3e9e98214531765eee1468e5c8dc",
+     "test/pdfs/issue3025.pdf": "5679b6c2ba894cf7de6d15a07c7c6a37b39aaaece9f9d6c3fff0ffe88197fc58",
+     "test/pdfs/issue3061.pdf": "db6993f15214cb761a3e74df53a344bb59be2ee8418c128e75772170402f68c4",
+     "test/pdfs/issue5994.pdf": "aa366a359bfca79f8b842d8e393ad299ff534ed5c057cd9c50899bc230eefe8b",
+     "test/pdfs/issue6113.pdf": "f7ad8d0d3fa03a7b6e9746c3be3f5da8fece23f50f5d7e798d76951cc971de9e",
+     "test/pdfs/issue6127.pdf": "75e1a2b98eb8fe6d65b6ac0e34ccfe3ad0a1d7bc0a08165301a14f5fb4caa73a",
+     "test/pdfs/issue6204.pdf": "f95b16dcfcf8d6b8a7f5e1c3ca52b642fdc058195c1d00e4765d4120653c7281",
+     "test/pdfs/issue7891_bc1.pdf": "b3500cc6ebd096e4b052f60b9629566da028958e54700b9923859df8e81efca3",
+     "test/pdfs/issue9084.pdf": "386a9969ea8387b99ee328e9a646d36f0037057318870b181f6b2120b2e6d4e8",
+     "test/pdfs/labelled_pages.pdf": "5469cf9139b28cec6fece1ac7697c98f1ea529999332d8b59535c0439f1140d1",
+     "test/pdfs/multiline_inferred_links.pdf": "c55aa50f3006e22e592b9af1a10f39722474762a1ee95d873fcd90dcc4e43ca7",
+     "test/pdfs/perf_text_truetype.pdf": "e572cbdc98fc8b8851b580ffaf32ca79b9f988f1794c37bd1e7cbced447303ee",
+     "test/pdfs/perf_transparency_soft_masks.pdf": "3cc075990d51da1f0ee7dc2b6e9621c8ae71586ff7cdd3664c6731e8e641f9a8",
+     "test/pdfs/scorecard_reduced.pdf": "5b1ede16c90bb63d121d037966c7786ba37c20c15e55ff2fadf14c28500c38f7",
+     "test/pdfs/signed_verified.pdf": "1fe9051d9ac1f39828988040db471916251dc2953c1a32efd6596e4975da848c",
+     "test/pdfs/tiling_patterns_variations.pdf": "2b7b9cccccef7407c18690cf4f007a04fc8a013b868738d025a71113a4700350",
+     "test/pdfs/tracemonkey_annotation_on_page_8.pdf": "3b1dafe75e23fee1e01f42345a41195ea67095db543c4c2dc55223beb65d8ede"
+    },
+    "js": {}
+   }
+  },
+  {
+   "name": "PowerShell",
+   "base": "https://raw.githubusercontent.com/PowerShell/PowerShell/6460b241f9291c850a0df92000b3544191739748/",
+   "files": {
+    "ps1": {
+     "test/powershell/Language/Classes/Scripting.Classes.Modules.Tests.ps1": "e574363d8344dc19446dbb0374bdad74901fb1633009d39e5d1608b341bb7b09",
+     "test/powershell/Language/Classes/Scripting.Classes.RunPath.Tests.ps1": "145a54986abf9a02fef57e9830aeb31c2161c646d6c4ca1de3c58780d4ff0298",
+     "test/powershell/Modules/Microsoft.PowerShell.Diagnostics/Import-Counter.Tests.ps1": "5db4999629622c389e42318e0a87c121627c2ba8e5157f299d8bf3ef7628e336",
+     "test/powershell/Modules/Microsoft.PowerShell.Management/Copy-Item.Tests.ps1": "9e9f47127e33bfdc81440c53ce71f3db00c9faa3af32d6ff44bd96f4e81500ba",
+     "test/powershell/Modules/Microsoft.PowerShell.Management/Start-Process.Tests.ps1": "db97bbc398ee22c69ab6f2437fccd14fb9b9aa3c3cd651af739f63db42d94892",
+     "test/powershell/Modules/Microsoft.PowerShell.Utility/Clear-Variable.Tests.ps1": "9a0d409222de008f6f1ce2c1c901197118671f12b7ed5c4ae56c212184ba932e",
+     "test/powershell/Modules/Microsoft.PowerShell.Utility/New-TemporaryDirectory.Tests.ps1": "9e4c5df8efdf7bed14652d893c30e2e2173bd542b21ab3409a4109f121b57407",
+     "test/powershell/Modules/Microsoft.PowerShell.Utility/Wait-Debugger.Tests.ps1": "5fbefbc3290f12d82eea5367e65ece628a5a3d334c016638c3456e1394676cf0",
+     "test/powershell/Modules/Microsoft.PowerShell.Utility/Write-Verbose.Tests.ps1": "000007c3466841c6831eedd982aadb86711260788c3854a2b6f00437b827e7c5",
+     "test/powershell/Modules/Microsoft.PowerShell.Utility/alias.tests.ps1": "a799750ca6e1c24183363b809ba42970338ef54c358e79a248a984654a82e64f",
+     "test/powershell/Modules/Microsoft.PowerShell.Utility/typedata.tests.ps1": "102a2a5c45247c3f0b8795efc5b7cef70f9c32de5ade7329c819de32fa6ec1d9",
+     "test/powershell/Provider/AutomountSubstDriveCore.ps1": "091c76041b0d0404174dba8dd127b28e807a447be6f27db40fd7a185395b1e53",
+     "test/powershell/dsc/dsc.profileresource.Tests.ps1": "0683d929c886e20715b9ccf3a36db3681cce0972b0a2987976201e105092ea54",
+     "test/powershell/engine/Api/Serialization.Tests.ps1": "68ae040cb0ae17cebdf36a995a7619e8bb7868a730a98b67cd8c89b0cd001e03",
+     "test/powershell/engine/Module/ModulePath.Tests.ps1": "0b1abd78866db67c444480565f806d41124c1135ab24ac3ea7e5b284cd699733",
+     "test/powershell/engine/Security/FileSignature.Tests.ps1": "980eba9aac487b9d2473548683cc1274aeb16260dcdbb9cd0cac46d618adf4e6"
+    },
+    "shell": {
+     "tools/debug.sh": "6fa1dadd4cf1d6db94407cb2aa840dd34e29bcf5627160d86b8851d47ad6b755",
+     "tools/installpsh-debian.sh": "1e0b2b707990d7039664e30dbbe2f1cf51fb7fef9d7929e18ea2f83b191efc0c",
+     "tools/installpsh-mariner.sh": "8b02a2103a7ba9b94fb367f94be109a5362f1a24ee620b89bea44ebf5ea3b561",
+     "tools/installpsh-suse.sh": "0694dc3a794bb5d4e7a0312d5aafc88c2521eaf649b23cce5ce5f5507f528ec7"
+    }
+   }
+  },
+  {
+   "name": "Pester",
+   "base": "https://raw.githubusercontent.com/pester/Pester/3c2bdb56b5f2af72b65d6d6b694aa0a9c1a5e7f6/",
+   "files": {
+    "ps1": {
+     "src/functions/Get-ShouldOperator.ps1": "e170497eff07de35d8e986e5a18b16a23798207cf7b7b05f54a3b54357594045",
+     "src/functions/assert/Collection/Should-ContainCollection.ps1": "996d6edf70bcaf2b657df59c85e2c3acd157fb4a0305655ef09b6f7f4c76d697",
+     "src/functions/assert/Mock/Should-Invoke.ps1": "837f7ca1390d2457aef1acedfaa72dd052e5dc0f4485bb6807db07c2e4ea574b",
+     "src/functions/assertions/BeOfType.ps1": "08a40c27710cc1b81fd42fd3c6723ad07cabc26e1e7c349e873c2607aece81da",
+     "tst/Pester.RSpec.ts.ps1": "14ffaabcc379867a68359509d30ccdef4785546d8011b319072001f2273a1952",
+     "tst/functions/assertions/Exist.Tests.ps1": "f12fcb93fd2b4ecd035a75a4844193c815f8dcc4c24e0604cb3080b3adcdf898"
+    }
+   }
+  },
+  {
+   "name": "PSScriptAnalyzer",
+   "base": "https://raw.githubusercontent.com/PowerShell/PSScriptAnalyzer/0151b9dafd1a7ba4279e0deeb03f04661223e629/",
+   "files": {
+    "ps1": {
+     "Tests/Engine/CustomizedRule.tests.ps1": "8486235631c5a9ac8362d2fa0dbaabd9e03d6fe5d14295b517a08ae9e445c8c5",
+     "Tests/Engine/WrongProfile.ps1": "f63686c0267782f45c631990378d5effca7bd7638cdc249f529a76c97bbc6ebd",
+     "Tests/Rules/AvoidNullOrEmptyHelpMessageAttribute.tests.ps1": "34efc06a73eefa946ab6d05812ae7a27c06ead9dbd2a9347819ace63ccb52299",
+     "Tests/Rules/AvoidNullOrEmptyHelpMessageAttributeNoViolations.ps1": "d38304c20c3a0095c0aa367d6ec623c27c99fe23e76d4f953b71a5fb41e6da84",
+     "Tests/Rules/AvoidUsingPlainTextForPassword.tests.ps1": "77ed3f1501cc89df0f3d154f71263ce961287d221f80d519c69dc3c01fc8c1de",
+     "Tests/Rules/UseIdenticalParametersDSC.tests.ps1": "9f5cfad39266a60a1834b509c94a387b9868a89d1eecc89ad4da4c68dd29e8b1"
+    }
+   }
+  },
+  {
+   "name": "posh-git",
+   "base": "https://raw.githubusercontent.com/dahlbyk/posh-git/bbc5ac380018239e0ac70411a59f4e367ca87f2d/",
+   "files": {
+    "ps1": {
+     "profile.example.ps1": "058d149b9d477a457b4f1fdeefc85ba1e904df75c8480861ea8ed2d4f6700e79",
+     "src/GitPrompt.ps1": "0b14df6c9dd11a02e91ea5f60c37a3f3797051943e99f57acfc5210b607ac2c4",
+     "test/GitParamTabExpansionVsts.Tests.ps1": "a6fd927980492eff99304b0d885ecddd8c8d16422f29be6b5e2e46ed54f57276",
+     "test/ModuleManifest.Tests.ps1": "8776b687a43c6b6181e79e059fe5423051841704c33f8c3a6f8456c202f0e796"
+    }
+   }
+  },
+  {
+   "name": "chocolatey-packages",
+   "base": "https://raw.githubusercontent.com/chocolatey-community/chocolatey-packages/c23467a6d04f7a5b9c8b92b3633b284bf90952e5/",
+   "files": {
+    "ps1": {
+     "automatic/codeblocks/tools/chocolateyInstall.ps1": "c8ef9f8a2482019f48421ba388efe981f937fabcc49a8657dafa7c80a7e66a97",
+     "automatic/firefox/update.ps1": "3317f9a66803ddf2726f85ae95d2cdc236ee02a116a4e31bdcfad8f87a218df4",
+     "automatic/freeciv/update.ps1": "813d6ca79008e5e0db41f6fd16055c6c3d56f62a81db5e0bc418fd3a922bea48",
+     "automatic/gnupg/tools/chocolateyInstall.ps1": "7e8a54376f01f55e0510ac58f56ad1e2de042de8c84a9f5922ee2b79957a4011",
+     "automatic/keyfinder/tools/chocolateyUninstall.ps1": "b09f2b00323d1c898aebcf9bab97215e30407d9834e4ec243d5c42a3ed1d6bc9",
+     "automatic/keyfinder/tools/helpers.ps1": "591c14ab23585dfe6ae31c003a89aa09d22dd0532c076989c953e2fea2d8c0cb",
+     "automatic/mkdocs/update.ps1": "e1a2d74163a7d217fb3eeb823339fa1fd8d33fc8d81edf6506a1dea32b2aad39",
+     "automatic/mkvtoolnix/tools/chocolateyInstall.ps1": "2dc656516e8d1adcbd7e49526178cb080967276cacc7c8a0d58ad8a82d9d73ac",
+     "automatic/peazip/update.ps1": "b49f0c005d8b9068f878cc402522922db02f83807aa76b7458eca7d9089954cf",
+     "automatic/pspp/tools/chocolateyUninstall.ps1": "17f15d3467c5203cd56423e9001c9a4c17d624c8365aa7fde5ccd8897150cd4a",
+     "automatic/reshack/tools/chocolateyInstall.ps1": "13189a51ad89aaa8d7bded12410e719979e87b21ecc7f0751a1414184e4ab90d",
+     "automatic/seafile-client/tools/chocolateyInstall.ps1": "61786587f583b718b9257571c512ec7501007c1b38ca13b3e9f7424d4425c778",
+     "automatic/vscode-insiders.install/update.ps1": "1964460f20fc728c64d1c4d5d9e164a7f1596c7b57ab352581a4716c24f673ac",
+     "automatic/vscode-insiders/update.ps1": "350ba6873d09eba4fb9f119fa1373ea5c6d5f2349660a467e515dd7647e41e77"
+    }
+   }
+  },
+  {
+   "name": "tomcat",
+   "base": "https://raw.githubusercontent.com/apache/tomcat/7b8da90701ac082b1a864cb35831ae345104ad8e/",
+   "files": {
+    "batch": {
+     "bin/catalina.bat": "3a9759d87a9cdce0718ee7b961715163dfd05b2595c6ec8ecae15b8d3056c4d5",
+     "bin/configtest.bat": "b3a2be0f85201ac848624eb9783138361a7c300b15daf21db68fcf8eb131a115",
+     "bin/digest.bat": "0c11336b78924aaabac991e79cec40e39337cda0d4dc6ddd338b165a5f241562",
+     "bin/setclasspath.bat": "9b01dd562f1c0c53664876feb5521b74e9aac090598e6fa53b849f230f158bee",
+     "bin/shutdown.bat": "e38e20d9f77b08ec1f062367acf7671a017e21c71373559bf8766829c69c9ef3",
+     "bin/tool-wrapper.bat": "eb71b16ee34e390ba84d8ee42e88f00552988b269821ae3b1cf5ed8e99b4d531"
+    },
+    "shell": {
+     "bin/catalina.sh": "767d088506d34ae1fb5d9e6a6ad8c051265e4a95adda98dc3db6620a4da5aacf",
+     "bin/configtest.sh": "e91cb25289e002db08e5f135424c99251412b226f9c90f68cf85d714efd3265b",
+     "bin/digest.sh": "8dc28b0ec386c463cdf7e3acac98595599f851aff4febdf2419d8cea395f1943",
+     "bin/migrate.sh": "c24b3f7e9110670ae0d5fd6e0802f8be02b874699fd220858f2a3ea3c2a2db2a"
+    }
+   }
+  },
+  {
+   "name": "Windows-classic-samples",
+   "base": "https://raw.githubusercontent.com/microsoft/Windows-classic-samples/434f6002bdf9cf9829406c3ff2b33387982d6168/",
+   "files": {
+    "vbs": {
+     "Samples/Win7Samples/security/authorization/azman/app/asp/bizrules/Expense.vbs": "50f10a66c66a06e22d2d786c54e4271e4a577990a7d039cedfa1ee0f80bb4ecc",
+     "Samples/Win7Samples/sysmgmt/msi/scripts/WiDialog.vbs": "8b09594b05baeb2ce96afc9a12a05113cc7cd99d9add75e5b82a62c746eb5ab9",
+     "Samples/Win7Samples/sysmgmt/wmi/scripting/wsh/vbscript/ClearEventLog.Vbs": "5e1117f75d4fc5bf745c259694a9438570f267f42f4ac78485618323511c54ad",
+     "Samples/Win7Samples/sysmgmt/wmi/scripting/wsh/vbscript/EmptyArray.Vbs": "fda40e186428abc10bb2828308fa64ad0e67cb3c060357012086be0a295989c2",
+     "Samples/Win7Samples/sysmgmt/wmi/scripting/wsh/vbscript/MachineName.Vbs": "ed0e20bf87c4dd2500618d34f36fde2be8878f7717c6dfcda44f774c464dcfda",
+     "Samples/Win7Samples/sysmgmt/wmi/scripting/wsh/vbscript/PauseService.Vbs": "b2e6b126b058b80f84cedcdb5a67ef3aad723a713ebd0a6f34c0a5758f1df3a9",
+     "Samples/Win7Samples/sysmgmt/wmi/scripting/wsh/vbscript/Privilege.Vbs": "1378dda03dcca38aa971f76305c376f8b8e8695948281f438e99023180daede2",
+     "Samples/Win7Samples/sysmgmt/wmi/scripting/wsh/vbscript/RemoteShutdown.Vbs": "f238c05c889f930b83be41aaaeda89c571f43c966cf8def5f874c28f99a8a05c",
+     "Samples/Win7Samples/sysmgmt/wmi/scripting/wsh/vbscript/Shutdown.Vbs": "62e4c4d4588e4614b7466bc5efe25e397305ee36a48732b22507333ff0da1343",
+     "Samples/Win7Samples/sysmgmt/wmi/scripting/wsh/vbscript/Spawn.Vbs": "dc02587a75ba3282226bb9080f12d733c0ab43f0889d50c8f703f3a9c16b6a5e",
+     "Samples/Win7Samples/sysmgmt/wmi/scripting/wsh/vbscript/ViewPageFileSettings.Vbs": "8f3677797e00463dea315555905bdefc02d44e381bd921ac4704d6dc29b4e68c",
+     "Samples/Win7Samples/web/WWSAPI/MetadataExchangeMonikerClient/PurchaseOrderClient.vbs": "3bef30797e9780fb7b32591179435020aea05f4d17128b00dd2cc3e7f51fd61a",
+     "Samples/Win7Samples/web/author/html/collection2002/Shared.vbs": "375d8b9f4d1f76d1b1e8d3e61979ed852fd3c54932868f5ee6bd3faaeb60538f",
+     "Samples/Win7Samples/winbase/FSRM/ManagedContentClassifier/CS/RegisterWithFsrmAsExternal.vbs": "f3389d87128647cbf567ff64e9f9b851d1a483cb02ea824c9cac53d6bb73a7d8",
+     "Samples/Win7Samples/winbase/FSRM/SampleIFilterBasedClassifier/CPP/ContentBasedClassificationModule/RegisterWithFsrm.vbs": "70114435b99d6707591a3f2d9c758a3554c858d29aa510532efd56e683e71243",
+     "Samples/Win7Samples/winbase/indexing/squery/VbsQuery.Vbs": "ea1c25014f82e9b2eeeea0289dbca893dc5e73a73220c8baeb9bf35a6acc172d"
+    },
+    "batch": {
+     "Samples/Win7Samples/netds/adsi/Provider/setup/install.bat": "0530d766a637474b4dd213c2fc8db7b7b9064c9309614a115579516be7f796fe",
+     "Samples/Win7Samples/winbase/Eventing/Provider/Advanced/CSharp/RunE2E.cmd": "e18e7d2471afca1b19cdb6c4361edd3af5a0b6cff4ce6041ad2c36c34b91e0e5",
+     "Samples/Win7Samples/winbase/Eventing/Provider/Simple/CPP/RunE2E.cmd": "a85f27ee06e458bef324ec39f2303697605a92894cffda1a6172112b2a3df51a",
+     "Samples/Win7Samples/winbase/FSRM/PowerShellHostClassifier/CS/install_as_external.cmd": "5427048e2308e356a6a917f8ab9a26da010e925e7f037e564d13fb9d78313f62",
+     "Samples/Win7Samples/winbase/FSRM/PowerShellHostClassifier/CS/uninstall.cmd": "4276b928a840f8d447c3427c8d2c61befae698defd2344c4db14d06427b5eea8",
+     "Samples/Win7Samples/winbase/indexing/iissearch/Install.Bat": "70956ac9296c0d66405c65bc91c08edc5c05a6dd0b382c04d4ce8c81b2b4f4c6",
+     "Samples/Win7Samples/winbase/vss/vsssampleprovider/install-sampleprovider.cmd": "40bc478bfeba111342e96599061d11eb0c9966ee126f19a5f0320eb92ab392b8",
+     "Samples/Win7Samples/winbase/vss/vsssampleprovider/uninstall-sampleprovider.cmd": "851ce4ac8ec5ac154ba76ef388ecc52fcb0beeebee60f550ae5e9cd84e79aa1f"
+    },
+    "html": {
+     "Samples/Win7Samples/com/fundamentals/dcom/simple/readme.htm": "f65347b836d9df056678aa0307a22b65b7d79f4e95bb8da4037ae049b3c69e80",
+     "Samples/Win7Samples/multimedia/WMP/Wizards/services/html/1033/Type2Settings.htm": "90cbfc7db77ec70bbe8931c954aad26a01760d8d4ed1d610fddbb3e0c0265088",
+     "Samples/Win7Samples/multimedia/WMP/webpages/detection/IEWMPobj.htm": "4a43a16309e8521f539b1b5691b1514e8b51e1bd40fbfdbbce24a50252ecfb41",
+     "Samples/Win7Samples/netds/adsi/devguide/ad.htm": "2616878a98533333822f5299d48ec769499e9148da2e48af1bb71114c424bae0",
+     "Samples/Win7Samples/netds/adsi/devguide/extension.htm": "a6408b871e7fb48b8ea2ce00e3ff253044c1bb3eaba0e34af82f19bfea3ae7a3",
+     "Samples/Win7Samples/netds/adsi/devguide/nwcompat.htm": "01ba84b46f40e9340e29e70cb24e8ab84a98e9a0eb2e0c0a4ce1753db3a5c7ab",
+     "Samples/Win7Samples/sysmgmt/wmi/vc/propprov/PropProv.Htm": "60c7ff82a33e8a282cfe16c4067662a6529cf7114777a42050a148a7b21d206b",
+     "Samples/Win7Samples/web/author/html/collection2002/Collection2002.htm": "61b54e65b83f1eebea3e9651cad24c5b9d93cfbf37ca2e97e803cf6a6b212653"
+    },
+    "reg": {
+     "Samples/Win7Samples/com/fundamentals/dcom/simple/sserver/sserver.reg": "d0489b9ef26d114b2b9c9cf24870b5db7eee904869182633f87824f75be1a33a",
+     "Samples/Win7Samples/dataaccess/osp/vc/sampleosp_vc.reg": "56d9837b84c43d70a42a9217d7c5d3e4e6b89ece7d609ad40eb66a910e47089c",
+     "Samples/Win7Samples/multimedia/gdi/wcs/DefaultIntentWorkaround.reg": "e997379f43302e8f2e7a0673efe4364d5313957f2738ef464ebbc7ab5d1eaa27",
+     "Samples/Win7Samples/netds/wirelessdiagnostics/L2SecExt.reg": "388425f3d44d822ee0b8549d0f0ae63824b39d82da33765d02cb4735007e7fa0",
+     "Samples/Win7Samples/winbase/DeviceFoundation/FunctionDiscovery/Provider/Install.reg": "cd5117586c57200d6d7eccb4c4a744a13ad655c7eed43794a70bfcfaee652930",
+     "Samples/Win7Samples/winui/sideshow/helloworld/HelloWorld.reg": "6b0ff736bbd7f1b85313f1480be6c62e2e725ed7d7fc9a8bc8b0817a19776067"
+    },
+    "js": {
+     "Samples/Win7Samples/multimedia/WMP/Wizards/wmpwiz/scripts/1033/default.js": "6146ec41dbbb7c1e396797788eb43b3934dcab008f9a9c1f5cfedc12e3efbd6b",
+     "Samples/Win7Samples/multimedia/windowsmediaservices9/jscript/addPub.js": "143600da295ed4f93d24f1a42a08663ddb442e51f3e49c0e67f2635a2c8b6c31",
+     "Samples/Win7Samples/multimedia/windowsmediaservices9/jscript/denynewconnectionspub.js": "9976e6af8f6b4ffdc28ee1769415b234a32f7b8df5d911740f4ace65ae7221d2",
+     "Samples/Win7Samples/sysmgmt/wmi/scripting/wsh/jscript/ExecMethod.Js": "7767586a6f3427cfd33b873c6d196ace7ccd1db9d48babeaddb7b953d7ddb737",
+     "Samples/Win7Samples/sysmgmt/wmi/scripting/wsh/jscript/Property.Js": "fd93be214baf6371d9b0b0914e7514c6a56dbdf25eba72403d123b5d30ab229e",
+     "Samples/Win7Samples/web/author/html/collection2002/Shared.js": "57ab29b80eb7c5c0c0a57f54db97abb050fda2625b384846de13a18d164d7065"
+    },
+    "ps1": {
+     "Samples/Win7Samples/winbase/FSRM/PowerShellHostClassifier/CS/powershell_scripts/demo_script.ps1": "556bbf976a4c4c04918f9f1be706872b4597d131990d6519acb9e05462563fe1",
+     "Samples/Win7Samples/winbase/FSRM/PowerShellHostClassifier/CS/powershell_scripts/yes_no_script.ps1": "5d66880208b3478ccd2e9f9be2bbc6df81fb24eecd8d3024f984571b2c1a2992",
+     "Samples/Win7Samples/winbase/Troubleshooting/Advanced/TS_PowerSaverBattery.ps1": "0a9abd5f0fabe04576d3e2451b910545990c1dcfd9f9a00c5fc8573f2217b3fb"
+    }
+   }
+  },
+  {
+   "name": "spam-assassin (npm)",
+   "archive": "https://registry.npmjs.org/@stdlib/datasets-spam-assassin/-/datasets-spam-assassin-0.2.3.tgz",
+   "sha256": "8d15982711d6fa4b415fa84e83f654b34ac06db49f120eb9a3d33dd3346622cb",
+   "files": {
+    "email": {
+     "package/data/easy-ham-1/00352.986723b3325cd57e893cfcdf992d59b3.txt": "1752c97d9c5a0f558fe09c1487b18b1d3eef846ae222a3837d75e0bf03668035",
+     "package/data/easy-ham-1/00419.a88b7702054f8fe1ea38daf082124a6f.txt": "37afbbd3a5c52d1a52e37ce83014fdb3479b46bf4c338678692ff17fc5851925",
+     "package/data/easy-ham-1/00473.18c8849136c818c42e6429e94bb42f6a.txt": "5ad1faed8919187ff91e0df13ecb03a961510cf47a6bee88bbc95a07c2f8dfe8",
+     "package/data/easy-ham-1/00504.9f783e81d6dd916618dc079f58606b8d.txt": "6ac2515db61908b01bbfa92acdd2fa9048378fce0f88489b69125f8f5d4b1cd2",
+     "package/data/easy-ham-1/00591.3bca4fff29ae5e89e2e2948401a24ab8.txt": "d16004b0a3548cc3b51ab8e6c2127e9922351451e420438895878f0751f9bb10",
+     "package/data/easy-ham-1/01034.6a298abdc5efe614a638c2b55582cdc6.txt": "ae7e94423a99754a146aa458cea84639d2b7889573d4a016596cad41b99afead",
+     "package/data/easy-ham-1/01085.15903c3e109d4d35eae6bf5ef80acf77.txt": "02be155459c85ca76521f6acb9ec0bcb9e445224d7a396ab1b47c77c152318b1",
+     "package/data/easy-ham-1/01278.a6b5dc8309ecd924c2ee872d35899de7.txt": "60d7370e52a9e12aa3380e6eee30583f6ca6ac445e93e722307507caded8cc0e",
+     "package/data/easy-ham-1/01404.789355d67d32ceeedce39b891883eed5.txt": "0d43ce44858e270647a03cd8a50ab0a108c6b137a2f4c96c13c7a0709ccb90e7",
+     "package/data/easy-ham-1/01423.d12eaa7e292c15107171b0eb39ea40df.txt": "844c9340f0b0f362f1bf9099623472ce39bc133a2db905dc7b771effff576103",
+     "package/data/easy-ham-1/01492.d8e254a173dfdaf36911e9e76ed3e518.txt": "c63c38839765468ba5811b82f28ec6267b80f2a78f70baebf4e45f3e0d4df925",
+     "package/data/easy-ham-1/01909.46dafb96df4c8a412d5d7b1ba7469109.txt": "6b586bc26979100454e9e4fe9c0bd56ac337280e14acee1e67f6b10340c54b00",
+     "package/data/easy-ham-1/01943.8c51a0c70d8f706da2c5435fe4f2bdd0.txt": "9c4dceea6fb0da393cdc9d572a95f3f326305f8c8b2bc7ae1bf5873523edd5bc",
+     "package/data/easy-ham-1/01961.b47390d07cd4c2dba35176e9a948bac4.txt": "5785690ee79695a802d8f5c45b9f1500251da9ffa23dc2e30909fba49c5dad27",
+     "package/data/easy-ham-1/01968.3e981a6ec4270b2d9c5ff91b412270b7.txt": "57d524b069198f88bfb145558d17a9ccd9fd8896a27ee60243a3198fe015cadb",
+     "package/data/easy-ham-1/01982.082a7fbaf9f6926f0fe7db4024f7e847.txt": "4e4f1b556abb8300533a91c9921304781d5ec7834ec8fc94d5656fe5ff2fb978",
+     "package/data/easy-ham-1/02000.b361c999f4744dbbdcc4b63f9136c0ec.txt": "26c7c19546dfd5b87659b0b153dc6405bf28c46abc33bc699cf9d33a818daf8e",
+     "package/data/easy-ham-1/02467.b05b3925df99da2a9426f07833ce5a9d.txt": "9882c702c21dc171f2f17fbe44e8ebc8bc891f6da2b20d078e621511dd2db728",
+     "package/data/easy-ham-2/00099.36189754f01fbacfea6e28e7777f27a2.txt": "561bfbb8f4a4864c47a6ce1ab71a683516c7bc05c454cbb9b77fe95062d59112",
+     "package/data/easy-ham-2/00335.afeb1c952028486564738ee12fcb9a7e.txt": "0e54eb744e995e21ad5147c00d372fb01d0902745f1936a227e6244b0b3d1f40",
+     "package/data/easy-ham-2/00533.2f8894932bd7894c46fcf7715895d927.txt": "e53135edf51d8793c9361fdb132a11b14fe2aea4b92313b8844cdcdd925357f1",
+     "package/data/easy-ham-2/00571.f40af0c5bd3cc0bc6cd1c43eafa48b49.txt": "6f7974617fb2568d548688aee135833d8a54789c21b4b851b75a44f93871630c",
+     "package/data/easy-ham-2/00895.698c3fa5c54db3f9a4c962baf13567fb.txt": "ebf1ab031b3e15ee5a4e667c79cbbe3d44ae6329be646ed45e9427b963b49489",
+     "package/data/easy-ham-2/00978.6ee6ee70e9126bba327faa762d37b3f9.txt": "70bd5fcdf0ea4f6c80db408f20cb4acc818a63fb892321960597a11b5ea29337"
+    },
+    "email_hard": {
+     "package/data/hard-ham-1/00006.3409dec8ca4fcf2d6e0582554473b5c9.txt": "742489bf9b3a05dbc411591043cbcf97a90d50d42ef597eeac39980ca40f8cec",
+     "package/data/hard-ham-1/00007.d24e99a602ee7fb442714c0d448cd08e.txt": "62390b6ee1ae9b02145e7937a5518dcf9447a15f3ef14de67d660ec827549b55",
+     "package/data/hard-ham-1/00038.a5f3ff0736ac35b3102c6712ffed9a60.txt": "ba297418037eab16fcaaedac02e37fcba7bf2946c5507018f8f7231a622ff25c",
+     "package/data/hard-ham-1/00042.5b7f2a0e87c853e8c8e13d556c1320d2.txt": "3ae26a68febb9fd9b4207516e2c115344523b28fc7ede7af7f680cb967ac1ab5",
+     "package/data/hard-ham-1/00053.64ab5b8544333b7c16af8c87b5ebe800.txt": "0680c1e977a97a40594f7f8b62414eb8c5db5f1192866dfae99062ef42330682",
+     "package/data/hard-ham-1/00077.5bb73a24591aea238ff4c466aa16c6a5.txt": "6dd1473eecd8e17f4a012c52eaead4752250a03c0ad16d8994fc84aeda3912ea",
+     "package/data/hard-ham-1/00093.d3befc62e479414b36e08add1a79bed1.txt": "ca992a02902b4c4c72afffd61b2b558fa89b6124fa2a39bec2ae7015dc57eca6",
+     "package/data/hard-ham-1/00133.3e322807150a5e6584ba59accf6b05f4.txt": "9e76d50ba53f6e16b672e34c07aab8fc7616eb68a10c2ca0fd91442a632dabad",
+     "package/data/hard-ham-1/00136.5a3b167888ad2dddf950359e492b953c.txt": "7a82707ae91b8315cbbfe4dcfb9041febbb877e5eebd3e3571a4cb4f31f62417",
+     "package/data/hard-ham-1/00140.1064ebb32a5625a958a6e38ffe9e061c.txt": "4c2e01d386b68f2644625e6013e2bebec358f77b77d91f2f23e0f2a99389a863",
+     "package/data/hard-ham-1/00165.4e1923f1c9091dc00d79dfe004eedf26.txt": "b0b07009b0b3b9c2aabf8cdeffee0aacc2ba953cf71c53b022a4f77238203f68",
+     "package/data/hard-ham-1/00177.81236553338cae51575b54c6a07426f9.txt": "91d7f0b499ce1bd8b59bf60a310e8fdf26dc7a3599b08750fe81947b8f028c3e",
+     "package/data/hard-ham-1/00195.892bab5152116f1fb3f1f0660135f193.txt": "d20607a2f8a9f67cf64b29a7d25710532f3c577ab475901bb0ac13996f6a028a",
+     "package/data/hard-ham-1/00222.57ad2fdad6b9fceaf7058603664df7e2.txt": "3c385583a873729178092a0db37ed513b659891d190b8d826bd5139eb5fefcba",
+     "package/data/hard-ham-1/00235.942d5701daf62963c60e4a22ac76203b.txt": "a5c81c39f77a5334589372d87388d9370020e0c77e1fd092c66955afc5d9cc46",
+     "package/data/hard-ham-1/00244.6b536755550a406301a4dbd482341125.txt": "1f83bd4733a07e7bf15404d085b069af4ae21394450edfaee55cecd194629c37"
+    }
+   },
+   "suffix": {
+    "email": ".eml",
+    "email_hard": ".eml"
+   }
+  },
+  {
+   "name": "pywin32 312",
+   "archive": "https://files.pythonhosted.org/packages/03/d9/77040d3b43df3f3be32ea289433d660d2727f5ba327bc73be835127d9d60/pywin32-312-cp312-cp312-win_amd64.whl",
+   "sha256": "b457f6d628a47e8a7346ce22acb7e1a46a4a78b52e1d17e1af56871bd19a93bc",
+   "files": {
+    "pe": {
+     "pythonwin/win32uiole.pyd": "91b64011fe1affbc4723b91562f6259433d9d5ac512e9ce342d8682d9d10993a",
+     "win32/mmapfile.pyd": "8a3f8184cbddf8ae5c0f778fb03b2420dd306d7323896bd3369230d013eda70b",
+     "win32/pythonservice.exe": "e26e252534fd4833c24a6ebad8051482049ddece1b762b556dcec60ee1e03dce",
+     "win32/timer.pyd": "27f5ef850a849e62b5360af7b076490359e09d3752e8ac379d49c429d72b0b95",
+     "win32/win32event.pyd": "a6b896456443447a663fe25783dfa95929dc8ade8d7970fd78d3b4e65100371e",
+     "win32/win32evtlog.pyd": "f6f8814147d3ca2761d351c0c86e7142b15b63605a502e5eb62d0bbd2b88e73f",
+     "win32/win32pipe.pyd": "d4b6b8548c828e7cf119281c14b3a008b4e3e03a885b7194467b50fae2e783ba",
+     "win32/win32print.pyd": "b676c96d81e2c5cd5d8e1dd3e7b3c018b2397e32b2e4b2237dd4ca7399e8d1d2",
+     "win32/win32process.pyd": "6d02ff9b22afa97bdb26d99454462a612848efdc3d0beb54cea2b4912d07a14c",
+     "win32comext/authorization/authorization.pyd": "641b5faf9436062a41977593b23e45c5917af0dbaa2f02bb98c5cca1397387d8",
+     "win32comext/axscript/axscript.pyd": "e21d9ccfbb1d899ee50d1d5a5ea8636361b12c98151c19741bf32e61d7b071e3",
+     "win32comext/propsys/propsys.pyd": "11cf37b1df12b81d275a9152ec8ef50a098618bc4c744fe514bd86d57ce7f884"
+    },
+    "python": {
+     "pythonwin/pywin/idle/FormatParagraph.py": "209e9fadaa4be7880717cdd3f7032d0b66d7bfe8d5dd1b8b7a0faeca8204b69d",
+     "pythonwin/pywin/scintilla/document.py": "ab269893f33bc73fdce88f79ec5c0980613c29c9f1dccf3c6785088f1a11d207",
+     "win32/Demos/security/set_policy_info.py": "1db17c0382bf190d7e9546633303431e48254166f081d9de245650ab7f1be84c",
+     "win32com/test/GenTestScripts.py": "000fda8e2bfcc0290ac82cc17fbb413105d015ba632f3d70511693430d1bbfe3",
+     "win32com/test/testDCOM.py": "a1e836d88960135eee2b313ba2c5646c9970d0fe62eb5af96d91c985b99d4f35",
+     "win32comext/ifilter/demos/filterDemo.py": "413e312be8f6fdcfe1fd9747cadcf58f4e8b0ce5a335b9df2f20af18f045e151",
+     "win32comext/shell/demos/browse_for_folder.py": "3ec9718447b577fb173e3e868b34241fbcf460935b2acec8c702db8145a0dca5",
+     "win32comext/shell/demos/viewstate.py": "73e6934c7f1e57339c48697630a843fb08ac46a289814e926688c338d27e567e"
+    },
+    "html": {
+     "win32com/HTML/docindex.html": "ea58b50bacda425fdccac2e4a43bc20f2531564ab54b70791608d74cd24529df",
+     "win32com/HTML/index.html": "655577838750ed6f48dace88bc5ad8c9fb14d368b5b6b1e421f96bd8763afa64",
+     "win32comext/axscript/demos/client/ie/MarqueeText1.htm": "83d10d260b1d9def0463cff253cd25beaec78373d4d3dab001f0b5befdd2a104",
+     "win32comext/axscript/demos/client/ie/demo.htm": "3162c0928efc66249f3e5015df4963bb351cfa49b522f0f2b89f3a6e56b5f6c1",
+     "win32comext/axscript/demos/client/ie/demo_check.htm": "d337d26d59a09895fcd319b000d086d5206c5bcc6bc5352d480d3810ec484c3c",
+     "win32comext/axscript/demos/client/ie/mousetrack.htm": "e5a42f841768c085f7bd83679ed3ec27259648ede123918d7e1113094bce7927"
+    }
+   }
+  },
+  {
+   "name": "distlib 0.4.5",
+   "archive": "https://files.pythonhosted.org/packages/1d/d5/c1a09b870fda9602ec8fd697dbf9db64c326221326739df18e40dc3c8e25/distlib-0.4.5-py2.py3-none-any.whl",
+   "sha256": "5ecb9de421959c555a9c322614685c4584c5875030047663ae54042ffca80a61",
+   "files": {
+    "pe": {
+     "distlib/t32.exe": "6b4195e640a85ac32eb6f9628822a622057df1e459df7c17a12f97aeabc9415b",
+     "distlib/t64-arm.exe": "ebc4c06b7d95e74e315419ee7e88e1d0f71e9e9477538c00a93a9ff8c66a6cfc",
+     "distlib/t64.exe": "81a618f21cb87db9076134e70388b6e9cb7c2106739011b6a51772d22cae06b7",
+     "distlib/w32.exe": "47872cc77f8e18cf642f868f23340a468e537e64521d9a3a416c8b84384d064b",
+     "distlib/w64-arm.exe": "c5dc9884a8f458371550e09bd396e5418bf375820a31b9899f6499bf391c7b2e",
+     "distlib/w64.exe": "7a319ffaba23a017d7b1e18ba726ba6c54c53d6446db55f92af53c279894f8ad"
+    },
+    "python": {
+     "distlib/index.py": "9536f0dbaf2b4618fc770d6c89bdd567fd048521a0a093b714a27348530e69e0",
+     "distlib/manifest.py": "5e8e728aea409aabeb2599c4d48f3835b2d7aa85ee150233a160ef798b5b4f38",
+     "distlib/scripts.py": "8e9969d21df0eac15085856b40b91d11ef1387dd308c3d9176608a9d37813d82",
+     "distlib/version.py": "fd71d97ba11b78b6b37af4ed5dfa98d96c90a45e20ba797d03ebef74aaaf5e6c"
+    }
+   }
+  },
+  {
+   "name": "psutil 7.2.2",
+   "archive": "https://files.pythonhosted.org/packages/b4/90/e2159492b5426be0c1fef7acba807a03511f97c5f86b3caeda6ad92351a7/psutil-7.2.2-cp37-abi3-win_amd64.whl",
+   "sha256": "eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988",
+   "files": {
+    "pe": {
+     "psutil/_psutil_windows.pyd": "0035450801bd7d938e9e146c5ec28e619cb5a5f4a18cdc53ac7e9734c7f94f78"
+    }
+   }
+  },
+  {
+   "name": "lxml 6.2.1",
+   "archive": "https://files.pythonhosted.org/packages/37/bd/822783f1e397ccb35974250e765e7cb9b727ca0716a35b82c4be47cb9239/lxml-6.2.1-cp312-cp312-win_amd64.whl",
+   "sha256": "104de12ae0c6fae326225dd5f4b04e73226378acab0e4656b151515a7ab8fff7",
+   "files": {
+    "pe": {
+     "lxml/etree.cp312-win_amd64.pyd": "f56767fbe4a7325a7675d460eabe76b47bda000ff5aecfbcf4fa1ca329bc59db",
+     "lxml/objectify.cp312-win_amd64.pyd": "ea8c352dee372ee047cd05779702d1039d188f64c22570bf81fd0f6b4c94f943",
+     "lxml/sax.cp312-win_amd64.pyd": "835f417190df266864fc9fc2264fe7f07a102a8c85a6a08f9fe90277c7dfa5ac"
+    }
+   }
+  },
+  {
+   "name": "jquery 4.1.0",
+   "archive": "https://registry.npmjs.org/jquery/-/jquery-4.1.0.tgz",
+   "sha256": "1cf3fd7020a7ba620a7cf7b7123312374ee1c169eb41a29d67ea4c9f9c15c187",
+   "files": {
+    "js": {
+     "package/dist/jquery.factory.js": "0d6024c888df6976b672661ca1a7e0bff18488ffc1dec5be4a2509f6a4b96037",
+     "package/dist/jquery.factory.slim.js": "74063bdb8c7aff8ed739d5741092618a47432060bfe4ba4b34044d605982f31c",
+     "package/dist/jquery.js": "3f822571821f3a7dd8074ce06b864986bb7f39dc233ab29242c77143291570ce"
+    }
+   }
+  },
+  {
+   "name": "crypto-js 4.2.0",
+   "archive": "https://registry.npmjs.org/crypto-js/-/crypto-js-4.2.0.tgz",
+   "sha256": "2d288a658b3eae000d7fadfdfdf5fe2bec3952cb19212360db8c7686c2b6ce09",
+   "files": {
+    "js": {
+     "package/enc-base64url.js": "8747798ddd53f467bebd7101bcd053b3f12ef028b3e6c012aede147732c8a9c6",
+     "package/hmac-md5.js": "d3072014eb4186d02e335c511b3cc6e163a5cfebaa8c4ae13634af24887078e6",
+     "package/mode-ofb.js": "b49077bf4bf5e8f2cbb2de0e2d48c4d941a3feba2bc7c629abd51fe2ac8bdb2f"
+    }
+   }
+  },
+  {
+   "name": "bootstrap 5.3.9",
+   "archive": "https://registry.npmjs.org/bootstrap/-/bootstrap-5.3.9.tgz",
+   "sha256": "06bdf78289c3c12ea99d40df84eedf6278c724c73eebf38f11f3a65b44ec8c94",
+   "files": {
+    "js": {
+     "package/js/dist/dom/event-handler.js": "9035a658e88c385cf2b254093fe47f182135871b34f60df298aabfbb9071a465",
+     "package/js/dist/dom/manipulator.js": "f3152b1bd736d2ef3ea941a411e2614390646846387722f42407f61316cf2a0b",
+     "package/js/dist/toast.js": "e9fa8b9017352a6da22b79f77fca4b10546f4568e2ea7070f79f2115e8145847"
+    }
+   }
+  },
+  {
+   "name": "moment 2.31.0",
+   "archive": "https://registry.npmjs.org/moment/-/moment-2.31.0.tgz",
+   "sha256": "efddf549c13aa7cf270f573d9c464978ab0810c0652673ae6af1189bb56ab3f8",
+   "files": {
+    "js": {
+     "package/dist/locale/am-et.js": "5a6173cab51f638d2856460c576fc98dd70e36e69ea17b13a3907855f81dcb5d",
+     "package/src/locale/tl-ph.js": "c032aae8730b67385af156a603adfefcf4e15233b1ef1930bb76809b1aabbd2c"
+    }
+   }
+  },
+  {
+   "name": "axios 1.23.0",
+   "archive": "https://registry.npmjs.org/axios/-/axios-1.23.0.tgz",
+   "sha256": "0ef8a27e646936f4acf1fec79461543b81dd879699b18ec89c2cd1c0f26a0bfd",
+   "files": {
+    "js": {
+     "package/dist/axios.min.js": "215ea89a6927d828de82334ca661ade45aa7b95eae640f4cf58d782492b0bf89",
+     "package/dist/esm/axios.js": "ab0cdf4395a0a6dbef7d7689cf6700ee08d1fe1098db437595cc3c73e2c86777",
+     "package/dist/esm/axios.min.js": "55d94378edebebc2e65681442a5cfd4c89c5d49a59c82a7a874214642f741edb"
+    }
+   }
+  },
+  {
+   "name": "lodash 4.18.1",
+   "archive": "https://registry.npmjs.org/lodash/-/lodash-4.18.1.tgz",
+   "sha256": "696942c2a488c9d7428e9ca5f12ccf03b52de01dcdbfe4d4751d392f0491ae16",
+   "files": {
+    "js": {
+     "package/_baseLt.js": "66854d33e10ee86969f206173cb0d37f2c67f2f8566c7d48dce17f400c53ec90",
+     "package/_baseToPairs.js": "78bc3c33291a79f9a06be05c51b8cadbcb4d843d390a0e56dac402f9212c9a22"
+    }
+   }
+  }
+ ]
+}

@@ -627,7 +627,7 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
         else:
             sem = run("office: semantic parser (metadata, DDE, formulas, hidden sheets)",
                       lambda: office.analyze(original, declared_ext, paths.extracted_dir))
-        if sem is not None:
+        if sem and sem.get("module"):        # without it, the parser failed: the step says why
             module = sem["module"]
             write_subresult(paths, module, sem)
             ran.append(module)
@@ -678,6 +678,8 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
         findings_total += emb_res.get("counts", {}).get("findings", 0)
 
         for extra in _office_extras(run, original, paths, "ooxml", declared_ext, ole_res):
+            if not extra.get("module"):
+                continue                         # that parser failed: its step says why
             write_subresult(paths, extra["module"], extra)
             ran.append(extra["module"])
             findings_total += extra.get("counts", {}).get("findings", 0)
@@ -869,6 +871,8 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
             ran.append("didier")
 
         for extra in _office_extras(run, original, paths, "ole", declared_ext, ole_res):
+            if not extra.get("module"):
+                continue                         # that parser failed: its step says why
             write_subresult(paths, extra["module"], extra)
             ran.append(extra["module"])
             findings_total += extra.get("counts", {}).get("findings", 0)

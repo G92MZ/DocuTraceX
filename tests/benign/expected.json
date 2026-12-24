@@ -1,0 +1,44 @@
+{
+ "PowerShell/test/powershell/Modules/Microsoft.PowerShell.Management/Copy-Item.Tests.ps1": [
+  "powershell:cmd_renamed_binary"
+ ],
+ "Windows-classic-samples/Samples/Win7Samples/netds/adsi/Provider/setup/install.bat": [
+  "batch:cmd_lolbin_proxy"
+ ],
+ "poi/test-data/document/clusterfuzz-testcase-minimized-POIFuzzer-6709287337197568.docx": [
+  "word:not_a_zip"
+ ],
+ "poi/test-data/document/clusterfuzz-testcase-minimized-POIXWPFFuzzer-4959857092198400.docx": [
+  "word:not_a_zip"
+ ],
+ "poi/test-data/slideshow/clusterfuzz-testcase-minimized-POIXSLFFuzzer-6254434927378432.pptx": [
+  "ooxml:not_a_zip",
+  "powerpoint:not_a_zip"
+ ],
+ "poi/test-data/spreadsheet/15228.xls": [
+  "mraptor:mraptor_suspicious"
+ ],
+ "poi/test-data/spreadsheet/39234.xls": [
+  "vbatools:vba_hidden_module"
+ ],
+ "poi/test-data/spreadsheet/58616.xlsx": [
+  "unlock:encrypted_default_password"
+ ],
+ "poi/test-data/spreadsheet/clusterfuzz-testcase-minimized-POIXSSFFuzzer-6123461607817216.xlsx": [
+  "excel:not_a_zip",
+  "ooxml:not_a_zip"
+ ],
+ "pywin32 312/win32/win32process.pyd": [
+  "pe:pe_inject_imports"
+ ],
+ "pywin32 312/win32comext/axscript/demos/client/ie/mousetrack.htm": [
+  "html:html_dangerous_uri"
+ ],
+ "spam-assassin (npm)/package/data/hard-ham-1/00038.a5f3ff0736ac35b3102c6712ffed9a60.txt": [
+  "mailrules:email_verdict"
+ ],
+ "spam-assassin (npm)/package/data/hard-ham-1/00133.3e322807150a5e6584ba59accf6b05f4.txt": [
+  "mailrules:email_verdict",
+  "mailrules:lookalike_domain"
+ ]
+}

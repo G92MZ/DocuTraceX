@@ -784,6 +784,25 @@ With **FLOSS** provisioned (optional) the obfuscated/stack strings it decodes ar
 | `pyinstaller_bundle` | medium | — | PyInstaller-frozen executable (Python version, bundled runtime, entry count) |
 | `pyinstaller_entry_script` | medium | — | entry script(s) recovered and analysed as Python |
 
+## How false positives are kept down
+
+Every pull request analyses some 300 ordinary public files (Office and PDF test files of open-source projects, scripts of
+PowerShell, Chocolatey and Microsoft's own examples, npm and PyPI packages, old mailing-list messages). The check fails when one
+of them sets off a finding of **high** severity that it did not set off before; medium ones are counted in its summary.
+
+```bash
+pip install -r requirements.txt -r .github/benign-check.txt
+python scripts/benign_check.py                  # about 100 MB the first time, then a couple of minutes
+python scripts/benign_check.py --only ps1,vbs   # one kind of file
+python scripts/benign_check.py --update         # accept what it says today
+```
+
+- `tests/benign/sources.json` lists the files by address and SHA-256: none is in the repository. To add one, write its path and
+  its SHA-256 under its kind.
+- `tests/benign/expected.json` lists the high findings that are known and accepted, such as a workbook that does decrypt with
+  Excel's default password.
+- The JavaScript sandbox is not used, so no code of those files runs.
+
 ## Notes per language
 
 - **Python**: applied to ``.py`` source and to ``.pyc`` recovered by decompilation / disassembly (loose files, and the modules unpacked from a PyInstaller `.exe`). `py_suspicious_imports` (medium) also fires when only raw strings survive and two or more risky modules are referenced; `py_pyc_recovered` (info) records how a `.pyc` was recovered.

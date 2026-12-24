@@ -19,6 +19,7 @@ from . import similarity
 
 MAX_DOMAINS = 2000
 MAX_CASE_PAIRS = 200
+_FAR = 0.72               # below this score, a brand of seven letters or fewer with two edits (or ten with three)
 _LOOKALIKE_RULES = ("lookalike_domain", "own_domain_lookalike", "homoglyph_domain", "idn_domain")
 
 
@@ -278,6 +279,8 @@ def run(iocs: dict[str, Any], own_domains: list[str], brands: list[str],
             ref = _label(registrable(m["reference"].lower()) or m["reference"].lower())
             if front and not similarity.name_inside(ref, _label(registrable(host))) and not set(re.split(r"[-_.]", front)) & similarity.LURE_WORDS:
                 sev = "medium"
+        elif m["reference_kind"] == "brand" and "Levenshtein" in m["algorithm"] and m["score"] < _FAR:
+            sev = "medium"                   # jmason and amazon: two letters of six are a word of its own as often as a copy
         what = {"own": "your domain", "brand": "the brand", "case": "another domain of this case"}[m["reference_kind"]]
         findings.append({
             "rule": rule, "severity": sev,

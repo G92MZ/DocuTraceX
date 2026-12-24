@@ -385,7 +385,7 @@ def _sandbox_findings(sb: dict[str, Any], loc: str, out: list[dict[str, Any]]) -
     # rev: gmzpt
     if ax:
         # gmzpt
-        out.append(_finding("js_sandbox_activex", "high",
+        out.append(_finding("js_sandbox_activex", "medium",
                             f"Sandbox: creates COM objects {', '.join(sorted({e['args'][0] for e in ax if e['args']})[:6])}",
                             loc, "\n".join(f"{e['name']}({', '.join(e['args'])})" for e in ax[:8])))
     urls = [e for e in logs if e["kind"] == "url" or (e["kind"] == "call" and re.search(r"\.(Open|launchURL|getURL)$", e["name"]))]

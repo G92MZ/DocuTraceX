@@ -337,11 +337,13 @@ def analyze(original_path: Path, declared_ext: str,
     app = EXT_TO_APP.get((declared_ext or "").lower())
     if app is None:
         return None
-    if not zipfile.is_zipfile(original_path):
+    try:
+        package = zipfile.ZipFile(original_path)
+    except zipfile.BadZipFile:                    # also a package whose index is broken, which Office offers to repair
         return {"module": app, "format": app, "status": "error",
                 "findings": [_finding("not_a_zip", "high", "Not a valid OOXML package")]}
 
-    with zipfile.ZipFile(original_path) as zf:
+    with package as zf:
         result: dict[str, Any] = {"module": app, "status": "ok"}
         result["metadata"] = _parse_metadata(zf)
         result["vba"] = _detect_vba(zf)

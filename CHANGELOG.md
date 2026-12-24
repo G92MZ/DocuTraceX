@@ -1,3 +1,13 @@
+## 1.465.0 — 2026-12-24 (#595)
+
+**Fewer false alarms, and a check that keeps them down**
+
+- An Office file with a broken index no longer stops the analysis of the case.
+- A script that only downloads a plain address, to read it or save it, is medium. It stays high when it runs, decodes or hides what it downloads, or asks a bare IP address.
+- Scripts that install an MSI from an address through Windows Installer, and PowerShell that runs a file by its unquoted path, are now followed without the JavaScript sandbox.
+- A domain two letters away from a short brand (`jmason` and `amazon`) is medium, not high. So is creating a COM object in the JavaScript sandbox.
+- Every change to the app now goes through some 300 ordinary files before it is merged.
+
 ## 1.464.0 — 2026-12-24 (#594)
 
 **The ATT&CK techniques of a case, by tactic**
