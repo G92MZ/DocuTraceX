@@ -16,6 +16,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from .. import aside
+
 # (interpreter file or module name, its label, the script extensions it runs, the extension to analyse as)
 INTERPRETERS: list[tuple[re.Pattern[str], str, tuple[str, ...], str]] = [
     (re.compile(r"(?i)^(?:lua5\d*|luajit[\w.-]*|lua|wlua\d*)\.(?:dll|exe)$"), "Lua", (".lua", ".luac"), ".lua"),
@@ -68,6 +70,7 @@ def script(files: list[tuple[str, bytes]], exts: tuple[str, ...], arguments: str
     return max(text, key=lambda c: len(c[1])) if text else None
 
 
+@aside.apart(timeout=600)
 def _analyse(name: str, data: bytes, ext: str) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="dtx-fallback-") as d:
         p = Path(d) / (Path(name).stem[:60] + ext)

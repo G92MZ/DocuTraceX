@@ -6,6 +6,8 @@ reads (``store.query`` / ``user_query`` / ``children`` / ``value`` / ``search``)
 in-process when DuckDB is importable and otherwise in a short-lived portable child:
 
     python -m docutracex.registry.remote   < {"fn": "search", "kw": {...}}   > {"ok": ...}
+
+The analysis container of the case wrote that database: where there is one, it is read in it too (``aside``).
 """
 
 from __future__ import annotations
@@ -16,6 +18,8 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+
+from .. import aside, isolation
 
 FUNCS = ("query", "user_query", "children", "value", "search", "bookmarks", "artifact_summary", "artifact_rows",
          "timeline", "subtree", "recovered")
@@ -68,7 +72,19 @@ def call(fn: str, **kw: Any) -> Any:
     """``store.<fn>(**kw)`` here or on the portable. A bad query raises ValueError."""
     if fn not in FUNCS:
         raise ValueError(f"unknown registry call: {fn}")
+    return _call(fn, **kw)
+
+
+@aside.apart(root=lambda _fn, path, **_kw: aside.of_case(path), timeout=150)
+def _call(fn: str, **kw: Any) -> Any:
     from . import store
+    if isolation.inside():
+        try:
+            return getattr(store, fn)(**kw)
+        except ValueError:
+            raise
+        except Exception as exc:  # noqa: BLE001  (sent back to the web app as a 400)
+            raise ValueError(f"{type(exc).__name__}: {exc}"[:500]) from exc
     if _local_ok():
         try:
             return getattr(store, fn)(**kw)
