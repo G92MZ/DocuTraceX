@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import binascii
 import re
+import string
 from typing import Any
 
 MAX_CHARS = 8 * 1024 * 1024
@@ -20,22 +21,26 @@ KINDS: dict[str, tuple[str, str]] = {
 }
 _HEADER = re.compile(r"^(?:Received|From|To|Subject|Date|Message-ID|Return-Path|DKIM-Signature|Authentication-Results|MIME-Version|Delivered-To|Reply-To|"
                      r"Content-Type|ARC-[\w-]+|X-[\w-]+):", re.I | re.M)
-_WIN_FIRST = re.compile(r"(?i)^\s*(?:@?echo\s+off|[\"']?(?:%\w+%\\|[a-z]:\\)?[\w\\ ]*?\b(?:cmd|powershell|pwsh|mshta|rundll32|regsvr32|certutil|bitsadmin|wmic|schtasks|"
+_WIN_FIRST = re.compile(r"(?i)(?:@?echo\s+off|[\"']?(?:%\w+%\\|[a-z]:\\)?[\w\\ ]{0,260}?\b(?:cmd|powershell|pwsh|mshta|rundll32|regsvr32|certutil|bitsadmin|wmic|schtasks|"
                         r"reg|net1?|netsh|msiexec|wscript|cscript|vssadmin|bcdedit|wevtutil|sc|start|forfiles|conhost|finger|nslookup|taskkill|copy|del|ping|"
                         r"ipconfig|whoami|systeminfo|tasklist|cmdkey|icacls|attrib)(?:\.exe)?\b)")
-_NIX_FIRST = re.compile(r"^\s*(?:#!.*\b(?:ba|z|da|k)?sh\b|(?:sudo\s+)?(?:/(?:usr/)?bin/)?(?:bash|sh|zsh|wget|chmod|chown|crontab|systemctl|osascript|nohup|export|unset|apt|yum|"
+_NIX_FIRST = re.compile(r"(?:#!.*\b(?:ba|z|da|k)?sh\b|(?:sudo\s+)?(?:/(?:usr/)?bin/)?(?:bash|sh|zsh|wget|chmod|chown|crontab|systemctl|osascript|nohup|export|unset|apt|yum|"
                         r"rm|mkdir|cat|dd|launchctl|xattr|open)\s)")
 _CUES: dict[str, list[str]] = {
     "powershell": [r"(?i)\$env:", r"(?i)\b(?:Invoke|New|Get|Set|Add|Start|Remove|Out|Import|ConvertTo|ConvertFrom|Write)-[A-Z]\w+", r"\$\w+\s*=", r"(?i)\biex\b|\biwr\b|\birm\b",
                    r"(?i)\[(?:System\.)?(?:Convert|Text\.Encoding|IO\.|Net\.|Reflection|Ref)\b", r"(?i)\bparam\s*\(", r"(?i)\s-(?:eq|ne|like|match|bxor|join|split|replace)\b"],
-    "vbscript": [r"(?i)\bCreateObject\s*\(", r"(?im)^\s*(?:Dim|Set)\s+\w+", r"(?i)\bWScript\.", r"(?i)\bEnd\s+(?:If|Sub|Function)\b", r"(?i)\bOn\s+Error\s+Resume\s+Next\b", r"(?i)\bChrW?\s*\("],
-    "javascript": [r"\b(?:var|let|const)\s+[\w$]+\s*=", r"\bfunction\s*[\w$]*\s*\(", r"=>", r"\bnew\s+ActiveXObject\b", r"\b(?:document|window|console|JSON)\.", r"===", r"\brequire\s*\("],
-    "python": [r"(?m)^\s*(?:import|from)\s+[\w.]+", r"(?m)^\s*def\s+\w+\(.*\):", r"(?m)^\s*(?:if|for|while|try|with)\b.*:\s*$", r"\bprint\(", r"\b(?:exec|eval)\(\s*(?:__import__|base64|zlib|bytes)"],
-    "shell": [r"(?m)^#!", r"\$\([^)]*\)", r"\|\s*(?:sudo\s+)?(?:ba|z)?sh\b", r"(?m)^\s*(?:fi|done|esac)\s*$", r"/(?:etc|tmp|var|usr|dev)/", r"\bcurl\s+-\w*[fsSLko]"],
+    "vbscript": [r"(?i)\bCreateObject\s*\(", r"(?im)^[ \t]{0,200}(?:Dim|Set)\s+\w+", r"(?i)\bWScript\.", r"(?i)\bEnd\s+(?:If|Sub|Function)\b", r"(?i)\bOn\s+Error\s+Resume\s+Next\b", r"(?i)\bChrW?\s*\("],
+    "javascript": [r"\b(?:var|let|const)\s+[\w$]+\s*=", r"\bfunction\b[ \t]{0,20}[\w$]{0,80}[ \t]{0,20}\(", r"=>", r"\bnew\s+ActiveXObject\b", r"\b(?:document|window|console|JSON)\.", r"===", r"\brequire\s*\("],
+    "python": [r"(?m)^[ \t]{0,200}(?:import|from)\s+[\w.]+", r"(?m)^[ \t]{0,200}def\s+\w+\(.*\):", r"(?m)^[ \t]{0,200}(?:if|for|while|try|with)\b.*:\s*$", r"\bprint\(", r"\b(?:exec|eval)\(\s*(?:__import__|base64|zlib|bytes)"],
+    "shell": [r"(?m)^#!", r"\$\([^)]*\)", r"\|\s*(?:sudo\s+)?(?:ba|z)?sh\b", r"(?m)^[ \t]{0,200}(?:fi|done|esac)\s*$", r"/(?:etc|tmp|var|usr|dev)/", r"\bcurl\s+-\w*[fsSLko]"],
     "php": [r"<\?php", r"\$_(?:GET|POST|REQUEST|SERVER)\b"],
 }
 _MAGIC = [(b"MZ", ".exe"), (b"PK\x03\x04", ".zip"), (b"\x7fELF", ".elf"), (b"%PDF", ".pdf"), (b"\xd0\xcf\x11\xe0", ".doc"), (b"{\\rtf", ".rtf"), (b"Rar!", ".rar"),
           (b"7z\xbc\xaf", ".7z"), (b"\x89PNG", ".png"), (b"\xff\xd8\xff", ".jpg"), (b"GIF8", ".gif"), (b"\x1f\x8b", ".gz"), (b"L\0\0\0\x01\x14\x02\0", ".lnk")]
+
+
+_LOOK = 200_000                      # what a text is shows in its first part
+_B64 = string.ascii_letters + string.digits + "+/_-"
 
 
 class PasteError(ValueError):
@@ -44,13 +49,13 @@ class PasteError(ValueError):
 
 def guess(text: str) -> str:
     """What a text is: one of ``KINDS``."""
-    head = text.lstrip("\ufeff \t\r\n")
+    head = text.lstrip("\ufeff \t\r\n\v\f")[:_LOOK]
     if re.match(r"(?i)<(?:!doctype\s+html|html|head|body|script|svg|form|iframe|meta|table|div|a)\b", head):
         return "html"
     if head.startswith("<?php"):
         return "php"
-    first = head.split("\n", 1)[0]
-    if re.match(r"[A-Za-z][\w-]*:\s", first) or first.startswith("From "):
+    first = head.split("\n", 1)[0][:4000]
+    if re.match(r"[A-Za-z][\w-]{0,80}:\s", first) or first.startswith("From "):
         top = re.split(r"\r?\n\r?\n", head, maxsplit=1)[0]
         if len(_HEADER.findall(top)) >= 2:
             return "email"
@@ -58,13 +63,13 @@ def guess(text: str) -> str:
         return "batch"
     if _NIX_FIRST.match(first):
         return "shell"
-    if re.search(r"\|\s*(?:sudo\s+)?(?:/bin/)?(?:ba|z)?sh\b", text):
+    if re.search(r"\|\s*(?:sudo\s+)?(?:/bin/)?(?:ba|z)?sh\b", head):
         return "shell"
-    points = {k: sum(bool(re.search(p, text)) for p in ps) for k, ps in _CUES.items()}
+    points = {k: sum(bool(re.search(p, head)) for p in ps) for k, ps in _CUES.items()}
     best = max(points, key=lambda k: points[k])
     if points[best] >= 2 or (points[best] == 1 and best in ("powershell", "vbscript", "php") and len(text) < 2000):
         return best
-    if re.match(r"(?i)\s*curl(?:\.exe)?\s", first):
+    if re.match(r"(?i)curl(?:\.exe)?\s", first):
         return "batch" if re.search(r"(?i)curl\.exe|%\w+%|[a-z]:\\", first) else "shell"
     return best if points[best] and "\n" in text and ";" in text else "text"
 
@@ -85,15 +90,17 @@ def _readable(data: bytes) -> str | None:
 
 def _decode(text: str) -> tuple[str, bytes] | None:
     """(what it was, bytes) when the whole text is a block of hexadecimal or base64."""
-    s = re.sub(r"\s+", "", text.strip().strip("\"'"))
+    s = "".join(text.strip().strip("\"'").split())
     hexa = re.sub(r"(?i)\\x|0x|[,;:]", "", s)
     if len(hexa) >= 32 and len(hexa) % 2 == 0 and re.fullmatch(r"[0-9A-Fa-f]+", hexa) and not re.fullmatch(r"[0-9A-Fa-f]{32}|[0-9A-Fa-f]{40}|[0-9A-Fa-f]{64}|[0-9A-Fa-f]{128}", s):
         return "hexadecimal", bytes.fromhex(hexa)
-    m = re.match(r"(?i)data:[\w.+/;=-]*?;base64,", s)
-    s = s[m.end():] if m else s
-    if len(s) < 24 or not re.fullmatch(r"[A-Za-z0-9+/_-]+={0,2}", s) or re.fullmatch(r"[0-9A-Fa-f]+|[a-z]+|[A-Z]+", s):
+    if s[:5].lower() == "data:" and ";base64," in s[:200].lower():
+        s = s[s.lower().index(";base64,") + 8:]
+    body = s.rstrip("=")
+    if len(s) < 24 or len(s) - len(body) > 2 or body.strip(_B64) or not body.strip(string.hexdigits) or not body.strip(string.ascii_lowercase) \
+            or not body.strip(string.ascii_uppercase):
         return None
-    s = s.rstrip("=").replace("-", "+").replace("_", "/")
+    s = body.replace("-", "+").replace("_", "/")
     if len(s) % 4 == 1:
         return None
     try:
