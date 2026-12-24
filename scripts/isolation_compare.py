@@ -282,6 +282,9 @@ def page(files: list[tuple[str, bytes]], work: Path) -> int:
                 took.setdefault(f"{what} {how}", []).append(time.monotonic() - t0)
                 got.append(json.loads(json.dumps(res, default=str)))
             total += 1
+            if what.startswith(("code", ".NET")):                     # the same, but is it code?
+                say = json.dumps(got[1])
+                print(f"{what}: {name}: {say.count(chr(34) + 'status' + chr(34) + ': ' + chr(34) + 'ok')} ok, {len(say)} characters", flush=True)
             if diffs := _diff(*got, what):
                 bad += 1
                 print(f"DIFF {name}", *[f"     {x}" for x in diffs[:20]], sep="\n", flush=True)
