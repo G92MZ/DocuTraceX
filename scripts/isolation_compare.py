@@ -11,6 +11,7 @@ Ends with 1 when findings, files or steps differ (``DIFF``; ``text``: only in th
 from __future__ import annotations
 
 import argparse
+import contextlib
 import io
 import json
 import os
@@ -99,6 +100,25 @@ def _analyse(name: str, data: bytes, how: str, cases: Path) -> tuple[Path, dict[
     man = json.loads((root / "case.json").read_text(encoding="utf-8"))
     out["_isolated"] = (man.get("analysis") or {}).get("isolation")
     return root, out, secs, err
+
+
+def _failed(r: Path) -> list[str]:
+    """What the tools that failed say."""
+    out: list[str] = []
+
+    def walk(v: Any, at: str) -> None:
+        if isinstance(v, dict):
+            if v.get("status") == "error":
+                out.append(f"{at}: {str(v.get('detail') or v.get('error'))[-600:]}")
+            for k, x in v.items():
+                walk(x, f"{at}.{k}")
+        elif isinstance(v, list):
+            for i, x in enumerate(v):
+                walk(x, f"{at}[{i}]")
+    for f in sorted((r / "results").glob("**/*.json")):
+        with contextlib.suppress(OSError, ValueError):
+            walk(json.loads(f.read_text(encoding="utf-8")), f.stem)
+    return out
 
 
 def _slow(a: Path, b: Path) -> list[str]:
@@ -193,7 +213,8 @@ def main() -> int:
         bad += bool(real)
         line = f"{'OK  ' if not diffs else 'DIFF' if real else 'text'} {name}  ({t1:.1f} s, isolated {t2:.1f} s)"
         slow = _slow(r1, r2) or ([f"slower: {t2 - t1:.0f} s, in no step"] if t2 - t1 > 5 else [])
-        print(line, *[f"     {x}" for x in slow + diffs[:40]], sep="\n", flush=True)
+        failed = [f"failed, isolated: {x}" for x in _failed(r2) if x not in _failed(r1)] if real else []
+        print(line, *[f"     {x}" for x in slow + failed + diffs[:40]], sep="\n", flush=True)
         lines += [f"- {line}", *[f"  - `{x}`" for x in diffs]]
         for r in (r1, r2):
             shutil.rmtree(r, ignore_errors=True)
