@@ -52,6 +52,20 @@ def _cap(text: str, n: int | None = None) -> str:
 
 
 # --- sections ---------------------------------------------------------------------
+def _verdict(cid: str) -> list[str]:
+    """What the case adds up to, as lines of Markdown."""
+    from . import verdict
+    v = verdict.of_case(ai_tools._paths(cid))
+    out = ["", f"## Verdict: {v['label']}", "", f"{v['summary']} {v['why']}", ""]
+    if v["proofs"]:
+        out += ["**Why:**", "", *[f"- [{p['severity']}] {p['text']}" + (f" (`{p['location']}`)" if p["location"] else "") for p in v["proofs"]], ""]
+    if v["steps"]:
+        out += ["**What it does:**", "", *[f"{n}. **{s['title']}**: {'; '.join(i['text'] for i in s['items'][:3])}" for n, s in enumerate(v["steps"], 1)], ""]
+    if v["unread"]:
+        out += ["**What could not be read:**", "", *[f"- {x}" for x in v["unread"]], ""]
+    return out
+
+
 def _summary(cid: str) -> str:
     s = ai_tools.case_summary(cid)
     h = s.get("hashes") or {}
@@ -60,7 +74,7 @@ def _summary(cid: str) -> str:
              f"- **Detected:** {det.get('name') or ''} ({det.get('mime') or ''}) · declared `{s.get('declared_extension')}` · {det.get('match') or ''}",
              *[f"- **{k.upper()}:** `{v}`" for k, v in h.items() if v],
              f"- **State:** {s.get('state')}", f"- **Counts:** {json.dumps(s.get('counts') or {})}",
-             f"- **Modules:** {', '.join(s.get('modules_run') or [])}", "", "## Steps", "",
+             f"- **Modules:** {', '.join(s.get('modules_run') or [])}", *_verdict(cid), "## Steps", "",
              _table(["Step", "Status", "Findings", "Note"],
                     [[x.get("step"), x.get("status"), x.get("findings"), x.get("note")] for x in s.get("steps") or []])]
     return "\n".join(lines)

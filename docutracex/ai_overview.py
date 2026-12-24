@@ -70,6 +70,15 @@ def _case(cid: str, paths: CasePaths) -> dict[str, Any]:
                    "quick_look_only": bool(summary.get("quick")) or None})
 
 
+def _case_verdict(cid: str, paths: CasePaths) -> dict[str, Any]:
+    from . import verdict
+    v = verdict.of_case(paths)
+    return _clean({"level": v["level"], "why": v["why"], "summary": v["summary"], "families": [f["name"] for f in v["families"]],
+                   "proofs": [f"[{p['severity']}] {_short(p['text'], 180)}" for p in v["proofs"]],
+                   "does": [f"{s['title']}: {_short(s['items'][0]['text'], 160)}" for s in v["steps"]],
+                   "could_not_be_read": [_short(x, 160) for x in v["unread"][:4]]})
+
+
 def _findings(cid: str, paths: CasePaths) -> dict[str, Any]:
     from . import marks
     got = marks.apply(marks.case_findings(paths), marks.read_marks(paths))
@@ -315,6 +324,7 @@ def _rmm(cid: str, paths: CasePaths) -> dict[str, Any]:
 # name → (what builds it, the tool that gives it whole)
 PARTS: dict[str, tuple[Callable[[str, CasePaths], dict[str, Any]], str]] = {
     "case": (_case, "case_summary"),
+    "verdict": (_case_verdict, "list_findings"),
     "findings": (_findings, "get_findings(severity=, source=, contains=)"),
     "email": (_email, "get_module(module='email')"),
     "c2": (_c2, "get_c2, get_c2_raw"),

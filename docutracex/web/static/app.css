@@ -1334,3 +1334,15 @@ fieldset.plain { border: 0; margin: 0; padding: 0; min-width: 0; }
 .atk-high { border-left-color: #e5534b; }
 .atk-medium { border-left-color: #e0a03c; }
 .atk-low { border-left-color: #7fa8c9; }
+
+/* Verdict at the top of a case */
+.case-verdict { border: 1px solid var(--panel-border); border-left: 5px solid #55657a; border-radius: 6px; padding: 10px 14px; margin: 0 0 12px; background: var(--panel); }
+.case-verdict-malicious { border-left-color: #e5534b; }
+.case-verdict-suspicious { border-left-color: #e0a03c; }
+.case-verdict-none { border-left-color: #4f9a63; }
+.verdict-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.verdict-level { font-size: 14px; }
+.verdict-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 6px 26px; margin-top: 8px; }
+.verdict-list { margin: 4px 0 8px; padding-left: 20px; }
+.verdict-list li { margin: 0 0 6px; overflow-wrap: anywhere; }
+.verdict-item { font-size: 13px; }

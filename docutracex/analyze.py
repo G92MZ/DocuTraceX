@@ -1688,6 +1688,7 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
     summary["modules_run"] = ran
     summary["updated_utc"] = _now()
     write_json(paths.summary, summary)
+    _remember_verdict(paths)
 
     manifest["state"] = state
     manifest["updated_utc"] = _now()
@@ -1960,6 +1961,15 @@ def _recompute_derived(paths: CasePaths) -> tuple[int, int]:
     return ioc_result.get("counts", {}).get("total", 0), len(marks_mod.case_findings(paths))
 
 
+def _remember_verdict(paths: CasePaths) -> None:
+    """The level of the verdict, kept in the summary for the list of cases."""
+    from . import verdict
+    try:
+        verdict.remember(paths)
+    except Exception as exc:  # noqa: BLE001  (the case is analysed all the same)
+        log.warning("verdict skipped for %s: %s", paths.root.name, exc)
+
+
 def refresh_derived(paths: CasePaths, module: str) -> dict[str, Any]:
     """After an on-demand module wrote its result (e.g. a network check):
     recompute IOCs + consolidated findings and update the case summary."""
@@ -1974,6 +1984,7 @@ def refresh_derived(paths: CasePaths, module: str) -> dict[str, Any]:
     summary["counts"]["findings"] = findings_total
     summary["updated_utc"] = _now()
     write_json(paths.summary, summary)
+    _remember_verdict(paths)
     manifest = read_json(paths.manifest)
     if manifest is not None:
         manifest.setdefault("analysis", {})["modules_run"] = ran
@@ -2189,6 +2200,7 @@ def _run_module(case_root: Path, module: str) -> dict[str, Any]:
     summary["state"] = state
     summary["updated_utc"] = _now()
     write_json(paths.summary, summary)
+    _remember_verdict(paths)
 
     manifest["state"] = state
     manifest["updated_utc"] = _now()

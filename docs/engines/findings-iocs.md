@@ -2,6 +2,24 @@
 
 Every case, whatever the file type, has the same backbone.
 
+## Verdict
+
+The top of every case says what its findings add up to, and the list of cases has it in a column.
+
+| Verdict | When |
+|---|---|
+| **Malicious** | The configuration of a known malware family was read or the family was recognised with certainty, you confirmed a finding of high severity, the e-mail rules say malicious, or two different high findings agree and at least one is about what the file **does** |
+| **Suspicious** | One high finding alone, several that are only about how the file looks, or at least three medium ones about different things. Installers and administration scripts can end up here |
+| **Inconclusive** | None of that, and part of the file could not be read: encrypted, protected, or a step failed |
+| **No signs** | None of that. It is not proof that the file is clean |
+
+Below it: **why** (up to five findings), **what it does** in the order it usually happens (runs, hides, downloads, stays, talks
+to its server…) and **what could not be read**.
+
+It is worked out with fixed rules, without AI or a score, so each line comes from a finding you can open. It changes as you
+mark: a false positive or an informational mark stops counting. YARA and Machine Learning results count once you mark them.
+A nested file opened on its own has its own verdict.
+
 ## Findings
 
 What every analyser found — the file type's own analysis, the rules and every tool that looked

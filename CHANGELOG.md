@@ -1,3 +1,12 @@
+## 1.467.0 — 2026-12-24 (#596)
+
+**Every case starts with a verdict: what it adds up to, why, and what the file does**
+
+- Malicious, suspicious, inconclusive or no signs, with the findings that support it and what the file does, step by step.
+- It also says what could not be read, so that silence is not taken for clean.
+- Fixed rules, without AI. It changes when you mark a finding, and the list of cases has it in a column.
+- It is in the report, in the Markdown export and in the overview that the AI chat and MCP read.
+
 ## 1.465.0 — 2026-12-24 (#595)
 
 **Fewer false alarms, and a check that keeps them down**

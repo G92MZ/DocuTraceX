@@ -232,10 +232,11 @@ function renderCases() {
 
   if (!page.length) {
     const msg = all.length ? "No cases match this filter." : "No cases yet.";
-    body.innerHTML = `<tr><td colspan="9" class="empty">${msg}</td></tr>`;
+    body.innerHTML = `<tr><td colspan="10" class="empty">${msg}</td></tr>`;
     return;
   }
   body.innerHTML = page.map((c) => {
+    const vd = CASE_VERDICT[c.verdict];
     const st = CASE_STATUS[c._status] || { label: c._status, cls: "muted", tip: "" };
     const rerun = c._status === "stuck" || c._status === "error"
       ? `<button class="btn btn-ghost btn-sm" type="button" data-rerun="${escapeHtml(c.analysis_id)}" title="Queue the full analysis again (marks are kept)">Re-run</button>` : "";
@@ -243,6 +244,7 @@ function renderCases() {
       <tr class="case-row" data-id="${escapeHtml(c.analysis_id)}" title="Open components">
         <td>${escapeHtml(c.created_utc || "")}</td>
         <td class="file">${c.quick ? `${quickIconSvg(c.quick)} ` : ""}${escapeHtml(c.filename || "")}${c.pasted ? ` <span class="badge badge-muted" title="A text pasted in New analysis, taken for: ${escapeHtml(c.pasted)}">pasted</span>` : ""}${c.quick ? ` <span class="badge badge-muted" title="Quick analysis from the ${escapeHtml(QUICK_NAMES[c.quick] || c.quick)} tab: only that engine ran">quick</span>` : ""}</td>
+        <td>${vd && c._status !== "running" && c._status !== "queued" ? `<span class="badge badge-${vd[0]}">${vd[1]}</span>` : ""}</td>
         <td>${escapeHtml(c.declared_extension || "")}</td>
         <td class="mono" title="${escapeHtml(c.detected_name || "")}">${escapeHtml(c.detected_mime || "")}</td>
         <td>${discrepancyBadge(c.discrepancy)}</td>
@@ -694,7 +696,7 @@ async function saveMark(cell, analysisId, onSaved) {
     const txt = data.mark.reviewed_utc ? `reviewed ${data.mark.reviewed_utc}` : "";
     if (date) date.textContent = txt;
     else if (txt) cell.insertAdjacentHTML("beforeend", `<span class="hint-line mark-date">${escapeHtml(txt)}</span>`);
-    if (onSaved) onSaved(fid, data.mark);
+    if (onSaved) onSaved(fid, data.mark, data.verdict);
   } catch (err) {
     const badge = cell.querySelector(".mark-badge");
     if (badge) badge.insertAdjacentHTML("afterend", ' <span class="bad-text">save failed</span>');
@@ -1263,6 +1265,31 @@ function paneIocs(iocs, net) {
     ${groups}
     <p class="hint-line ioc-empty" hidden>No IOC matches the filter.</p>
   </div>`;
+}
+
+// What the case adds up to (docutracex/verdict.py): the level, its proofs, what the file does and what could not be read
+const CASE_VERDICT = { malicious: ["bad", "Malicious"], suspicious: ["warn", "Suspicious"], inconclusive: ["muted", "Inconclusive"], none: ["ok", "No signs"] };
+function verdictCard(v) {
+  if (!v || !CASE_VERDICT[v.level]) return "";
+  const e = (x) => escapeHtml(String(x ?? ""));
+  const sev = { high: "bad", medium: "warn" };
+  const proofs = v.proofs.map((p) => `<li><span class="badge badge-${sev[p.severity] || "muted"}">${e(p.severity)}</span> ${e(p.text)}${p.confirmed ? ' <span class="badge badge-bad">confirmed</span>' : ""}
+      <span class="hint-line">${e(FINDING_SOURCE_LABEL[p.source] || p.source)}${p.location ? ` · ${e(p.location)}` : ""}${p.times > 1 ? ` · ${p.times} times` : ""}</span></li>`).join("");
+  const steps = v.steps.map((s) => `<li><b>${e(s.title)}</b>${s.items.map((i) => `<div class="verdict-item">${e(i.text)}</div>`).join("")}${s.more ? `<div class="hint-line">and ${s.more} more in Findings</div>` : ""}</li>`).join("");
+  return `<section class="case-verdict case-verdict-${v.level}" data-case-verdict>
+      <div class="verdict-head"><span class="badge badge-${CASE_VERDICT[v.level][0]} verdict-level">${CASE_VERDICT[v.level][1]}</span> <b>${e(v.summary)}</b></div>
+      <div class="hint-line">${e(v.why)}</div>
+      ${proofs ? `<div class="verdict-cols"><div><h3 class="formats-title">Why</h3><ul class="verdict-list">${proofs}</ul></div>` : '<div class="verdict-cols">'}
+      ${steps ? `<div><h3 class="formats-title">What it does</h3><ol class="verdict-list">${steps}</ol></div>` : ""}</div>
+      ${v.unread.length ? `<details class="disclose"${v.level === "inconclusive" ? " open" : ""}><summary>What could not be read (${v.unread.length})</summary><ul class="verdict-list">${v.unread.map((x) => `<li>${e(x)}</li>`).join("")}</ul></details>` : ""}
+      <div class="hint-line">Worked out from the findings with fixed rules, without AI. It changes when you mark them.</div>
+    </section>`;
+}
+function refreshVerdict(v) {
+  const now = document.querySelector("#comp-body [data-case-verdict]");
+  if (!v || !now || _openViewId) return;
+  _compState.header = _compState.header.replace(/<section class="case-verdict[\s\S]*?<\/section>/, () => verdictCard(v));
+  now.outerHTML = verdictCard(v);
 }
 
 // ATT&CK techniques of the case by tactic (docutracex/attackview.py); a technique opens the findings behind it
@@ -4321,8 +4348,9 @@ function renderSubtabs() {
   });
   // Wire the mark controls present in the active pane (Findings / YARA) and
   // keep the in-memory findings in sync so other panes show the new mark.
-  wireMarks(bodyEl, _openCaseId, (fid, mark) => {
+  wireMarks(bodyEl, _openCaseId, (fid, mark, verdict) => {
     (_compState.findings || []).forEach((f) => { if (f.id === fid) f.mark = mark; });
+    refreshVerdict(verdict);
   });
   wireFileActions(bodyEl, _openCaseId);
   wireAddMarks(bodyEl, _openCaseId);
@@ -4585,7 +4613,7 @@ async function openComponents(analysisId, keepTab, viewId) {
 
     // Build only the sub-tabs that have content.
     const sections = [];
-    const headerHtml = lockBanner(mods) + (email ? hopsTable(email) : "");
+    const headerHtml = verdictCard(d.verdict) + lockBanner(mods) + (email ? hopsTable(email) : "");
     sections.push({ id: "findings", label: `Findings (${findings.length})`, render: () => paneFindings(findings) });
     sections.push({ id: "iocs", label: `IOCs (${ni})`, html: paneIocs(iocs, mods.netcheck) });
     if (d.attack && (d.attack.techniques || []).length) {
@@ -4600,7 +4628,7 @@ async function openComponents(analysisId, keepTab, viewId) {
     }
     if (email) {
       const v = (mods.mailrules || {}).verdict;
-      if (v) sections.push({ id: "verdict", label: `Verdict: ${v.verdict}`, html: emailVerdictBox(mods.mailrules) + emailRuleMatches(mods.mailrules) });
+      if (v) sections.push({ id: "verdict", label: `E-mail verdict: ${v.verdict}`, html: emailVerdictBox(mods.mailrules) + emailRuleMatches(mods.mailrules) });
       sections.push({ id: "auth", label: "Authentication", html: paneAuth(email, mods.mailrules) });
       const ch = email.chain || {};
       if ((ch.messages || []).length) {
