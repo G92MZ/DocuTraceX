@@ -12,6 +12,7 @@
 
 - On Windows, more of what reads a file happens in its isolated container: identifying it when you upload it, opening an archive with Unwrap, the structures and decoding of the Hex tab, the queries of the Registry tab, and what Dynamic takes out of an ISO, an installer, a document or a packed Python program before running it.
 - Each of those takes about half a second more. While one is running, the rest of the app no longer waits for it.
+- Fixed, when DocuTraceX starts with a Python that has only what the web page needs (the usual installation): Dynamic could not read the macros of an Office document, an MSI package or an Excel 4.0 workbook, nor give a DLL its real name, and the Hex tab showed almost nothing of a program's structure.
 - With the isolation set to Required, none of them is done without the container.
 
 ## 1.472.0 — 2026-12-24 (#578)

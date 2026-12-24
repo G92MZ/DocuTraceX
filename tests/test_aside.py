@@ -144,12 +144,30 @@ def test_only_its_own_errors_come_back() -> None:
         assert type(aside._error("docutracex.unwrap", name, "x")) is RuntimeError
 
 
-def test_without_containers_it_is_the_same_function(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_without_containers_and_one_python_it_is_the_same_function(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DOCUTRACEX_ISOLATION", "off")
+    monkeypatch.setattr(aside, "_other_python", lambda: None)
     monkeypatch.setattr(aside, "_run", lambda *_a: pytest.fail("no container was asked for"))
     f = tmp_path / "a.zip"
     f.write_bytes(_zip(a__js=b"x"))
     assert unwrap.samples(f, "", tmp_path / "x")[0][0]["name"] == "a.js"
+
+
+def test_without_containers_the_portable_python_reads_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The web service may run on a Python without the libraries that read files."""
+    monkeypatch.setenv("DOCUTRACEX_ISOLATION", "off")
+    monkeypatch.setenv("DOCUTRACEX_PYTHON", sys.executable)
+    monkeypatch.setattr(aside, "_other_python", lambda: Path(sys.executable))
+    monkeypatch.setattr(isolation, "start", lambda *_a, **_k: None)
+    ran = []
+    real = aside._run
+    monkeypatch.setattr(aside, "_run", lambda f, *a, **k: ran.append((f.__name__, k.get("contained", True))) or real(f, *a, **k))
+    f = tmp_path / "a.zip"
+    f.write_bytes(_zip(a__js=b"x"))
+    assert unwrap.samples(f, "", tmp_path / "x")[0][0]["name"] == "a.js" and ran == [("samples", True), ("samples", False)]
+    with pytest.raises(unwrap.NotAnArchive):
+        (tmp_path / "b").write_bytes(b"no")
+        unwrap.samples(tmp_path / "b", "", tmp_path / "y")
 
 
 @pytest.mark.skipif(os.name == "nt", reason="there it has one")
