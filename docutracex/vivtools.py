@@ -98,8 +98,13 @@ def _prune(cache: Path, keep: int) -> None:
     """Keep the ``keep`` most recently used analyses (they can be hundreds of MB), and drop
     private copies a run could not delete (older than an hour: no longer in use)."""
     import time
-    vivs = sorted(cache.glob("*.bin.viv"), key=lambda f: f.stat().st_mtime, reverse=True)
-    vivs = [v for v in vivs if not _PRIVATE.match(v.name)]
+
+    def used(f: Path) -> float:
+        try:
+            return f.stat().st_mtime
+        except OSError:                          # another run, on another file, has just renamed or deleted it
+            return 0.0
+    vivs = sorted((v for v in cache.glob("*.bin.viv") if not _PRIVATE.match(v.name)), key=used, reverse=True)
     for v in vivs[keep:]:
         for f in (v, v.with_suffix("")):
             _rm(f)
@@ -279,7 +284,10 @@ def main(argv: list[str] | None = None) -> int:
         if not base.is_file():
             shutil.copyfile(sample, base)
         os.environ["FLOSS_LOAD_VIV_WORKSPACE" if tool == "floss" else "CAPA_LOAD_VIV_WORKSPACE"] = "1"
-        os.utime(viv)
+        try:
+            os.utime(viv)
+        except OSError:                          # cleaned up just now: it is analysed again below
+            pass
         try:
             rc = _run(tool, [*tool_argv[:-1], str(base)])
         except Exception as exc:  # noqa: BLE001  (e.g. saved by another vivisect version)
