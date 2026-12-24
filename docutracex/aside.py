@@ -97,6 +97,8 @@ def apart(root: Callable[..., Path | None] | None = None, timeout: int = 120, me
     def deco(f: Callable) -> Callable:
         @functools.wraps(f)
         def call(*a: Any, **k: Any) -> Any:
+            if not isolation.inside():
+                isolation.first_check()
             if isolation.inside() or not isolation.usable():
                 return f(*a, **k)
             a, k = tuple(map(_full, a)), {n: _full(v) for n, v in k.items()}
@@ -128,7 +130,12 @@ def _run(f: Callable, a: tuple, k: dict, root: Path, timeout: int, mem_mb: int) 
     from .config import settings
     from .limits import Limits
     from .proctools import run_bounded
-    run = isolation.start([str(settings.portable_python() or sys.executable), "-m", "docutracex.aside"], root, native.subprocess_env(), light=True)
+    py = settings.portable_python()
+    if py is None:                                     # the one of the web service is not the container's to read
+        if isolation.mode() == "required":
+            raise isolation.Unavailable("It was not done: it has to be isolated (Settings), and that needs the portable Python of DocuTraceX")
+        return False, None
+    run = isolation.start([str(py), "-m", "docutracex.aside"], root, native.subprocess_env(), light=True)
     if run is None:
         return False, None
     what = f"{f.__module__.rpartition('.')[2]}.{f.__name__}"
