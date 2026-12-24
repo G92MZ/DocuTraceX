@@ -32,6 +32,17 @@ def test_what_the_tool_started_ends_too(tmp_path: Path) -> None:
     assert "first line" in r["output"] and _gone(tmp_path / "pid")
 
 
+def test_without_taskkill(tmp_path: Path, monkeypatch) -> None:
+    """The same where the system's own tool cannot see the processes: they are held from the start."""
+    from docutracex import proctools
+    real = proctools.subprocess.run
+    monkeypatch.setattr(proctools.subprocess, "run", lambda cmd, *a, **k: None if "taskkill" in cmd else real(cmd, *a, **k))
+    r = toolrun.run([sys.executable, "-c", PARENT, str(tmp_path / "a")], "tool", timeout=4)
+    assert r["timed_out"] and _gone(tmp_path / "a")
+    r = proctools.run_bounded([sys.executable, "-c", PARENT, str(tmp_path / "b")], 4)
+    assert r["timed_out"] and _gone(tmp_path / "b") and not proctools._JOBS
+
+
 def test_input_and_result_as_before() -> None:
     r = toolrun.run([sys.executable, "-c", "import sys; print(sys.stdin.read().upper()); print('e', file=sys.stderr); sys.exit(3)"], "tool", input_text="añ")
     assert r["returncode"] == 3 and r["output"].strip() == "AÑ" and r["stderr"].strip() == "e" and "error" not in r
