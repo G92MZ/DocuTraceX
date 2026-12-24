@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import shutil
 from pathlib import Path
 
@@ -70,7 +71,7 @@ async def create_case(request: Request, file: UploadFile = File(...), password: 
     from ..analyze import ON_DEMAND, set_case_engines
     from ..tasks import manager
 
-    manifest = case_service.create_case(file.file, file.filename or "upload.bin", uploaded_by=_user(request))
+    manifest = await asyncio.to_thread(case_service.create_case, file.file, file.filename or "upload.bin", uploaded_by=_user(request))
     _audit_upload(request, manifest, "uploaded a file for analysis")
     if password:
         _save_password(manifest["analysis_id"], password)
@@ -101,8 +102,8 @@ async def create_text_case(request: Request, payload: dict = Body(...)) -> JSONR
         made = pasted.to_file(str(payload.get("text") or ""), str(payload.get("kind") or "auto"), str(payload.get("name") or ""))
     except pasted.PasteError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    manifest = case_service.create_case(io.BytesIO(made["data"]), made["name"], uploaded_by=_user(request), pasted=made["info"],
-                                        quick={"tool": tool, "extract": False} if tool else None)
+    manifest = await asyncio.to_thread(case_service.create_case, io.BytesIO(made["data"]), made["name"], uploaded_by=_user(request),
+                                       pasted=made["info"], quick={"tool": tool, "extract": False} if tool else None)
     _audit_upload(request, manifest, "analysed a pasted text")
     aid, name = manifest["analysis_id"], manifest["original"]["filename"]
     if tool:
@@ -127,14 +128,14 @@ async def create_unwrapped_cases(request: Request, file: UploadFile = File(...),
     from ..analyze import ON_DEMAND, set_case_engines
     from ..tasks import manager
 
-    work = Path(tempfile.mkdtemp(prefix="dtx-unwrap-"))
+    work = Path(tempfile.mkdtemp(prefix="dtx-unwrap-")).resolve()
     try:
         arc = work / "archive.bin"
         with arc.open("wb") as fh:
             shutil.copyfileobj(file.file, fh)
         try:
-            found, report = unwrap.samples(arc, password, work / "x")
-        except unwrap.UnwrapError as exc:
+            found, report = await asyncio.to_thread(unwrap.samples, arc, password, work / "x")
+        except (unwrap.UnwrapError, TimeoutError) as exc:
             raise HTTPException(status_code=400, detail=str(exc).replace("archive.bin", file.filename or "archive")) from exc
         want = ON_DEMAND if engines.strip().lower() == "all" else [e for e in engines.lower().split(",") if e in ON_DEMAND]
         made = []
@@ -142,7 +143,7 @@ async def create_unwrapped_cases(request: Request, file: UploadFile = File(...),
             src = {"archive": file.filename or "archive", "inner": s["inner"],
                    "password_source": report.get("password_source", "")}
             with Path(s["path"]).open("rb") as fh:
-                m = case_service.create_case(fh, s["name"], uploaded_by=_user(request), unwrapped_from=src)
+                m = await asyncio.to_thread(case_service.create_case, fh, s["name"], uploaded_by=_user(request), unwrapped_from=src)
             _audit_upload(request, m, f"uploaded a sample unwrapped from {file.filename or 'an archive'}")
             if want:
                 set_case_engines(m["analysis_id"], want)
@@ -167,9 +168,9 @@ async def create_quick_case(request: Request, file: UploadFile = File(...), tool
 
     if tool not in case_service.QUICK_TOOLS:
         raise HTTPException(status_code=400, detail=f"tool must be one of {', '.join(case_service.QUICK_TOOLS)}")
-    manifest = case_service.create_case(file.file, file.filename or "upload.bin",
-                                        quick={"tool": tool, "extract": extract and tool != "hex"},
-                                        uploaded_by=_user(request))
+    manifest = await asyncio.to_thread(case_service.create_case, file.file, file.filename or "upload.bin",
+                                       quick={"tool": tool, "extract": extract and tool != "hex"},
+                                       uploaded_by=_user(request))
     _audit_upload(request, manifest, f"analysed a loose file ({tool})")
     aid, name = manifest["analysis_id"], manifest["original"]["filename"]
     tasks = []
@@ -704,8 +705,6 @@ async def hex_read(analysis_id: str, path: str, offset: int = 0, length: int = 4
 
 @router.get("/{analysis_id}/hex/entropy")
 async def hex_entropy(analysis_id: str, path: str) -> dict:
-    import asyncio
-
     from .. import hexview
     return await asyncio.to_thread(hexview.entropy, _hex_target(analysis_id, path))
 
@@ -713,8 +712,6 @@ async def hex_entropy(analysis_id: str, path: str) -> dict:
 @router.get("/{analysis_id}/hex/search")
 async def hex_search(analysis_id: str, path: str, q: str, mode: str = "hex", start: int = 0,
                      ignore_case: bool = False) -> dict:
-    import asyncio
-
     from .. import hexview
     target = _hex_target(analysis_id, path)
     try:
@@ -727,8 +724,6 @@ async def hex_search(analysis_id: str, path: str, q: str, mode: str = "hex", sta
 async def hex_regions(analysis_id: str, path: str = Query(...)) -> dict:
     """Structures of the file (PE headers / sections / directories / overlay,
     ELF headers / sections) for colouring and jumps."""
-    import asyncio
-
     from .. import hexview
     return {"regions": await asyncio.to_thread(hexview.structures, _hex_target(analysis_id, path))}
 
@@ -737,8 +732,6 @@ async def hex_regions(analysis_id: str, path: str = Query(...)) -> dict:
 async def hex_decode(analysis_id: str, path: str = Query(...), offset: int = Query(0, ge=0),
                      length: int = Query(..., ge=1), recipe: str = Query("")) -> dict:
     """Decode a selection with a recipe (``base64 | xor 41 | zlib``…): preview only."""
-    import asyncio
-
     from .. import hexview
     target = _hex_target(analysis_id, path)
     try:
@@ -771,8 +764,8 @@ async def hex_extract(analysis_id: str, payload: dict = Body(...)) -> dict:
     paths = CasePaths(analysis_id)
     try:
         rel = target.resolve().relative_to(paths.root.resolve()).as_posix()
-        spec = hexview.add_extract(paths.root, rel, int(payload.get("offset", 0)), int(payload.get("length", 0)),
-                                   str(payload.get("recipe") or ""), str(payload.get("name") or ""))
+        spec = await asyncio.to_thread(hexview.add_extract, paths.root, rel, int(payload.get("offset", 0)), int(payload.get("length", 0)),
+                                       str(payload.get("recipe") or ""), str(payload.get("name") or ""))
     except (ValueError, TypeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     manifest = case_service.get_case(analysis_id)

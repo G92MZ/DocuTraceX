@@ -26,6 +26,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from .. import aside
+
 MAX_FILES = 64
 MAX_BYTES = 128 << 20
 SCRIPTS = {5: "js", 6: "vbs", 21: "js", 22: "vbs", 37: "js", 38: "vbs", 53: "js", 54: "vbs"}
@@ -74,6 +76,7 @@ def _cab_files(path: Path) -> dict[str, bytes]:
     return out
 
 
+@aside.apart(timeout=900, mem_mb=4096)
 def plan(data: bytes, name: str) -> dict[str, Any]:
     """{"actions": [{action, type, base, what, kind, runs, severity, sequence, entry, file, code?}], "props",
     "files": {name: bytes}, "error"}: what an install would run, nothing run."""

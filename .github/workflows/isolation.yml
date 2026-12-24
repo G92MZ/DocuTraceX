@@ -4,7 +4,7 @@ name: isolation
 
 on:
   pull_request:
-    paths: ["docutracex/isolat*.py", "scripts/isolation_compare.py", ".github/workflows/isolation.yml"]
+    paths: ["docutracex/isolat*.py", "docutracex/aside.py", "scripts/isolation_compare.py", ".github/workflows/isolation.yml"]
   schedule:
     - cron: "41 3 2 * *"
   workflow_dispatch:
@@ -39,3 +39,17 @@ jobs:
           name: isolation-${{ matrix.part }}
           path: isolation.md
           if-no-files-found: ignore
+
+  # what the web service reads by itself: uploads, archives, the Hex and Registry tabs, what Dynamic opens
+  page:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: python install.py
+      - run: python scripts/isolation_compare.py --page

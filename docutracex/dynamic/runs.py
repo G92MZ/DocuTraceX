@@ -25,6 +25,7 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 
+from .. import aside
 from . import hardening, images, sandbox, setnames, wsl
 
 PREFIX = "dtx-run-"
@@ -58,6 +59,7 @@ RESOLVE = Path(__file__).resolve().parents[1] / "resolve"
 PARSERS = Path(__file__).resolve().parents[1] / "parsers"
 
 
+@aside.apart(timeout=600)
 def vba_project(data: bytes, name: str) -> dict | None:
     """The document's VBA modules joined + the context the macros read (text, properties, cells, controls), or
     None when it has no macros. Parsed here, like the static analysis does; only the macros run in the sandbox."""
@@ -112,7 +114,20 @@ def is_container(data: bytes, name: str) -> bool:
 OPEN_ERRORS: dict[str, str] = {}                # container name → why its reader failed (said in the run)
 
 
-def open_container(data: bytes, name: str, depth: int = 0) -> list[tuple[str, bytes]]:
+def open_container(data: bytes, name: str) -> list[tuple[str, bytes]]:
+    """:func:`_opened`, and why not in ``OPEN_ERRORS``."""
+    files, why = _open(data, name)
+    if why:
+        OPEN_ERRORS[Path(name or "").name] = why
+    return files
+
+
+@aside.apart(timeout=1200, mem_mb=4096)
+def _open(data: bytes, name: str) -> tuple[list[tuple[str, bytes]], str]:
+    return _opened(data, name), OPEN_ERRORS.pop(Path(name or "").name, "")
+
+
+def _opened(data: bytes, name: str, depth: int = 0) -> list[tuple[str, bytes]]:
     """The files an ISO / IMG / ZIP / 7z / RAR / CAB / TAR / OneNote holds (the usual passwords tried, an archive
     inside opened once more), as Explorer would show them. Extracted here, with the static analysis' bounds;
     nothing is run."""
@@ -150,7 +165,7 @@ def open_container(data: bytes, name: str, depth: int = 0) -> list[tuple[str, by
             if depth < 2 and Path(inner).name.lower() not in ("library.zip", "base_library.zip") \
                     and (is_container(blob, inner) and kind_of(blob, inner) == "container"
                               or Path(inner).suffix.lower() in (".ntfs", ".fat")):   # the partition of a disk
-                out += [(f"{Path(inner).name}/{n}", b) for n, b in open_container(blob, inner, depth + 1)]
+                out += [(f"{Path(inner).name}/{n}", b) for n, b in _opened(blob, inner, depth + 1)]
                 continue
             out.append((inner.replace("\\", "/"), blob))
     return out[:MAX_CONTAINER_FILES]
@@ -169,6 +184,7 @@ def sevenzip_entries(src: Path, dest: Path) -> list[dict]:
         return []
 
 
+@aside.apart(timeout=600)
 def chm_pages(data: bytes, name: str) -> list[list[str]]:
     """The HTML pages of a CHM ([name, text]), extracted here with 7-Zip; only they go to the sandbox."""
     import tempfile
@@ -244,12 +260,16 @@ def pyc_version(data: bytes) -> str:
 
 def pyinstaller_parts(data: bytes, name: str) -> dict | None:
     """A PyInstaller executable: its entry script (.pyc), its modules and packages from the PYZ (not the standard
-    library, the sandbox has it), the files bundled with it and its Python version. Read here, nothing run."""
+    library, the sandbox has it), the files bundled with it and its Python version. Nothing run."""
+    from ..parsers import pyinstaller
+    return _pyinstaller_parts(data, name) if pyinstaller.is_pyinstaller(data) else None
+
+
+@aside.apart(timeout=600, mem_mb=4096)
+def _pyinstaller_parts(data: bytes, name: str) -> dict | None:
     import sys as _sys
     import tempfile
     from ..parsers import pyinstaller
-    if not pyinstaller.is_pyinstaller(data):
-        return None
     with tempfile.TemporaryDirectory(prefix="dtx-pyi-") as d:
         src = Path(d) / (Path(name).name or "sample.exe")
         src.write_bytes(data)
@@ -319,6 +339,7 @@ with open(os.path.join(here, "py2exe_code.bin"), "rb") as f:
 for code in (codes[1:] if len(codes) > 1 else codes):      # the first is py2exe's own boot code
     exec(code, {"__name__": "__main__", "__file__": %r, "__builtins__": __builtins__})
 """
+_PY2EXE_CODE = re.compile(b"P\0Y\0T\0H\0O\0N\0S\0C\0R\0I\0P\0T\0", re.I)
 _CXFREEZE_RUN = """# DocuTraceX: a cx_Freeze program's main module (lib/library.zip), run as its launcher does
 import os, runpy, sys
 here = os.path.dirname(os.path.abspath(__file__))
@@ -328,19 +349,26 @@ runpy.run_module(%r, run_name="__main__", alter_sys=True)
 """
 
 
+@aside.apart(timeout=300)
+def _frozen_parts(data: bytes, lib: bytes) -> tuple[dict | None, dict | None]:
+    from ..parsers import py2exe
+    p2 = py2exe.py2exe(data)
+    return p2, py2exe.cx_freeze_main(lib) if lib and not p2 else None
+
+
 def _frozen(data: bytes, name: str, companions: list[tuple[str, bytes]]) -> dict | None:
     """py2exe (code in the executable) or cx_Freeze (library.zip next to it): what to run with winmock."""
-    from ..parsers import py2exe
     if data[:2] != b"MZ":
         return None
-    p2 = py2exe.py2exe(data)
+    lib = next((b for n, b in companions if Path(n).name.lower() == "library.zip"), b"")
+    if not lib and not _PY2EXE_CODE.search(data):       # its code is a resource with this name
+        return None
+    p2, cx = _frozen_parts(data, lib)
     if p2:
-        lib = p2["library"] or next((b for n, b in companions if Path(n).name.lower() == "library.zip"), b"")
+        lib = p2["library"] or lib
         files = [("py2exe_code.bin", p2["code"])] + ([("library.zip", lib)] if lib else [])
         return {"tool": "py2exe", "version": p2["version"], "entry": "PYTHONSCRIPT",
                 "run": (_PY2EXE_RUN % (Path(name or "main").stem + ".py")).encode(), "files": files}
-    lib = next((b for n, b in companions if Path(n).name.lower() == "library.zip"), b"")
-    cx = py2exe.cx_freeze_main(lib) if lib else None
     if cx:
         return {"tool": "cx_Freeze", "version": cx["version"], "entry": cx["module"],
                 "run": (_CXFREEZE_RUN % cx["module"]).encode(), "files": []}
@@ -433,7 +461,15 @@ def _run_python_bytecode(data: bytes, name: str, image: dict | None, **kw) -> di
 
 
 def has_xlm(data: bytes) -> bool:
-    """An Excel workbook with Excel 4.0 (XLM) macro sheets (read here, like the static analysis)."""
+    """An Excel workbook with Excel 4.0 (XLM) macro sheets (as the static analysis reads it)."""
+    try:
+        return bool(_has_xlm(data))
+    except (aside.Failed, TimeoutError):
+        return False
+
+
+@aside.apart(timeout=300)
+def _has_xlm(data: bytes) -> bool:
     from ..parsers import xlm_read
     try:
         book = xlm_read.read(data)
@@ -785,7 +821,7 @@ def _run_msi(sample: bytes, name: str, **kw) -> dict:
     kw = dict(kw, arguments=extra.get("arguments", ""), export=extra.get("export", kw.get("export") or ""))
     if a["kind"] in ("exe", "dll"):              # the package's other files next to the program, as installed
         kw["companions"] = list(kw.get("companions") or []) + [(n, b) for n, b in p["files"].items()
-                                                                if n.lower() != name2.lower() and b is not a["blob"]]
+                                                                if n.lower() != name2.lower() and b != a["blob"]]
     r = _execute(sample2, name2, **kw)
     r["msi"] = dict(base["msi"], ran=a["action"])
     others = [x for x in acts if x is not a and x["kind"]]

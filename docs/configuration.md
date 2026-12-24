@@ -213,8 +213,14 @@ container. The case says so: turn the isolation off to extract one, and analyse 
 `DOCUTRACEX_ISOLATION` (`on`, `required`, `off`) takes priority over the setting. `python scripts/isolation_compare.py`
 analyses the samples of the repository with and without the container and lists any difference.
 
-FLOSS and capa in the background, and Deep FLOSS, run in the container of their case too. Network checks and the
-Dynamic tab (which has its own sandbox) do not use it, nor do Unwrap and the YARA scans you start from the page.
+The container is also used for what the page needs at once from a file: identifying it when it is uploaded, opening an
+archive with **Unwrap**, the structures and the decoding of the **Hex** tab, every query of the **Registry** tab, and what
+the **Dynamic** tab takes out of a file before running it in its sandbox (the files of an ISO, a ZIP or an installer, the
+macros of a document, the program inside a PyInstaller executable), and the code or the .NET methods you ask to decompile
+from the page. YARA, FLOSS and capa run in it too, whether they are part of the analysis or started later. Each of these
+takes about half a second more. Where there is no container they still are processes of their own.
+
+Outside it stay the network checks, that need the network, your keys and a browser.
 
 ## Memory-heavy tools
 

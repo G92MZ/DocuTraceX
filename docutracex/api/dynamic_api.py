@@ -198,7 +198,7 @@ async def upload_and_run(request: Request, file: UploadFile = File(...), passwor
         answers = _responses(json.loads(responses) if responses.strip() else [])
     except (ValueError, TypeError) as e:
         raise HTTPException(status_code=400, detail=str(e) or "The simulated responses could not be read.") from e
-    work = Path(tempfile.mkdtemp(prefix="dtx-dyn-"))
+    work = Path(tempfile.mkdtemp(prefix="dtx-dyn-")).resolve()
     try:
         up = work / "upload.bin"
         with up.open("wb") as fh:
@@ -207,18 +207,18 @@ async def upload_and_run(request: Request, file: UploadFile = File(...), passwor
         mode = (unwrap or "").strip().lower()
         decided = ""
         if mode == "auto" and not together:
-            opened, decided = unwrapper.sample_bag(up)
+            opened, decided = await asyncio.to_thread(unwrapper.sample_bag, up)
             unwrap = opened
         else:
             unwrap = together or mode in ("true", "1", "on", "yes")
         if unwrap:
             try:
-                found, report = unwrapper.samples(up, password, work / "x")
+                found, report = await asyncio.to_thread(unwrapper.samples, up, password, work / "x")
             except unwrapper.NotAnArchive:
                 if together:
                     raise HTTPException(status_code=400, detail="'Run together' needs an archive with two or more files.") from None
                 found, report = None, {}                     # not an archive: the file is the sample
-            except unwrapper.UnwrapError as e:
+            except (unwrapper.UnwrapError, TimeoutError) as e:
                 raise HTTPException(status_code=400, detail=str(e).replace("upload.bin", file.filename or "archive")) from e
             if found is not None:
                 skipped = report.get("skipped", [])
@@ -235,7 +235,7 @@ async def upload_and_run(request: Request, file: UploadFile = File(...), passwor
             if others:
                 src["companions"] = [Path(n2).name for _p2, n2, _s2 in others]
             with path.open("rb") as fh:
-                m = case_service.create_case(fh, name, uploaded_by=_user(request), unwrapped_from=src, origin="dynamic")
+                m = await asyncio.to_thread(case_service.create_case, fh, name, uploaded_by=_user(request), unwrapped_from=src, origin="dynamic")
             _audit_upload(request, m, "uploaded a sample to run in the dynamic sandbox")
             if static:
                 manager.submit("analyze", m["analysis_id"], name, target="full", cases_dir=settings.cases_dir)
