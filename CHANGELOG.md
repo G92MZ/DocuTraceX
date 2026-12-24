@@ -13,6 +13,7 @@
 
 - A script run in the sandbox no longer appears again as a new stage inside itself, over and over: those cases took minutes, with hundreds of repeated findings and stages in Nested.
 - On Windows, a script that never ends (one that waits for its server, for example) held the whole analysis until its own limit. The sandbox is now stopped on time, with all it started, and what it had seen until then is kept. The same for every other tool with a time limit.
+- A pasted text or a file of unknown format that is not a script (a block of base64, for example) is no longer emulated as VBScript, which could take up to 50 minutes on Windows.
 - What the script really runs in a second step is kept as one stage each, instead of all in one text.
 - PowerShell no longer sends its usage statistics to Microsoft from the sandbox.
 
