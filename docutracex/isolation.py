@@ -781,6 +781,17 @@ def check() -> dict[str, Any]:
     return dict(_STATE)
 
 
+_CHECKING = threading.Lock()
+
+
+def first_check() -> None:
+    """:func:`check`, if nobody has done it yet in this process (the app has just started, or it is the MCP server)."""
+    if supported() and mode() != "off" and "ok" not in _STATE:
+        with _CHECKING:
+            if "ok" not in _STATE:
+                check()
+
+
 def on_start() -> None:
     """In the background when the app starts."""
     for d in Path(settings.cases_dir).glob("*/.tools_cache/viv"):           # large, and only of use while its case is analysed
