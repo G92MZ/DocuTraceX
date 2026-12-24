@@ -20,6 +20,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from . import aside
+
 MAX_WINDOW = 64 * 1024
 MAX_HITS = 1000
 MAX_FILES = 3000
@@ -170,11 +172,14 @@ def structures(target: Path) -> list[dict[str, Any]]:
             head = fh.read(4)
     except OSError:
         return []
-    if head[:2] == b"MZ":
-        return _pe_structures(target)
-    if head == b"\x7fELF":
-        return _elf_structures(target)
-    return []
+    return _structures(target) if head[:2] == b"MZ" or head == b"\x7fELF" else []
+
+
+@aside.apart(root=aside.of_case)
+def _structures(target: Path) -> list[dict[str, Any]]:
+    with target.open("rb") as fh:
+        elf = fh.read(4) == b"\x7fELF"
+    return _elf_structures(target) if elf else _pe_structures(target)
 
 
 def _r(name: str, kind: str, off: int, length: int, size: int) -> dict[str, Any] | None:
@@ -426,6 +431,7 @@ def _entropy_of(b: bytes) -> float:
     return round(abs(-sum(c / n * math.log2(c / n) for c in counts if c)), 3)
 
 
+@aside.apart(root=aside.of_case)
 def decode_preview(target: Path, offset: int, length: int, recipe: str) -> dict[str, Any]:
     """Decode a byte range with a recipe; preview (first 4 KB), size, type, entropy."""
     size = target.stat().st_size

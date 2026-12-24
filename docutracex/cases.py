@@ -14,13 +14,14 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import stat
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from . import __version__
+from . import __version__, aside, isolation
 from .errors import CaseError, StorageError
 from .hashing import copy_and_hash
 from .identify import identify
@@ -69,6 +70,11 @@ def _declared_extension(name: str) -> str:
     return os.path.splitext(name or "")[1].lower()
 
 
+@aside.apart(root=lambda _dest, _ext, root: root, timeout=120)
+def _identify(dest: Path, declared_ext: str, _root: Path) -> dict[str, Any]:
+    return identify(dest, declared_ext)
+
+
 QUICK_TOOLS = ("yara", "ml", "c2", "hex")
 
 
@@ -103,7 +109,13 @@ def create_case(
     declared_ext = _declared_extension(original_filename)
 
     # Primary identification with libmagic (does not execute content).
-    ident = identify(dest, declared_ext)
+    try:
+        ident = _identify(dest, declared_ext, paths.root)
+    except (aside.Failed, TimeoutError) as exc:      # the analysis will say more
+        ident = {"tool": "libmagic", "available": False, "error": f"the file could not be identified: {exc}"}
+    except isolation.Unavailable:
+        shutil.rmtree(paths.root, onerror=isolation._writable)
+        raise
     tool_versions = {"docutracex": __version__}
     if ident.get("tool_version"):
         # k: gmzpt

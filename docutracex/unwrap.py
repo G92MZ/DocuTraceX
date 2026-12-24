@@ -14,7 +14,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from . import unlock
+from . import aside, unlock
 
 MAX_DEPTH = 3
 MAX_SAMPLES = 200
@@ -56,6 +56,7 @@ def program_zip(path: Path) -> str:
 _BAGS = (".zip", ".7z", ".rar")
 
 
+@aside.apart(root=lambda path: Path(path).parent, timeout=300)
 def sample_bag(path: Path) -> tuple[bool, str]:
     """Is this upload an archive that only carries samples (open it: each file its own case and run) or a
     sample in its own right (run it as it is)? For the Dynamic tab's "unwrap: auto".
@@ -86,6 +87,16 @@ def sample_bag(path: Path) -> tuple[bool, str]:
     return False, "a plain archive: run as a victim would open it (the entry they would click)"
 
 
+def _of_its_own(found: Any, root: Path) -> Any:
+    """Only the files it did leave in the work folder: they become cases, copied by the web service."""
+    out, report = found
+    kept = [s for s in out[:MAX_SAMPLES] if aside.files_in(root, [s.get("path")])]
+    if not kept:
+        raise UnwrapError("the archive carries no file to analyse")
+    return kept, report
+
+
+@aside.apart(root=lambda archive, *_a, **_k: Path(archive).parent, timeout=1800, mem_mb=4096, check=_of_its_own)
 def samples(archive: Path, password: str = "", work: Path | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """The files the archive carries: ``[{name, path, inner: [archive names]}]`` and a report
     ``{kind, password_source, skipped: [...]}``. Raises UnwrapError when it cannot be opened."""
