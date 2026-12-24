@@ -36,10 +36,37 @@ _WIN = sys.platform.startswith("win")
 _OUT_CAP = 64 * 1024 * 1024   # never read more than this from a tool's stdout
 
 
-def _kill_tree(proc: subprocess.Popen) -> None:
+_JOBS: dict[int, tuple[Any, Any]] = {}
+
+
+def hold(proc: subprocess.Popen) -> subprocess.Popen:
+    """Windows: ``proc`` and all it starts in a job, that ends them when it is closed: :func:`kill_tree` does not have to find
+    them (``taskkill`` cannot, where the analysis runs with few permissions). :func:`let_go` when it is over."""
+    if _WIN:
+        from .limits import Limits, _job
+        try:
+            job = _job(proc, Limits())
+        except Exception:  # noqa: BLE001
+            job = None
+        if job:
+            _JOBS[proc.pid] = job
+    return proc
+
+
+def let_go(proc: subprocess.Popen) -> bool:
+    """Close the job of :func:`hold`; whatever was still running in it ends. False: there was none."""
+    job = _JOBS.pop(proc.pid, None)
+    if job:
+        job[0].CloseHandle(job[1])
+    return bool(job)
+
+
+def kill_tree(proc: subprocess.Popen) -> None:
     """Kill ``proc`` and every process it started."""
     try:
-        if _WIN:
+        if let_go(proc):
+            pass
+        elif _WIN:
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
                            capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
         else:
@@ -64,23 +91,30 @@ def _read(f: Any, limit: int) -> str:
         return ""
 
 
+def group() -> dict[str, Any]:
+    """What Popen needs for :func:`kill_tree` to reach everything the process starts."""
+    if _WIN:
+        return {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+    return {"start_new_session": True}
+
+
 def run_bounded(cmd: list[str], timeout: int | None, cwd: Path | None = None,
-                env: dict[str, str] | None = None, cancel: Any = None) -> dict[str, Any]:
+                env: dict[str, str] | None = None, cancel: Any = None, limits: Any = None) -> dict[str, Any]:
     """Run ``cmd`` with a hard ``timeout`` (seconds; None: no limit). ``cancel`` (a
     threading.Event) stops it at any time, killing the tree like a timeout
-    (``cancelled`` in the record). See the module docstring."""
+    (``cancelled`` in the record). ``limits`` (:class:`docutracex.limits.Limits`): what the system holds it to. See the module docstring."""
     t0 = time.perf_counter()
     rec: dict[str, Any] = {"rc": None, "out": "", "err": "", "timed_out": False}
-    kw: dict[str, Any] = {}
-    if _WIN:
-        kw["creationflags"] = (getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-                               | getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    else:
-        kw["start_new_session"] = True
+    kw = group()
     with tempfile.TemporaryFile() as fo, tempfile.TemporaryFile() as fe:
         try:
-            proc = subprocess.Popen(cmd, stdout=fo, stderr=fe, stdin=subprocess.DEVNULL,
-                                    cwd=str(cwd) if cwd else None, env=env, **kw)
+            opts = dict(stdout=fo, stderr=fe, stdin=subprocess.DEVNULL, cwd=str(cwd) if cwd else None, env=env, **kw)
+            if limits is not None:
+                from .limits import spawn
+                held = spawn(cmd, limits, **opts)
+                proc = hold(held.proc)
+            else:
+                held, proc = None, hold(subprocess.Popen(cmd, **opts))
         except Exception as exc:  # noqa: BLE001
             rec["error"] = str(exc)
             rec["duration_s"] = round(time.perf_counter() - t0, 2)
@@ -98,7 +132,7 @@ def run_bounded(cmd: list[str], timeout: int | None, cwd: Path | None = None,
                         if cancel.is_set():
                             rec["cancelled"] = True
                             log.info("%s cancelled — killing its process tree (pid %s)", Path(cmd[0]).name, proc.pid)
-                            _kill_tree(proc)
+                            kill_tree(proc)
                             break
                         if end is not None and time.monotonic() > end:
                             raise
@@ -106,10 +140,13 @@ def run_bounded(cmd: list[str], timeout: int | None, cwd: Path | None = None,
             rec["timed_out"] = True
             log.warning("%s timed out after %ss — killing its process tree (pid %s)",
                         Path(cmd[0]).name, timeout, proc.pid)
-            _kill_tree(proc)
+            kill_tree(proc)
         except Exception as exc:  # noqa: BLE001
             rec["error"] = str(exc)
-            _kill_tree(proc)
+            kill_tree(proc)
+        if held is not None:
+            held.close()
+        let_go(proc)
         rec["out"] = _read(fo, _OUT_CAP)
         rec["err"] = _read(fe, 1024 * 1024)[-4000:]
     rec["duration_s"] = round(time.perf_counter() - t0, 2)

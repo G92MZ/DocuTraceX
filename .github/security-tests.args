@@ -13,3 +13,6 @@ tests/test_pins.py
 tests/test_catalogues_direct.py
 tests/test_mcp_coverage.py
 tests/test_ai_overview.py
+tests/test_isolation.py
+tests/test_tool_timeouts.py
+tests/test_boxps.py

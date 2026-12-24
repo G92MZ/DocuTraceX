@@ -67,6 +67,8 @@ def _fallback_executable() -> str | None:
 
 
 def _launch(p, proxy):
+    if os.environ.get("DOCUTRACEX_SHOT_SANDBOX"):          # for an isolated analysis: with its own sandbox, or not at all
+        return p.chromium.launch(proxy=proxy, chromium_sandbox=True)
     try:
         return p.chromium.launch(proxy=proxy)
     except Exception:

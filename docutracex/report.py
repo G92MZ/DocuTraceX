@@ -189,7 +189,10 @@ def _footer(paths: CasePaths) -> str:
     if queue.traces(paths):
         return ("DocuTraceX · static analysis, plus dynamic runs in an emulator inside a disposable WSL copy "
                 "(section Dynamic analysis); nothing ran on the analysis machine itself.")
-    return "DocuTraceX · static analysis only — nothing in the sample was executed."
+    from .storage import read_json
+    iso = ((read_json(paths.manifest) or {}).get("analysis") or {}).get("isolation") or {}
+    return "DocuTraceX · static analysis only — nothing in the sample was executed" \
+        + (", and it was read inside an isolated container." if iso.get("used") else ".")
 
 
 def _dynamic_section(paths: CasePaths, analysis_id: str) -> str:

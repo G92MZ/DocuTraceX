@@ -475,8 +475,12 @@ def analyze(original: Path, extracted_dir: Path, only: set[str] | None = None) -
     _dynamic(result, loaders, identified, prov, leaves, pe_stored)
     if case_root is not None:
         try:
+            from .. import isolation
             from .correlate import relate_and_index
-            relate_and_index(case_root.parent, case_root.name, result["configs"], partial=only is not None)
+            if isolation.inside():                     # the index of every case is not visible here
+                isolation.pending(case_root, "c2", {"partial": only is not None})
+            else:
+                relate_and_index(case_root.parent, case_root.name, result["configs"], partial=only is not None)
         except Exception as exc:  # noqa: BLE001
             log.warning("c2: cross-case correlation skipped: %s", exc)
         result["runs"] = runs_history(case_root)

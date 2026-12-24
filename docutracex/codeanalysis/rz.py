@@ -57,6 +57,9 @@ def env(exe: Path) -> dict[str, str]:
         e["DYLD_LIBRARY_PATH"] = lib + os.pathsep + e.get("DYLD_LIBRARY_PATH", "")
     else:
         e["PATH"] = str(exe.parent) + os.pathsep + e.get("PATH", "")
+        from .. import isolation
+        if isolation.inside():                         # it asks Windows where it is, which a container may not
+            e["RZ_LIB_PLUGINS"] = str(pre / "lib" / "rizin" / "plugins")
     e.pop("RZ_RCFILE", None)
     e["RZ_NORC"] = "1"
     return e
@@ -67,6 +70,9 @@ def header(exe: Path) -> list[str]:
     sh = sleigh_home(exe)
     if sh:
         lines.append(f"e ghidra.sleighhome={sh.as_posix()}")
+    from .. import isolation
+    if isolation.inside() and (db := _prefix(exe) / "share" / "rizin" / "sigdb").is_dir():
+        lines.append(f"e flirt.sigdb.path={db.as_posix()}")        # it does not find its own folder there: see env()
     return lines
 
 
@@ -194,8 +200,37 @@ def as_json(text: str | None) -> Any:
 
 
 @contextlib.contextmanager
+def _turn(shared: Path, wait_s: float):
+    """The same between containers: a file they can all open and none can write. A byte far past its end, not to stop who
+    reads it."""
+    import msvcrt
+    t0 = time.monotonic()
+    with open(shared, "rb") as fh:
+        while True:
+            fh.seek(1 << 30)
+            try:
+                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)  # type: ignore[attr-defined]
+                break
+            except OSError:
+                if time.monotonic() - t0 > wait_s:
+                    raise TimeoutError("another code analysis is still running") from None
+                time.sleep(1)
+        try:
+            yield
+        finally:
+            fh.seek(1 << 30)
+            with contextlib.suppress(OSError):
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)  # type: ignore[attr-defined]
+
+
+@contextlib.contextmanager
 def exclusive(lock_path: Path, wait_s: float = 3600):
     """One code analysis at a time across all analysis processes."""
+    from .. import isolation
+    if isolation.inside():
+        with _turn(isolation.lock_file(), wait_s):
+            yield
+        return
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     fh = open(lock_path, "a+b")  # noqa: SIM115
     t0 = time.monotonic()

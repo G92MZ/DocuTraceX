@@ -286,3 +286,16 @@ def test_rust_sample_split_by_the_python_stand_in(tmp_path: Path) -> None:
     assert data["metadata"]["language"] == "rust" and data["metadata"]["language_version"] == "1.74.0"
     got = {s["string"] for s in data["strings"]["language_strings"]}
     assert "https://facturas-cdn.example/gate.php" in got and "pedido_7731.pdf" in got and len(got) == 11
+
+
+def test_cleaning_up_while_another_run_finishes(tmp_path, monkeypatch) -> None:
+    """Two programs of a case at once: a copy that goes away in the middle does not cost a finished run its result."""
+    from docutracex import vivtools
+    for i in range(4):
+        (tmp_path / f"{i:064x}.bin.viv").write_bytes(b"x")
+        os.utime(tmp_path / f"{i:064x}.bin.viv", (1000 + i, 1000 + i))
+    gone = [tmp_path / f"{9:064x}.4321.bin.viv", tmp_path / f"{8:064x}.bin.viv"]
+    real = Path.glob
+    monkeypatch.setattr(Path, "glob", lambda self, pat, **k: iter([*real(self, pat, **k), *gone]))
+    vivtools._prune(tmp_path, 2)
+    assert sorted(p.name[63] for p in tmp_path.iterdir()) == ["2", "3"]

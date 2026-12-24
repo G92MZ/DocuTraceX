@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .. import isolation
 from ..logging_config import get_logger
 
 log = get_logger(__name__)
@@ -47,13 +48,73 @@ def executable() -> Path | None:
     return exe if exe.is_file() else None
 
 
+# what an isolated analysis may ask outside for (isolation.Desk): these two commands, these options, these forms
+_ALLOWED = {
+    "decompile-all": {"--json": None, "--omit": r"[a-z_,]{1,80}", "--max-fn-seconds": r"\d{1,4}", "--addr": r"0x[0-9a-f]{1,16}",
+                      "--deobfuscate": r"[a-z0-9,_-]{1,80}"},
+    "decompile-project": {"--max-fn-seconds": r"\d{1,4}", "--deobfuscate": r"[a-z0-9,_-]{1,80}"},
+}
+MEM_MB, MAX_OUT = 3072, 64 * 1024 * 1024
+
+
+def _valid(args: Any) -> bool:
+    """``args`` (the command and its options, without the file nor ``-o``) is something :data:`_ALLOWED` has."""
+    if not isinstance(args, list) or not 1 <= len(args) <= 100 or not all(isinstance(a, str) for a in args) or args[0] not in _ALLOWED:
+        return False
+    rest, opts = list(args[1:]), _ALLOWED[args[0]]
+    while rest:
+        o = rest.pop(0)
+        if o not in opts or (opts[o] and not (rest and re.fullmatch(opts[o], rest.pop(0)))):
+            return False
+    return True
+
+
+def _ask_outside(args: list[str], timeout: float) -> subprocess.CompletedProcess | None:
+    """Inside a container, where Kuna cannot resolve the path of its file."""
+    rest, out = args[2:], None
+    if "-o" in rest:
+        i = rest.index("-o")
+        out = Path(rest[i + 1])
+        del rest[i:i + 2]
+    r = isolation.ask("kuna", timeout + 30, file=str(Path(args[1]).resolve()), args=[args[0], *rest], seconds=timeout)
+    if not r or r.get("rc") is None:
+        return None
+    for name, text in (r.get("files") or {}).items() if out else ():
+        out.mkdir(parents=True, exist_ok=True)
+        (out / Path(str(name)).name).write_text(str(text), encoding="utf-8")
+    return subprocess.CompletedProcess(args, int(r["rc"]), str(r.get("out") or ""), str(r.get("err") or ""))
+
+
+def for_container(path: Path, args: Any, timeout: Any, cancel: Any) -> dict[str, Any] | None:
+    """Outside: the answer to :func:`_ask_outside`. What it asks is not trusted."""
+    import tempfile
+    from ..limits import Limits
+    from ..proctools import run_bounded
+    exe = executable()
+    if exe is None or not _valid(args) or not isinstance(timeout, (int, float)):
+        return None
+    env = dict(os.environ, XDG_CACHE_HOME=str(_dir() / "cache"), LOCALAPPDATA=str(_dir() / "cache"))
+    with tempfile.TemporaryDirectory(prefix="dtx-kuna-") as d:
+        cmd = [str(exe), args[0], str(path), *args[1:], *(["-o", d] if args[0] == "decompile-project" else [])]
+        r = run_bounded(cmd, int(min(max(timeout, 1), 7200)), cwd=_dir(), env=env, cancel=cancel, limits=Limits(mem_mb=MEM_MB))
+        files = {}
+        for f in sorted(Path(d).iterdir()):
+            if f.suffix in (".c", ".h") and f.is_file() and f.stat().st_size <= MAX_OUT:
+                files[f.name] = f.read_text(encoding="utf-8", errors="replace")
+    return {"rc": r.get("rc"), "out": r.get("out") or "", "err": r.get("err") or "", "files": files}
+
+
 def _run(args: list[str], timeout: float) -> subprocess.CompletedProcess | None:
     exe = executable()
     if exe is None:
         return None
+    if isolation.inside() and args[:1] and args[0] in _ALLOWED:
+        return _ask_outside(args, timeout)
     try:
         # its own cache for the SLEIGH tree it unpacks once, inside tools/kuna (portable: nothing in the profile)
-        env = dict(os.environ, XDG_CACHE_HOME=str(_dir() / "cache"), LOCALAPPDATA=str(_dir() / "cache"))
+        # (in the analysis container tools/ is only to read, and it would wait minutes for its lock: in its temporary folder)
+        cache = Path(os.environ["DOCUTRACEX_ISOLATED_TMP"], "kuna") if isolation.inside() else _dir() / "cache"
+        env = dict(os.environ, XDG_CACHE_HOME=str(cache), LOCALAPPDATA=str(cache))
         return subprocess.run([str(exe), *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
                               timeout=timeout, stdin=subprocess.DEVNULL, env=env, cwd=str(_dir()), check=False)
     except (OSError, subprocess.SubprocessError) as exc:

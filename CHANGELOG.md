@@ -1,3 +1,22 @@
+## 1.472.0 — 2026-12-24 (#578)
+
+**Every analysis in its own Windows container**
+
+- On Windows, the analysis of a case now runs isolated: no network, and nothing of your computer within its reach but that case. A file that took advantage of a flaw in a parser, or of the PowerShell sandbox, could not read your documents, your keys or other cases, nor send anything out. No administrator rights and nothing to install.
+- Settings → Security → Isolation: on (the default), required (no container, no analysis) or off, and whether it works on this computer. Each case says how it was analysed.
+- The first start after this update takes a little longer. While something is analysed you may see a drive letter that points to DocuTraceX's folder: it goes away on its own.
+- FLOSS no longer loses its result, now and then, when two programs of a case are analysed at the same time.
+
+## 1.471.0 — 2026-12-24 (#585)
+
+**PowerShell with the sandbox (box-ps): analyses of minutes that take seconds, and none that never ends**
+
+- A script run in the sandbox no longer appears again as a new stage inside itself, over and over: those cases took minutes, with hundreds of repeated findings and stages in Nested.
+- On Windows, a script that never ends (one that waits for its server, for example) held the whole analysis until its own limit. The sandbox is now stopped on time, with all it started, and what it had seen until then is kept. The same for every other tool with a time limit.
+- A pasted text or a file of unknown format that is not a script (a block of base64, for example) is no longer emulated as VBScript, which could take up to 50 minutes on Windows.
+- What the script really runs in a second step is kept as one stage each, instead of all in one text.
+- PowerShell no longer sends its usage statistics to Microsoft from the sandbox.
+
 ## 1.470.0 — 2026-12-24 (#599)
 
 **Fewer warnings about ordinary things in network checks, .NET programs, Go and native code**

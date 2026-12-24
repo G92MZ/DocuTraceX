@@ -470,7 +470,7 @@ def collect(original: Path, extracted_dir: Path, modules: dict[str, Any],
                     add(f"file:{rel}", f"file:{rel}", code)
             else:
                 add(f"file:{rel}", f"file:{rel}", fallback_text,
-                    "unknown-format text analysed as VBScript")
+                    _GUESS)
 
     # Email HTML body VBScript blocks.
     email = modules.get("email") or {}
@@ -488,6 +488,12 @@ def collect(original: Path, extracted_dir: Path, modules: dict[str, Any],
 
 
 _MAX_EMULATED = 3
+_GUESS = "unknown-format text analysed as VBScript"
+# something only a script has: ViperMonkey can take its whole limit to find out that a block of base64 is not one
+_VBS_LIKE = re.compile(
+    r"(?im)^[^\S\n]*(?:rem\b|dim\s+\w|const\s+\w+\s*=|set\s+\w+\s*=|option\s+explicit|on\s+error\s|execute(?:global)?\b|call\s+\w|"
+    r"(?:(?:private|public)\s+)?(?:function|sub|class)\s+\w|if\b.+\bthen\b|for\s+(?:each\s+)?\w+\s*(?:=|in\b)|do\s+(?:while|until)\b|msgbox\b)|"
+    r"\b(?:createobject|getobject|chrw?|strreverse)\s*\(|\bwscript\.")
 
 
 def _emulate(res: dict[str, Any], extracted_dir: Path) -> None:
@@ -503,6 +509,8 @@ def _emulate(res: dict[str, Any], extracted_dir: Path) -> None:
     emul = []
     from .. import appsettings
     for sc in res["scripts"][:_MAX_EMULATED]:
+        if (sc.get("note") or "").startswith(_GUESS) and not _VBS_LIKE.search(sc.get("_full_code") or sc["code"]):
+            continue
         if not appsettings.sandbox_wanted(sc.get("resolution"), bool(sc.get("code_is_deobfuscated"))):
             continue
         with tempfile.TemporaryDirectory(prefix="dtx_vbs_") as tmp:

@@ -198,6 +198,8 @@ def launch_deferred(root: Path) -> list[str]:
     for r in reqs:
         tid, path = ids[r["id"]], Path(r["path"])
         try:
+            if root.resolve() not in path.resolve().parents:       # written by the analysis: only files of its case
+                raise ValueError(f"not a file of the case: {path}")
             if r["kind"] == "floss":
                 _start_floss(root, path, r["name"], r["sha256"], task_id=tid)
             elif r["kind"] == "capa":

@@ -1,0 +1,41 @@
+# The isolated analysis (Windows AppContainer) against the normal one, with the whole toolchain installed as a
+# user does: every sample of the repository, twice. Runs when the isolation changes, and once a month.
+name: isolation
+
+on:
+  pull_request:
+    paths: ["docutracex/isolat*.py", "scripts/isolation_compare.py", ".github/workflows/isolation.yml"]
+  schedule:
+    - cron: "41 3 2 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: isolation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: python install.py
+      - run: python scripts/isolation_compare.py --limit 6 --shard ${{ matrix.part }}/4 --out isolation.md
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: isolation-${{ matrix.part }}
+          path: isolation.md
+          if-no-files-found: ignore

@@ -65,6 +65,10 @@ def create_app() -> FastAPI:
                 except Exception:
                     log.exception("Dynamic analysis: could not clean leftover sandbox copies")
             threading.Thread(target=_orphans, name="dtx-orphans", daemon=True).start()
+    # Can the analyses be isolated here? Checked by starting a container, in the background.
+    if "pytest" not in sys.modules:
+        from . import isolation
+        threading.Thread(target=isolation.on_start, name="dtx-isolation", daemon=True).start()
     # YARA rules: recompiled from the configured paths on every start, in the background.
     if "pytest" not in sys.modules and not os.environ.get("PYTEST_CURRENT_TEST") \
             and os.environ.get("DOCUTRACEX_YARA_RECOMPILE", "1") != "0":

@@ -583,9 +583,16 @@ def analyze_case(root: Path, original: Path, nested_tree: list[dict[str, Any]],
             res["findings"].append(f)
         res["items"].append(item)
     try:
+        from .. import isolation
         from ..config import settings
         from .proximity import similar_and_index
-        similar_and_index(Path(settings.cases_dir), Path(root).name, res["items"])
+        if isolation.inside():                         # the index of every case is not visible here
+            keys = ("sha256", "label", "model", "score", "_leaves")
+            isolation.pending(Path(root), "ml", [{k: x[k] for k in keys if k in x} for x in res["items"] if x.get("_leaves")])
+            for x in res["items"]:
+                x.pop("_leaves", None)
+        else:
+            similar_and_index(Path(settings.cases_dir), Path(root).name, res["items"])
     except Exception:  # noqa: BLE001
         for x in res["items"]:
             x.pop("_leaves", None)

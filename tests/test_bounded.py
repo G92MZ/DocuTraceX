@@ -73,7 +73,7 @@ def _portable(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, run) -> list[str]
 def test_a_file_past_its_time_is_not_analysed_in_the_web_process(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     from docutracex import analyze
 
-    def run(cmd, timeout, listener):  # noqa: ANN001, ANN202
+    def run(cmd, timeout, listener, env):  # noqa: ANN001, ANN202
         raise subprocess.TimeoutExpired(cmd, 60)
     inside = _portable(monkeypatch, tmp_path, run)
     (tmp_path / "c").mkdir()
@@ -85,7 +85,7 @@ def test_a_file_past_its_time_is_not_analysed_in_the_web_process(monkeypatch: py
 def test_only_a_launch_failure_falls_back(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     from docutracex import analyze
 
-    def run(cmd, timeout, listener):  # noqa: ANN001, ANN202
+    def run(cmd, timeout, listener, env):  # noqa: ANN001, ANN202
         raise PermissionError("not executable")
     inside = _portable(monkeypatch, tmp_path, run)
     (tmp_path / "c").mkdir()

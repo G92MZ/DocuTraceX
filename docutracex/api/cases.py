@@ -235,6 +235,7 @@ async def get_components(analysis_id: str) -> JSONResponse:
         "analysis_id": analysis_id,
         "filename": manifest["original"]["filename"],
         "state": manifest.get("state"),
+        "isolation": (manifest.get("analysis") or {}).get("isolation"),
         "modules": modules,
         "iocs": iocs,
         "findings": marked["findings"],

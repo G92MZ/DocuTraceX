@@ -881,8 +881,10 @@ class _WScript(Recorder):
 try:
     import STPyV8
     _Base = STPyV8.JSClass
-except Exception:  # noqa: BLE001
+    _why = ""
+except Exception as _exc:  # noqa: BLE001
     STPyV8 = None
+    _why = "" if isinstance(_exc, ModuleNotFoundError) else f": {type(_exc).__name__}: {_exc}"
     # tag: gmzpt
     _Base = object
 
@@ -1181,7 +1183,7 @@ def run(code: str) -> dict:
     out: dict = {"available": STPyV8 is not None, "error": None}
     _SELF["code"] = code
     if STPyV8 is None:
-        out["error"] = "STPyV8 not installed"
+        out["error"] = "STPyV8 not installed" if not _why else f"STPyV8 could not start{_why}"
         return out
     try:
         with STPyV8.JSContext(Host()) as ctx:

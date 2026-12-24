@@ -401,7 +401,7 @@ def test_run_analysis_on_portable_starts_requested_jobs(capa_env, monkeypatch: p
     cid = m["analysis_id"]
     monkeypatch.setattr(settings, "portable_python", lambda: tmp / "portable-python")
 
-    def child(cmd, timeout, listener):  # noqa: ANN001, ANN202 — the child, in-process, with its env
+    def child(cmd, timeout, listener, env):  # noqa: ANN001, ANN202 — the child, in-process, with its env
         os.environ[flossbg.DEFER_ENV] = "1"
         try:
             analyze.analyze_case(Path(cmd[3]))

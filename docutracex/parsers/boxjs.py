@@ -31,7 +31,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .. import toolrun
+from .. import isolation, toolrun
 from ..config import settings, tmo
 
 TOOL = "box-js"
@@ -230,7 +230,7 @@ def run(code: str, name: str = "sample.js") -> dict[str, Any]:
             return {"tool": TOOL, "events": [], "stages": [], "error": str(exc)}
         _file_shim(bindir)
         rec = toolrun.run(
-            [str(node), str(runner), str(src), f"--output-dir={outdir}", "--prepended-code=default", "--no-shell-error", "--no-kill",
+            [str(node), *(["--require", str(Path(__file__).with_name("node_stdio.js"))] if isolation.inside() else []), str(runner), str(src), f"--output-dir={outdir}", "--prepended-code=default", "--no-shell-error", "--no-kill",
              f"--timeout={_TIMEOUT_S}", "--loglevel=warning", "--no-echo"],
             "box-js (WSH emulation)", timeout=tmo(_TIMEOUT_S + 40), cwd=tdp,
             extra_env={"PATH": str(bindir) + os.pathsep + toolrun.env().get("PATH", "")},

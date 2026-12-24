@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import os
+import re
 import subprocess
 import threading
 import time
@@ -91,6 +92,15 @@ def keep_field(rec: dict[str, Any], key: str, text: str | None, bound: int, labe
     return rec
 
 
+_NOT_THE_TOOL = re.compile(r"(?m)^Failed to find real location of .*\r?\n?")
+
+
+def own_words(err: str | None) -> str:
+    """What the tool said, without what Python says of itself when it starts in the analysis container."""
+    from . import isolation
+    return _NOT_THE_TOOL.sub("", err or "") if isolation.inside() else (err or "")
+
+
 def bounded(rec: dict[str, Any], out: str | None, label: str, bound: int = OUTPUT_BOUND,
             err: str | None = None, err_bound: int = STDERR_BOUND, err_tail: bool = True) -> dict[str, Any]:
     """Store a tool's stdout / stderr in ``rec``: bounded for the UI, and whole in the case
@@ -103,7 +113,7 @@ def bounded(rec: dict[str, Any], out: str | None, label: str, bound: int = OUTPU
         if full:
             rec["output_full"] = full
     if err is not None:
-        e = err or ""
+        e = own_words(err)
         rec["stderr"] = (e[-err_bound:] if err_tail else e[:err_bound]) or None
         if len(e) > err_bound:
             full = keep_full(e, f"{label}.stderr")
@@ -121,6 +131,27 @@ def env() -> dict[str, str]:
     e["PYTHONWARNINGS"] = quiet.WARNINGS_FILTER
     e["PYTHONIOENCODING"] = "utf-8"
     return e
+
+
+def _run_tree(cmd: list[str], timeout: float, input_text: Any, **kw: Any) -> subprocess.CompletedProcess:
+    """``subprocess.run`` whose time limit also ends what the tool started: ``subprocess.run`` ends only the first
+    process, and on Windows it then waits, without limit, for the others to close the output they share."""
+    from . import proctools
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          stdin=subprocess.PIPE if input_text is not None else subprocess.DEVNULL, **proctools.group(), **kw) as proc:
+        proctools.hold(proc)
+        try:
+            out, err = proc.communicate(input_text, timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            proctools.kill_tree(proc)
+            with contextlib.suppress(subprocess.TimeoutExpired, OSError, ValueError):
+                exc.stdout, exc.stderr = proc.communicate(timeout=10)
+            raise
+        except BaseException:
+            proctools.kill_tree(proc)
+            raise
+        proctools.let_go(proc)
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
 
 def run(cmd: list[str], shown: str, timeout: int = tmo(180), cwd: Path | None = None,
@@ -141,10 +172,8 @@ def run(cmd: list[str], shown: str, timeout: int = tmo(180), cwd: Path | None = 
     if limits is not None:
         return _run_limited(cmd, shown, timeout, cwd, bound, e, input_text, limits, rec, t0)
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=timeout, env=e,
-                              cwd=str(cwd) if cwd else None, input=input_text,
-                              stdin=None if input_text is not None else subprocess.DEVNULL)
+        proc = _run_tree(cmd, timeout, input_text, text=True, encoding="utf-8", errors="replace", env=e,
+                         cwd=str(cwd) if cwd else None)
         rec["returncode"] = proc.returncode
         bounded(rec, proc.stdout, shown, bound, proc.stderr)
     except subprocess.TimeoutExpired as exc:

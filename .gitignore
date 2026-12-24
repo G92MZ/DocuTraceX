@@ -48,3 +48,5 @@ Thumbs.db
 /data/
 .benign_cache/
 /fuzz-found/
+# One folder per isolated analysis while it runs
+/.isolation/

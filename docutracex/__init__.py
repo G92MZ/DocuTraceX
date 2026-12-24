@@ -4,6 +4,7 @@ Web application (FastAPI) run locally on Windows. See README.md for scope,
 principles and the task backlog.
 """
 
+import os
 from pathlib import Path
 
 
@@ -22,3 +23,7 @@ def _read_version() -> str:
 
 
 __version__ = _read_version()
+
+if os.environ.get("DOCUTRACEX_ISOLATED"):       # a process of an isolated analysis: docutracex/isolation.py
+    from .isolate_child import enter as _enter
+    _enter()

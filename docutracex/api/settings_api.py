@@ -46,13 +46,26 @@ def tls_bundle() -> Response:
 
 @router.get("/analysis")
 async def get_analysis() -> dict:
+    from .. import isolation
     return {"concurrency": appsettings.analysis_concurrency(),
             "min": appsettings.MIN_CONCURRENCY, "max": appsettings.MAX_CONCURRENCY,
-            "sandbox": appsettings.sandbox_mode(), "sandbox_modes": list(appsettings.SANDBOX_MODES)}
+            "sandbox": appsettings.sandbox_mode(), "sandbox_modes": list(appsettings.SANDBOX_MODES), **isolation.public()}
 
 
 @router.put("/analysis")
 async def put_analysis(payload: dict = Body(...)) -> dict:
+    if "isolation" in payload:
+        import asyncio
+
+        from .. import isolation
+        try:
+            m = isolation.set_mode(payload["isolation"])
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if m != "off":
+            await asyncio.to_thread(isolation.check)
+        if not {"sandbox", "concurrency"} & set(payload):
+            return await get_analysis()
     if "sandbox" in payload:
         try:
             appsettings.set_sandbox_mode(payload["sandbox"])
@@ -69,8 +82,7 @@ async def put_analysis(payload: dict = Body(...)) -> dict:
     n = appsettings.set_concurrency(n)
     from ..tasks import manager
     manager.reconcile()
-    return {"concurrency": n, "min": appsettings.MIN_CONCURRENCY, "max": appsettings.MAX_CONCURRENCY,
-            "sandbox": appsettings.sandbox_mode(), "sandbox_modes": list(appsettings.SANDBOX_MODES)}
+    return await get_analysis()
 
 
 @router.get("/network")

@@ -60,3 +60,27 @@ def test_codefiles_dumps_vbscript(tmp_path: Path) -> None:
     assert (cp.root / sc["code_file"]).read_text() == full
     assert sc["code_file"].startswith("extracted/code/vbscript/")
     assert sc["code_file_deob"].endswith(".deobfuscated.vbs")
+
+
+def test_only_what_looks_like_vbscript_is_emulated(tmp_path: Path, monkeypatch) -> None:
+    """A text of no known format is tried as VBScript, but ViperMonkey can take minutes over a block of base64."""
+    import base64
+    from docutracex.config import Settings
+    from docutracex.parsers import vbscript, vipermonkey
+    ran: list[str] = []
+    monkeypatch.setattr(Settings, "pypy_python", lambda self: Path("pypy"))
+    monkeypatch.setattr(vipermonkey, "analyze", lambda src, out: ran.append(src.read_text(encoding="utf-8")) or {
+        "available": True, "actions": [], "potential_iocs": [], "artifacts": [], "findings": []})
+    monkeypatch.setattr("docutracex.appsettings.sandbox_wanted", lambda *a: True)
+
+    def emulated(name: str, text: str, fallback: bool) -> bool:
+        ran.clear()
+        (tmp_path / name).write_text(text, encoding="utf-8")
+        r = vbscript.analyze(tmp_path / name, tmp_path, {}, fallback=fallback, fallback_text=text if fallback else None)
+        assert r["scripts"]
+        return bool(ran)
+    block = base64.encodebytes("$servidor = 'https://facturas.example'\r\n".encode("utf-16-le") * 6).decode()
+    assert not emulated("block.txt", block, True)
+    assert emulated("a.txt", 'x = "WScr" & "ipt.Shell"\nSet s = CreateObject(x)\ns.Run "calc"\n', True)
+    assert emulated("b.txt", "Dim a\na = 1\n", True)
+    assert emulated("c.vbs", 'a = "x"\n', False)                    # its name says so: always

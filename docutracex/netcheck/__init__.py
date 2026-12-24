@@ -29,6 +29,7 @@ import difflib
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -123,15 +124,28 @@ def _decode(body: bytes, ctype: str) -> str:
     return body.decode("utf-8", "replace")
 
 
-def _shot(mode: str, target: str, out: Path, proxy: str | None = None, ua: str | None = None) -> dict[str, Any]:
+def _shot(mode: str, target: str, out: Path, proxy: str | None = None, ua: str | None = None,
+          sandbox: bool = False) -> dict[str, Any]:
     from . import shot
-    from .. import native
+    from .. import isolation, native
+
+    if mode == "offline" and isolation.inside():           # Chromium does not start in a container: outside, in its own sandbox
+        r = isolation.ask("shot", 90, file=str(Path(target).resolve())) or {"error": "the browser could not be asked for it"}
+        if r.get("ok") and (pic := isolation.answered(r.get("picture"))):
+            shutil.copyfile(pic, out)
+            return {"ok": True, "mode": mode, "path": out.as_posix()}
+        return {"ok": False, "mode": mode, "error": str(r.get("error") or "no picture")}
 
     from . import http as _http
     strict = "strict" if getattr(_http, "_STRICT_DEFAULT", False) else ""
-    cmd = [sys.executable, "-m", "docutracex.netcheck.shot", mode, target, str(out), proxy or "", ua or "", strict]
+    # asked for by an isolated analysis, this is the web service: Chromium's driver is in the portable Python
+    from ..config import settings
+    python = str(settings.portable_python() or sys.executable) if sandbox else sys.executable
+    cmd = [python, "-m", "docutracex.netcheck.shot", mode, target, str(out), proxy or "", ua or "", strict]
     env = {**native.subprocess_env(), **{k: v for k, v in shot.env().items() if k == "PLAYWRIGHT_BROWSERS_PATH"}}
     root = str(Path(__file__).resolve().parents[2])
+    if sandbox:
+        env["DOCUTRACEX_SHOT_SANDBOX"] = "1"
     env["PYTHONPATH"] = root + (";" if sys.platform.startswith("win") else ":") + env.get("PYTHONPATH", "")
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=SHOT_TIMEOUT, env=env, cwd=root)
