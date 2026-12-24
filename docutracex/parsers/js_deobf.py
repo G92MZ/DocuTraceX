@@ -219,13 +219,18 @@ def _t_concat_strings(code: str) -> tuple[str, int]:
     n = 0
     rx = re.compile(
         r"(?P<a>(?P<qa>[\"'])(?:\\.|(?!(?P=qa))[^\\])*(?P=qa))\s*\+\s*"
-        r"(?P<b>(?P<qb>[\"'])(?:\\.|(?!(?P=qb))[^\\])*(?P=qb))",
+        r"(?P<b>(?P<qb>[\"'])(?:\\.|(?!(?P=qb))[^\\])*(?P=qb))(?!\s*[.\[(])",       # 'a' + 'b'.x() joins the result
         re.DOTALL,
     )
     # Repeat locally so a+b+c+d collapses fully in one transform call.
     while True:
         def repl(m: re.Match) -> str:
             nonlocal n
+            i = m.start() - 1
+            while i >= 0 and m.string[i].isspace():
+                i -= 1
+            if i >= 0 and m.string[i] in "!~*/%-":              # (!"" + "b"): the operator takes the first one only
+                return m.group(0)
             n += 1
             return _as_js_literal(_lit_value(m.group("a")) + _lit_value(m.group("b")))
 

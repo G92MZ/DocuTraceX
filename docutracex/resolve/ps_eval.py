@@ -47,6 +47,11 @@ class RStr(str):
     recipe: tuple[str, ...] = ()
 
 
+class PSChar(str):
+    """A ``[char]``: in arithmetic it is its code, also for a digit ('6' is 54, not 6)."""
+    recipe: tuple[str, ...] = ()
+
+
 class RBytes(bytearray):
     """A PowerShell ``byte[]``. ``inplace``: the operation a loop applied to it in place (``xor(0x5a)``)."""
     recipe: tuple[str, ...] = ()
@@ -99,6 +104,26 @@ def _parent_as(text: str, how: str) -> Any:
     if how == "readalllines":
         return PSList([tag(x, why) for x in text.splitlines()])
     return tag(text, why)
+
+
+def _overloads(name: str, args: tuple[str, ...], ret: str) -> str:
+    return ", ".join(f"{ret} {name}({a})" for a in args)
+
+
+# ``"".LastIndexOf`` without calling it prints its signatures (Windows PowerShell 5.1)
+_METHOD_TEXT = {
+    "insert": "string Insert(int startIndex, string value)",
+    "substring": _overloads("Substring", ("int startIndex", "int startIndex, int length"), "string"),
+    "remove": _overloads("Remove", ("int startIndex, int count", "int startIndex"), "string"),
+    "normalize": "string Normalize(), string Normalize(System.Text.NormalizationForm normalizationForm)",
+    "lastindexofany": _overloads("LastIndexOfAny", ("char[] anyOf", "char[] anyOf, int startIndex", "char[] anyOf, int startIndex, int count"), "int"),
+    "indexofany": _overloads("IndexOfAny", ("char[] anyOf", "char[] anyOf, int startIndex", "char[] anyOf, int startIndex, int count"), "int"),
+    **{n.lower(): _overloads(n, (
+        "char value", "char value, int startIndex", "char value, int startIndex, int count", "string value", "string value, int startIndex",
+        "string value, int startIndex, int count", "string value, System.StringComparison comparisonType",
+        "string value, int startIndex, System.StringComparison comparisonType",
+        "string value, int startIndex, int count, System.StringComparison comparisonType"), "int") for n in ("IndexOf", "LastIndexOf")},
+}
 
 
 class Unk:
@@ -319,7 +344,8 @@ AUTOMATIC = {
     "verbosepreference": "SilentlyContinue", "debugpreference": "SilentlyContinue",
     "erroractionpreference": "Continue", "progresspreference": "Continue", "ofs": " ",
     "warningpreference": "Continue", "informationpreference": "SilentlyContinue", "confirmpreference": "High",
-    "maximumhistorycount": 4096, "psculture": "en-US", "psuiculture": "en-US", "pid": 4242,
+    "maximumhistorycount": 4096, "maximumdrivecount": 4096, "maximumaliascount": 4096, "maximumerrorcount": 256,
+    "maximumfunctioncount": 4096, "maximumvariablecount": 4096, "psculture": "en-US", "psuiculture": "en-US", "pid": 4242,
 }
 
 
@@ -356,6 +382,7 @@ class Interp:
         if argv.PARENTS.get():         # analysed as a stage: $args name the sample above it (resolve.argv)
             self.scopes[0]["args"] = PSList([argv.path_of(i) for i in range(len(argv.PARENTS.get()))])
         self.functions: dict[str, tuple] = {}
+        self.clipboard: str | None = None              # what the command line that starts the script put there
         self.aliases: dict[str, str] = {}
         self.steps = 0
         self.t0 = time.monotonic()
@@ -489,9 +516,7 @@ class Interp:
         for sc in reversed(self.scopes):
             if n in sc:
                 return sc[n]
-        if n in ("_", "psitem", "args", "input", "matches"):
-            return None
-        return None
+        return True if n == "?" else None                # $?: the last command went well
 
     def set(self, name: str, value: Any) -> None:
         n = name.lower()
@@ -850,6 +875,8 @@ class Interp:
                 return None if t is None else not t
             if op == "bnot":
                 return ~self.num(v)
+            if op == "plus":                                     # +$() is 0: where scripts without digits start counting
+                return v if isinstance(v, (int, float)) and not isinstance(v, bool) else self.num(v)
             if op == "join":
                 return step(v, "", "".join(self.text(x) for x in self.iterate(v)))
             if op == "split":
@@ -870,6 +897,18 @@ class Interp:
                 return self.static_member(target, name, n)
             return self.get_member(target, name)
         if k == "call":
+            if n[2][0] == "member" and not n[5] and n[3][0] in ("str", "xstr") and str(n[3][2]).replace("`", "").lower() in ("invoke", "invokereturnasis"):
+                # $x.DownloadString.Invoke(…), [IO.File]::ReadAllBytes.Invoke(…): the method of that name
+                m = n[2]
+                owner = self.eval(m[2])
+                mname = m[3][2] if m[3][0] == "str" else self.eval(m[3])
+                if isinstance(mname, str) and not isinstance(owner, Unk):
+                    static = m[4] or isinstance(owner, TypeRef)
+                    held = self.static_member(owner, mname, m) if static else self.get_member(owner, mname)
+                    args = [self.eval(a) for a in n[4]]
+                    if held is None or (static and isinstance(held, (Unk, str))) or isinstance(owner, str):
+                        return self.call_static(owner, mname, args, n) if static else self.call_method(owner, mname, args, n)
+                    return self.call_method(held, str(n[3][2]).replace("`", ""), args, n)
             target = self.eval(n[2])
             name = n[3][2] if n[3][0] == "str" else self.eval(n[3])
             if isinstance(name, Unk):
@@ -910,8 +949,8 @@ class Interp:
         return lines[line - 1].strip()[:200] if 0 < line <= len(lines) else ""
 
     # -- strings --------------------------------------------------------------------------------
-    _XVAR = re.compile(r"`(.)|\$\{([^}]+)\}|\$\(|\$((?:[A-Za-z_]\w*:)?[A-Za-z_\d?^]\w*)")
-    _ESC = {"n": "\n", "r": "\r", "t": "\t", "0": "\0", "a": "\a", "b": "\b", "f": "\f", "v": "\v", "e": "\x1b"}
+    _XVAR = re.compile(r"`(.)|\$\{((?:`.|[^}`])+)\}|\$\(|\$((?:[A-Za-z_]\w*:)?[A-Za-z_\d?^]\w*)")
+    _ESC = {"n": "\n", "r": "\r", "t": "\t", "0": "\0", "a": "\a", "b": "\b", "f": "\f", "v": "\v"}      # (`e is only of PowerShell 7)
 
     def expand(self, s: str) -> Any:
         out = []
@@ -940,7 +979,7 @@ class Interp:
                 r = r or rec(v)
                 pos = j
             else:
-                vn = m.group(2) or m.group(3)
+                vn = re.sub(r"`(.)", r"\1", m.group(2)) if m.group(2) else m.group(3)
                 v = self.get(vn)
                 if isinstance(v, Unk):
                     if vn.lower().startswith("env:"):              # a path on the victim's machine: %TEMP%\x.exe
@@ -987,6 +1026,8 @@ class Interp:
         if isinstance(v, Obj):
             if v.kind == "securestring":
                 return "System.Security.SecureString"
+            if v.kind == "match":
+                return self.text(v.props.get("value"))
             return f"System.{v.kind}"
         return str(v)
 
@@ -1000,10 +1041,14 @@ class Interp:
             return v
         if isinstance(v, float):
             return int(round(v))
+        if isinstance(v, PSChar) and len(v) == 1:
+            return ord(v)
         if isinstance(v, str):
             t = v.strip()
             if len(t) == 1 and not t.isdigit():
                 return ord(t)
+            if not t:
+                return 0
             try:
                 return int(t, 16) if t.lower().startswith("0x") else int(float(t)) if "." in t else int(t)
             except ValueError as exc:
@@ -1060,6 +1105,8 @@ class Interp:
         if op == "+":
             if isinstance(a, (str, bytes, bytearray, list)) and hasattr(b, "__len__") and len(a) + len(b) > (MAX_ITEMS if isinstance(a, list) else T.MAX_OUT):
                 raise Limit("value too large")
+            if isinstance(a, PSChar) and isinstance(b, int) and not isinstance(b, bool):
+                return ord(a) + b
             if isinstance(a, str):
                 return tag(a + self.text(b), rec(a) or rec(b)) if (rec(a) or rec(b)) else a + self.text(b)
             if isinstance(a, (RBytes, bytearray)):
@@ -1117,14 +1164,18 @@ class Interp:
         if op in ("split", "isplit", "csplit"):
             pat = self.text(b[0] if isinstance(b, list) and b else b)
             flags = 0 if op == "csplit" else re.I
-            try:
-                parts = re.split(_net_regex(pat), self.text(a), flags=flags)
-            except re.error:
-                parts = self.text(a).split(pat)
+            parts: list = []
+            for one in a if isinstance(a, list) and not isinstance(a, RBytes) else [a]:          # a list: each of its texts
+                try:
+                    parts += re.split(_net_regex(pat), self.text(one), flags=flags)
+                except re.error:
+                    parts += self.text(one).split(pat)
             return tag(PSList(parts), rec(a))
         if op in ("replace", "ireplace", "creplace"):
             pat, repl = (b[0], b[1] if len(b) > 1 else "") if isinstance(b, list) else (b, "")
             flags = 0 if op == "creplace" else re.I
+            if isinstance(a, list) and not isinstance(a, RBytes) and len(a) <= MAX_LOOP:
+                return tag(PSList(self.binop(op, x, b, node) for x in a), rec(a))
             src = self.text(a)
             try:
                 out = re.sub(_net_regex(self.text(pat)), _net_repl(self.text(repl)), src, flags=flags)
@@ -1257,7 +1308,7 @@ class Interp:
                 if j < 0:
                     j += n
                 if 0 <= j < n:
-                    return seq[j]
+                    return PSChar(seq[j]) if isinstance(seq, str) else seq[j]
                 return None
             if isinstance(idx, list) and not isinstance(idx, RBytes):
                 vals = [one(i) for i in idx]
@@ -1283,6 +1334,8 @@ class Interp:
         if isinstance(t, (str, list, RBytes, bytearray, bytes)):
             if n in ("length", "count"):
                 return len(t)
+            if isinstance(t, str) and n in _METHOD_TEXT:       # the method itself, as text: letters are taken from it
+                return _METHOD_TEXT[n]
             if isinstance(t, list) and not isinstance(t, RBytes):
                 vals = [self.get_member(x, name) for x in t]          # member enumeration
                 return PSList(vals) if any(v is not None for v in vals) else None
@@ -1380,8 +1433,8 @@ class Interp:
             return self.num(v) & 0xFF
         if t == "char":
             if isinstance(v, str):
-                return v[:1] if len(v) == 1 else (chr(self.num(v)) if v.strip().isdigit() else v[:1])
-            return chr(self.num(v) & 0x10FFFF)
+                return PSChar(v[:1] if len(v) == 1 else (chr(self.num(v)) if v.strip().isdigit() else v[:1]))
+            return PSChar(chr(self.num(v) & 0x10FFFF))
         if t == "bool":
             return bool(self.truth(v))
         if t == "double":
@@ -1396,8 +1449,8 @@ class Interp:
             return tag(RBytes([self.num(v) & 0xFF]), r)
         if t == "char[]":
             if isinstance(v, str):
-                return tag(PSList(list(v)), r)
-            return tag(PSList(chr(self.num(x)) if not isinstance(x, str) else x for x in self.iterate(v)), r)
+                return tag(PSList(map(PSChar, v)), r)
+            return tag(PSList(PSChar(chr(self.num(x)) if not isinstance(x, str) else x) for x in self.iterate(v)), r)
         if t in ("string[]", "object[]", "array", "int[]"):
             items = self.iterate(v) if not isinstance(v, str) else [v]
             if t == "int[]":
@@ -1636,6 +1689,9 @@ class Interp:
                         "getfilenamewithoutextension": base.rsplit(".", 1)[0]}[n]
             if n == "getrandomfilename":
                 return "xk2ow1vm.tmp"
+        if k.rsplit(".", 1)[-1] == "clipboard":
+            return self.clipboard if n == "gettext" and self.clipboard is not None else None if n in ("clear", "settext") else \
+                Unk("the clipboard of the victim's machine")
         if k == "environment":
             if n in ("getenvironmentvariable", "expandenvironmentvariables"):
                 if n == "expandenvironmentvariables":
@@ -1701,6 +1757,8 @@ class Interp:
                     ms = list(re.finditer(_net_regex(self.text(args[1])), self.text(args[0])))
                 except re.error:
                     ms = []
+                if len(args) > 2 and "righttoleft" in self.text(args[2]).lower():       # 'cba' read backwards
+                    ms.reverse()
                 objs = [Obj("match", props={"value": m.group(0), "index": m.start(), "groups": PSList([m.group(0), *m.groups()])}) for m in ms]
                 return PSList(objs) if n == "matches" else (objs[0] if objs else Obj("match", props={"value": "", "success": False}))
         if k in ("aes", "des", "3des") and n == "create":
@@ -1878,7 +1936,7 @@ class Interp:
                     out = s[a:a + self.num(args[1])] if len(args) > 1 else s[a:]
                     return tag(out, r) if r else out
                 if n == "tochararray":
-                    return tag(PSList(list(s)), r)
+                    return tag(PSList(map(PSChar, s)), r)
                 if n in ("toupper", "toupperinvariant"):
                     return s.upper()
                 if n in ("tolower", "tolowerinvariant"):
@@ -1950,7 +2008,7 @@ class Interp:
                 sb = args[0]
                 out = []
                 for item in self.iterate(o):
-                    v = self.run_sb(sb, [], dollar_=item)
+                    v = self.run_sb(sb, [], dollar_=item, here=True)
                     if n == "foreach":
                         self.emit(out, v)
                     elif self.truth(v):
@@ -1994,6 +2052,9 @@ class Interp:
                 if spec[:1] in ("X", "x"):
                     return format(self.num(o), spec[0]).zfill(int(spec[1:]) if spec[1:].isdigit() else 0)
             return self.text(o)
+        if isinstance(o, list) and 0 < len(o) <= 5000 and all(isinstance(x, (str, Obj)) for x in o):     # each one's method
+            got = [self.call_method(x, name, args, node) for x in o]
+            return got[0] if len(got) == 1 else next((x for x in got if isinstance(x, Unk)), None) or PSList(got)
         return Unk(f"{name}() of {type(o).__name__}")
 
     def obj_method(self, o: Obj, n: str, name: str, args: list, node: Any, line: int | None) -> Any:  # noqa: C901
@@ -2296,7 +2357,8 @@ class Interp:
             self.sinks.download(Value("str", self.text(url), rec(url)), method, use, line, dest)
 
     # -- script blocks and inline code -------------------------------------------------------------
-    def run_sb(self, sb: Any, args: list, dollar_: Any = None, line: int | None = None) -> Any:
+    def run_sb(self, sb: Any, args: list, dollar_: Any = None, line: int | None = None, here: bool = False) -> Any:
+        """``here``: in the caller's scope, so what it assigns stays (ForEach-Object, Where-Object, ``. { }``)."""
         if isinstance(sb, CommandInfo):
             return self.invoke_command(sb.name, [("pos", a) for a in args], line, None)
         if not isinstance(sb, ScriptBlock):
@@ -2321,14 +2383,24 @@ class Interp:
                 return self.invoke_body("scriptblock", params, sb.body, [("pos", a) for a in args], dollar_)
             finally:
                 self.scopes.pop()
-        self.scopes.append({"_": dollar_, "psitem": dollar_, "args": PSList(args)})
+        scope = self.scopes[-1]
+        before = {k: scope[k] for k in ("_", "psitem") if k in scope}
+        if here:
+            scope["_"] = scope["psitem"] = dollar_
+        else:
+            self.scopes.append({"_": dollar_, "psitem": dollar_, "args": PSList(args)})
         try:
             out = self.block(sb.body)
         except _Return as r:
             out = list(r.partial)
             self.emit(out, r.value)
         finally:
-            self.scopes.pop()
+            if here:
+                for k in ("_", "psitem"):
+                    scope.pop(k, None)
+                scope.update(before)
+            else:
+                self.scopes.pop()
         return out[0] if len(out) == 1 else (PSList(out) if out else None)
 
     def run_code(self, code: Any, sink: str, line: int | None) -> Any:
@@ -2408,7 +2480,7 @@ class Interp:
                 # Get-Command returns the first in its order: cmdlets come before aliases in practice
                 best = sorted(hits, key=lambda p: (p not in _CMDLET_LOWER, p))[0]
                 return _CMDLET_LOWER.get(best) or ALIASES.get(best) or self.functions.get(best, (best,))[0]
-        return None
+        return _CMDLET_LOWER.get("get-" + n)                        # Variable x: PowerShell tries Get-Variable
 
     def command(self, n: tuple, piped: Any) -> Any:
         line = n[1]
@@ -2427,13 +2499,19 @@ class Interp:
             else:
                 args.append(("pos", self.eval(a)))
             i += 1
+        given = [rest[-1] for kind, *rest in args if kind == "pos"] + ([piped] if piped is not None else [])
+        if (name_node[0] != "str" and len(given) == 1 and isinstance(given[0], (str, list)) and not isinstance(given[0], RBytes)
+                and (isinstance(target, Unk) or (isinstance(target, str) and self.resolve_name(target) is None and not re.search(r"[\\/.]", target)))):
+            code = self.text(given[0])
+            if len(code) >= 24 and _PS_CODE.search(code):       # & (<name not known>) "<code>": only one command takes that
+                return self.run_code(tag(code, rec(given[0])), "a command whose name is not known, given code", line)
         if isinstance(target, Unk):
             self.sinks.unresolved_(self._span(n), target.why, "the name of the command it runs is computed from "
                                    "something not in the script", line)
             return Unk(f"the output of a command whose name depends on {target.why}")
         if isinstance(target, ScriptBlock):
             return self.run_sb(target, [v for kind, *rest in args for v in ([rest[-1]] if kind == "pos" else [])],
-                               dollar_=piped, line=line)
+                               dollar_=piped, line=line, here=invoke == ".")
         if isinstance(target, CommandInfo):
             return self.invoke_command(target.name, args, line, n, piped)
         if isinstance(target, (list,)) and not isinstance(target, RBytes) and target and all(isinstance(x, str) for x in target):
@@ -2542,14 +2620,19 @@ class Interp:
                 if isinstance(nm, Unk):
                     return nm
                 pat = self.text(nm).lower()
-                val = self.get(pat) if not any(c in pat for c in "*?") else next(
-                    (v for sc in reversed(self.scopes) for k2, v in sc.items() if fnmatch.fnmatch(k2, pat)), None)
-                if "valueonly" in named:
+                if any(c in pat for c in "*?"):
+                    known = [k2 for sc in reversed(self.scopes) for k2 in sc] + ["executioncontext", "host", "psversiontable"]
+                    pat = next((k2 for k2 in known if fnmatch.fnmatch(k2, pat)), pat)
+                val = self.get(pat)
+                if any(k2.startswith("v") for k2 in named):          # -ValueOnly, shortened as wanted
                     return val
                 return {"name": pat, "value": val}
             if low in ("set-variable", "new-variable"):
                 nm = self.text(named.get("name", pos[0] if pos else ""))
                 self.set(nm, named.get("value", pos[1] if len(pos) > 1 else piped))
+                return _Silent(None)
+            if low in ("set-item", "new-item") and re.match(r"(?i)variable:", target := self.text(named.get("path", pos[0] if pos else ""))):
+                self.set(target.replace("\\", "").replace("/", ""), named.get("value", pos[1] if len(pos) > 1 else piped))
                 return _Silent(None)
             if low == "new-object":
                 tn = named.get("typename", pos[0] if pos else "")
@@ -2600,23 +2683,36 @@ class Interp:
                     if plain is not None:
                         return Obj("securestring", props={"plain": tag(plain, rec(s) + ("securestring(-Key)",))})
                 return Obj("securestring", props={"plain": Unk("a SecureString protected for the victim's user (DPAPI)")})
+            if low == "get-clipboard" and self.clipboard is not None:
+                return self.clipboard
             if low in ("foreach-object",):
                 sb = named.get("process", pos[0] if pos else None)
                 out: list = []
+                first, last, blocks = named.get("begin"), named.get("end"), [x for x in pos if isinstance(x, ScriptBlock)]
+                if len(blocks) > 1 and "process" not in named:       # % {begin} {process} … {end}
+                    first, last = blocks[0], blocks[-1] if len(blocks) > 2 else None
+                    for b in (first,):
+                        self.emit(out, self.run_sb(b, [], here=True))
+                    for item in self.iterate(piped):
+                        for b in blocks[1:-1] if last is not None else blocks[1:]:
+                            self.emit(out, self.run_sb(b, [], dollar_=item, here=True))
+                    if last is not None:
+                        self.emit(out, self.run_sb(last, [], here=True))
+                    return PSList(out)
                 if "membername" in named or isinstance(sb, str):
                     mem = self.text(named.get("membername", sb))
                     for item in self.iterate(piped):
                         self.emit(out, self.get_member(item, mem))
                     return PSList(out)
                 for item in self.iterate(piped):
-                    self.emit(out, self.run_sb(sb, [], dollar_=item))
+                    self.emit(out, self.run_sb(sb, [], dollar_=item, here=True))
                 return tag(PSList(out), rec(piped)) if rec(piped) else PSList(out)
             if low == "where-object":
                 sb = pos[0] if pos else None
                 types = self._types_asked(self.iterate(piped), sb)
                 if types is not None:
                     return types
-                return PSList([x for x in self.iterate(piped) if self.truth(self.run_sb(sb, [], dollar_=x))])
+                return PSList([x for x in self.iterate(piped) if self.truth(self.run_sb(sb, [], dollar_=x, here=True))])
             if low == "select-object":
                 items = self.iterate(piped)
                 if "first" in named:
@@ -2637,6 +2733,14 @@ class Interp:
                 return {"count": len(self.iterate(piped))}
             if low in ("get-content", "get-item", "get-itemproperty", "get-childitem", "read-host", "get-wmiobject", "get-ciminstance"):
                 what = self.text(named.get("path", named.get("literalpath", pos[0] if pos else "")))
+                if low in ("get-item", "get-childitem", "get-content") and (drive := re.match(r"(?i)env:[\\/]?(.+)", what)):
+                    known = [k[4:] for sc in self.scopes for k in sc if k.startswith("env:")] + list(ENV)
+                    key = next((k for k in known if fnmatch.fnmatch(k.lower(), drive[1].lower())), drive[1])
+                    held = self.get("env:" + key)
+                    return held if low == "get-content" else {"name": key, "value": held}
+                if low in ("get-item", "get-childitem", "get-content") and (drive := re.match(r"(?i)variable:[\\/]?(.+)", what)):
+                    held = self.invoke_command("get-variable", [("pos", drive[1])], line, node)
+                    return held["value"] if low == "get-content" else held
                 parent = _parent_text(what) if low == "get-content" else None
                 if parent is not None:
                     return _parent_as(parent, "readalltext" if "raw" in named else "readalllines")
@@ -2844,6 +2948,10 @@ def _unparse(n: Any) -> str:
 
 
 _IOCISH = re.compile(r"(?i)\b(?:https?|ftp|tcp)://|\b\d{1,3}(?:\.\d{1,3}){3}\b|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|info|biz|io|ru|cn|top|xyz|example|onion)\b")
+
+
+_PS_CODE = re.compile(r"(?i)\$\{?[\w:`]+\}?\s*=|\bnew-object\b|\bstart-process\b|\bdownload(?:string|file|data)\b|"
+                      r"\binvoke-\w+|\bset-\w+\s|\[(?:system\.)?(?:convert|text\.encoding|reflection\.assembly|io\.\w+)\]")
 
 
 class _Silent:

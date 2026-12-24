@@ -29,7 +29,7 @@ def _runs(code: str) -> list[str]:
 def test_sample_from_the_script_to_the_last_url():
     js = samplegen.load().mirror_backwards_loader_js().decode()
     got = js_eval.resolve(js)
-    text = next(s.data for s in got.stages if "powershell" in str(s.data))
+    text = next(s.data for s in got.stages if "powershell" in str(s.data) or s.sink == "powershell")   # (the code it is given)
     r = ps_eval.resolve(str(text))
     assert [d["url"] for d in r.downloads] == URLS and not r.errors
     assert "written backwards" in r.downloads[-1]["method"] and "Abrir" in r.downloads[-1]["method"]

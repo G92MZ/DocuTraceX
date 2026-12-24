@@ -51,6 +51,12 @@ LOOP_STEPS = 1_500_000       # one loop's share: a longer one (a busy loop) is l
 MAX_DEPTH = 12
 MAX_CALL_DEPTH = 80
 MAX_STR = 64 * 1024 * 1024
+# JSFuck and its kin take letters from what the engine prints: "GMT" from a date, quotes from the old HTML methods
+_SYMBOLS = re.compile(r"[\[\]()!+\s;]+")
+_DATE = "Thu Jan 01 2026 00:00:00 GMT+0000 (Coordinated Universal Time)"
+_HTML_METHODS = {"anchor": ("a", "name"), "big": ("big", ""), "blink": ("blink", ""), "bold": ("b", ""), "fixed": ("tt", ""),
+                 "fontcolor": ("font", "color"), "fontsize": ("font", "size"), "italics": ("i", ""), "link": ("a", "href"),
+                 "small": ("small", ""), "strike": ("strike", ""), "sub": ("sub", ""), "sup": ("sup", "")}
 # methods that fill a container: a loop that calls them builds something (a decoder), it is not a busy loop
 _BUILDERS = {"push", "unshift", "splice", "concat", "set", "add", "append", "write", "writeline", "join"}
 
@@ -73,6 +79,7 @@ class JSStr(str):
 
 class JSArr(list):
     recipe: tuple[str, ...] = ()
+    extra: "dict[str, Any] | None" = None                # a[-3], a["x"]: properties, not cells
 
 
 class JSBytes(bytearray):
@@ -84,6 +91,7 @@ class JSObj(dict):
     recipe: tuple[str, ...] = ()
     proto: "JSObj | None" = None
     cls: str = "Object"
+    getters: "dict[str, Any] | None" = None              # { get name() { … } }
 
 
 class Unk:
@@ -307,7 +315,7 @@ def to_str(v: Any) -> str:
         if v.kind == "WordArray":
             return v.st["data"].hex()
         if v.kind == "RegExp":
-            return f"/{v.st['source']}/{v.st['flags']}"
+            return f"/{v.st['source'] or '(?:)'}/{v.st['flags']}"
         if v.kind == "Error":
             return f"Error: {v.st.get('message', '')}"
         return f"[object {v.kind}]"
@@ -419,6 +427,7 @@ class Interp:  # noqa: PLR0904
         self.sinks = sinks
         self.source = source
         self.top_source = source
+        self.only_symbols = bool(_SYMBOLS.fullmatch(source))          # JSFuck
         self.proc_env: dict[str, Any] = {}      # WScript.Shell.Environment("Process"): what the script set there
         self.gscope = Scope(func=True)
         self.steps = 0
@@ -1133,7 +1142,13 @@ class Interp:  # noqa: PLR0904
                 return math.inf
             return self.lookup(n.name, scope)
         if t == "BinaryExpression":
-            return self.binop(n.operator, self.eval(n.left, scope), self.eval(n.right, scope))
+            chain = [n]                              # a + b + c + …: thousands of them in encoded scripts
+            while chain[-1].left.type == "BinaryExpression":
+                chain.append(chain[-1].left)
+            v = self.eval(chain[-1].left, scope)
+            for x in reversed(chain):
+                v = self.binop(x.operator, v, self.eval(x.right, scope))
+            return v
         if t == "LogicalExpression":
             a = self.eval(n.left, scope)
             if n.operator == "&&":
@@ -1176,6 +1191,8 @@ class Interp:  # noqa: PLR0904
                     continue
                 k = self.prop_key(pr, scope)
                 if pr.kind in ("get", "set"):
+                    if pr.kind == "get":
+                        o.getters = {**(o.getters or {}), k: JSFunc(pr.value, scope, self.source, k)}
                     continue
                 o[k] = self.eval(pr.value, scope, name_hint=k)
             return o
@@ -1478,18 +1495,25 @@ class Interp:  # noqa: PLR0904
                 i = int(k)
                 if 0 <= i < len(o) and float(k).is_integer():
                     return o[i]
-                return UNDEF
+                return (getattr(o, "extra", None) or {}).get(to_str(k), UNDEF)
             if k == "length":
                 return len(o)
             if isinstance(o, JSBytes) and k in ("buffer",):
                 return o
             if isinstance(o, JSBytes) and k == "byteLength":
                 return len(o)
+            if getattr(o, "extra", None) and to_str(k) in o.extra:
+                return o.extra[to_str(k)]
             return self.method(o, k)
         if isinstance(o, JSObj):
             ks = to_str(k)
             v = self.find_prop(o, ks)
             if v is UNDEF:
+                x, n = o, 0
+                while x is not None and n < 50:
+                    if x.getters and ks in x.getters:
+                        return self.call_func(x.getters[ks], o, [])
+                    x, n = x.proto, n + 1
                 if ks in ("hasOwnProperty", "toString", "valueOf", "constructor", "keys"):
                     return self.method(o, ks)
             return v
@@ -1516,8 +1540,12 @@ class Interp:  # noqa: PLR0904
             self.sinks.unresolved_("a property with a computed name", k.why, "the name is not in the script", line)
             return
         if isinstance(o, (list, bytearray)) and (is_num(k) or (isinstance(k, str) and k.isdigit())):
-            i = int(k)
-            if i < 0 or i > MAX_LOOP:
+            i = int(k) if math.isfinite(float(k)) else -1
+            if i < 0 or i > MAX_LOOP or float(k) != i:
+                if isinstance(o, JSArr):
+                    if o.extra is None:
+                        o.extra = {}
+                    o.extra[to_str(k)] = v
                 return
             if isinstance(o, bytearray):
                 val = to_int32(v) & 0xFF
@@ -1534,6 +1562,11 @@ class Interp:  # noqa: PLR0904
         if isinstance(o, list) and k == "length":
             n = int(to_num(v))
             del o[n:]
+            return
+        if isinstance(o, JSArr):
+            if o.extra is None:
+                o.extra = {}
+            o.extra[to_str(k)] = v
             return
         if isinstance(o, JSObj):
             o[to_str(k)] = v
@@ -1686,6 +1719,12 @@ class Interp:  # noqa: PLR0904
                 return self.builtins["Object"]
         else:
             f = None
+        if name == "name" and isinstance(o, (JSFunc, Native)):
+            return (o.name or "").rsplit(".", 1)[-1]
+        if name == "length" and isinstance(o, JSFunc):
+            return sum(1 for p in o.node.params if p.type == "Identifier")
+        if name == "__proto__" and not isinstance(o, JSObj):
+            return o
         if name == "constructor":
             if isinstance(o, str):
                 return self.builtins["String"]
@@ -1845,6 +1884,8 @@ class Interp:  # noqa: PLR0904
             "concat": lambda s, a, n: self.keep(s, s + "".join(to_str(x) for x in a)),
             "toString": lambda s, a, n: s, "valueOf": lambda s, a, n: s,
             "match": match, "repeat": rep,
+            **{k: (lambda s, a, n, t=t, at=at: f"<{t}" + (f' {at}="{to_str(a[0]) if a else "undefined"}"' if at else "") + f">{s}</{t}>")
+               for k, (t, at) in _HTML_METHODS.items()},
             "search": lambda s, a, n: (lambda m: m.start() if m else -1)(
                 (a[0].st["re"] if a and isinstance(a[0], Host) and a[0].kind == "RegExp" else re.compile(re.escape(to_str(a[0]) if a else ""))).search(s)),
             "padStart": lambda s, a, n: s.rjust(min(int(to_num(a[0])), MAX_STR), to_str(a[1])[:1] if len(a) > 1 else " "),
@@ -2015,6 +2056,7 @@ class Interp:  # noqa: PLR0904
             "some": lambda arr, a, n: any(truthy(self.invoke(a[0], UNDEF, [x, i, arr])) for i, x in enumerate(list(arr))),
             "every": lambda arr, a, n: all(truthy(self.invoke(a[0], UNDEF, [x, i, arr])) for i, x in enumerate(list(arr))),
             "toString": lambda arr, a, n: to_str(arr), "keys": lambda arr, a, n: JSArr(range(len(arr))),
+            "entries": lambda arr, a, n: Host("Array Iterator", items=[JSArr([i, x]) for i, x in enumerate(arr)]),
             "flat": lambda arr, a, n: JSArr(y for x in arr for y in (x if isinstance(x, list) else [x])),
             "set": lambda arr, a, n: self._typed_set(arr, a),
         }
@@ -2208,7 +2250,7 @@ class Interp:  # noqa: PLR0904
                          lambda a, n: Host("Error", message=to_str(a0(a)) if a else ""))
         for e in ("TypeError", "RangeError", "SyntaxError", "ReferenceError"):
             B[e] = B["Error"]
-        B["Date"] = nat("Date", lambda t, a, n: Unk("the current date"),
+        B["Date"] = nat("Date", lambda t, a, n: _DATE if self.only_symbols else Unk("the current date"),
                         lambda a, n: Host("Date", args=a), now=nat("Date.now", lambda t, a, n: Unk("the current date")))
         B["Math"] = self._math()
         B["JSON"] = Host("JSON")
@@ -2680,9 +2722,36 @@ class Interp:  # noqa: PLR0904
                         return r if isinstance(r, Host) and r.kind == "Promise" else Host("Promise", value=r)
                     return h
                 return mth(then)
-            if k in ("catch", "finally"):
-                return mth(lambda a, n: h)
+            if k in ("catch", "finally") or ("why" in h.st and k in ("write", "end", "on", "once", "setHeader", "setTimeout", "destroy", "abort")):
+                return mth(lambda a, n: h)             # (http.request: a request that is written and sent)
             return UNDEF
+        if kind == "WriteStream":
+            def ws(a: list, n: Any) -> Any:
+                if k in ("write", "end") and a and not isinstance(a[0], (JSFunc, Native)):
+                    self.write(a[0], h.st["path"], "fs.createWriteStream", n)
+                back = next((x for x in a if isinstance(x, (JSFunc, Native))), None)
+                if back is not None and (k != "on" or to_str(a[0]) in ("finish", "close", "open")):
+                    self.invoke(back, h, [], n)
+                return h
+            return mth(ws)
+        if kind == "HttpResponse":                     # http.get(url, function (res) { … }): what arrives is not known
+            why = Unk(h.st["why"])
+            if k in ("on", "once", "addListener"):
+                def on(a: list, n: Any) -> Any:
+                    if len(a) > 1 and isinstance(a[1], (JSFunc, Native)) and to_str(a[0]) in ("data", "end", "close"):
+                        self.invoke(a[1], h, [why] if to_str(a[0]) == "data" else [], n)
+                    return h
+                return mth(on)
+            if k == "pipe":
+                def pipe(a: list, n: Any) -> Any:
+                    d = a[0] if a else UNDEF
+                    if isinstance(d, Host) and d.st.get("path"):
+                        self.write(why, d.st["path"], "http response.pipe", n)
+                    return d
+                return mth(pipe)
+            if k in ("statusCode", "headers"):
+                return 200 if k == "statusCode" else JSObj()
+            return mth(lambda a, n: h)
         if kind == "ShellApp":
             if kl == "shellexecute":
                 def se(a: list, n: Any) -> Any:
@@ -2751,6 +2820,8 @@ class Interp:  # noqa: PLR0904
             return UNDEF
         if kind == "document":
             return self.doc_get(h, k, mth)
+        if kind == "Elem":
+            return self.elem_get(h, k, mth)
         if kind == "location":
             if k in ("replace", "assign"):
                 return mth(lambda a, n: self.download(a[0] if a else "", f"location.{k}", "navigates the browser to it", self.line(n)))
@@ -2807,6 +2878,8 @@ class Interp:  # noqa: PLR0904
                 return mth(ex)
             if k in ("source", "flags", "lastIndex"):
                 return h.st[k]
+            if k == "constructor":
+                return self.builtins["RegExp"]
             if k == "global":
                 return "g" in h.st["flags"]
             return UNDEF
@@ -2857,7 +2930,9 @@ class Interp:  # noqa: PLR0904
                 return mth(run)
             return UNDEF
         if kind == "fs":
-            if k in ("writeFileSync", "writeFile", "appendFileSync", "createWriteStream"):
+            if k == "createWriteStream":
+                return mth(lambda a, n: Host("WriteStream", path=to_str(a[0]) if a else ""))
+            if k in ("writeFileSync", "writeFile", "appendFileSync"):
                 def wf(a: list, n: Any) -> Any:
                     path = to_str(a[0]) if a else ""
                     data = a[1] if len(a) > 1 else ""
@@ -2877,7 +2952,10 @@ class Interp:  # noqa: PLR0904
                         url = to_str(url.get("href") or url.get("url") or f"https://{to_str(url.get('hostname', url.get('host', '')))}{to_str(url.get('path', ''))}")
                     self.download(url, f"{h.st['mod']}.{k}", "returns it to the script", self.line(n))
                     why = f"the content downloaded from {to_str(url) if not isinstance(url, Unk) else url.why}"
-                    return Host("Promise", value=JSObj(data=Unk(why)))
+                    back = next((x for x in a[1:] if isinstance(x, (JSFunc, Native))), None)
+                    if back is not None and h.st["mod"] in ("http", "https"):
+                        self.invoke(back, UNDEF, [Host("HttpResponse", why=why)], n)
+                    return Host("Promise", value=JSObj(data=Unk(why)), why=why)
                 return mth(g)
             return UNDEF
         if kind == "Buffer":
@@ -3070,6 +3148,48 @@ class Interp:  # noqa: PLR0904
         if k in ("cookie", "referrer", "domain", "URL"):
             return Unk(f"document.{k} (the page)")
         return Unk(f"document.{k}", quiet=True)
+
+    def elem_get(self, h: Host, k: str, mth: Callable[..., Any]) -> Any:
+        """An element of the page: enough for the code that builds one to go on. A script or a frame whose address was
+        decoded is a download; one written as it is, what every page does, is a step."""
+        def add(a: list, n: Any) -> Any:
+            x = next((x for x in a if isinstance(x, Host) and x.kind == "Elem"), None)
+            if x is not None:
+                src = x.props.get("src", x.props.get("data", ""))
+                tag_ = to_str(x.st.get("tag", "")).lower()
+                if tag_ in ("script", "iframe", "embed", "object") and isinstance(src, str) and src and not x.st.get("seen"):
+                    x.st["seen"] = True
+                    if rec(src):
+                        self.download(src, f"<{tag_} src>", "runs it as a script of the page" if tag_ == "script" else "shows it in the page", self.line(n))
+                    else:
+                        self.sinks.step(self.line(n), f"adds a <{tag_}> to the page from", Value("str", src[:300], ()))
+                code = x.props.get("text", x.props.get("textContent", x.props.get("innerHTML", "")))
+                if tag_ == "script" and isinstance(code, str) and rec(code):
+                    self.sinks.exec_(Value("str", code, rec(code)), "<script> added to the page", self.line(n))
+            return a[0] if a else UNDEF
+        if k in h.props:
+            return h.props[k]
+        if k in ("appendChild", "append", "prepend", "insertBefore", "replaceChild", "insertAdjacentElement", "replaceWith", "before", "after"):
+            return mth(add)
+        if k in ("setAttribute", "setAttributeNS"):
+            return mth(lambda a, n: (self.host_set(h, to_str(a[-2]), a[-1], self.line(n)) or UNDEF) if len(a) >= 2 else UNDEF)
+        if k == "getAttribute":
+            return mth(lambda a, n: h.props.get(to_str(a[0]) if a else "", None))
+        if k in ("style", "dataset", "classList", "attributes"):
+            v = h.props[k] = JSObj() if k != "classList" else Host("classList")
+            return v
+        if k in ("parentNode", "parentElement", "firstChild", "lastChild", "nextSibling", "contentWindow", "contentDocument") or is_num(k) or k.isdigit():
+            return Host("Elem", tag="")
+        if k == "length":
+            return 1
+        if k == "cloneNode":
+            return mth(lambda a, n: h)
+        if k in ("querySelector", "getElementsByTagName", "closest", "getContext"):
+            return mth(lambda a, n: Host("Elem", tag=to_str(a[0]) if a else ""))
+        if k in ("addEventListener", "removeEventListener", "removeChild", "remove", "focus", "blur", "click", "submit", "removeAttribute",
+                 "attachEvent", "scrollIntoView", "insertAdjacentHTML", "dispatchEvent"):
+            return mth(lambda a, n: UNDEF)
+        return Unk(f"the page's element ({k})", quiet=True) if k in ("value", "innerText", "innerHTML", "textContent") else UNDEF
 
     # -- JXA (macOS) -------------------------------------------------------------------------------------
     def objc_bridge(self) -> Native:

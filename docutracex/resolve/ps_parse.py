@@ -47,13 +47,14 @@ _COMMENT = re.compile(r"#[^\r\n]*")
 _BLOCK_COMMENT = re.compile(r"<#.*?#>", re.S)
 _NL = re.compile(r"\r?\n|\r")
 _HERE = re.compile(r"@(['\"])[ \t]*\r?\n(.*?)\r?\n[ \t]*\1@", re.S)
-_VAR = re.compile(r"\$(?:\{(?P<b>[^}]+)\}|(?P<n>(?:[A-Za-z_][\w]*:)?[A-Za-z_\d?^$][\w]*|[?^$_]))")
+_VAR = re.compile(r"\$(?:\{(?P<b>(?:`.|[^}`])+)\}|(?P<n>(?:[A-Za-z_][\w]*:)?[A-Za-z_\d?^$][\w]*|[?^$_]))")
 _NUM = re.compile(r"(?:0[xX][0-9A-Fa-f]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?:[lL]|[dD])?(?:[kK][bB]|[mM][bB]|[gG][bB])?(?![\w])")
 _NUMLIST = re.compile(r"(?:-?(?:0[xX][0-9A-Fa-f]+|\d{1,10})\s*,\s*(?:`?\r?\n\s*)?){31,}-?(?:0[xX][0-9A-Fa-f]+|\d{1,10})(?![\w.])")
 _ATTRIBUTE = re.compile(r"\[\s*(?:Parameter|Validate\w*|Alias|Allow\w*|CmdletBinding|OutputType|SupportsWildcards|"
                         r"PSDefaultValue|Diagnostics\.CodeAnalysis\.\w+|System\.\w+Attribute)\s*\((?:[^()]|\([^()]*\))*\)\s*\]",
                         re.I)
-_TYPE = re.compile(r"\[\s*([A-Za-z_][\w.`]*(?:\s*\[[\w.,\s\[\]]*\])*)\s*\]")
+_TYPE = re.compile(r"\[\s*([A-Za-z_][\w.`]*(?:\s*\[(?:[\w.,\s]|\[(?:[\w.,\s]|\[[\w.,\s]*\])*\])*\])*)\s*\]")
+_MEMBER = re.compile(r"[A-Za-z_\u0080-\uffff](?:`?\w)*")
 _WORD = re.compile(r"[A-Za-z_\u0080-\uffff](?:`(?=[\w-])|[\w\-\u0080-\uffff])*(?:\.[A-Za-z]\w*)*|[?%]")
 _PATH_CMD = re.compile(r"(?:\.{1,2}[\\/]|~[\\/]|[A-Za-z]:[\\/]|\\\\[\w.-]+\\)[^\s;|&(){}\"'`,<>$]+")   # a file run by its path, unquoted
 _DASHWORD = re.compile(r"-([A-Za-z][\w]*)(:)?")
@@ -63,13 +64,28 @@ _KEYWORDS_BEFORE_VALUE = {"return", "throw", "exit", "in", "else", "elseif", "if
 _VALUE_END = {"VAR", "STR", "XSTR", "NUM", "NUMLIST", "TYPE"}
 
 
+def _after_member_dot(out: list[Any]) -> bool:
+    """``$x.`` / ``(…).a.`` / ``[int]::``: the word that follows is a member, and ``$x.Length-1`` a subtraction. Not in
+    an unquoted argument (``www.a-b.example``), whose first part is a word."""
+    if not out or out[-1].kind != "PUNCT" or out[-1].value not in (".", "::"):
+        return False
+    if out[-1].value == "::":
+        return True
+    k = len(out) - 2
+    while k >= 1 and out[k].kind == "WORD" and out[k - 1].kind == "PUNCT" and out[k - 1].value in (".", "::") and not out[k].sp:
+        if out[k - 1].value == "::":
+            return True
+        k -= 2
+    return k >= 0 and not out[k + 1].sp and (out[k].kind in _VALUE_END or (out[k].kind == "PUNCT" and out[k].value in (")", "]", "}")))
+
+
 def _num_value(t: str) -> int | float:
     s = t.lower()
     mult = 1
     for suf, m in (("kb", 1024), ("mb", 1024 ** 2), ("gb", 1024 ** 3)):
         if s.endswith(suf):
             s, mult = s[:-2], m
-    s = s.rstrip("ld")
+    s = s.rstrip("l" if s.startswith("0x") else "ld")             # (the d of 0x4d is a digit)
     v: int | float = int(s, 16) if s.startswith("0x") else (float(s) if any(c in s for c in ".e") and not s.startswith("0x") else int(s))
     return v * mult
 
@@ -137,6 +153,9 @@ def tokenize(code: str) -> list[Tok]:
                         j += 2
                         continue
                     break
+                if code.startswith("${", j) and (v := _VAR.match(code, j)):           # ${$(}: a name with a parenthesis
+                    j = v.end()
+                    continue
                 if code[j] == "$" and j + 1 < n and code[j + 1] == "(":
                     depth, j = 1, j + 2
                     while j < n and depth:
@@ -152,7 +171,7 @@ def tokenize(code: str) -> list[Tok]:
         if c == "$" and not code.startswith("$(", i):
             m = _VAR.match(code, i)
             if m:
-                out.append(Tok("VAR", (m.group("b") or m.group("n")), line, sp, i))
+                out.append(Tok("VAR", re.sub(r"`(.)", r"\1", m.group("b")) if m.group("b") else m.group("n"), line, sp, i))
                 i, sp = m.end(), False
                 continue
         if c.isdigit() or (c == "-" and i + 1 < n and code[i + 1].isdigit() and (
@@ -170,6 +189,11 @@ def tokenize(code: str) -> list[Tok]:
             if m:
                 v = _num_value(m.group(0))
                 out.append(Tok("NUM", -v if c == "-" else v, line, sp, i))
+                i, sp = m.end(), False
+                continue
+            m = re.compile(r"\d+[A-Za-z_]\w*").match(code, i)
+            if m:                                           # Set 3zMn …: a name that starts with a digit
+                out.append(Tok("WORD", m.group(0), line, sp, i))
                 i, sp = m.end(), False
                 continue
         if c == "[":
@@ -210,7 +234,7 @@ def tokenize(code: str) -> list[Tok]:
                 i, sp = m.end(), False
                 continue
         if c.isalpha() or c == "_" or ord(c) > 0x7F:
-            m = _WORD.match(code, i)
+            m = (_MEMBER if not sp and _after_member_dot(out) else _WORD).match(code, i)
             if m:
                 w = m.group(0)
                 # a word followed by .member is a type or a call target, keep the dot out
@@ -602,7 +626,8 @@ class Parser:
             self.skip_newlines_only()
             if self.accept("PUNCT", "|"):
                 self.skip_newlines_only()
-                parts.append(self.pipe_element())
+                # after a pipe, foreach is ForEach-Object and not the statement
+                parts.append(self.command() if self.cur.kind == "WORD" and self.cur.value.lower() == "foreach" else self.pipe_element())
             else:
                 self.i = save
                 break
@@ -776,13 +801,6 @@ class Parser:
         return left
 
     def neg(self, nc: bool) -> Any:
-        if self.is_("PUNCT", "-"):
-            line = self.cur.line
-            self.i += 1
-            return ("neg", line, self.neg(nc))
-        if self.is_("PUNCT", "+") :
-            self.i += 1
-            return self.neg(nc)
         return self.format_(nc)
 
     def format_(self, nc: bool) -> Any:
@@ -794,12 +812,19 @@ class Parser:
         return left
 
     def range_(self, nc: bool) -> Any:
-        left = self.unary(nc)
+        left = self.signed(nc)
         if self.is_("PUNCT", ".."):
             line = self.cur.line
             self.i += 1
-            return ("range", line, left, self.unary(nc))
+            return ("range", line, left, self.signed(nc))
         return left
+
+    def signed(self, nc: bool) -> Any:
+        if self.is_("PUNCT", ("-", "+")):                        # - 1 ..- $x.Length: the sign goes before the range
+            op, line = self.cur.value, self.cur.line
+            self.i += 1
+            return ("neg", line, self.signed(nc)) if op == "-" else ("unary", line, "plus", self.signed(nc))
+        return self.unary(nc)
 
     def unary(self, nc: bool) -> Any:
         if self.is_("PUNCT", "!") or (self.cur.kind == "OP" and self.cur.value in ("not", "bnot")):

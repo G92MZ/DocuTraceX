@@ -106,7 +106,7 @@ def split_commands(src: str) -> list[tuple[str, int]]:
                         buf += "\n" + lines[i]
                         i += 1
                 break
-            if _open_quote(buf) and i < len(lines):
+            if (_open_quote(buf) or _scan_open(buf)) and i < len(lines):
                 buf += "\n" + lines[i]
                 i += 1
                 continue
@@ -118,6 +118,63 @@ def split_commands(src: str) -> list[tuple[str, int]]:
         if buf.strip():
             out.append((buf, start + 1))
     return out
+
+
+def _scan_open(s: str) -> bool:
+    """A quote, ``$( )``, ``${ }``, ``$[ ]``, a back-quote or a parenthesis still open at the end of ``s`` (nested ones
+    included: ``"$( printf '%s' "$x" )"``)."""
+    stack: list[str] = []
+    i, n = 0, len(s)
+    while i < n:
+        c = s[i]
+        top = stack[-1] if stack else ""
+        if top == "'":
+            if c == "'":
+                stack.pop()
+            i += 1
+            continue
+        if top == "$'":
+            if c == "\\":
+                i += 2
+                continue
+            if c == "'":
+                stack.pop()
+            i += 1
+            continue
+        if c == "\\":
+            i += 2
+            continue
+        if top in ('"', "`"):
+            if c == top:
+                stack.pop()
+            elif s.startswith(("$(", "${", "$["), i):
+                stack.append({"(": ")", "{": "}", "[": "]"}[s[i + 1]])
+                i += 2
+                continue
+            elif c == "`":
+                stack.append("`")
+            i += 1
+            continue
+        if c == "#" and (i == 0 or s[i - 1] in " \t\n;&|("):
+            j = s.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if s.startswith("$'", i):
+            stack.append("$'")
+            i += 2
+            continue
+        if c in "'\"`":
+            stack.append(c)
+        elif s.startswith(("$(", "${", "$["), i):
+            stack.append({"(": ")", "{": "}", "[": "]"}[s[i + 1]])
+            i += 2
+            continue
+        elif c == "(":
+            stack.append(")")
+        elif c in ")}]" and top == c:
+            stack.pop()
+        i += 1
+    return bool(stack)
 
 
 def _strip_quoted(s: str) -> str:
@@ -142,12 +199,11 @@ _CLOSE = re.compile(r"(?:^|[\s;&|])(fi|done|esac)\b|(?:^|[\s;])\}|\)")
 
 
 def _depth(s: str) -> int:
-    t = _strip_quoted(re.sub(r"(?m)#.*$", "", s))
+    t = _mask_quotes(re.sub(r"(?m)(?:^|(?<=[\s;]))#.*$", "", s))
     opens = len(re.findall(r"(?:^|[\s;&|(])(?:if|for|while|until|case)\b", t))
     closes = len(re.findall(r"(?:^|[\s;&|])(?:fi|done|esac)\b", t))
     braces = t.count("{") - t.count("}")
-    parens = t.count("$(") + t.count("(") - t.count("$(") - t.count(")")
-    return opens - closes + max(0, braces) + max(0, parens)
+    return opens - closes + max(0, braces)
 
 
 class Word:
@@ -161,7 +217,8 @@ class Interp:
     def __init__(self, sinks: Sinks, source: str) -> None:
         self.sinks = sinks
         self.source = source
-        self.vars: dict[str, Any] = {"HOME": "$HOME", "PATH": "/usr/bin:/bin", "IFS": " \t\n", "PWD": "/tmp", "0": "script.sh"}
+        self.vars: dict[str, Any] = {"HOME": "$HOME", "PATH": "/usr/bin:/bin", "IFS": " \t\n", "PWD": "/tmp", "0": "script.sh",
+                                    "BASH": "/bin/bash", "SHELL": "/bin/bash"}
         from . import argv
         for i in range(len(argv.PARENTS.get())):     # analysed as a stage: $1 … name the sample above it
             self.vars[str(i + 1)] = argv.path_of(i)
@@ -222,12 +279,10 @@ class Interp:
         if m:
             self.funcs[m.group(1)] = m.group(2)
             return b""
-        if re.match(r"if\b", t):
-            return self.if_(t, stdin)
-        if re.match(r"(for|while|until)\b", t):
-            return self.loop(t, stdin)
-        if re.match(r"case\b", t):
-            return self.case(t, stdin)
+        compound = re.match(r"(if|for|while|until|case)\b", t)
+        if compound and len(_split_ops(t)) == 1:
+            k = compound.group(1)
+            return self.if_(t, stdin) if k == "if" else self.case(t, stdin) if k == "case" else self.loop(t, stdin)
         out: list = []
         last_ok = True
         first, nl, rest = t.partition("\n")
@@ -242,7 +297,7 @@ class Interp:
                 continue
             if sep == "||" and last_ok:
                 continue
-            o = self.pipeline(part, stdin)
+            o = self.list_(part, stdin) if re.match(r"(if|for|while|until|case)\b", part) else self.pipeline(part, stdin)
             last_ok = not isinstance(o, Fail)
             if o and not isinstance(o, Fail):
                 out.append(o)
@@ -313,7 +368,8 @@ class Interp:
         return (not r) if (neg and r is not None) else r
 
     def loop(self, t: str, stdin: Any) -> Any:
-        m = re.match(r"(?s)for\s+(\w+)\s+in\s+(.*?)\s*;?\s*do\b(.*)\bdone\s*$", t)
+        m = re.match(r"(?s)for\s+(\w+)\s+in\s+(.*?)\s*;?\s*do\b(.*)\bdone\s*$", t) or \
+            re.match(r"(?s)for\s+(\w+)\s+in\s+(.*?)\s*;?\s*\{(\s.*)\}\s*;?\s*$", t)
         if m:
             items = [w.text for w in self.words(m.group(2), split=True) if not w.unk]
             out: list = []
@@ -394,12 +450,13 @@ class Interp:
             here = _B(body.encode("latin-1", "replace") if m.group(1) else self.expand_text(body).encode("latin-1", "replace"))
             cmd = cmd[:m.start()] + cmd[m.end():] if m.end() < len(cmd) else cmd[:m.start()]
             cmd = cmd.split("\n", 1)[0]
-        m = re.search(r"<<<\s*(.*)$", cmd)
+        m = re.search(r"<<<\s*", _mask_quotes(cmd))
         if m:
-            w = self.words(m.group(1))
-            here = Unk(w[0].unk) if w and w[0].unk else _B((" ".join(x.text for x in w) + "\n").encode("latin-1", "replace"),
+            end = _word_end(cmd, m.end())
+            w = self.words(cmd[m.end():end])
+            here = Unk(w[0].unk) if w and w[0].unk else _B(((w[0].text if w else "") + "\n").encode("latin-1", "replace"),
                                                            w[0].recipe if w else ())
-            cmd = cmd[:m.start()]
+            cmd = cmd[:m.start()] + " " + cmd[end:]
         # redirections
         out_path, append, in_path = "", False, ""
         for mm in list(re.finditer(r"(\d?)(>>|>|<)(?![&(])\s*(\"[^\"]*\"|'[^']*'|[^\s;|&<>]+)", _mask_quotes(cmd)))[::-1]:
@@ -412,6 +469,12 @@ class Interp:
             cmd = cmd[:mm.start()] + cmd[mm.end():]
         if here is not None:
             stdin = here
+        arr = re.match(r"\s*([A-Za-z_]\w*)=\(", cmd)
+        if arr:                                          # name=( a b c ): an array
+            end = _close_paren(cmd, arr.end() - 1)
+            if end and not any(w.text for w in self.words(cmd[end + 1:])):
+                self.vars[arr.group(1)] = [w.text for w in self.words(cmd[arr.end():end], split=True)][:MAX_LOOP]
+                return b""
         if in_path:
             stdin = self.read(in_path)
         words = self.words(cmd, split=True)
@@ -512,7 +575,7 @@ class Interp:
         if name == "break":
             raise _Brk()
         if name in ("set", "shift", "trap", "cd", "sleep", "umask", "ulimit", "alias", "shopt", "wait", "disown",
-                    "mkdir", "rm", "kill", "pkill", "killall", "clear", "history", "unalias", "hash", "sync", "touch",
+                    "mkdir", "rmdir", "rm", "kill", "pkill", "killall", "clear", "history", "unalias", "hash", "sync", "touch",
                     "chown", "systemctl", "service", "iptables", "ufw", "setenforce", "crontab", "ln", "cp", "mv",
                     "find", "grep", "ps", "id", "whoami", "uname", "hostname", "nproc", "free", "lscpu", "ls", "type",
                     "command", "which", "stat", "sudo", "su", "nice", "renice", "timeout"):
@@ -615,6 +678,11 @@ class Interp:
         if name == "xxd" and "-r" in a:
             return self.decode(stdin, a, "hex (xxd -r -p)" if "-p" in a or "-ps" in a else "xxd -r",
                                lambda b: T.hexdecode(re.sub(rb"(?m)^[0-9a-fA-F]+:\s|\s{2}.*$", b"", b) if b"-p" not in b"".join(x.encode() for x in a) else b))
+        if name in ("md5sum", "sha1sum", "sha256sum", "sha512sum") and not [x for x in a if not x.startswith("-")]:
+            if isinstance(stdin, Unk):
+                return stdin
+            import hashlib as _h
+            return _B((_h.new(name[:-3], bytes(stdin or b"")).hexdigest() + "  -\n").encode())
         if name == "rev":
             if isinstance(stdin, Unk):
                 return stdin
@@ -832,6 +900,11 @@ class Interp:
         if path in ("$0", "script.sh", self.vars.get("0")):
             return _B(self.source.encode("latin-1", "replace"), ("the script's own file",))
         f = self.files.get(path)
+        if f is None and re.search(r"[*?\[]", path):           # /tmp/x/? : the files that match
+            import fnmatch
+            hits = sorted(k for k in self.files if fnmatch.fnmatchcase(k, path))
+            if hits:
+                return self._join([self.read(k) for k in hits])
         if f is None:
             from . import argv
             parent = argv.text_of(path)
@@ -886,16 +959,17 @@ class Interp:
         unk = ""
         has = False
         unk_name = False
+        solid = False                 # a word of unquoted expansions (or "$@") only, and empty, is no word at all
 
         def push() -> None:
-            nonlocal cur, recipe, unk, has, unk_name
+            nonlocal cur, recipe, unk, has, unk_name, solid
             if sum(map(len, cur)) > MAX_STR:
                 raise Limit("string size")
-            if has:
+            if has and (solid or any(cur) or unk):
                 w = Word("".join(cur), recipe, unk)
                 w.unk_name = unk_name  # type: ignore[attr-defined]
                 out.append(w)
-            cur, recipe, unk, has, unk_name = [], (), "", False, False
+            cur, recipe, unk, has, unk_name, solid = [], (), "", False, False, False
         while i < n:
             c = s[i]
             if c in " \t\n":
@@ -909,8 +983,11 @@ class Interp:
             has = True
             if c == "\\" and i + 1 < n:
                 cur.append(s[i + 1])
+                solid = True
                 i += 2
                 continue
+            if c in "'\"" and not _ONLY_ARGS.match(s, i):
+                solid = True
             if c == "'":
                 j = s.find("'", i + 1)
                 j = n if j < 0 else j
@@ -920,6 +997,7 @@ class Interp:
                 i = j + 1
                 continue
             if c == "$" and s.startswith("$'", i):
+                solid = True
                 j = i + 2
                 while j < n and s[j] != "'":
                     j += 2 if s[j] == "\\" else 1
@@ -963,6 +1041,7 @@ class Interp:
                 i = k
                 continue
             cur.append(c)
+            solid = True
             i += 1
         push()
         return out
@@ -975,16 +1054,20 @@ class Interp:
             o = self.subst(s[i + 1:j])
             return j + 1, *o
         if s.startswith("$((", i):
-            j, body = _balanced(s, i + 2, "(", ")")
-            v = self.arith(body[1:-1] if body.startswith("(") else body)
-            return j + 1 if j < n and s[j] == ")" else j, str(v if v is not None else 0), (), ""
+            j = _group_end(s, i + 1, "(", ")")
+            body = s[i + 3:j - 2] if s[j - 2:j] == "))" else s[i + 2:j - 1]
+            v = self.arith(body)
+            return j, str(v if v is not None else 0), (), ""
+        if s.startswith("$[", i):                         # the old form of $(( ))
+            j = _group_end(s, i + 1, "[", "]")
+            v = self.arith(s[i + 2:j - 1])
+            return j, str(v if v is not None else 0), (), ""
         if s.startswith("$(", i):
-            j, body = _balanced(s, i + 1, "(", ")")
-            o = self.subst(body)
+            j = _group_end(s, i + 1, "(", ")")
+            o = self.subst(s[i + 2:j - 1])
             return j, *o
         if s.startswith("${", i):
-            j = s.find("}", i)
-            j = n if j < 0 else j
+            j = _brace_end(s, i + 2)
             v, r, u = self.param(s[i + 2:j])
             return j + 1, v, r, u
         m = re.match(r"\$([A-Za-z_]\w*|[0-9@*#?$!])", s[i:])
@@ -1009,10 +1092,22 @@ class Interp:
         return txt, getattr(o, "recipe", ()), ""
 
     def param(self, spec: str) -> tuple[str, tuple, str]:  # noqa: C901, PLR0911
+        if spec.startswith("!"):                        # ${!#}: the last argument, $0 (the shell) when there is none
+            return ("bash" if spec == "!#" and "1" not in self.vars else ""), (), ""
+        a = re.match(r"^(#)?([A-Za-z_]\w*)\[(.*)\](.*)$", spec, re.S)
+        if a and isinstance(self.vars.get(a.group(2)), list):
+            items, idx = self.vars[a.group(2)], a.group(3).strip()
+            if idx in ("@", "*"):
+                return (str(len(items)) if a.group(1) else " ".join(map(str, items))), (), ""
+            k = self.arith(self.expand_text(idx))
+            v = items[k] if k is not None and -len(items) <= k < len(items) else ""
+            return (str(len(v)) if a.group(1) else v), (), ""
         m = re.match(r"^(#)?([A-Za-z_]\w*|[0-9@*#?$!])(.*)$", spec, re.S)
         if not m:
             return "", (), ""
         length, name, op = m.group(1), m.group(2), m.group(3)
+        if name in ("@", "*") and "1" not in self.vars:      # no arguments: nothing to work on, whatever the operation
+            return ("0" if length else ""), (), ""
         v = self.vars.get(name)
         if name in ("RANDOM", "$", "!"):
             v = "12345"
@@ -1060,6 +1155,10 @@ class Interp:
             return s, r, ""
         if op in ("^^", ",,"):
             return (s.upper() if op == "^^" else s.lower()), r, ""
+        if op in ("^", ","):
+            return ((s[:1].upper() if op == "^" else s[:1].lower()) + s[1:]), r, ""
+        if op in ("~~", "~"):
+            return (s.swapcase() if op == "~~" else s[:1].swapcase() + s[1:]), r, ""
         return s, r, ""
 
     def expand_text(self, s: str) -> str:
@@ -1109,6 +1208,7 @@ class Interp:
         def var(mm: re.Match) -> str:
             v = self.vars.get(mm.group(1), "0")
             return str(v) if str(v).lstrip("-").isdigit() else "0"
+        e = re.sub(r"\b(\d+)#([0-9A-Za-z@_]+)", _based, e)           # 16#ff, 36#z, 64#@
         x = re.sub(r"\$?\{?([A-Za-z_]\w*)\}?", var, e)
         x = re.sub(r"\b0[xX]([0-9a-fA-F]+)\b", lambda mm: str(int(mm.group(1), 16)), x)
         if not re.fullmatch(r"[\d\s+\-*/%()<>=!&|^~]*", x):
@@ -1148,7 +1248,19 @@ def _head_tail(it: Any, name: str, a: list[str], stdin: Any) -> Any:
 
 
 def _cut(a: list[str], stdin: bytes) -> Any:
-    """``cut -d X -f N`` on every line."""
+    """``cut -d X -f N`` on every line; ``cut -b`` / ``-c N-M``."""
+    rng = next((a[i + 1] for i, x in enumerate(a[:-1]) if x in ("-b", "-c")), None) or \
+        next((x[2:] for x in a if x[:2] in ("-b", "-c") and len(x) > 2), None)
+    if rng is not None:
+        m = re.fullmatch(r"(\d*)(-?)(\d*)", rng.strip())
+        if not m or not (m.group(1) or m.group(3)):
+            return None
+        lo = int(m.group(1) or 1)
+        hi = int(m.group(3)) if m.group(3) else (lo if not m.group(2) else None)
+        lines = [ln[lo - 1:hi] for ln in stdin.split(b"\n")]
+        if lines and lines[-1] == b"" and stdin.endswith(b"\n"):
+            lines = lines[:-1]
+        return _B(b"\n".join(lines) + b"\n", getattr(stdin, "recipe", ()) + (f"cut -b {rng}",))
     d = next((a[i + 1] for i, x in enumerate(a[:-1]) if x == "-d"), None) or \
         next((x[2:] for x in a if x.startswith("-d") and len(x) > 2), None)
     f = next((a[i + 1] for i, x in enumerate(a[:-1]) if x == "-f"), None) or \
@@ -1185,18 +1297,168 @@ def _latin_only(b: bytes) -> bool:
         return True
 
 
-def _mask_quotes(s: str) -> str:
-    out = list(s)
-    q = None
-    for i, c in enumerate(s):
-        if q is None and c in "'\"":
-            q = c
+class _OnlyArgs:
+    """``"$@"``, ``"${@…}"``: no word at all when there are no arguments."""
+
+    @staticmethod
+    def match(s: str, i: int) -> bool:
+        if s.startswith('"$@"', i):
+            return True
+        if not s.startswith('"${@', i):
+            return False
+        j = _brace_end(s, i + 3)
+        return s[j + 1:j + 2] == '"'
+
+
+_ONLY_ARGS = _OnlyArgs()
+
+
+def _based(m: re.Match) -> str:
+    """bash's base#digits: 0-9, a-z, A-Z, @, _ (letters of either case are 10-35 up to base 36)."""
+    base, digits = int(m.group(1)), m.group(2)
+    if not 2 <= base <= 64:
+        return "0"
+    v = 0
+    for c in digits:
+        d = (int(c) if c.isdigit() else ord(c.lower()) - 87 if base <= 36 and c.isalpha() else
+             ord(c) - 87 if c.islower() else ord(c) - 29 if c.isupper() else 62 if c == "@" else 63)
+        if d >= base:
+            return "0"
+        v = v * base + d
+    return str(v)
+
+
+def _brace_end(s: str, j: int) -> int:
+    """The ``}`` that closes the ``${`` opened before ``j`` (a nested one, an escaped brace)."""
+    depth, n = 1, len(s)
+    while j < n:
+        if s[j] == "\\":
+            j += 2
             continue
-        if q is not None:
+        if s.startswith("${", j):
+            depth += 1
+            j += 2
+            continue
+        if s[j] == "}":
+            depth -= 1
+            if not depth:
+                return j
+        j += 1
+    return n
+
+
+def _close_paren(s: str, i: int) -> int:
+    """The ``)`` that closes the ``(`` at ``i``, quotes and escaped ones skipped; 0 when there is none."""
+    depth, q, j = 0, None, i
+    while j < len(s):
+        c = s[j]
+        if q:
+            if c == "\\" and q == '"':
+                j += 2
+                continue
             if c == q:
                 q = None
+        elif c == "\\":
+            j += 2
+            continue
+        elif c in "'\"":
+            q = c
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if not depth:
+                return j
+        j += 1
+    return 0
+
+
+def _chunk_end(s: str, i: int) -> int:
+    """The end of the quoted string or expansion that starts at ``i`` ('…', "…", `…`, $'…', $( ), $(( )), ${ }, $[ ]),
+    with whatever is nested inside it."""
+    n = len(s)
+    c = s[i]
+    if s.startswith("$'", i):
+        k = i + 2
+        while k < n and s[k] != "'":
+            k += 2 if s[k] == "\\" else 1
+        return min(k + 1, n)
+    if c == "'":
+        k = s.find("'", i + 1)
+        return n if k < 0 else k + 1
+    if c in '"`':
+        k = i + 1
+        while k < n and s[k] != c:
+            if s[k] == "\\":
+                k += 2
+            elif c == '"' and (s[k] == "`" or s.startswith(("$(", "${", "$["), k)):
+                k = _chunk_end(s, k)
             else:
-                out[i] = "x"
+                k += 1
+        return min(k + 1, n)
+    if s.startswith("$(", i):
+        return _group_end(s, i + 1, "(", ")")
+    if s.startswith("$[", i):
+        return _group_end(s, i + 1, "[", "]")
+    if s.startswith("${", i):
+        return min(_brace_end(s, i + 2) + 1, n)
+    return i + 1
+
+
+def _group_end(s: str, i: int, op: str, cl: str) -> int:
+    """After the ``cl`` that closes the ``op`` at ``i``; quotes and expansions inside skipped whole."""
+    depth, k, n = 0, i, len(s)
+    while k < n:
+        c = s[k]
+        if c == "\\":
+            k += 2
+            continue
+        if c in "'\"`" or (c == "$" and k + 1 < n and s[k + 1] in "('{["):
+            k = _chunk_end(s, k)
+            continue
+        if c == op:
+            depth += 1
+        elif c == cl:
+            depth -= 1
+            if not depth:
+                return k + 1
+        k += 1
+    return n
+
+
+def _starts_chunk(s: str, i: int) -> bool:
+    return s[i] in "'\"`" or (s[i] == "$" and i + 1 < len(s) and s[i + 1] in "('{[")
+
+
+def _word_end(s: str, i: int) -> int:
+    """Where the shell word that starts at ``i`` ends (quotes, ``$( )``, ``${ }``, ``$'…'`` and escapes inside it)."""
+    n = len(s)
+    while i < n and s[i] not in " \t\n;|&<>":
+        if s[i] == "\\":
+            i += 2
+        elif _starts_chunk(s, i):
+            i = _chunk_end(s, i)
+        else:
+            i += 1
+    return min(i, n)
+
+
+def _mask_quotes(s: str) -> str:
+    """``s`` with what is inside quotes and expansions ($( ), ${ }, $[ ]) replaced by ``x``: what is left are the
+    shell's own operators (a ``>`` in ``${x/>/}`` is no redirection)."""
+    out = list(s)
+    i = 0
+    while i < len(s):
+        if s[i] == "\\":
+            i += 2
+            continue
+        if _starts_chunk(s, i):
+            j = _chunk_end(s, i)
+            for k in range(i + 1, min(j, len(s)) - 1):
+                out[k] = "x"
+            i = j
+            continue
+        i += 1
     return "".join(out)
 
 
@@ -1206,6 +1468,7 @@ def _split_ops(s: str) -> list[tuple[str, str]]:
     sep = ""
     q = None
     depth = 0
+    kw: list[tuple[str, int]] = []          # if / for / while / case open: their ; and && are theirs
     i = 0
     n = len(s)
     while i < n:
@@ -1220,10 +1483,10 @@ def _split_ops(s: str) -> list[tuple[str, str]]:
                 q = None
             i += 1
             continue
-        if c in "'\"`":
-            q = c
-            buf.append(c)
-            i += 1
+        if _starts_chunk(s, i):
+            j = _chunk_end(s, i)
+            buf.append(s[i:j])
+            i = j
             continue
         if c == "\\" and i + 1 < n:
             buf.append(s[i:i + 2])
@@ -1233,7 +1496,21 @@ def _split_ops(s: str) -> list[tuple[str, str]]:
             depth += 1
         elif (c == ")" or c == "}") and depth:
             depth -= 1
-        if depth == 0:
+            if c == "}" and kw and kw[-1][0] == "for{" and kw[-1][1] == depth:
+                kw.pop()                                  # for x in …; { …; }
+        if not buf or "".join(buf[-1:])[-1:] in " \t;&|(\n":
+            word = re.match(r"(for|while|until|select|if|case|do|done|fi|esac)(?=[\s;]|$)", s[i:i + 7])
+            if word:
+                k = word.group(1)
+                if k in ("for", "while", "until", "select", "if", "case"):
+                    kw.append(("loop" if k in ("for", "while", "until", "select") else k, depth))
+                elif k == "do" and kw and kw[-1][0] == "loop":
+                    kw[-1] = ("do", kw[-1][1])
+                elif kw and (k, kw[-1][0]) in (("done", "do"), ("done", "loop"), ("fi", "if"), ("esac", "case")):
+                    kw.pop()
+        if c == "{" and kw and kw[-1][0] == "loop" and kw[-1][1] == depth - 1:
+            kw[-1] = ("for{", depth - 1)
+        if depth == 0 and not kw:
             two = s[i:i + 2]
             if two in ("&&", "||"):
                 out.append(("".join(buf), sep))
@@ -1268,9 +1545,16 @@ def _split_pipe(s: str) -> list[str]:
                 i += 1
             i += 1
             continue
-        if c in "'\"`":
-            q = c
-        elif c == "(":
+        if c == "\\" and i + 1 < len(s):
+            buf.append(s[i:i + 2])
+            i += 2
+            continue
+        if _starts_chunk(s, i):
+            j = _chunk_end(s, i)
+            buf.append(s[i:j])
+            i = j
+            continue
+        if c == "(":
             depth += 1
         elif c == ")" and depth:
             depth -= 1
