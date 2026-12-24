@@ -487,6 +487,11 @@ def resolve(code: str, location: str = "autoit") -> Sinks:
         lines_of = _lines_of_statements(top, nums)
         it.run_top(body, lines_of if len(lines_of) == len(body) else body_lines)
         it.finish()
+        from . import au3_sealed
+        have = {bytes(x.data) for x in s.stages if isinstance(x.data, bytes)}
+        for data, recipe in au3_sealed.open_all(code):
+            if data not in have:
+                s.load(Value("bytes", data, recipe), "decrypts and runs in memory")
         errors.extend(it.errors)
         steps = it.total
     except (A.Unsupported, RecursionError) as exc:

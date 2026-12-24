@@ -11,10 +11,28 @@ a path on this machine.
 from __future__ import annotations
 
 import contextvars
+import re
 from pathlib import Path
 
 MAX_BYTES = 8 << 20
 PARENTS: contextvars.ContextVar[tuple[tuple[str, str], ...]] = contextvars.ContextVar("parents", default=())
+
+
+# the folder of the script when it came out of an archive or an installer: the files beside it are the ones it names
+FOLDER: contextvars.ContextVar[Path | None] = contextvars.ContextVar("folder", default=None)
+MAX_SIBLING = 48 << 20
+
+
+def sibling(path: str) -> bytes | None:
+    """The content of a file that came with the script, by its name (``..\\Bang.xlsm`` is ``Bang.xlsm``)."""
+    folder = FOLDER.get()
+    name = re.split(r"[\\/]", str(path).strip().strip('"'))[-1].lower()
+    if folder is None or not name or not folder.is_dir():
+        return None
+    for p in list(folder.iterdir())[:4000]:
+        if p.name.lower() == name and p.is_file() and not p.is_symlink() and p.stat().st_size <= MAX_SIBLING:
+            return p.read_bytes()
+    return None
 
 
 def path_of(i: int) -> str:

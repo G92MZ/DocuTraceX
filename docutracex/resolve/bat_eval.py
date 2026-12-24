@@ -111,6 +111,19 @@ def _strip_carets(s: str) -> str:
     return "".join(out)
 
 
+# ``mtq(Weekend(Cup(`` / ``RiSe Wrestling Scripts Decline``: words, and nothing that a command has (a path, an option, a dot)
+_FILLER = re.compile(r"[A-Za-z]+(?:[ (]+[A-Za-z]+)*[ (]*")
+_REAL = frozenset("""assoc attrib bitsadmin break bcdedit cacls call cd certutil chcp chdir chkdsk choice cipher cls cmd cmdkey color comp copy
+cscript curl date defrag del dir diskpart dism doskey driverquery echo endlocal erase exit expand explorer extrac fc find findstr for forfiles
+ftp ftype getmac goto gpresult gpupdate hostname icacls if ipconfig klist label logoff makecab md mkdir mklink mode more mountvol move mshta
+msiexec net netsh netstat nltest notepad nslookup pause ping popd powershell print prompt pushd pwsh qprocess query quser qwinsta rd recover reg
+regedit regini rem ren rename replace rmdir robocopy route rundll runas sc schtasks set setlocal setx sfc shift shutdown sort start subst
+systeminfo takeown tar taskkill tasklist telnet tftp time timeout title tracert tree tscon type ver verify vol vssadmin w32tm waitfor wbadmin
+wevtutil where whoami winget winrm winrs wmic wscript wusa xcopy""".split())
+_SET_BLANK = re.compile(r"(?i)\s*@?set\s+([^\s=\"/][^=\"]*)=([ \t]+)$")
+_BLOCK = re.compile(r"(?i)(?:^|[&|])\s*@?\(|\b(?:if|for|else|do)\b")
+
+
 def _balance(s: str) -> int:
     d = 0
     q = False
@@ -156,6 +169,8 @@ class Interp:
         self.errors: list[str] = []
         self.call_depth = 0
         self.ran: list[str] = []
+        self.filler = False
+        self.beside: dict[str, bytes | None] = {}
         self.lines: list[tuple[int, str]] = []
         self.labels: dict[str, int] = {}
 
@@ -163,6 +178,8 @@ class Interp:
     def load(self, code: str) -> None:
         code = code.replace("\r\n", "\n").replace("\r", "\n")
         raw = code.split("\n")
+        words = sum(1 for x in raw if _FILLER.fullmatch(x.strip()) and re.split(r"[ (]", x.strip(), maxsplit=1)[0].lower() not in _REAL)
+        self.filler = words >= 20 and words >= len(raw) // 5           # most of it is filler: those lines run nothing
         i = 0
         while i < len(raw):
             ln = i + 1
@@ -170,8 +187,9 @@ class Interp:
             while text.endswith("^") and not text.endswith("^^") and i + 1 < len(raw):
                 i += 1
                 text = text[:-1] + raw[i]
-            # a block: lines until the parentheses close
-            if _balance(self._code_part(text)) > 0:
+            # a block: lines until the parentheses close. In ``word(word(`` they open nothing: it is the name of a
+            # program that does not exist, the filler of a script that hides its commands among such lines
+            if _balance(self._code_part(text)) > 0 and _BLOCK.search(text):
                 parts = [text]
                 bal = _balance(self._code_part(text))
                 while bal > 0 and i + 1 < len(raw):
@@ -321,6 +339,8 @@ class Interp:
         if not t or t.startswith("::") or t.startswith(":"):
             return
         t = t.lstrip("@").strip()
+        if _SET_BLANK.match(text):
+            t = text.lstrip()
         if re.match(r"(?i)rem(\s|$)", t):
             return
         t = self.expand(t, args)
@@ -380,10 +400,16 @@ class Interp:
 
     def command(self, cmd: str, ln: int, args: list[str], capture: bool = False) -> Any:  # noqa: C901, PLR0911, PLR0912
         self.tick()
+        blank = _SET_BLANK.match(cmd)                 # ``set gap= ``: the blanks are the value
+        if blank:
+            self.env[self.expand(blank[1], args, delayed=True).strip().lower()] = blank[2]
+            return True
         cmd = cmd.strip()
         if not cmd:
             return True
         cmd = cmd.lstrip("@").strip()
+        if self.filler and _FILLER.fullmatch(cmd) and re.split(r"[ (]", cmd, maxsplit=1)[0].lower() not in _REAL:
+            return True
         # parenthesised group
         if cmd.startswith("(") and cmd.endswith(")"):
             out = []
@@ -422,7 +448,19 @@ class Interp:
             if out is None:
                 return True
         elif w == "set":
+            said = re.match(r'(?i)\s*/p\s+"?\s*=\s*"?(.*?)"?\s*$', rest)
+            if said and out_path:                       # set /p ="MZ" > x <nul : writes the two letters, with no line end
+                self.store(out_path, said[1].encode("latin-1", "replace"), append, (), "set /p")
+                return True
             self.set_(rest, ln, in_path)
+            return True
+        elif w in ("extrac32", "expand"):
+            self.cabinet(rest, ln)
+            return True
+        elif w == "findstr" and out_path and re.search(r"(?i)(?:^|\s)/v\b", rest):
+            kept = self.without_lines(rest)
+            if kept is not None:
+                self.store(out_path, kept, append, (), "findstr /v")
             return True
         elif w in ("setlocal", "endlocal", "title", "color", "cls", "chcp", "pause", "timeout", "ping", "mode",
                    "prompt", "verify", "rem", "pushd", "popd", "cd", "chdir", "md", "mkdir", "attrib", "taskkill",
@@ -848,9 +886,74 @@ class Interp:
         f = self.files.get(p)
         if f is None:
             from . import argv
-            return argv.text_of(path)          # the sample above this stage, named by an argument
+            text = argv.text_of(path)          # the sample above this stage, named by an argument
+            if text is not None:
+                return text
+            beside = self._beside(p)
+            return None if beside is None else beside.decode("latin-1")
         d = f["data"]
         return d if isinstance(d, str) else d.decode("latin-1")
+
+    def _beside(self, p: str) -> bytes | None:
+        """A file that came with the script (kept: a script reads each one once or twice)."""
+        name = re.split(r"[\\/]", p)[-1]
+        if name not in self.beside:
+            from . import argv
+            self.beside[name] = argv.sibling(name)
+        return self.beside[name]
+
+    def _bytes(self, path: str) -> bytes | None:
+        """The content of a file as it is: one the script wrote (by its name too, after a ``cd``), or one beside it."""
+        p = self.norm(path)
+        f = self.files.get(p) or next((x for k, x in self.files.items() if re.split(r"[\\/]", k)[-1] == re.split(r"[\\/]", p)[-1]), None)
+        if f is not None:
+            return f["data"].encode("latin-1", "replace") if isinstance(f["data"], str) else f["data"]
+        got = self._beside(p)
+        if got is None:
+            text = self.read(path)
+            return None if text is None else text.encode("latin-1", "replace")
+        return got
+
+    def _place(self, path: str) -> str:
+        """The name of the file it already wrote that this one is (``8061\\x.pif`` is ``x.pif`` after ``cd 8061``)."""
+        p = self.norm(path)
+        base = re.split(r"[\\/]", p)[-1]
+        return p if p in self.files else next((k for k in self.files if re.split(r"[\\/]", k)[-1] == base), p)
+
+    def cabinet(self, rest: str, ln: int) -> None:
+        """``extrac32 /y x.cab *.*`` / ``expand x.cab -F:* .``: the files of a cabinet that came with the script."""
+        for a in self._args(re.sub(r"(?i)(?:^|\s)[/-][a-z]\b(?::\S*)?", " ", rest))[:1]:
+            raw = self._bytes(a.strip('"'))
+            at = raw.find(b"MSCF") if raw else -1
+            if raw is None or at < 0:
+                continue
+            import tempfile
+            from pathlib import Path
+
+            from ..unlock import _cab_extract
+            with tempfile.TemporaryDirectory() as tmp:
+                src = Path(tmp) / "a.cab"
+                src.write_bytes(raw[at:])
+                try:
+                    got = _cab_extract(src, Path(tmp) / "out", None)
+                except Exception as exc:  # noqa: BLE001 - a damaged one: said, and the rest goes on
+                    self.errors.append(f"line {ln}: cabinet: {exc}"[:200])
+                    continue
+                for e in got:
+                    if e.get("file"):
+                        self.beside[re.split(r"[\\/]", str(e["name"]))[-1].lower()] = Path(e["file"]).read_bytes()
+            self.sinks.step(ln, "opens a cabinet", Value("str", a))
+
+    def without_lines(self, rest: str) -> bytes | None:
+        """``findstr /V "mark" file``: the file without the lines that have the mark (the usual way to keep a program in a
+        text file whose first line is not its own)."""
+        m = re.search(r"""(?i)/v\b(?:\s+/[a-z](?::\S*)?)*\s+(?:/c:)?("[^"]*"|\S+)\s+("[^"]+"|\S+)\s*$""", rest)
+        raw = self._bytes(m[2].strip('"')) if m else None
+        if raw is None:
+            return None
+        quoted = m[1].strip('"')
+        marks = [x.encode("latin-1", "replace") for x in ([quoted] if "/c:" in rest.lower() else quoted.split()) if x]
+        return b"\n".join(x for x in raw.split(b"\n") if not any(k in x for k in marks))
 
     def _rec(self, path: str) -> tuple[str, ...]:
         p = self.norm(path)
@@ -860,7 +963,7 @@ class Interp:
         return tuple(f["recipe"]) if f else ()
 
     def store(self, path: str, data: str | bytes, append: bool, recipe: tuple[str, ...], how: str) -> None:
-        p = self.norm(path)
+        p = self._place(path) if append else self.norm(path)
         f = self.files.get(p)
         if f is None or not append:
             f = self.files[p] = {"path": path.strip().strip('"'), "data": "" if isinstance(data, str) else b"",
@@ -884,12 +987,23 @@ class Interp:
             return
         srcs = [s.strip('"') for s in "".join(p[:-1]).split("+")] if "+" in "".join(p[:-1]) else [p[0].strip('"')]
         dst = p[-1].strip('"')
-        datas = [self.read(s) for s in srcs]
-        if any(d is None for d in datas):
-            return
-        data = "".join(datas)                   # type: ignore[arg-type]
+        srcs = [s for s in srcs if s]
+        if len(srcs) > 1 or any(self.norm(s) not in self.files and self._beside(self.norm(s)) is not None for s in srcs):
+            parts = [self._bytes(s) for s in srcs]             # pieces: joined as they are
+            if any(d is None for d in parts):
+                self.errors.append(f"copy: {next(s for s, d in zip(srcs, parts) if d is None)[:60]} is not among the files that came with it")
+                return
+            raw = b"".join(parts)                              # type: ignore[arg-type]
+            if len(raw) > MAX_FILE:
+                raise Limit("file size")
+            data: str | bytes = raw if any(b in raw[:4096] for b in range(9)) or len(raw) > 1 << 20 else raw.decode("latin-1")
+        else:
+            datas = [self.read(s) for s in srcs]
+            if any(d is None for d in datas):
+                return
+            data = "".join(datas)                   # type: ignore[arg-type]
         recipe = self._rec(srcs[0]) + ((f"copy /b {'+'.join(srcs)}",) if len(srcs) > 1 else ())
-        self.files[self.norm(dst)] = {"path": dst, "data": data, "recipe": recipe, "lines": 1}
+        self.files[self._place(dst)] = {"path": dst, "data": data, "recipe": recipe, "lines": 1}
         if w == "move":
             for s in srcs:
                 self.files.pop(self.norm(s), None)
@@ -960,7 +1074,7 @@ class Interp:
             return
         for p, f in self.files.items():
             name = p.rsplit("\\", 1)[-1]
-            if p in cmd.lower() or (name and re.search(rf"(?i)(^|[\s\\\"]){re.escape(name)}($|[\s\"])", cmd)):
+            if (len(p) > 3 and p in cmd.lower()) or (name and re.search(rf"(?i)(^|[\s\\\"]){re.escape(name)}($|[\s\"])", cmd)):
                 f["run"] = cmd.strip()[:200]
                 self.sinks.step(ln, f"runs {f['path']}", Value("str", cmd[:200]))
                 return

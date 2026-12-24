@@ -112,6 +112,11 @@ def analyze(original: Path, extracted_dir: Path, modules: dict[str, Any] | None 
             script["decoded_stages"] = resolved["stages"]
             script["resolution"] = resolved["summary"]
             res["findings"].extend(resolved["findings"])
+            joined = [s for s in resolved["stages"] if any(str(r).startswith("copy /b") and str(r).count("+") >= 3 for r in s.get("recipe") or [])]
+            if joined:
+                res["findings"].append(_finding("bat_joins_pieces", "high", f"[{it['origin']}] puts together, from pieces that came with it, "
+                                                "what it then runs (copy /b a+b+c): the way a program is taken past a scanner that looks at each file", loc,
+                                                "\n".join(str(r) for s in joined for r in s.get("recipe") or [])))
         res["scripts"].append(script)
 
         by_rule: dict[str, list[dict[str, Any]]] = {}

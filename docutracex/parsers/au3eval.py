@@ -739,6 +739,8 @@ class _Run:
         if name == "execute":
             src = _strv(args[0]) if args else ""
             return self.eval(_expr(src), {})
+        if name == "call" and args:                 # Call("StringSplit", …): the function by its name
+            return self.call(_strv(args[0]).strip().lower(), list(args[1:]))
         f = self.funcs.get(name)
         if f is None or f[2] is not None:
             raise Unsupported(f"function {name}")

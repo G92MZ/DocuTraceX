@@ -98,7 +98,7 @@ def _a3x(path: str | None) -> bool:
         return False
     try:
         with open(path, "rb") as fh:
-            head = fh.read(24)
+            head = fh.read(64 * 1024)
     except OSError:
         return False
     from .parsers.autoit import is_a3x

@@ -1237,7 +1237,7 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
     try:
         from .parsers import autoit
         with original.open("rb") as fh:
-            a3x_head = fh.read(24)
+            a3x_head = fh.read(autoit.HEAD)
         if autoit.is_a3x(a3x_head):
             ares = run("autoit: compiled script (.a3x) · AutoIt-Ripper",
                        lambda: autoit.analyze(original, paths.extracted_dir / "autoit", original.name))

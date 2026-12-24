@@ -743,14 +743,14 @@ def _unpack_upx(path: Path, out: Path) -> dict[str, Any]:
 
 
 def _unpack_autoit(path: Path, out: Path) -> dict[str, Any]:
-    """AutoIt-Ripper: the portable Python's when it has it, else the copy bundled with
-    DocuTraceX (docutracex/vendor, MIT), run with this interpreter — always in a child process."""
+    """AutoIt-Ripper: the copy bundled with DocuTraceX (docutracex/vendor, MIT), run with this interpreter in a child
+    process — it reads the numbers of the script as signed, which the published one does not. The portable Python's is
+    only tried when that one recovers nothing."""
     out.mkdir(parents=True, exist_ok=True)
-    if _has_module("autoit_ripper"):
+    runner = Path(__file__).resolve().parent.parent / "vendor" / "run_autoit_ripper.py"
+    r = _run([sys.executable, "-I", str(runner), str(path), str(out)], UNPACK_TIMEOUT)
+    if not any(out.iterdir()) and not r.get("timed_out") and _has_module("autoit_ripper"):
         r = _run([str(_portable()), "-m", "autoit_ripper.cli", str(path), str(out)], UNPACK_TIMEOUT)
-    else:
-        runner = Path(__file__).resolve().parent.parent / "vendor" / "run_autoit_ripper.py"
-        r = _run([sys.executable, "-I", str(runner), str(path), str(out)], UNPACK_TIMEOUT)
     rec = {"tool": "autoit-ripper", "duration_s": r["duration_s"]}
     if any(out.iterdir()):
         return {**rec, "status": "ok", "detail": "AutoIt script recovered"}
@@ -912,6 +912,34 @@ def _unpack_inno(path: Path, out: Path) -> dict[str, Any]:
     return res
 
 
+def _inner_archive(path: Path) -> tuple[bytes, str] | None:
+    """(archive, extension) that a self-extracting program carries after its sections: a 7z of the size its header says, a RAR."""
+    try:
+        import pefile
+        blob = path.read_bytes()
+        at = _overlay_offset(pefile.PE(data=blob, fast_load=True))
+    except Exception:  # noqa: BLE001
+        return None
+    if at is None:
+        return None
+    i = _sfx7z_offset(blob, at)
+    if i is not None:
+        off, size = struct.unpack("<QQ", blob[i + 12:i + 28])
+        return blob[i:i + 32 + off + size], ".7z"
+    i = blob.find(b"Rar!\x1a\x07", at)
+    return (blob[i:], ".rar") if i >= 0 else None
+
+
+def sfx_commands(blob: bytes, start: int) -> list[str]:
+    """What a self-extracting file runs after it extracts: ``RunProgram`` / ``ExecuteFile`` of 7-Zip's configuration, ``Setup`` of WinRAR's."""
+    out = []
+    m = re.search(rb";!@Install@!UTF-8!(.{0,8192}?);!@InstallEnd@!", blob[start:start + (1 << 20)], re.S)
+    if m:
+        out = [f"{a.decode()}={v.decode('utf-8', 'replace')}".replace("\\\\", "\\")
+               for a, v in re.findall(rb"(?im)^\s*(RunProgram|ExecuteFile|ExecuteParameters|AutoInstall\w*|Delete)\s*=\s*\"((?:[^\"\\]|\\.)*)\"", m[1])]
+    return out[:20]
+
+
 def _unpack_7z(path: Path, out: Path, label: str) -> dict[str, Any]:
     exe = sevenzip_exe()
     if exe is None:
@@ -924,6 +952,18 @@ def _unpack_7z(path: Path, out: Path, label: str) -> dict[str, Any]:
         return {**rec, "status": "ok", "detail": f"{label} extracted"}
     if r.get("timed_out"):
         return {**rec, "status": "timeout", "detail": f"7z timed out after {UNPACK_TIMEOUT}s"}
+    inner = _inner_archive(path)            # what follows it (a signature, padding) or a rewritten stub: the archive alone
+    if inner:
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix=inner[1], delete=False) as fh:
+            fh.write(inner[0])
+        try:
+            r = _run([str(exe), "x", "-y", "-p-", f"-o{out}", fh.name], UNPACK_TIMEOUT)
+        finally:
+            Path(fh.name).unlink(missing_ok=True)
+        rec["duration_s"] = round((rec.get("duration_s") or 0) + (r["duration_s"] or 0), 3)
+        if any(p.is_file() for p in out.rglob("*")):
+            return {**rec, "status": "ok", "detail": f"{label} extracted (its archive, cut out of the program)"}
     err = (r.get("err") or r.get("error") or "").strip()[-300:]
     return {**rec, "status": "error", "detail": f"7z could not extract: {err}"}
 
@@ -1300,6 +1340,8 @@ def process(path: Path, blob: bytes, pe: Any | None, out_dir: Path | None,
         log.warning("unpack %s on %s: %s — %s", h["family"], path.name,
                     res.get("status"), res.get("detail"))
     rec["attempts"] = [{k: v for k, v in a.items()} for a in attempts]
+    if any(h["family"] == "sfx7z" for h in rec["detected"]):
+        rec["runs"] = sfx_commands(blob, _overlay_offset(pe) or 0)
     if rec["status"] != "unpacked" and attempts:
         st = {a.get("status") for a in attempts}
         rec["status"] = ("not_provisioned" if st == {"not_provisioned"} else
@@ -1318,6 +1360,8 @@ def _add_findings(rec: dict[str, Any]) -> None:
                   "detail": detail + (f" · {attack}" if attack else ""),
                   "location": "unpack", "evidence": ev[:2000]})
 
+    if rec.get("runs"):
+        add("sfx_runs", "low", "self-extracting file: once extracted it runs " + "; ".join(rec["runs"])[:300], "\n".join(rec["runs"]), "T1204.002")
     installer_only = all(h["family"] in INSTALLERS for h in rec["detected"])
     if rec["status"] == "unpacked":
         n = rec.get("files_total", len(rec["files"]))

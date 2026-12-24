@@ -237,6 +237,20 @@ def _python_source(path: Path, head: bytes) -> bool:
     return len(_PY_STMT.findall(data)) >= 4 and b"<html" not in data[:4096].lower()
 
 
+def _looks_office(path: Path) -> bool:
+    """Is a file named as an Office one something that Office opens? Installers name so the pieces of a program and the
+    script that joins them. (A page, an RTF or an e-mail under such a name are opened too, and stay as they were.)"""
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(4096)
+    except OSError:
+        return True
+    if not head or b"PK" in head[:64] or b"\xd0\xcf\x11\xe0" in head[:600] or head[:2] in (b"\x09\x08", b"\x09\x04", b"\x09\x02"):
+        return True
+    text = head.lstrip(b"\xef\xbb\xbf\xff\xfe \t\r\n").lower()
+    return text[:5] in (b"{\\rtf", b"<?xml", b"<html", b"<!doc", b"mime-") or text[:4] == b"{\\rt" or b"<html" in text or b"mime-version" in text
+
+
 def _kind(path: Path, name: str) -> str:
     """Decide how to analyze a child: by extension, then by content sniff. A script
     extension on binary content (a compiled AutoIt blob called .au3, a PE called .py)
@@ -252,13 +266,13 @@ def _kind(path: Path, name: str) -> str:
         if head24.lstrip(b"\xef\xbb\xbf")[:4] == b"{\\rt":
             return "rtf"  # Word opens RTF whatever the extension (.doc that is RTF)
         from .parsers import autoit
-        if autoit.is_a3x(head24):
+        if autoit.is_a3x(head64k):
             return "autoit"  # a compiled AutoIt script (.a3x) under any name
     except OSError:
         pass
-    if ext in _OOXML_EXT:
+    if ext in _OOXML_EXT and _looks_office(path):
         return "ooxml"
-    if ext in _OLE_EXT:
+    if ext in _OLE_EXT and _looks_office(path):
         return "ole"
     if ext == ".pdf":
         return "pdf"
@@ -697,10 +711,12 @@ def _scan_node(abs_path: Path, name: str, paths: CasePaths, depth: int, chain: s
         if not node.get("disguised"):            # binary content: not code, whatever its name says
             from .resolve import argv
             tok = argv.PARENTS.set(argv.from_dir(paths.original_dir))   # what its arguments may name
+            here = argv.FOLDER.set(abs_path.parent)                      # and the files that came with it
             try:
                 _scan_code_languages(abs_path, paths, node, this_chain, mods, add_findings, timed)
             finally:
                 argv.PARENTS.reset(tok)
+                argv.FOLDER.reset(here)
     except Exception as exc:  # noqa: BLE001
         node.setdefault("code_error", str(exc))
 
@@ -987,7 +1003,7 @@ def _content_languages(abs_path: Path, node: dict[str, Any]) -> tuple[list[str],
     """(languages, text) of a text child named so its language is not said (``.txt``, no extension)
     whose content is a script; None otherwise."""
     claimed = _EXT_LANGUAGE.get(abs_path.suffix.lower())
-    if not claimed and (node.get("kind") != "other" or abs_path.suffix.lower() not in _TEXTY_EXT):
+    if not claimed and (node.get("kind") != "other" or abs_path.suffix.lower() not in _TEXTY_EXT | _OOXML_EXT | set(_OLE_EXT)):
         return None
     try:
         from .analyze import _read_reasonable_text

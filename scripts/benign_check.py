@@ -23,6 +23,7 @@ import os
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -95,7 +96,7 @@ def download(sources: dict[str, Any], folder: Path, only: set[str]) -> dict[str,
         data = _get(url)
         got = _members(_checked(data, by_url[url], url), {w[1] for w in want}) if want[0][1] else {"": data}
         for fid, member, sha in want:
-            tmp = folder / f"{sha}.part"
+            tmp = folder / f"{sha}.{threading.get_ident()}.part"        # two addresses can bring the same file at once
             tmp.write_bytes(_checked(got[member], sha, fid))
             tmp.replace(folder / sha)
     with cf.ThreadPoolExecutor(8) as ex:
