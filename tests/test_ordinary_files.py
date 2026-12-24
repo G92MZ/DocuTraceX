@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import importlib
 import io
+import sys
 import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -53,6 +55,7 @@ def test_a_download_that_is_run_is_high(lang: str, code: str) -> None:
 
 
 def test_the_installer_sample() -> None:
+    sys.path.insert(0, str(Path(__file__).parent))
     from test_js_techniques import _ms
 
     from docutracex.resolve import js_eval
