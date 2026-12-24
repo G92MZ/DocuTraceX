@@ -17,6 +17,12 @@ import pytest
 
 from docutracex.c2 import cobalt, cobalt_dissect
 
+
+@pytest.fixture(autouse=True)
+def _no_quick_test(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tools are stubs here and the files carry nothing: do not skip them (tests/test_cobalt_quick.py)."""
+    monkeypatch.setenv("DOCUTRACEX_CS_QUICK", "0")
+
 HOST = "198.51.100.7"
 FOUND = {"status": "found", "lib": "1.3.0", "domains": [HOST], "uris": ["/jquery-3.3.1.min.js"],
          "submit_uri": "/jquery-3.3.2.min.js", "port": 443, "protocol": "https", "watermark": 12345678,

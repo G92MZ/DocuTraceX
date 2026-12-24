@@ -82,3 +82,15 @@ def test_proxy_payload_end_to_end(client) -> None:  # noqa: ANN001,F811
     tree = json.loads((res / "nested.json").read_text())["tree"]
     recipes = [" → ".join(n.get("recipe") or []) for n in tree]
     assert any(r.startswith("ConfuserEx constants (CIL emulation) → base64 → 3des-cbc") for r in recipes), recipes
+
+
+def test_a_method_that_never_ends_is_not_asked_once_per_call_site(monkeypatch) -> None:  # noqa: ANN001
+    asked: list[int] = []
+
+    def stuck(self, rid, args, depth):  # noqa: ANN001, ANN202
+        asked.append(rid)
+        raise cilemu.EmuError("step budget @ method #7 IL_0000")
+    monkeypatch.setattr(cilemu.Emu, "call_def", stuck)
+    monkeypatch.setattr(cilemu, "_sites", lambda emu: {9: [(1, n) for n in range(500)]})
+    cilemu.confuser_strings(_ms().dotnet_confuser_mutated_dll())
+    assert asked.count(9) <= cilemu.MAX_ENDLESS + 2

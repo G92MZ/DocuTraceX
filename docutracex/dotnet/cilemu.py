@@ -36,6 +36,7 @@ MAX_ARRAY = 32 * 1024 * 1024
 MAX_GETTER_STEPS = 300_000
 MAX_INIT_STEPS = 3_000_000      # a class initializer (it may decode a resource table the first time)
 MAX_SITES = 3000
+MAX_ENDLESS = 4
 
 
 class EmuError(Exception):
@@ -429,6 +430,7 @@ class Emu:
         self.pe_blobs: list[tuple[bytes, str]] = []
         self._targets: dict[tuple[int, int], tuple[str, Any]] = {}
         self.max_seconds = MAX_SECONDS
+        self.endless: dict[int, int] = {}        # method -> times it used up the steps of the call (confuser_strings)
         self.t = pe.net.mdtables
         self.us = pe.net.user_strings
         self._one_name_each()
@@ -962,6 +964,8 @@ class Emu:
         insns, idx, nargs, void = b
         if insns is None:
             return self.runtime_method(rid, args, depth)
+        if self.endless.get(rid, 0) > MAX_ENDLESS:
+            raise EmuError(f"never ends @ method #{rid} IL_0000")       # what its steps would show, a while later
         if not hasattr(self, "_call_cctor"):
             self.ensure_type_init(-1)
         c = self._call_cctor.get(rid)
@@ -3338,9 +3342,12 @@ def confuser_strings(data: bytes) -> dict[str, Any] | None:
         tried: set[tuple[int, int]] = set()
         for g, ss in getters.items():
             warm = False
+            endless = 0                          # calls in a row that used up their steps, the long first one included
             for caller, ident in ss[:MAX_SITES]:
                 if (g, ident) in tried:
                     continue
+                if endless > MAX_ENDLESS:        # not a decoder: it waits for something that is not here
+                    break
                 tried.add((g, ident))
                 v = None
                 # the first call may build the getter's pool (a type initializer decoding a large array):
@@ -3349,9 +3356,11 @@ def confuser_strings(data: bytes) -> dict[str, Any] | None:
                     emu.steps, emu.limit, emu.t0 = 0, budget, time.monotonic()
                     try:
                         v = emu.call_def(g, list(ident) if isinstance(ident, tuple) else [ident], 0)
+                        endless = 0
                         break
-                    except (EmuError, _Stop, Exception):  # noqa: BLE001
+                    except (EmuError, _Stop, Exception) as exc:  # noqa: BLE001
                         v = None
+                        endless = endless + 1 if "budget" in str(exc) else 0
                 warm = True
                 if isinstance(v, str) and v:
                     keep(caller, g, ident, v)
@@ -3388,8 +3397,10 @@ def confuser_strings(data: bytes) -> dict[str, Any] | None:
                 args[0] = Obj(emu.owners.get(rid, "?").split("::")[0])
             try:
                 emu.call_def(rid, args, 0)
-            except (EmuError, _Stop, Exception):  # noqa: BLE001
-                pass
+            except (EmuError, _Stop, Exception) as exc:  # noqa: BLE001
+                if stuck := re.search(r"step budget @ method #(\d+)", str(exc)):
+                    n = int(stuck[1])
+                    emu.endless[n] = emu.endless.get(n, 0) + 1
             if emu.big_reads > reads and m.Flags.mdStatic and b[2] <= 1 and len(readers) < 6:
                 readers.append(rid)                 # reads a large resource: where a payload may be opened
             for caller, g, ident, v in emu.capture:

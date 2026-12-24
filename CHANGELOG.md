@@ -1,3 +1,12 @@
+## 1.477.0 — 2026-12-24 (#604)
+
+**Installers and large .NET programs are analysed much faster**
+
+- An installer that brings hundreds of programs no longer starts the Cobalt Strike tools and the signature reader again for each one: a real one went from 6 minutes to 40 seconds, with the same results.
+- Large .NET programs do not wait any more for a method that never ends.
+- Fewer false warnings: Windows' own `api-ms-win-…` files are not proxy DLLs or renamed programs, and a list of words is not read as a script.
+- The signature of a program names who signed it, not the first certificate in it.
+
 ## 1.476.0 — 2026-12-24 (#603)
 
 **Programs that an installer brings in pieces are put together and opened**

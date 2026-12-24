@@ -30,6 +30,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .. import keepalive
 from ..config import tmo
 from ..logging_config import get_logger
 
@@ -221,7 +222,9 @@ def _pe_findings(info: dict[str, Any], loc: str) -> list[dict[str, Any]]:
                               loc, f"{p['path']} guid={p.get('guid', '')} age={p.get('age', '')}"))
     chk = info.get("signature_check")
     if info.get("signatures"):
-        subj = ((info["signatures"][0].get("certificates") or [{}])[0]).get("subject", "")
+        sig = info["signatures"][0]              # who signed it: the certificates come in any order, the root one too
+        subj = (next((x.get("subject") for x in sig.get("signers") or [] if x.get("subject")), "")
+                or ((sig.get("certificates") or [{}])[0]).get("subject", ""))
         if chk and chk != "OK":
             f.append(_finding("lief_signature_invalid", "high",
                               f"Authenticode signature does NOT verify ({chk}) — tampered, or a copied/"
@@ -260,7 +263,9 @@ def _pe_findings(info: dict[str, Any], loc: str) -> list[dict[str, Any]]:
         # Windows' own API sets forward too. A proxy hands (nearly) all its functions to one library, often a renamed copy
         to = [re.split(r"\.(?=[^.\\/]*$)", str(e["forward"]))[0].lower() for e in fwd]
         real = [t for t in to if not t.startswith(("api-ms-", "ext-ms-", "ntdll", "kernelbase", "kernel32"))]
-        proxy = len(real) >= 5 and len(set(real)) == 1 and len(real) >= 0.6 * len(info["exports"])
+        # (without an entry point nothing of it runs when it is loaded: the api-ms-win-crt-… files every installer brings)
+        proxy = (len(real) >= 5 and len(set(real)) == 1 and len(real) >= 0.6 * len(info["exports"])
+                 and int(info.get("entrypoint") or "0x1", 16) != 0)
         f.append(_finding("lief_forwarded_exports", "high" if proxy else "low",
                           (f"{len(fwd)} of its {len(info['exports'])} functions are handed to '{real[0]}': a proxy DLL (side-loading)" if proxy
                            else f"{len(fwd)} forwarded export(s)") + ": " + ", ".join(e["forward"] for e in fwd[:4]), loc, "", "T1574.001"))
@@ -399,6 +404,34 @@ def parse(path: Path) -> dict[str, Any]:
     return info
 
 
+def _kept(path: Path) -> dict[str, Any] | None:
+    """``parse`` in the process kept between files; None when it broke on this one."""
+    try:
+        out = keepalive.ask("docutracex.parsers.lief_info", str(path), TIMEOUT)
+    except TimeoutError:
+        return {"status": "timeout", "detail": f"LIEF timed out after {TIMEOUT}s"}
+    except (keepalive.Failed, OSError):
+        return None
+    return out if isinstance(out, dict) else None
+
+
+def _alone(path: Path, rel: str) -> dict[str, Any]:
+    try:
+        r = subprocess.run([sys.executable, "-m", "docutracex.parsers.lief_info", str(path)],
+                           capture_output=True, text=True, timeout=TIMEOUT,
+                           cwd=str(Path(__file__).resolve().parents[2]))
+    except subprocess.TimeoutExpired:
+        return {"status": "timeout", "detail": f"LIEF timed out after {TIMEOUT}s"}
+    if r.returncode != 0 or not r.stdout.strip():
+        err = (r.stderr or "").strip().splitlines()[-1:] or [f"exit {r.returncode}"]
+        log.warning("LIEF failed on %s: %s", rel, err[0])
+        return {"status": "error", "detail": f"LIEF failed: {err[0][:300]}"}
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        return {"status": "error", "detail": "LIEF output is not JSON"}
+
+
 def analyze(path: Path, rel: str) -> dict[str, Any]:
     """Run LIEF on ``path`` in a child process. Returns the info record with a
     ``findings`` list and a ``status`` (ok / not_installed / timeout / error)."""
@@ -409,20 +442,9 @@ def analyze(path: Path, rel: str) -> dict[str, Any]:
             return {"status": "not_installed", "detail": "LIEF not installed (pip install lief)", "findings": []}
     except Exception:  # noqa: BLE001
         pass
-    try:
-        r = subprocess.run([sys.executable, "-m", "docutracex.parsers.lief_info", str(path)],
-                           capture_output=True, text=True, timeout=TIMEOUT,
-                           cwd=str(Path(__file__).resolve().parents[2]))
-    except subprocess.TimeoutExpired:
-        return {"status": "timeout", "detail": f"LIEF timed out after {TIMEOUT}s", "findings": []}
-    if r.returncode != 0 or not r.stdout.strip():
-        err = (r.stderr or "").strip().splitlines()[-1:] or [f"exit {r.returncode}"]
-        log.warning("LIEF failed on %s: %s", rel, err[0])
-        return {"status": "error", "detail": f"LIEF failed: {err[0][:300]}", "findings": []}
-    try:
-        info = json.loads(r.stdout)
-    except ValueError:
-        return {"status": "error", "detail": "LIEF output is not JSON", "findings": []}
+    info = _kept(path)
+    if info is None:                     # it ended: once more in a process of its own, which can say why
+        info = _alone(path, rel)
     if info.get("status") != "ok":
         info["findings"] = []
         return info
@@ -463,9 +485,15 @@ def analyze(path: Path, rel: str) -> dict[str, Any]:
     return info
 
 
-if __name__ == "__main__":
+def _answer(path: str) -> dict[str, Any]:
     try:
-        res = parse(Path(sys.argv[1]))
+        return parse(Path(path))
     except Exception as exc:  # noqa: BLE001
-        res = {"status": "error", "detail": f"{type(exc).__name__}: {exc}"[:400]}
-    sys.stdout.write(json.dumps(res, default=str))
+        return {"status": "error", "detail": f"{type(exc).__name__}: {exc}"[:400]}
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--serve"]:
+        keepalive.serve(_answer)
+    else:
+        sys.stdout.write(json.dumps(_answer(sys.argv[1]), default=str))

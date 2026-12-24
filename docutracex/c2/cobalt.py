@@ -936,7 +936,12 @@ def _extract(path: Path, data: bytes) -> dict[str, Any] | None:
     ind = indicators(data)
     if not (prefilter(data) or _is_pe(data) or deep_candidate(data) or ind or _block_api_head(data)):
         return None
-    from . import cobalt_dissect
+    from . import cobalt_dissect, cobalt_quick
+
+    # both tools start a process (1768.py up to four): not for an object without any of the marks they look for
+    if (not ind and not prefilter(data) and not _block_api_head(data) and os.environ.get("DOCUTRACEX_CS_QUICK", "1") != "0"
+            and not cobalt_quick.possible(data)):
+        return None
 
     # dissect first: when it already has the configuration, 1768.py runs once
     # (no -x / -e retries) — it still gives its own view to compare

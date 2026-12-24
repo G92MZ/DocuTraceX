@@ -141,8 +141,17 @@ def scores(text: str) -> dict[str, int]:
     return out
 
 
+def word_list(text: str) -> bool:
+    """A dictionary (one word on each line, and no line of code): every keyword of a language is in it."""
+    lines = text.splitlines()
+    return (len(lines) >= 200 and not re.search(r"[(){}=;$]", text)
+            and sum(1 for ln in lines if len(ln.split()) <= 1 and len(ln) <= 40) >= 0.95 * len(lines))
+
+
 def languages(text: str) -> list[str]:
     """The languages ``text`` is written in, best first; ``[]`` when none stands out."""
+    if word_list(text):
+        return []
     sc = scores(text)
     if not sc:
         return []
