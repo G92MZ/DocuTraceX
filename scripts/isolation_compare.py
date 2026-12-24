@@ -2,6 +2,7 @@
 """Does the isolated analysis (Windows AppContainer) see the same as the normal one?
 
     python scripts/isolation_compare.py [folder | archive.zip] [--limit N] [--out report.md]
+    python scripts/isolation_compare.py --page        # what the web service reads by itself (docutracex/aside.py)
 
 Every file is analysed twice, in throw-away cases: as always, and in its container. Then the two are compared: findings,
 IOCs, extracted files, the state of every step and of every tool. Without an argument, the samples of the repository.
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -25,6 +27,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+_CODE = re.compile(r"sample_(go_code\.exe|dotnet_decompile\.exe|dotnet_obfuscated_names\.exe|dotnet_stealer\.exe|\w*(floss|crypto|loader)\w*\.(exe|dll))$")   # enough of them
 _SKIP = re.compile(r"(?i)duration|elapsed|seconds|_utc$|^t$|_s$|time|cached|^pid$|memory|peak")
 
 
@@ -164,6 +167,135 @@ def fixed(folder: Path) -> list[Path]:
     return out
 
 
+def _data(v: Any, root: Path) -> Any:
+    """A result with every file and block of bytes told by its size and checksum."""
+    import zlib
+    if isinstance(v, Path):
+        return ["file", _data(v.read_bytes(), root) if v.is_file() else v.name]
+    if isinstance(v, (bytes, bytearray)):
+        return ["bytes", len(v), zlib.crc32(v)]
+    if isinstance(v, dict):
+        return {str(k): _data(x, root) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_data(x, root) for x in v]
+    return _clean(v, root) if isinstance(v, str) else v
+
+
+def _page_checks(name: str, data: bytes, root: Path, f: Path) -> list[tuple[str, Any]]:
+    """What the page asks for about this file: (name, function without arguments)."""
+    from docutracex import cases, hexview, unwrap
+    from docutracex.dynamic import msirun, runs, setnames
+    short, n = Path(name).name, len(data)
+    out: list[tuple[str, Any]] = [
+        ("identify", lambda: cases._identify(f, f.suffix.lower(), root)),
+        ("hex structures", lambda: hexview.structures(f)),
+        ("hex decode", lambda: hexview.decode_preview(f, 0, min(n, 65536), "xor 0x41|reverse")),
+        ("sample bag", lambda: unwrap.sample_bag(f))]
+    if data[:4] in (b"PK\3\4", b"Rar!", b"7z\xbc\xaf"):
+        def opened() -> Any:
+            import shutil
+            work = Path(tempfile.mkdtemp(prefix="dtx-unwrap-", dir=root.parent))
+            try:
+                shutil.copyfile(f, work / short)
+                got, report = unwrap.samples(work / short, "", work / "x")
+                return _data([got, report], work)
+            finally:
+                shutil.rmtree(work, ignore_errors=True)
+        out.append(("unwrap", opened))
+    if runs.is_container(data, short):
+        out.append(("dynamic: container", lambda: runs.open_container(data, short)))
+    if short.lower().endswith(".chm"):
+        out.append(("dynamic: help pages", lambda: runs.chm_pages(data, short)))
+    if data[:2] == b"MZ":
+        out += [("dynamic: PyInstaller", lambda: runs.pyinstaller_parts(data, short)),
+                ("dynamic: frozen", lambda: runs._frozen(data, short, [])),
+                ("dynamic: names", lambda: setnames.fix(data, [("0a1b2c3d_x.bin", data)]))]
+    if f.suffix.lower() in (".doc", ".docm", ".xls", ".xlsm", ".xlsb", ".ppt", ".pptm"):
+        out += [("dynamic: macros", lambda: runs.vba_project(data, short)), ("dynamic: XLM", lambda: runs.has_xlm(data))]
+    if msirun.is_msi(data, short):
+        out.append(("dynamic: MSI", lambda: msirun.plan(data, short)))
+    if name.startswith("registry/"):
+        from docutracex import analyze
+        from docutracex.registry import remote, store
+        os.environ["DOCUTRACEX_ISOLATION"] = "off"
+        analyze.run_analysis(root)
+        if (db := store.db_path(root)).is_file():
+            out += [("registry: sources", lambda: remote.call("query", path=db, sql="SELECT * FROM sources ORDER BY id")),
+                    ("registry: key", lambda: remote.call("children", path=db, src=1, key="")),
+                    ("registry: search", lambda: remote.call("search", path=db, q="Run", where="any", src=0, regex=False, limit=50, offset=0)),
+                    ("registry: bad query", lambda: remote.call("user_query", path=db, sql="SELECT nothing FROM nowhere", limit=5))]
+    return out
+
+
+def _code_checks(name: str, root: Path, f: Path) -> list[tuple[str, Any]]:
+    """What is decompiled when it is asked for: two functions, the graph of one, and the .NET methods that matter."""
+    from docutracex import analyze
+    from docutracex.codeanalysis import case as code
+    from docutracex.dotnet import decompile as dotnet
+    os.environ["DOCUTRACEX_ISOLATION"] = "off"
+    analyze.run_analysis(root)
+    out: list[tuple[str, Any]] = []
+    for r in sorted((root / "code").glob("*.json")):
+        m = re.fullmatch(r"([0-9a-f]{64})\.(go|native)\.json", r.name)
+        at = code.locate(root, f, [], m[1]) if m else None
+        fns = [x["addr"] for x in (code.load(root, m[1], m[2]) or {}).get("functions") or [] if x.get("user")][:2] if m and at else []
+        if fns:
+            out += [(f"code: decompile one ({m[2]})", lambda at=at, m=m, a=fns[0]: code._decompile(root, at, m[2], [a], one=True)),
+                    (f"code: decompile several ({m[2]})", lambda at=at, m=m, a=fns: code._decompile(root, at, m[2], a)),
+                    (f"code: graph ({m[2]})", lambda at=at, m=m, a=fns[0]: code._cfg(root, at, m[2], a))]
+    with contextlib.suppress(OSError, ValueError):
+        for obj in json.loads((root / "results" / "dotnet.json").read_text(encoding="utf-8")).get("objects") or []:
+            want = dotnet.priority_methods(obj)[:3]
+            if want and hashlib.sha256(f.read_bytes()).hexdigest() == obj["sha256"]:
+                def net(obj: Any = obj, want: list[str] = want) -> Any:
+                    import shutil
+                    shutil.rmtree(root / "dotnet_decompiled", ignore_errors=True)                 # each from nothing
+                    return dotnet.decompile(root, f, obj, want)
+                out.append((".NET: decompile", net))
+    return out
+
+
+def page(files: list[tuple[str, bytes]], work: Path) -> int:
+    """What the web service reads by itself, in its own process and in a container."""
+    import shutil
+
+    from docutracex.cases import create_case
+    bad = total = 0
+    took: dict[str, list[float]] = {}
+    for name, data in files:
+        os.environ["DOCUTRACEX_ISOLATION"] = "off"
+        man = create_case(io.BytesIO(data), Path(name).name, cases_dir=work)
+        root = work / man["analysis_id"]
+        stored = root / man["original"]["stored_path"]
+        checks = _page_checks(name, data, root, stored)
+        if _CODE.search(name):
+            checks += _code_checks(name, root, stored)
+        for what, f in checks:
+            got = []
+            for how in ("off", "required"):
+                os.environ["DOCUTRACEX_ISOLATION"] = how
+                t0 = time.monotonic()
+                try:
+                    res = _data(f(), root)
+                except Exception as exc:  # noqa: BLE001 - the same error is the same result
+                    res = f"{type(exc).__name__}: {_clean(str(exc), root)}".removeprefix("ValueError: ")
+                took.setdefault(f"{what} {how}", []).append(time.monotonic() - t0)
+                got.append(json.loads(json.dumps(res, default=str)))
+            total += 1
+            if what.startswith(("code", ".NET")):                     # the same, but is it code?
+                say = json.dumps(got[1])
+                print(f"{what}: {name}: {say.count(chr(34) + 'status' + chr(34) + ': ' + chr(34) + 'ok')} ok, {len(say)} characters", flush=True)
+            if diffs := _diff(*got, what):
+                bad += 1
+                print(f"DIFF {name}", *[f"     {x}" for x in diffs[:20]], sep="\n", flush=True)
+        shutil.rmtree(root, onerror=lambda g, p, _e: (os.chmod(p, 0o600), g(p)))
+    for what in sorted({k.rpartition(" ")[0] for k in took}):
+        a, b = (took[f"{what} {how}"] for how in ("off", "required"))
+        print(f"{what}: {len(a)} times · {sum(a) / len(a):.2f} s normal, {sum(b) / len(b):.2f} s isolated (at most {max(b):.1f} s)")
+    print(f"{total} things the page asks for, {bad} with differences")
+    return 1 if bad else 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     ap.add_argument("source", nargs="?", type=Path, default=ROOT / "samples" / "samples.zip")
@@ -171,6 +303,7 @@ def main() -> int:
     ap.add_argument("--match", default="", help="only names that contain this")
     ap.add_argument("--shard", default="1/1", help="only one part of them: 2/4 is the second of four")
     ap.add_argument("--out", type=Path)
+    ap.add_argument("--page", action="store_true", help="what the web service reads by itself, instead of the analysis")
     a = ap.parse_args()
     from docutracex import isolation
     from docutracex.config import settings
@@ -184,6 +317,10 @@ def main() -> int:
     if not st.get("ok"):
         return 1
     print("programs of tools/ that cannot start in a container:", *(p.relative_to(settings.tools_dir) for p in fixed(settings.tools_dir)), flush=True)
+    if a.page:
+        few = [x for x in _files(a.source) if a.match in x[0]]
+        folders = [os.path.dirname(x[0]) for x in few]
+        return page([x for i, x in enumerate(few) if not a.limit or _CODE.search(x[0]) or folders[:i].count(folders[i]) < a.limit], work)
     seen: dict[str, int] = {}
     lines, bad, times, n = [], 0, [0.0, 0.0], 0
     part, parts = map(int, a.shard.split("/"))

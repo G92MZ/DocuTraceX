@@ -142,7 +142,8 @@ try:
     out["name"] = magic.from_file(p)
     v = getattr(magic, "version", None)
     try:
-        out["version"] = ("libmagic %s" % v()) if callable(v) else "libmagic"
+        n = v() if callable(v) else 0
+        out["version"] = "libmagic %d.%02d" % divmod(n, 100) if n else "libmagic"
     except Exception:
         out["version"] = "libmagic"
 except Exception as e:
@@ -204,7 +205,7 @@ def _libmagic_version() -> str | None:
         ver = getattr(magic, "version", None)
         if callable(ver):
             v = ver()
-            return f"libmagic {v // 10000}.{(v // 100) % 100}.{v % 100}" if v else "libmagic"
+            return f"libmagic {v // 100}.{v % 100:02d}" if v else "libmagic"
         return "libmagic"
     except Exception:  # noqa: BLE001
         return None
