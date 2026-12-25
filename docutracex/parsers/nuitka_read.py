@@ -257,18 +257,15 @@ def _find_toc(blob: bytes, kind: str, cands: list[tuple[int, str]]) -> dict[str,
 
 
 def _plausible(blob: bytes, i: int, kind: str) -> bool:
-    head = blob[i + 3:i + 3 + 64]
-    if head[:4] == ZSTD:
+    """Does the magic at ``i`` start a payload: a zstd stream, or a first entry with a sane name and size?"""
+    if blob[i + 3:i + 7] == ZSTD:
         return True
     try:
-        if kind == "pe":
-            name = head.split(b"\x00\x00")[0]
-            name.decode("utf-16le")
-            return len(name) > 2 and all(32 <= c < 127 for c in name[::2])
-        name = head.split(b"\x00")[0]
-        return len(name) > 1 and all(32 <= c < 127 for c in name)
-    except UnicodeDecodeError:
+        name, pos = _name(blob, i + 3, kind == "pe")
+        sizes = [struct.unpack_from("<Q", blob, pos + n)[0] for n in (0, 1)]
+    except (NuitkaError, UnicodeDecodeError, struct.error):
         return False
+    return len(name) > 1 and _sane(name) and any(0 < n <= MAX_FILE for n in sizes)
 
 
 # --- the entry stream ----------------------------------------------------------------------

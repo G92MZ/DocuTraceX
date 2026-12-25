@@ -62,6 +62,18 @@ def test_symlink_entry_posix() -> None:
     assert r["files"][1]["data"] == b"\x7fELF"
 
 
+@pytest.mark.parametrize("wide", [True, False])
+@pytest.mark.parametrize("how", ["plain", pytest.param("archive", marks=needs_zstd)])
+def test_compiled_in_without_a_stream_to_mark_it(how: str, wide: bool) -> None:
+    """Nuitka 1.9 to 2.8 on Windows compiles the payload into the program: no size after it to find its start."""
+    import binkit
+    names = {k.replace("/", "\\") if wide else k: v for k, v in FILES.items()}
+    payload = n.build(names, wide=wide, crc=False, compress=how == "archive", archive=how == "archive")[:-8]
+    base = binkit.pe(bits=64, strings=["NUITKA_ONEFILE_PARENT KAY KAX"]) if wide else _elf(b"KAX KAY\x00")
+    r = n.parse(base + payload + b"the program goes on" * 9)
+    assert r["where"] == "embedded" and {f["name"]: f["data"] for f in r["files"]} == names
+
+
 def test_damaged_payload_reports_never_raises() -> None:
     good = _elf(n.build(FILES, wide=False, compress=False, crc=True))
     for cut in (40, 200, len(good) - 30):
