@@ -1,4 +1,4 @@
-## 1.482.0 — 2026-12-25 (#PRNUM)
+## 1.482.0 — 2026-12-25 (#609)
 
 **Programs packed with Nuitka 4 are unpacked; nuitka-extractor retired**
 
