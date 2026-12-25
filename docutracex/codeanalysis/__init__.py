@@ -358,26 +358,33 @@ def pe_function_starts(data: bytes, limit: int = INVENTORY_MAX) -> list[int]:
         return []
 
 
-def virtualised_functions(path: Path, data: bytes) -> dict[int, str]:
-    """{virtual address: protector} of the program's functions that a code virtualiser rewrote (VMProtect,
-    CodeVirtualizer): what is left at the address is the way into its virtual machine."""
+def virtualised_functions(path: Path, data: bytes) -> tuple[bool, dict[int, str]]:
+    """(a code virtualiser protects the program, {virtual address: protector} of its functions that VMProtect or
+    CodeVirtualizer rewrote): what is left at the address is the way into the virtual machine. Some entries hide
+    their jump: the program can be virtualised and list fewer than there are, or none."""
     if data[:2] != b"MZ":
-        return {}
+        return False, {}
     try:
         import pefile
 
         from ..parsers import unpack
         with pefile.PE(data=data, fast_load=True) as pe:
             base = pe.OPTIONAL_HEADER.ImageBase
-            return {base + a: x["label"] for x in unpack.code_protection(pe) if x["kind"] == "virtualiser"
-                    for a in x.get("entries") or []}
+            prot = [x for x in unpack.code_protection(pe) if x["kind"] == "virtualiser"]
+            return bool(prot), {base + a: x["label"] for x in prot for a in x.get("entries") or []}
     except Exception as exc:  # noqa: BLE001  (a mark on the list, never worth losing the analysis)
         log.warning("virtualised functions of %s: %s", path.name, exc)
-        return {}
+        return False, {}
 
 
-def vm_note(label: str) -> str:
-    """What the pseudocode of a virtualised function is, as its first line."""
+def vm_note(label: str, code: str = "") -> str:
+    """What the pseudocode of a virtualised function is, as its first line. Kuna says in the code when it
+    rebuilt the function from the virtual machine, and what it could not follow."""
+    if "VM-protected function recovered" in code:
+        if "devirtualize: incomplete" not in code:
+            return f"// DocuTraceX: function virtualised by {label}; Kuna rebuilt its code from the virtual machine\n"
+        return (f"// DocuTraceX: function virtualised by {label}; Kuna rebuilt only part of its code: what is missing, "
+                "or reads as jumps and constants, is still in the virtual machine (see it in Dynamic)\n")
     if "CodeVirtualizer" in label:          # no decompiler here undoes it
         return (f"// DocuTraceX: function virtualised by {label}: this is only the way into its virtual machine, "
                 "not what the function does (see it in Dynamic)\n")
@@ -386,7 +393,7 @@ def vm_note(label: str) -> str:
 
 
 def with_vm_note(code: str, label: str | None) -> str:
-    return code if not label or "function virtualised by" in code[:400] else vm_note(label) + code
+    return code if not label or "function virtualised by" in code[:400] else vm_note(label, code) + code
 
 
 def _is_rust(data: bytes) -> bool:
@@ -656,17 +663,26 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
         for f in functions.values():
             f["score"], f["reasons"], f["categories"] = priority.score(
                 f, f["callee_names"], [s["value"] for s in f["strings"]], mode)
-        if mode == "native":
-            for a, label in virtualised_functions(path, data).items():
-                if a in functions:
-                    f = functions[a]
-                    f["virtualised"] = label
-                    f["traits"].append("virtualised")
-                    f["reasons"].append(f"virtualised by {label}: its code is the way into a virtual machine")
+        own = _first_exec_range(data) if mode == "native" else None
+        protected, vm_entries = virtualised_functions(path, data) if mode == "native" else (False, {})
+        for a, label in vm_entries.items():
+            if a in functions:
+                f = functions[a]
+                f["virtualised"] = label
+                f["traits"].append("virtualised")
+                f["reasons"].append(f"virtualised by {label}: its code runs in a virtual machine")
         # the program's own functions first (library ones — FLIRT, std, Rust crates — after, by score)
-        ranked = sorted(functions.values(), key=lambda f: (not f.get("user", True), -f["score"], -(f.get("size") or 0)))
-        for k, f in enumerate(ranked):
-            f["rank"] = k + 1
+        # — and, in a virtualised program, the virtual machine's code, which is not the program's
+        def order(f: dict[str, Any]) -> tuple:
+            vm = bool(protected and own and not own[0] <= f["addr"] < own[1])
+            return (not f.get("user", True), vm, -f["score"], -(f.get("size") or 0))
+
+        def rank(fs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            fs = sorted(fs, key=order)
+            for k, f in enumerate(fs):
+                f["rank"] = k + 1
+            return fs
+        ranked = rank(list(functions.values()))
 
         # 4. decompilation of the top functions, against the budget
         decompiled: dict[str, Any] = {}
@@ -679,11 +695,10 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
         # protected (VMProtect, CodeVirtualizer…): its decompilation is the VM's, slow and of no use — a short
         # pass, and the run says so; the rest stays on demand
         junky = huge * 4 > huge + len(fn_list) if mode == "native" else False
-        own = _first_exec_range(data) if mode == "native" else None
         # a VM protector with Kuna's devirtualisation on: the program's own functions are the entries left in
         # the original code section (each enters the VM); the VM's handlers, which score high, are not functions
         # of the program — the devirtualiser gets the time, slowly, on the right ones, the program's entry first
-        devirt = bool(junky and own and kuna.executable() is not None and kuna.deobfuscation())
+        devirt = bool((junky or protected) and own and kuna.executable() is not None and kuna.deobfuscation())
         if devirt:
             mine = devirt_order(ranked, own)
             todo = mine[:DECOMPILE_N]
@@ -699,7 +714,10 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
         # Kuna first when it is installed (native code): the functions it writes are done; rz-ghidra takes the rest
         if mode == "native" and todo and kuna.executable() is not None:
             kres = kuna.decompile(path, [f["addr"] for f in todo], per_fn_s=DEC_DEVIRT_FN_S if devirt else DEC_FN_S,
-                                  deadline=min(dec_end, hard))
+                                  deadline=min(dec_end, hard),
+                                  # devirtualising takes minutes: one function per run, so that a run stopped
+                                  # by the time limit loses that one and not the others of its batch
+                                  batch=1 if devirt else kuna.BATCH)
             for f in todo:
                 k = kres.get(f["addr"]) or {}
                 if k.get("status") == "ok":
@@ -768,6 +786,14 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
         apis = _imports(path, ranked)
         if mode == "native":
             _from_decompiled(ranked, decompiled, apis, reader)
+            if _apis_of_rebuilt(ranked, decompiled, apis):
+                for f in ranked:
+                    if f.get("virtualised"):
+                        kept = [r for r in f["reasons"] if r.startswith("virtualised by")]
+                        f["score"], f["reasons"], f["categories"] = priority.score(
+                            f, f["callee_names"], [s["value"] for s in f["strings"]], mode)
+                        f["reasons"] += kept
+                ranked = rank(ranked)
 
     keep = {f["addr"] for f in ranked[:DISASM_KEEP]}
     strings = [dict(s, function=f["name"]) for f in ranked for s in f["strings"]]
@@ -790,6 +816,7 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
     return summary
 
 
+_C_CALL = re.compile(r"\b([A-Za-z_]\w+)\(")
 _C_LIT = re.compile(r'(?<![\w\'])L?"((?:[^"\\\n]|\\.)*)"')
 _IAT_REF = re.compile(r"(ImageBaseAddress \+ (0x[0-9a-f]+))(\))")
 _ESC = {"n": "\n", "t": "\t", "r": "\r", "0": "\0", "\\": "\\", '"': '"', "'": "'", "a": "\a", "b": "\b",
@@ -841,6 +868,26 @@ def _from_decompiled(ranked: list[dict[str, Any]], decompiled: dict[str, Any], a
                     a["used_by"].append(f["name"])
                 return f"{m.group(1)} /* {a['name']} */{m.group(3)}"
             d["code"] = _IAT_REF.sub(name, code)
+
+
+def _apis_of_rebuilt(ranked: list[dict[str, Any]], decompiled: dict[str, Any], apis: list[dict[str, Any]]) -> int:
+    """The imported APIs a virtualised function calls in the code Kuna rebuilt: its disassembly shows none of
+    them, so they join its callees and the APIs' users. How many were added."""
+    by_name = {a["name"]: a for a in apis}
+    added = 0
+    for f in ranked:
+        code = (decompiled.get(str(f["addr"])) or {}).get("code") or ""
+        if not f.get("virtualised") or "VM-protected function recovered" not in code:
+            continue
+        for n in dict.fromkeys(_C_CALL.findall(code)):
+            a = by_name.get(n)
+            full = f"imp.{a['lib']}_{n}" if a else ""
+            if a and full not in f["callee_names"]:
+                f["callee_names"].append(full)
+                if f["name"] not in a["used_by"]:
+                    a["used_by"].append(f["name"])
+                added += 1
+    return added
 
 
 def _imports(path: Path, ranked: list[dict[str, Any]]) -> list[dict[str, Any]]:

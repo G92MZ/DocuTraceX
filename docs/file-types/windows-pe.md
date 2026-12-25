@@ -87,7 +87,8 @@ analysed.
     injection, persistence — with **pseudocode and disassembly side by side**, callers and
     callees, the strings and imported APIs each one uses, a navigable **call graph** with the
     paths that lead to sensitive code, and each function's control flow. Functions that a code
-    virtualiser (VMProtect, Code Virtualizer) rewrote are marked *virtualised*: what can be read
+    virtualiser (VMProtect, Code Virtualizer) rewrote are marked *virtualised*: unless Kuna rebuilt
+    them (the first line of the pseudocode says so), what can be read
     there is the way into its virtual machine, not what the function does. A **Crypto** view
     names the algorithms (constants, APIs) and decrypts statically what the file makes possible.
 

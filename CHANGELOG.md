@@ -3,8 +3,8 @@
 **Code: small functions that were missing from 64-bit programs are listed; virtualised ones are marked**
 
 - In 64-bit Windows programs, small functions that call no other (a password check, a hash, a table lookup) could be missing from the Code tab, and with them the strings only they use. The ones the program calls directly are now listed and decompiled.
-- Functions protected by Code Virtualizer or VMProtect carry a *virtualised* mark, and their pseudocode starts by saying that it is the way into the protector's virtual machine, not what the function does.
-- More of a program's virtualised functions are located, the small ones too.
+- Functions protected by Code Virtualizer or VMProtect carry a *virtualised* mark, and their pseudocode starts by saying whether Kuna rebuilt it, only in part, or it is just the way into the protector's virtual machine.
+- With a Kuna that devirtualises, the time goes to the program's own functions. In some programs it was spent on the protector's code. That code also ranks last now.
 - Programs already analysed show the change after a Re-run.
 
 ## 1.482.0 — 2026-12-25 (#609)
