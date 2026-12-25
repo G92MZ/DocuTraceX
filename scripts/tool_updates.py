@@ -126,8 +126,8 @@ def markdown(news: list[dict], failed: list[str], total: int) -> str:
                   f"| {n['where']} | {n['note']} |" for n in news]
         lines += ["", "To update one: change its version and its SHA-256 in `scripts/setup_portable_python.py` (and in "
                       "`docutracex/dynamic/prepare_dtx.sh` if the Dynamic image has it) and open a pull request. The "
-                      "`tools` check installs it. A copy already installed is replaced on the next start for the tools of "
-                      "`pinned_tools()`; for the rest (FLOSS, capa, Java, PyPy, box-js) that is still to do by hand."]
+                      "`tools` check installs it, and copies already installed are replaced on the next start. For Node.js, "
+                      "PowerShell and 7-Zip the pull request opens by itself when the release is a week old."]
     if failed:
         lines += ["", "Could not be looked up this time: " + ", ".join(failed) + "."]
     return "\n".join(lines) + "\n"

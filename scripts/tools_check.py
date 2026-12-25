@@ -34,10 +34,10 @@ def check() -> list[str]:
 
 def main() -> int:
     parts = ["boxjs", "boxps", "kuna"] + (["7zip"] if sys.platform.startswith("win") else [])
-    failed = [p for p in parts if not sp.install_component(p)]
+    failed = [p for p in parts if not sp.install_component(p)] + ([] if sp.install_jre() else ["jre"])
     bad = check()
     # an older install: its note says so, and its program is not the pinned one
-    tools = [t for t in sp.pinned_tools() if t["name"] in ("node", "pwsh", "7zip") and t["ok"]()]
+    tools = [t for t in sp.pinned_tools() if t["name"] in ("node", "pwsh", "7zip", "jre", "boxjs") and t["ok"]()]
     for t in tools:
         (t["dir"] / sp.VERSION_NOTE).write_text("0.1", encoding="utf-8")
         (t["dir"] / "of-the-old-version.txt").write_text("x", encoding="utf-8")

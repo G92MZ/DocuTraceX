@@ -59,7 +59,8 @@ repeated until the next update — press **Retry** in Diagnostics to try again.
 of DocuTraceX changes it, the next start replaces the installed one; if that fails, the installed one stays.
 **Diagnostics → Tool versions** shows both. UPX and Detect It Easy are the exception: they are installed at their
 newest release, and Diagnostics says when that was more than 30 days ago. Every week a GitHub task
-(`scripts/tool_updates.py`) looks for newer versions of all of them and keeps one issue with the list.
+(`scripts/tool_updates.py`) looks for newer versions of all of them and keeps one issue with the list; for Node.js,
+PowerShell and 7-Zip it also opens the pull request (`scripts/tool_bump.py`), which is merged by hand.
 
 ## Optional components
 
