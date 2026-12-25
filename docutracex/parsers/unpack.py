@@ -19,8 +19,7 @@ Inno Setup          own reader (inno_read, inno_extract:        zlib / GPL
                     innoextract when it cannot (before 5.4.2)
 NSIS, 7z/RAR/ZIP    7-Zip (``7z x``)                            LGPL-2.1
 SFX
-Nuitka onefile      own reader (nuitka_read), then              MIT
-                    nuitka-extractor (compared)
+Nuitka onefile      own reader (nuitka_read)                    MIT
 Enigma Virtual Box  own reader (evb_read: files + restored      Apache-2.0
                     EXE), then evbunpack (portable Python,
                     compared)
@@ -184,12 +183,6 @@ def sevenzip_exe() -> Path | None:
                  ("7z.exe", "7z", "7zz", "7za"), ("7-Zip",))
 
 
-def nuitka_exe() -> Path | None:
-    t = _tools_dir() / "nuitka-extractor"
-    return _tool("DOCUTRACEX_NUITKA_EXTRACTOR", (t / "nuitka-extractor.exe", t / "nuitka-extractor"),
-                 ("nuitka-extractor.exe", "nuitka-extractor"), ("nuitka-extractor",))
-
-
 def _portable() -> Path | None:
     from ..config import settings
     return settings.portable_python() or Path(sys.executable)
@@ -219,7 +212,7 @@ def tool_status() -> dict[str, str]:
     if not (die and die_db.is_dir() and any(die_db.rglob("*"))):
         die = None
     return {"die": p(die), "upx": p(upx_exe()), "innoextract": p(innoextract_exe()),
-            "7zip": p(sevenzip_exe()), "nuitka-extractor": p(nuitka_exe()),
+            "7zip": p(sevenzip_exe()),
             "autoit-ripper": "portable" if _has_module("autoit_ripper") else "bundled",
             "evbunpack": "portable" if _has_module("evbunpack") else ""}
 
@@ -308,7 +301,7 @@ def heuristics(blob: bytes, pe: Any | None) -> list[dict[str, str]]:
     # NSIS
     if b"NullsoftInst" in blob[tail_from:] or b"Nullsoft Install System" in blob:
         add("nsis", "marker", "NullsoftInst signature")
-    # Nuitka onefile (payload in an RCDATA resource; "KA" magic)
+    # Nuitka onefile (payload in an RCDATA resource, appended or compiled in)
     # (a Nuitka-*compiled* program or extension module carries the strings but no payload: nothing to unpack)
     if b"nuitka" in blob[:4_000_000].lower() or b"NUITKA_ONEFILE_PARENT" in blob:
         from . import nuitka_read
@@ -644,30 +637,6 @@ def _safe_copy(src: Path, dst: Path) -> Path:
     return dst
 
 
-def _strip_signature(src: Path, dst: Path) -> bool:
-    """Copy ``src`` to ``dst`` without its Authenticode blob (nuitka-extractor
-    does not support signed PEs). Returns True if a signature was removed."""
-    try:
-        import pefile
-        pe = pefile.PE(str(src), fast_load=True)
-        sec = pe.OPTIONAL_HEADER.DATA_DIRECTORY[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_SECURITY"]]
-        if not (sec.VirtualAddress and sec.Size):
-            pe.close()
-            _safe_copy(src, dst)
-            return False
-        off = sec.VirtualAddress
-        sec.VirtualAddress = 0
-        sec.Size = 0
-        data = pe.write()
-        pe.close()
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_bytes(bytes(data[:off]) if off < len(data) else bytes(data))
-        return True
-    except Exception:  # noqa: BLE001
-        _safe_copy(src, dst)
-        return False
-
-
 def _upx_repair(src: Path, dst: Path) -> bool:
     """Undo the usual anti-unpack tweak: renamed UPX sections. Writes a fixed copy
     (UPX0/UPX1 names on the first two sections). Never touches ``src``."""
@@ -969,9 +938,7 @@ def _unpack_7z(path: Path, out: Path, label: str) -> dict[str, Any]:
 
 
 def _unpack_nuitka(path: Path, out: Path) -> dict[str, Any]:
-    """DocuTraceX's own reader (nuitka_read) extracts the onefile payload; nuitka-extractor,
-    when provisioned, runs next to it (compared) and adds anything only it gives."""
-    import shutil
+    """DocuTraceX's own reader (nuitka_read) extracts the onefile payload."""
     import time as _time
 
     from . import nuitka_read
@@ -997,35 +964,6 @@ def _unpack_nuitka(path: Path, out: Path) -> dict[str, Any]:
                            "duration_s": round(_time.perf_counter() - t0, 3)}
     detail = (f"{len(own['written'])} file(s) of the Nuitka payload extracted by the own reader "
               "(compiled modules: no Python source)" if own.get("written") else "")
-    exe = nuitka_exe()
-    if exe is not None:
-        # It writes next to its input ("<file>_extracted"): work on a copy (and without the
-        # Authenticode blob, which it does not support).
-        tmp = out.parent / f"{out.name}.nuitka-extractor"
-        shutil.rmtree(tmp, ignore_errors=True)
-        tmp.mkdir(parents=True)
-        try:
-            copy = tmp / ("input" + (path.suffix or ".exe"))
-            _strip_signature(path, copy)
-            r = _run([str(exe), str(copy)], UNPACK_TIMEOUT, cwd=tmp)
-            rec["duration_s"] += r["duration_s"]
-            produced = tmp / (copy.name + "_extracted")
-            if produced.is_dir():
-                rec["compare"] = nuitka_read.compare(own, produced)
-                added = []
-                for p in sorted(produced.rglob("*")):
-                    dest = out / p.relative_to(produced)
-                    if p.is_file() and not dest.exists():
-                        dest.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(p, dest)
-                        added.append(p.relative_to(produced).as_posix())
-                if added:
-                    rec["tool"] += " + nuitka-extractor"
-                    detail = (detail + "; " if detail else "") + f"nuitka-extractor added {', '.join(added[:5])}"
-            elif r.get("timed_out"):
-                detail = (detail + "; " if detail else "") + f"nuitka-extractor timed out after {UNPACK_TIMEOUT}s"
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
     if any(p.is_file() for p in out.rglob("*")):
         return {**rec, "status": "ok", "detail": detail or "Nuitka payload extracted (compiled modules: no Python source)"}
     errs = "; ".join(own.get("errors") or [])[:300]

@@ -1,6 +1,6 @@
 """Own reader for Nuitka onefile executables (the files a onefile binary unpacks at run time).
 
-DocuTraceX's replacement for nuitka-extractor. Nuitka's onefile mode attaches a payload
+Checked against real Nuitka by scripts/nuitka_check.py. Nuitka's onefile mode attaches a payload
 to its bootstrap: on Windows inside the RCDATA resource 27, on Linux appended to the
 ELF, on macOS compiled into the binary. The payload is ``KA`` + a compression byte
 (``X`` plain, ``Y`` zstd), then one entry per file — its relative name ending in a NUL
@@ -13,8 +13,15 @@ gives its size, so the start is found from the end.
 
 Which optional fields are present is a build option the payload does not record, so
 every layout is tried and the one that reads cleanly to the closing empty name, with
-sane names, wins. nuitka-extractor always assumes the CRC32 and knows neither the
-archive mode nor symlinks.
+sane names, wins.
+
+Nuitka 4.x writes something else, and marks it with nothing: two uint64 (the size of a
+table of contents and the size of what follows it), the table (per file: flags uint32 —
+1 = executable, 2 = symlink, 4 = last —, a CRC32 when the binary checks its files, the
+size uint64, the name and a symlink's target, each ending in a NUL) and then the contents
+one after another, as one zstd stream or as they are. It is kept in the same resource, at
+the end of the file (before the certificate of a signed one) or compiled into the program,
+where it is found by its own table: every entry sane, ending exactly where the header says.
 
 zstd comes from the ``zstandard`` package (or ``compression.zstd`` on Python 3.14+);
 without it a compressed payload is reported, not read. Paths are made safe; sizes and
@@ -26,6 +33,7 @@ from __future__ import annotations
 
 import hashlib
 import itertools
+import re
 import struct
 import zlib
 from pathlib import Path, PurePosixPath
@@ -37,7 +45,12 @@ MAX_FILES = 50000
 MAX_TOTAL = 1024 * 1024 * 1024
 MAX_FILE = 512 * 1024 * 1024
 MAX_NAME = 4096
-FLAG_EXEC, FLAG_LINK = 1, 2
+FLAG_EXEC, FLAG_LINK, FLAG_LAST = 1, 2, 4
+ZSTD = b"\x28\xb5\x2f\xfd"
+TOC_MAGIC = b"KAYKAY!"            # only in debug builds
+MAX_TOC = 256 * 1024 * 1024
+# the header of a table (its size, the size of the contents) and the flags of its first entry: high bytes are zero
+_TOC_HEAD = re.compile(rb"(?s)(?=(?:[^\0]..|\0[^\0].)[\0-\x0f]\0{4}.{4}\0{4}[\0-\x07]\0{3})")
 
 
 class NuitkaError(ValueError):
@@ -69,7 +82,7 @@ def _unzstd(data: bytes, limit: int) -> bytes:
     if kind is None:
         raise NuitkaError("zstd payload and no zstd decoder (install the zstandard package)")
     out = bytearray()
-    while data[:4] == b"\x28\xb5\x2f\xfd" and len(out) < limit:    # frame after frame; padding ends it
+    while data[:4] == ZSTD and len(out) < limit:    # frame after frame; padding ends it
         if kind == "stdlib":
             d = mod.ZstdDecompressor()
             out += d.decompress(data, max_length=limit - len(out))
@@ -135,6 +148,17 @@ def _pe_resource(blob: bytes) -> tuple[int, int] | None:
     return None
 
 
+def _pe_certificate(blob: bytes) -> int:
+    """Where the certificate of a signed PE starts (what was appended before signing ends there), or 0."""
+    try:
+        pe = struct.unpack_from("<I", blob, 0x3C)[0]
+        at = pe + 24 + (144 if struct.unpack_from("<H", blob, pe + 24)[0] == 0x20B else 128)
+        off, size = struct.unpack_from("<II", blob, at)
+    except struct.error:
+        return 0
+    return off if size and off < len(blob) else 0
+
+
 def find(blob: bytes) -> dict[str, Any] | None:
     """Where the payload is: ``{"start", "end", "container", "where"}`` (``end`` is where
     the size trailer starts, or None when only the magic was found)."""
@@ -144,6 +168,8 @@ def find(blob: bytes) -> dict[str, Any] | None:
         r = _pe_resource(blob)
         if r:
             cands.append((min(r[0] + r[1], len(blob)), "RCDATA 27"))
+        if cert := _pe_certificate(blob):
+            cands.append((cert, "appended"))
     cands.append((len(blob), "appended"))
     for res_end, where in cands:
         if res_end < 11:
@@ -152,6 +178,8 @@ def find(blob: bytes) -> dict[str, Any] | None:
         start = res_end - 8 - size
         if 0 <= start < res_end - 8 and blob[start:start + 2] == MAGIC and blob[start + 2:start + 3] in b"XY":
             return {"start": start, "end": res_end - 8, "container": kind, "where": where}
+    if toc := _find_toc(blob, kind, cands):
+        return toc
     # macOS (payload compiled in) or a damaged trailer: the magic followed by a sane start
     for m in (b"KAY\x28\xb5\x2f\xfd", b"KAX", b"KAY"):
         i = blob.find(m)
@@ -162,9 +190,75 @@ def find(blob: bytes) -> dict[str, Any] | None:
     return None
 
 
+def _toc(blob: bytes, at: int, wide_first: bool) -> dict[str, Any] | None:
+    """The table of contents whose header is at ``at``, if it reads whole: every entry sane and the last one, and only
+    it, marked as such, just where the table ends."""
+    if at < 0 or at + 16 > len(blob):
+        return None
+    size, body = struct.unpack_from("<QQ", blob, at)
+    first, end = at + 16, at + 16 + size
+    if not 14 <= size <= MAX_TOC or end + body > len(blob):
+        return None
+    for wide, crc in ((wide_first, True), (wide_first, False), (not wide_first, True), (not wide_first, False)):
+        pos, out, total, last = first, [], 0, False
+        try:
+            while not last and len(out) < MAX_FILES:
+                flags = struct.unpack_from("<I", blob, pos)[0]
+                n = struct.unpack_from("<Q", blob, pos + (8 if crc else 4))[0]
+                if flags & ~7 or n > MAX_FILE:
+                    raise NuitkaError("bad entry")
+                ent: dict[str, Any] = {"size": n}
+                if crc:
+                    ent["crc32"] = struct.unpack_from("<I", blob, pos + 4)[0]
+                ent["name"], pos = _name(blob, pos + (16 if crc else 12), wide)
+                if not _sane(ent["name"]):
+                    raise NuitkaError("implausible name")
+                if flags & FLAG_LINK:
+                    ent["link"], pos = _name(blob, pos, wide)
+                else:
+                    ent["executable"] = bool(flags & FLAG_EXEC)
+                if pos > end:
+                    raise NuitkaError("past the table")
+                total += n
+                out.append(ent)
+                last = bool(flags & FLAG_LAST)
+        except (NuitkaError, UnicodeDecodeError, struct.error):
+            continue
+        if last and pos == end:
+            lay = f"table of contents, {'utf-16le' if wide else 'utf-8'} names" + (", CRC32" if crc else "")
+            return {"entries": out, "body": end, "stored": body, "total": total, "layout": lay}
+    return None
+
+
+def _find_toc(blob: bytes, kind: str, cands: list[tuple[int, str]]) -> dict[str, Any] | None:
+    """The payload of Nuitka 4.x (see the top): at the end with its size after it, in the resource, or compiled in,
+    where nothing marks it but its own table."""
+    wide = kind == "pe"
+
+    def there(at: int, where: str) -> dict[str, Any] | None:
+        if 0 <= at and blob[at:at + 7] == TOC_MAGIC:
+            at += 7
+        t = _toc(blob, at, wide)
+        return {"start": at, "end": t["body"] + t["stored"], "container": kind, "where": where, "toc": t} if t else None
+
+    for end, where in cands:
+        if end >= 8 and (got := there(end - 8 - struct.unpack_from("<Q", blob, end - 8)[0], where)):
+            return got
+    i = blob.find(TOC_MAGIC)
+    while i != -1:
+        if got := there(i, "embedded"):
+            return got
+        i = blob.find(TOC_MAGIC, i + 1)
+    for m in _TOC_HEAD.finditer(blob):
+        size, body = struct.unpack_from("<QQ", blob, m.start())
+        if 14 <= size <= MAX_TOC and body and m.start() + 16 + size + body <= len(blob) and (got := there(m.start(), "embedded")):
+            return got
+    return None
+
+
 def _plausible(blob: bytes, i: int, kind: str) -> bool:
     head = blob[i + 3:i + 3 + 64]
-    if head[:4] == b"\x28\xb5\x2f\xfd":
+    if head[:4] == ZSTD:
         return True
     try:
         if kind == "pe":
@@ -262,7 +356,7 @@ def _entries(buf: bytes, lay: _Layout, with_data: bool) -> tuple[list[dict[str, 
             raise NuitkaError("payload too large")
         ent["size"] = size
         if lay.archive:
-            if raw[:4] != b"\x28\xb5\x2f\xfd":
+            if raw[:4] != ZSTD:
                 raise NuitkaError("archive entry is not a zstd frame")
             ent["stored"] = stored
             if with_data:
@@ -287,11 +381,13 @@ def parse(blob: bytes, with_data: bool = True) -> dict[str, Any]:
         return res
     start, end = loc["start"], loc["end"]
     res.update(found=True, offset=start, container=loc["container"], where=loc["where"])
+    if "toc" in loc:
+        return _read_toc(blob, loc["toc"], res, with_data)
     ind = blob[start + 2:start + 3]
     body = blob[start + 3:end] if end is not None else blob[start + 3:]
     res["compressed"] = ind == b"Y"
     streams: list[tuple[bytes, bool]] = []          # (entry stream, archive?)
-    if ind == b"Y" and body[:4] == b"\x28\xb5\x2f\xfd":
+    if ind == b"Y" and body[:4] == ZSTD:
         try:
             streams.append((_unzstd(body, MAX_TOTAL + 1), False))
         except Exception as exc:  # noqa: BLE001
@@ -333,6 +429,35 @@ def parse(blob: bytes, with_data: bool = True) -> dict[str, Any]:
     return res
 
 
+def _read_toc(blob: bytes, toc: dict[str, Any], res: dict[str, Any], with_data: bool) -> dict[str, Any]:
+    ents, stored = toc["entries"], toc["stored"]
+    res.update(files=ents, layout=toc["layout"])
+    body = blob[toc["body"]:toc["body"] + stored]
+    res["compressed"] = stored != toc["total"] and body[:4] == ZSTD
+    if not with_data:
+        return res
+    if toc["total"] > MAX_TOTAL:
+        res["errors"].append("payload too large")
+        return res
+    if res["compressed"]:
+        try:
+            body = _unzstd(body, toc["total"] + 1)
+        except Exception as exc:  # noqa: BLE001
+            res["errors"].append(f"zstd: {exc}"[:300])
+            return res
+    pos = 0
+    for e in ents:
+        if "link" in e:
+            continue
+        data = body[pos:pos + e["size"]]
+        pos += e["size"]
+        if len(data) != e["size"] or e.get("crc32") and e["crc32"] != (zlib.crc32(data) or 1):
+            res["errors"].append(f"{e['name']}: damaged"[:300])
+            continue
+        e.update(data=data, sha256=hashlib.sha256(data).hexdigest())
+    return res
+
+
 def _safe(name: str) -> str:
     parts = [p for p in name.replace("\\", "/").split("/") if p not in ("", ".", "..")]
     clean = [p.replace(":", "_") for p in parts]
@@ -363,23 +488,29 @@ def summary(res: dict[str, Any]) -> dict[str, Any]:
             "count": len(res.get("files", []))}
 
 
-def compare(own: dict[str, Any], tool_out: Path) -> dict[str, Any]:
-    """Files (path + SHA-256) found by the own reader and by nuitka-extractor."""
-    mine = {f"{_safe(f['name'])}  {f['sha256'][:16]}" for f in own.get("files", []) if f.get("sha256")}
-    theirs = set()
-    for p in sorted(tool_out.rglob("*")) if tool_out.is_dir() else []:
-        if p.is_file():
-            theirs.add(f"{p.relative_to(tool_out).as_posix()}  {hashlib.sha256(p.read_bytes()).hexdigest()[:16]}")
-    return {"both": sorted(mine & theirs)[:500], "only_nuitka_extractor": sorted(theirs - mine)[:500],
-            "only_docutracex": sorted(mine - theirs)[:500]}
-
-
 def build(files: dict[str, bytes], *, wide: bool = True, compress: bool = True, crc: bool = True,
-          archive: bool = False, executable: set[str] | None = None) -> bytes:
+          archive: bool = False, executable: set[str] | None = None, toc: bool = False,
+          links: dict[str, str] | None = None) -> bytes:
     """A payload the way Nuitka writes it (for samples and tests): ``KA`` + indicator, the
-    entries, the closing empty name, padding to 8 on Windows and the uint64 size."""
+    entries, the closing empty name, padding to 8 on Windows and the uint64 size; with
+    ``toc``, the one of Nuitka 4.x (table of contents first; it can have symlinks)."""
     enc = "utf-16le" if wide else "utf-8"
     ex = executable or set()
+    if toc:
+        names = [*files, *(links or {})]
+        table = bytearray()
+        for name in names:
+            link = (links or {}).get(name)
+            data = files.get(name, b"")
+            flags = (FLAG_LINK if link else FLAG_EXEC if name in ex else 0) | (FLAG_LAST if name == names[-1] else 0)
+            table += struct.pack("<I", flags) + (struct.pack("<I", zlib.crc32(data) or 1) if crc else b"")
+            table += struct.pack("<Q", len(data)) + (name + "\0" + (link + "\0" if link else "")).encode(enc)
+        body = b"".join(files.values())
+        body = _zstd_compress(body) if compress else body
+        out = bytearray(struct.pack("<QQ", len(table), len(body)) + table + body)
+        if wide and len(out) % 8:
+            out += bytes(8 - len(out) % 8)
+        return bytes(out) + struct.pack("<Q", len(out))
     stream = bytearray()
     for name, data in files.items():
         stream += (name + "\0").encode(enc)

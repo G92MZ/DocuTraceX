@@ -1413,13 +1413,11 @@ UPX_DIR = TOOLS / "upx"
 SEVENZIP_DIR = TOOLS / "7zip"
 DIE_DIR = TOOLS / "die"
 INNOEXTRACT_DIR = TOOLS / "innoextract"
-NUITKA_DIR = TOOLS / "nuitka-extractor"
 
 
 UPX_REPO = "upx/upx"
 DIE_BINARY_REPO = "horsicq/DIE-engine"
 DIE_DB_REPO = "horsicq/Detect-It-Easy"
-NUITKA_REPO = "extremecoders-re/nuitka-extractor"
 INNOEXTRACT_URL = "https://constexpr.org/innoextract/files/innoextract-1.9/innoextract-1.9-windows.zip"
 INNOEXTRACT_SHA256 = "6989342c9b026a00a72a38f23b62a8e6a22cc5de69805cf47d68ac2fec993065"
 SEVENZIP_VERSION = "26.02"
@@ -1749,48 +1747,6 @@ def install_innoextract() -> bool:
         return False
 
 
-def _nuitka_extractor_ok() -> bool:
-    return (NUITKA_DIR / "nuitka-extractor.exe").is_file()
-
-
-def install_nuitka_extractor() -> bool:
-    if _nuitka_extractor_ok():
-        return True
-    if not sys.platform.startswith("win"):
-        print("[=] nuitka-extractor automatic provisioning currently targets Windows; skipped.")
-        return False
-    print("[>] Downloading Nuitka Extractor Windows binary...")
-    try:
-        try:
-            asset, data = _github_asset(
-                NUITKA_REPO,
-                lambda n: ("windows" in n or "win" in n) and
-                          ("amd64" in n or "x64" in n or "win64" in n) and
-                          (n.endswith(".exe") or n.endswith(".zip")))
-        except Exception:
-            # Some tagged builds publish a single generically named Windows
-            # executable rather than including the architecture in its name.
-            asset, data = _github_asset(
-                NUITKA_REPO,
-                lambda n: "nuitka" in n and (n.endswith(".exe") or n.endswith(".zip"))
-                          and not any(x in n for x in ("linux", "darwin", "macos")))
-        NUITKA_DIR.mkdir(parents=True, exist_ok=True)
-        if asset["name"].lower().endswith(".zip"):
-            files = _safe_extract_zip(data, NUITKA_DIR, flatten_root=True)
-            exe = next((p for p in files if p.suffix.lower() == ".exe" and
-                        "nuitka" in p.name.lower()), None)
-            if not exe:
-                raise RuntimeError(f"No Nuitka extractor executable in {asset['name']}")
-            shutil.copy2(exe, NUITKA_DIR / "nuitka-extractor.exe")
-        else:
-            (NUITKA_DIR / "nuitka-extractor.exe").write_bytes(data)
-        print(f"[+] nuitka-extractor installed at {NUITKA_DIR}")
-        return _nuitka_extractor_ok()
-    except Exception as exc:  # noqa: BLE001
-        print(f"[!] nuitka-extractor could not be provisioned ({exc}); it remains optional.")
-        return False
-
-
 def _portable_import_ok(module: str) -> bool:
     if not _portable_present():
         return False
@@ -2040,14 +1996,13 @@ def provision(version: str = DEFAULT_VERSION, force: bool = False) -> None:
     install_ilspy()      # ILSpy CLI + portable .NET runtime (.NET decompilation, on demand)
     install_de4dot()     # de4dot-cex, --strtyp none only (Windows / Mono)
     # PE packer / installer unpackers. Each is optional and independently guarded.
-    for _name in ("upx", "7zip", "die", "innoextract", "nuitka-extractor",
+    for _name in ("upx", "7zip", "die", "innoextract",
                   "autoit-ripper", "evbunpack"):
         _clear_mark(_name)
     install_upx()
     install_7zip()
     install_die()
     install_innoextract()
-    install_nuitka_extractor()
     install_autoit_ripper()
     install_evbunpack()
     _clear_mark("ember")
@@ -2310,14 +2265,12 @@ def _ensure_optional() -> None:
                               ("7zip", _sevenzip_ok, install_7zip),
                               ("die", _die_ok, install_die),
                               ("innoextract", _innoextract_ok, install_innoextract),
-                              ("nuitka-extractor", _nuitka_extractor_ok, install_nuitka_extractor),
                               ("autoit-ripper", lambda: _portable_import_ok("autoit_ripper"), install_autoit_ripper),
                               ("evbunpack", lambda: _portable_import_ok("evbunpack"), install_evbunpack),
                               ("ember", _ember_ok, install_ember),
                               ("ilspy", _ilspy_ok, install_ilspy),
                               ("de4dot", _de4dot_ok, install_de4dot)):
-        if name in ("upx", "7zip", "die", "innoextract",
-                    "nuitka-extractor", "de4dot") and not sys.platform.startswith("win"):
+        if name in ("upx", "7zip", "die", "innoextract", "de4dot") and not sys.platform.startswith("win"):
             continue  # Windows-only standalone builds provisioned by this installer
         try:
             if ok():
@@ -2432,7 +2385,6 @@ COMPONENTS: dict = {
     "7zip": lambda: bool(install_7zip()) and _sevenzip_ok(),
     "die": lambda: bool(install_die()) and _die_ok(),
     "innoextract": lambda: bool(install_innoextract()) and _innoextract_ok(),
-    "nuitka-extractor": lambda: bool(install_nuitka_extractor()) and _nuitka_extractor_ok(),
     "autoit-ripper": lambda: bool(install_autoit_ripper()) and _portable_import_ok("autoit_ripper"),
     "evbunpack": lambda: bool(install_evbunpack()) and _portable_import_ok("evbunpack"),
     "ember": lambda: bool(install_ember()) and _ember_ok(),
