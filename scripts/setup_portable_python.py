@@ -22,6 +22,7 @@ target machine (e.g. Windows) where those are reachable.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import platform
@@ -119,18 +120,18 @@ PINNED_SHA256 = {
     "pypy2.7-v7.3.17-aarch64.tar.bz2": "a8df5ce1650f4756933f8780870c91a0a40e7c9870d74629bf241392bcb5c2e3",
     "pypy2.7-v7.3.17-macos_arm64.tar.bz2": "8573172db377ee0831bf20492cdee9bac4e0b194e3dfe8bf7c44ee257a824766",
     "pypy2.7-v7.3.17-macos_x86_64.tar.bz2": "e3e1af1d6ad15e51d8d19ea36e1ac65c4c792314cc8b8dc5cf771ec4353b50f8",
-    "node-v22.11.0-win-x64.zip": "905373a059aecaf7f48c1ce10ffbd5334457ca00f678747f19db5ea7d256c236",
-    "node-v22.11.0-win-arm64.zip": "b9ff5a6b6ffb68a0ffec82cc5664ed48247dabbd25ee6d129facd2f65a8ca80d",
-    "node-v22.11.0-darwin-x64.tar.gz": "668d30b9512137b5f5baeef6c1bb4c46efff9a761ba990a034fb6b28b9da2465",
-    "node-v22.11.0-darwin-arm64.tar.gz": "2e89afe6f4e3aa6c7e21c560d8a0453d84807e97850bbb819b998531a22bdfde",
-    "node-v22.11.0-linux-x64.tar.xz": "83bf07dd343002a26211cf1fcd46a9d9534219aad42ee02847816940bf610a72",
-    "node-v22.11.0-linux-arm64.tar.xz": "6031d04b98f59ff0f7cb98566f65b115ecd893d3b7870821171708cdbaf7ae6e",
-    "PowerShell-7.4.6-win-x64.zip": "ed49ce5adb2162cc4a835d740486be729ba904627cca71fcb6c2b95be11b993d",
-    "PowerShell-7.4.6-win-arm64.zip": "875af8ae039abb583976129b8508c7cc39f0371ae790db096561e44019da0165",
-    "powershell-7.4.6-osx-x64.tar.gz": "7a18daed105b7cfc80bf8cc00762fe7990105dd23f951cc32ceb744651650e3d",
-    "powershell-7.4.6-osx-arm64.tar.gz": "a482d668787ef98c37f0a5a7696107dffdb3dc340c5be3d1c153ec9d239072a8",
-    "powershell-7.4.6-linux-x64.tar.gz": "6f6015203c47806c5cc444c19d8ed019695e610fbd948154264bf9ca8e157561",
-    "powershell-7.4.6-linux-arm64.tar.gz": "c0159b03e85f44ae1e7697818a011558da6c813d0aae848bf5ac13bf435d8624",
+    "node-v22.24.0-win-x64.zip": "4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366",
+    "node-v22.24.0-win-arm64.zip": "05f458a6f16a9f035b1ee8e007416892b081fc3e3ce89f8f60feba99a8efae61",
+    "node-v22.24.0-darwin-x64.tar.gz": "c31d8e8e0312aa534472f9bbc08745cc00df11ec32038a29a52c34a486478741",
+    "node-v22.24.0-darwin-arm64.tar.gz": "3c50870c74752340f1413be9b5005f1b1d71dbbe8e1a890a9425568614a75b5b",
+    "node-v22.24.0-linux-x64.tar.xz": "d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2",
+    "node-v22.24.0-linux-arm64.tar.xz": "2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152",
+    "PowerShell-7.4.22-win-x64.zip": "5f89f51860a1a3b07937945663afd7cbd44387361ff9985f5758939cb9bd6359",
+    "PowerShell-7.4.22-win-arm64.zip": "c01fdf605caa1598b30e881db25239446e78ec2376e9526b364a291deeb47c3f",
+    "powershell-7.4.22-osx-x64.tar.gz": "09a7af0ec9ecac489725e9c22343c6ca33ee35d02a448f6ee20f596fdd2e2446",
+    "powershell-7.4.22-osx-arm64.tar.gz": "afd9b5dc4aa1934f4a2bab906efc443f7e576e4ba501f3d355b121e3f6ec3c1a",
+    "powershell-7.4.22-linux-x64.tar.gz": "9de443bef974f219c98a33b0f4096aace7f30b42188f37a1b14c5da7e82c8a6a",
+    "powershell-7.4.22-linux-arm64.tar.gz": "ef95973facf60cf735f6d8caef3383394b9e8200cbd078d6068f7e14ca6b9078",
     "cfr-0.152.jar": "f686e8f3ded377d7bc87d216a90e9e9512df4156e75b06c655a16648ae8765b2",
 }
 # Source archives GitHub builds on the fly: the ZIP's bytes may change, its files may not.
@@ -561,7 +562,7 @@ def _chromium_ok() -> bool:
 
 # --- Node.js (for box-js) ---------------------------------------------------
 NODE_DIR = TOOLS / "node"
-NODE_VERSION = "22.11.0"                       # LTS; MIT
+NODE_VERSION = "22.24.0"                       # LTS; MIT
 NODE_BASE = "https://nodejs.org/dist/"
 
 
@@ -679,7 +680,7 @@ def install_boxjs() -> bool:
 
 # --- PowerShell Core + box-ps (PowerShell sandbox) --------------------------
 PWSH_DIR = TOOLS / "pwsh"
-PWSH_VERSION = "7.4.6"                          # LTS; MIT
+PWSH_VERSION = "7.4.22"                         # LTS; MIT
 PWSH_BASE = "https://github.com/PowerShell/PowerShell/releases/download/"
 BOXPS_DIR = TOOLS / "boxps"
 BOXPS_ZIP = "https://github.com/ConnorShride/box-ps/archive/f9d9498b98976b026e7ba13ec3e8404fa0e19557.zip"  # GPL-3.0
@@ -1420,12 +1421,12 @@ DIE_BINARY_REPO = "horsicq/DIE-engine"
 DIE_DB_REPO = "horsicq/Detect-It-Easy"
 INNOEXTRACT_URL = "https://constexpr.org/innoextract/files/innoextract-1.9/innoextract-1.9-windows.zip"
 INNOEXTRACT_SHA256 = "6989342c9b026a00a72a38f23b62a8e6a22cc5de69805cf47d68ac2fec993065"
-SEVENZIP_VERSION = "26.02"
-# Use the official x64 MSI rather than 7z2602-extra.7z. The Extra archive is
+SEVENZIP_VERSION = "26.06"
+# Use the official x64 MSI rather than 7z2606-extra.7z. The Extra archive is
 # BCJ2-compressed, which py7zr cannot extract; the MSI supports administrative
 # extraction with msiexec and does not require a pre-existing 7-Zip binary.
-SEVENZIP_URL = "https://github.com/ip7z/7zip/releases/download/26.02/7z2602-x64.msi"
-SEVENZIP_SHA256 = "db407a4f6d4999e5c7bc00ce8a882be94717b56e7fa68140fe3f12605d91643e"
+SEVENZIP_URL = "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.msi"
+SEVENZIP_SHA256 = "6dc822569e777d9a3ecd5ffcbc22b55600af87e6c5d9810a64e8566cf5a4af9f"
 
 
 def _github_json(url: str):
@@ -2250,6 +2251,103 @@ def _clear_mark(name: str) -> None:
         pass
 
 
+# --- pinned tools: which version is installed, and the change to a newer pin ---
+VERSION_NOTE = ".dtx-version"
+
+
+def pinned_tools() -> list[dict]:
+    """The tools kept in a folder of their own at a pinned version: {name, dir, version (the pin), before (what an
+    install that carries no note holds: the pin when notes began), ok, install}. Changing a pin above is enough:
+    the next start replaces the installed one. ``before`` stays as it is."""
+    return [
+        {"name": "node", "dir": NODE_DIR, "version": NODE_VERSION, "before": "22.11.0",
+         "ok": lambda: node_executable() is not None, "install": install_node},
+        {"name": "pwsh", "dir": PWSH_DIR, "version": PWSH_VERSION, "before": "7.4.6",
+         "ok": lambda: pwsh_executable() is not None, "install": install_pwsh},
+        {"name": "7zip", "dir": SEVENZIP_DIR, "version": SEVENZIP_VERSION, "before": "26.02",
+         "ok": _sevenzip_ok, "install": install_7zip},
+        {"name": "cfr", "dir": CFR_DIR, "version": CFR_VERSION, "before": "0.152",
+         "ok": _cfr_jar_ok, "install": install_cfr},
+        {"name": "goresym", "dir": GORESYM_DIR, "version": GORESYM_VERSION, "before": "v3.4.1",
+         "ok": _goresym_ok, "install": install_goresym},
+        {"name": "rizin", "dir": RIZIN_DIR, "version": CUTTER_VERSION, "before": "v2.5.0",
+         "ok": _rizin_ok, "install": install_rizin},
+        {"name": "ilspy", "dir": ILSPY_DIR, "version": ILSPY_VERSION, "before": "9.1.0.7988",
+         "ok": lambda: _ilspy_dll() is not None, "install": install_ilspy},
+        {"name": "de4dot", "dir": DE4DOT_DIR, "version": DE4DOT_TAG, "before": "v4.0.0",
+         "ok": _de4dot_ok, "install": install_de4dot},
+    ]
+
+
+def installed_version(tool: dict) -> str:
+    """The version of an installed pinned tool, from the note its install left."""
+    try:
+        return (tool["dir"] / VERSION_NOTE).read_text(encoding="utf-8").strip() or tool["before"]
+    except OSError:
+        return tool["before"]
+
+
+def _note_version(tool: dict) -> None:
+    try:
+        (tool["dir"] / VERSION_NOTE).write_text(tool["version"] + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _refresh_pinned() -> None:
+    """Replace the tools installed at another version than the pinned one, once per app version when it fails.
+    The installed one is set aside and comes back if the new one cannot be installed: a tool is never lost."""
+    for tool in pinned_tools():
+        name, folder = tool["name"], tool["dir"]
+        aside = folder.with_name(folder.name + ".old")
+        try:
+            if aside.is_dir():
+                if tool["ok"]():
+                    shutil.rmtree(aside, ignore_errors=True)
+                else:                                    # stopped half way the last time
+                    shutil.rmtree(folder, ignore_errors=True)
+                    aside.rename(folder)
+            if not tool["ok"]() or not folder.is_dir() or installed_version(tool) == tool["version"]:
+                continue
+            if _marked(f"{name}-update"):
+                continue
+            print(f"[>] {name}: {installed_version(tool)} installed, {tool['version']} is the version in use now — updating")
+            folder.rename(aside)
+            done = False
+            try:
+                done = bool(tool["install"]()) and tool["ok"]()
+            finally:
+                if done:
+                    _note_version(tool)
+                    _clear_mark(f"{name}-update")
+                    shutil.rmtree(aside, ignore_errors=True)
+                else:
+                    shutil.rmtree(folder, ignore_errors=True)
+                    aside.rename(folder)
+                    _mark_failed(f"{name}-update")
+                    print(f"[!] {name}: could not be updated; the installed {installed_version(tool)} stays.")
+        except (Exception, SystemExit) as exc:  # noqa: BLE001  (never stops the start)
+            print(f"[!] {name}: update skipped ({exc})")
+
+
+@contextlib.contextmanager
+def _noting_versions():
+    """Whatever pinned tool is installed inside this block gets its version written down. One that was there
+    before keeps its note, or none: it may be an older version."""
+    def there(tool: dict) -> bool:
+        try:
+            return bool(tool["ok"]()) and tool["dir"].is_dir()
+        except Exception:  # noqa: BLE001
+            return False
+    before = {t["name"] for t in pinned_tools() if there(t)}
+    try:
+        yield
+    finally:
+        for t in pinned_tools():
+            if t["name"] not in before and there(t):
+                _note_version(t)
+
+
 def _ensure_optional() -> None:
     """Heal optional runtimes and PE unpackers on start, once per app version
     after a failed attempt (marker-guarded), so updates pick them up without
@@ -2302,7 +2400,9 @@ def ensure(version: str = DEFAULT_VERSION) -> bool:
             vm_ok = _vipermonkey_ok()
             ipdb_ok = _ipdb_ok()
             chromium_ok = _chromium_ok()
-            _ensure_optional()   # box-ps + box-js (optional; marker-guarded)
+            _refresh_pinned()    # tools installed at an older version than the pinned one
+            with _noting_versions():
+                _ensure_optional()   # box-ps + box-js (optional; marker-guarded)
             install_tlds()       # no-op while the cached IANA list is fresh
             install_lolrmm()     # no-op while the cached LOLRMM catalogue is fresh
             install_recmd_batches()  # no-op while the RECmd batch files are fresh
@@ -2325,7 +2425,8 @@ def ensure(version: str = DEFAULT_VERSION) -> bool:
             return _tool_deps_ok(py)
 
         print("[>] Portable Python not found — provisioning it now...")
-        provision(version, force=False)
+        with _noting_versions():
+            provision(version, force=False)
         return _portable_present()
     except SystemExit as exc:
         print(f"[!] Provisioning stopped: {exc}")
@@ -2402,7 +2503,8 @@ def install_component(name: str) -> bool:
     _clear_mark(name)
     print(f"[>] Retrying component '{name}'")
     try:
-        ok = bool(step())
+        with _noting_versions():
+            ok = bool(step())
     except SystemExit as exc:
         print(f"[!] Provisioning stopped: {exc}")
         ok = False
@@ -2432,7 +2534,9 @@ def main() -> None:
         ensure(args.version)
         return
 
-    provision(args.version, args.force)
+    _refresh_pinned()
+    with _noting_versions():
+        provision(args.version, args.force)
     print("\n[+] Done. Start the app with:  python run.py   (or: python -m docutracex)")
 
 

@@ -55,9 +55,9 @@ ROOTFS_COMMIT=df3fa4dfc0b9d4164f8678699d8923df847eb3d2
 # Extended mode (scripts): box-js for JScript, PowerShell + box-ps for PowerShell.
 BOXJS=1.9.29
 STPYV8=13.1.201.22
-PWSH=7.4.6
-PWSH_SHA256_X64=6f6015203c47806c5cc444c19d8ed019695e610fbd948154264bf9ca8e157561
-PWSH_SHA256_ARM64=c0159b03e85f44ae1e7697818a011558da6c813d0aae848bf5ac13bf435d8624
+PWSH=7.4.22
+PWSH_SHA256_X64=9de443bef974f219c98a33b0f4096aace7f30b42188f37a1b14c5da7e82c8a6a
+PWSH_SHA256_ARM64=ef95973facf60cf735f6d8caef3383394b9e8200cbd078d6068f7e14ca6b9078
 BOXPS_COMMIT=f9d9498b98976b026e7ba13ec3e8404fa0e19557
 # Extended mode (scripts with their own interpreter): winmock runs Lua (LuaJIT, through lupa) and Python scripts
 # with their calls into Windows answered by a model.

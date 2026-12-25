@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""The pinned tools, installed for real: what each one says its version is must be the pin. Then an install at an
+older version is replaced on start. Run on a clean checkout (GitHub does, when a pin or the installer changes)."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+
+import setup_portable_python as sp
+
+
+def said(cmd: list[str]) -> str:
+    r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=120)
+    m = re.search(r"\d+\.\d+(?:\.\d+)*", r.stdout or r.stderr or "")
+    return m.group(0) if m else ""
+
+
+def check() -> list[str]:
+    bad = []
+    for name, exe, pin in (("Node.js", sp.node_executable(), sp.NODE_VERSION),
+                           ("PowerShell", sp.pwsh_executable(), sp.PWSH_VERSION),
+                           ("7-Zip", sp.SEVENZIP_DIR / "7z.exe" if sys.platform.startswith("win") else None, sp.SEVENZIP_VERSION)):
+        if exe is None and name == "7-Zip":
+            continue                                        # provisioned on Windows only
+        got = said([str(exe)] + ([] if name == "7-Zip" else ["--version"])) if exe else "not installed"
+        print(f"{'ok ' if got == pin else 'BAD'} {name}: {got} (pinned {pin})")
+        if got != pin:
+            bad.append(name)
+    return bad
+
+
+def main() -> int:
+    parts = ["boxjs", "boxps"] + (["7zip"] if sys.platform.startswith("win") else [])
+    failed = [p for p in parts if not sp.install_component(p)]
+    bad = check()
+    # an older install: its note says so, and its program is not the pinned one
+    tools = [t for t in sp.pinned_tools() if t["name"] in ("node", "pwsh", "7zip") and t["ok"]()]
+    for t in tools:
+        (t["dir"] / sp.VERSION_NOTE).write_text("0.1", encoding="utf-8")
+        (t["dir"] / "of-the-old-version.txt").write_text("x", encoding="utf-8")
+    sp._refresh_pinned()
+    for t in tools:
+        if (t["dir"] / "of-the-old-version.txt").exists() or sp.installed_version(t) != t["version"]:
+            bad.append(f"{t['name']} was not replaced")
+    bad += check()
+    print("failed to install:", failed or "none", "| wrong:", bad or "none")
+    return 1 if failed or bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
