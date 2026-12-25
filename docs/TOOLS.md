@@ -101,3 +101,6 @@ when possible, skipped cleanly when absent.
 | `DOCUTRACEX_GO_MEM_MB`, `DOCUTRACEX_GO_CPU_S`, `DOCUTRACEX_EMU_MEM_MB`, `DOCUTRACEX_EMU_CPU_S` | memory and CPU time limits, enforced by the system, for GoReSym (2048 MB, 300 s) and the Garble emulator (4096 MB, 300 s; Unicorn reserves about 1 GB up front). `0` turns one off. rizin gets an OS memory limit too (`DOCUTRACEX_CODE_MEM_MB`) |
 | `DOCUTRACEX_CODE_CACHE`, `DOCUTRACEX_CODE_CACHE_MB` | reuse the code analysis of a binary already analysed in another case (on; `0` turns it off) and the cache size (2048 MB, oldest out first; under the cases folder, `.code-cache/`) |
 | `DOCUTRACEX_CODE_OBJECTS`, `DOCUTRACEX_CODE_DECOMPILE` | binaries analysed per case (3) and functions decompiled automatically per binary (100; the rest on demand) |
+| `DOCUTRACEX_CODE_FUNCTIONS` | functions listed per binary, at most (4000) |
+| `DOCUTRACEX_CODE_DECOMPILE_FN_S`, `DOCUTRACEX_CODE_DECOMPILE_TOTAL_S` | seconds for the automatic decompilation: per function (90) and in all (600) |
+| `DOCUTRACEX_CODE_DEVIRT_FN_S`, `DOCUTRACEX_CODE_DEVIRT_TOTAL_S` | the same for a program protected by VMProtect or Code Virtualizer, when Kuna devirtualises: per function (150) and in all (1200). To give it more than the 40 minutes of `DOCUTRACEX_CODE_MAX_MIN`, raise that one too |

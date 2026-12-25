@@ -1,3 +1,12 @@
+## 1.487.0 — 2026-12-25 (#614)
+
+**Code: programs protected by VMProtect or Code Virtualizer list their real functions**
+
+- The list holds the program's own functions: none swallowed by the protector's code, and no loose pieces of it. In a test program protected whole, 42 functions instead of 192 entries of which most were not functions.
+- With a Kuna that devirtualises, the time goes only to those functions, the short ones first, so that more of them are tried.
+- A protected function that Kuna could not rebuild says so and why, instead of showing pseudocode with no meaning. The ones it did not get to are left for *Decompile all*.
+- Strings of a rebuilt function no longer appear twice, once without the first letter. The limits of the Code tab are all listed in the documentation.
+
 ## 1.486.0 — 2026-12-25 (#613)
 
 **Macros are read from their compiled code too, and written back as source**
