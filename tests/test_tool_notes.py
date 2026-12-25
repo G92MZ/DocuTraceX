@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -35,6 +36,13 @@ def test_nothing_is_a_link_a_mention_or_html(raw, out) -> None:
 def test_long_items_are_cut_at_a_word() -> None:
     t = tn.plain("word " * 100)
     assert len(t) <= tn.LONGEST + 1 and t.endswith("word…")
+
+
+def test_text_made_to_be_slow_is_not() -> None:
+    start = time.monotonic()
+    for t in ("(:issue:" + ",:issue:'" * 5000, "[" * 9000, "<" * 9000, "a/" * 5000, "( " * 5000, " by @" * 3000):
+        tn.plain(t)
+    assert time.monotonic() - start < 2
 
 
 def test_the_versions_between_are_read_security_first() -> None:

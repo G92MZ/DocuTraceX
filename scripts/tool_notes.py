@@ -36,12 +36,12 @@ def fetch(url: str) -> str:
 
 def plain(text: str) -> str:
     """One line of plain text: nothing GitHub would turn into a link, a mention, a reference or a table cell."""
-    t = re.sub(r"<!--.*?-->|<[^>\n]*>", " ", text, flags=re.DOTALL)
+    t = re.sub(r"<!--.*?-->|<[^>\n]*>", " ", text[:2000], flags=re.DOTALL)
     t = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", t)
     t = re.sub(r"\[+([^\[\]]*)\]\([^)]*\)\]?", r"\1", t)
     t = re.sub(r"\s+by @\S+ in \S+|\bhttps?://\S+|\bwww\.\S+", " ", t)
     t = re.sub(r"^\s*(?:\(SEMVER-\w+\)\s*)?\[?[0-9a-f]{7,40}\]?\s*[-:]\s*", "", t.replace("`", "").replace("*", ""))
-    t = re.sub(r"\(\s*:issue:'?[^\s,)]*(?:,\s*:issue:'?[^\s,)]*)*\)", " ", t)
+    t = re.sub(r"\(:issue:[^()]*\)", " ", t)
     t = re.sub(r"\(?(?:\bGH|[\w.-]+/[\w.-]+)?#\d+\)?:?", " ", t)
     t = re.sub(r"[<>|\\\[\]]", " ", t).replace("@", "")
     t = re.sub(r"^\W*PR\s+(?=\S)", "", re.sub(r"\(\s*[,;]?\s*\)", " ", t))
