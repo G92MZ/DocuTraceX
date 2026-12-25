@@ -1,3 +1,12 @@
+## 1.485.0 — 2026-12-25 (#612)
+
+**Code: in a protected program, the time to undo the protection goes to the program's own functions**
+
+- With a Kuna that devirtualises, programs protected by VMProtect get their own functions tried first. In some of them the time went to the protector's code, and almost none of the program's functions was reached.
+- The pseudocode of a protected function starts by saying whether Kuna rebuilt it whole, only in part, or not at all. The Windows APIs a rebuilt function calls now count in its score and in the APIs view.
+- The protector's own code goes last in the list of functions.
+- Programs already analysed show the change after a Re-run.
+
 ## 1.484.0 — 2026-12-25 (#611)
 
 **In Rust programs, the author's code comes first**
