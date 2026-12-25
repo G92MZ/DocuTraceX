@@ -1,4 +1,4 @@
-## 1.486.0 — 2026-12-25 (#PRNUM)
+## 1.486.0 — 2026-12-25 (#613)
 
 **Macros are read from their compiled code too, and written back as source**
 
