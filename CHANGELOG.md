@@ -1,4 +1,4 @@
-## 1.480.0 — 2026-12-25 (#PRNUM)
+## 1.480.0 — 2026-12-25 (#607)
 
 **On Windows, macros that write a file are emulated to the end**
 
