@@ -4,7 +4,10 @@ older version is replaced on start. Run on a clean checkout (GitHub does, when a
 
 from __future__ import annotations
 
+import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -44,8 +47,15 @@ def use() -> list[str]:
                             "--ignore-decompilation-errors", exe], capture_output=True, text=True, timeout=120)
         if r.returncode or "DownloadData" not in r.stdout:
             bad.append(f"ILSpy does not decompile (exit {r.returncode}: {(r.stderr or r.stdout).strip()[-300:]})")
-    if not sp._vipermonkey_ok():
-        bad.append("ViperMonkey does not load")
+        doc = Path(z.extract("excel/sample.xlsm", td, pwd=b"infected"))
+        launcher, out = Path(td) / "launch.py", Path(td) / "out.json"
+        shutil.copyfile(Path(__file__).resolve().parent.parent / "docutracex/parsers/_vmonkey_launch.py", launcher)
+        out.write_text("{}", encoding="utf-8")
+        r = subprocess.run([str(sp.pypy_executable()), str(launcher), "-s", "-c", "-t", "2", "-l", "warning", "-o", str(out),
+                            doc.as_posix()], capture_output=True, text=True, errors="replace", timeout=240, cwd=td,
+                           env={**os.environ, "DTX_VM_TMP": str(Path(td) / "tmp")})
+        if not json.loads(out.read_text(encoding="utf-8", errors="replace")).get("actions"):
+            bad.append(f"ViperMonkey emulates nothing (exit {r.returncode}: {r.stderr.strip()[-300:]})")
     print("in use:", bad or "ILSpy and ViperMonkey work")
     return bad
 

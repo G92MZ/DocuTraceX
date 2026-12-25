@@ -3,7 +3,7 @@
 name: tools
 on:
   pull_request:
-    paths: [scripts/setup_portable_python.py, scripts/tools_check.py, .github/workflows/tools.yml]
+    paths: [scripts/setup_portable_python.py, scripts/tools_check.py, docutracex/parsers/_vmonkey_launch.py, .github/workflows/tools.yml]
   workflow_dispatch:
 permissions:
   contents: read
