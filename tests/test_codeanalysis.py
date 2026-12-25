@@ -658,14 +658,57 @@ def test_leaf_functions_without_pdata_are_found_by_their_calls() -> None:
 
 def test_virtualised_functions_are_marked() -> None:
     data = ms.protector_layout_exes()["sample_codevirtualizer_layout.exe"]
-    got = ca.virtualised_functions(Path("x.exe"), data)
+    protected, got = ca.virtualised_functions(Path("x.exe"), data)
+    assert protected
     assert sorted(a & 0xFFFF for a in got) == [0x1000, 0x1010, 0x1020, 0x1050]
     label = next(iter(got.values()))
     code = ca.with_vm_note("void f(void)\n{\n}", label)
     assert "virtualised by Oreans CodeVirtualizer" in code and "only the way into its virtual machine" in code
     assert ca.with_vm_note(code, label) == code and ca.with_vm_note("x", None) == "x"          # once, and only these
     assert "where this reads as" in ca.vm_note("VMProtect 3.x")          # Kuna may undo VMProtect
-    assert ca.virtualised_functions(Path("x"), b"\x7fELF") == {} and ca.virtualised_functions(Path("x"), b"MZ") == {}
+    done = "void f(void) // warn: devirtualize: VM-protected function recovered (9 nodes, 90 instructions, 3 rounds)"
+    part = done + ", warn: devirtualize: incomplete: 1 unresolved computed jump"
+    assert "Kuna rebuilt its code from the virtual machine" in ca.with_vm_note(done, "VMProtect 3.x")
+    assert "Kuna rebuilt only part of its code" in ca.with_vm_note(part, "VMProtect 3.x")
+    assert ca.virtualised_functions(Path("x"), b"\x7fELF") == ca.virtualised_functions(Path("x"), b"MZ") == (False, {})
+    assert ca.virtualised_functions(Path("x"), CODE["code/sample_stripped_x64_pdata.exe"]) == (False, {})
+
+
+def test_apis_of_a_rebuilt_function_are_its_callees() -> None:
+    code = "void f(void) // warn: devirtualize: VM-protected function recovered (9 nodes)\n{\n  if (WinHttpReadData(a0)) sub_1(b);\n}"
+    fs = [{"addr": 1, "name": "fcn.1", "virtualised": "VMProtect 3.x", "callee_names": []},
+          {"addr": 2, "name": "fcn.2", "callee_names": []}]
+    apis = [{"name": "WinHttpReadData", "lib": "WINHTTP.dll", "used_by": []}, {"name": "ReadData", "lib": "X.dll", "used_by": []}]
+    dec = {"1": {"code": code}, "2": {"code": code}}
+    assert ca._apis_of_rebuilt(fs, dec, apis) == 1 and ca._apis_of_rebuilt(fs, dec, apis) == 0
+    assert fs[0]["callee_names"] == ["imp.WINHTTP.dll_WinHttpReadData"] and fs[1]["callee_names"] == []
+    assert [a["used_by"] for a in apis] == [["fcn.1"], []]
+
+
+@needs_rizin
+def test_virtualised_program_devirtualises_its_own_functions_one_by_one(tmp_path: Path, monkeypatch) -> None:
+    """The protector is known by its sections: Kuna gets the program's functions, never the virtual machine's, one
+    per run, however few of the regions Rizin walks look like junk; the machine's code ranks after the program's."""
+    from docutracex.codeanalysis import kuna
+    asked: list[int] = []
+
+    def fake(path, addrs, *, per_fn_s, deadline, batch):
+        asked.extend(addrs)
+        assert batch == 1
+        return {a: {"status": "ok", "code": "void f(void);"} for a in addrs}
+    monkeypatch.setattr(kuna, "executable", lambda: tmp_path / "kuna")
+    monkeypatch.setattr(kuna, "deobfuscation", lambda: "devirtualize")
+    monkeypatch.setattr(kuna, "version", lambda: "9.1")
+    monkeypatch.setattr(kuna, "decompile", fake)
+    data = ms.protector_layout_exes()["sample_codevirtualizer_layout.exe"]
+    p = tmp_path / "factura.exe"
+    p.write_bytes(data)
+    out = tmp_path / "code.json"
+    ca.analyze(p, mode="native", names=None, out_file=out, lock_path=tmp_path / "lock")
+    own = ca._first_exec_range(data)
+    assert asked and all(own[0] <= a < own[1] for a in asked)
+    inside = [own[0] <= f["addr"] < own[1] for f in json.loads(out.read_text())["functions"]]
+    assert inside == sorted(inside, reverse=True)
 
 
 def test_on_demand_pseudocode_of_a_virtualised_function_says_so(tmp_path: Path, monkeypatch) -> None:

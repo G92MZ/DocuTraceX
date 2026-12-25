@@ -196,15 +196,16 @@ def tidy(code: str) -> str:
     return code2
 
 
-def decompile(path: Path, addrs: list[int], *, per_fn_s: int, deadline: float) -> dict[int, dict[str, Any]]:
+def decompile(path: Path, addrs: list[int], *, per_fn_s: int, deadline: float,
+              batch: int = BATCH) -> dict[int, dict[str, Any]]:
     """{addr: {status ok, code, gotos} | {status failed, detail}} for ``addrs``, in batches until ``deadline``."""
     out: dict[int, dict[str, Any]] = {}
     deobf = deobfuscation()
-    for i in range(0, len(addrs), BATCH):
+    for i in range(0, len(addrs), batch):
         left = deadline - time.monotonic()
         if left < 10:
             break
-        chunk = addrs[i:i + BATCH]
+        chunk = addrs[i:i + batch]
         args = ["decompile-all", str(path), "--json", "--omit", "line_mappings,variables,types",
                 "--max-fn-seconds", str(per_fn_s)]
         for a in chunk:
