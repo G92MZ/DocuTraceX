@@ -1,3 +1,11 @@
+## 1.488.0 — 2026-12-25 (#615)
+
+**7-Zip, Node.js and PowerShell updated; tools are now replaced when DocuTraceX changes their version**
+
+- 7-Zip 26.06, Node.js 22.24.0 (a security release) and PowerShell 7.4.22. They are downloaded once, on the next start.
+- Until now a tool already installed stayed at its first version for ever. Now the start replaces it, and if the new one cannot be downloaded the installed one stays.
+- The PowerShell of the Dynamic image is updated when you run `prepare_dtx.sh` again with the scripts part.
+
 ## 1.487.0 — 2026-12-25 (#614)
 
 **Code: programs protected by VMProtect or Code Virtualizer list their real functions**
