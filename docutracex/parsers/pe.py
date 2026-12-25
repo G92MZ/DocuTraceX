@@ -353,7 +353,9 @@ def analyze(path: Path, rel: str, run_tools: bool = True, unpack_dir: Path | Non
 
     # --- version-info masquerade ---
     orig = _version_string(pe, "OriginalFilename")
-    if orig and Path(rel).suffix and not _same_name(orig, Path(rel).name) and not _tool_named(rel):
+    # Windows' API set files are all built as "apisetstub": tables without code
+    api_set = (orig or "").lower() == "apisetstub" and not pe.OPTIONAL_HEADER.AddressOfEntryPoint
+    if orig and Path(rel).suffix and not api_set and not _same_name(orig, Path(rel).name) and not _tool_named(rel):
         f.append(_finding("pe_masquerade", "medium",
             f"OriginalFilename '{orig}' differs from the file name '{Path(rel).name}'",
             loc, orig, "T1036"))

@@ -117,8 +117,7 @@ def test_pe_lief_result_is_enriched_by_the_same_authenticode_layer(monkeypatch, 
         "pdb": [], "mitigations": {}, "checksum": {"valid": True},
     }
     monkeypatch.setattr("importlib.util.find_spec", lambda name: object() if name == "lief" else None)
-    monkeypatch.setattr(lief_info.subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(
-        args=[], returncode=0, stdout=json.dumps(parsed), stderr=""))
+    monkeypatch.setattr(lief_info, "_kept", lambda _path: parsed)
     shared = {"status": "valid", "signed": True, "content_digest_algorithm": "SHA256",
               "signer": _cert("CN=Example Publisher"), "timestamp_signer": _cert("CN=Example TSA")}
     monkeypatch.setattr(authenticode, "verify", lambda path, **kw: shared)
@@ -140,8 +139,7 @@ def test_pe_without_embedded_certificate_still_checks_windows_catalog(monkeypatc
         "pdb": [], "mitigations": {}, "checksum": {"valid": True},
     }
     monkeypatch.setattr("importlib.util.find_spec", lambda name: object() if name == "lief" else None)
-    monkeypatch.setattr(lief_info.subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(
-        args=[], returncode=0, stdout=json.dumps(parsed), stderr=""))
+    monkeypatch.setattr(lief_info, "_kept", lambda _path: parsed)
     calls = []
     catalog = {"status": "valid", "signed": True, "signature_type": "catalog",
                "signature_source": "catalog", "signer": _cert("CN=Microsoft Windows"),

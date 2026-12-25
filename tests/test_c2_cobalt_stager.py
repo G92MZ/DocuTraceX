@@ -17,6 +17,12 @@ from docutracex.c2 import cobalt
 
 
 @pytest.fixture(autouse=True)
+def _no_quick_test(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tools are stubs here and the files carry nothing: do not skip them (tests/test_cobalt_quick.py)."""
+    monkeypatch.setenv("DOCUTRACEX_CS_QUICK", "0")
+
+
+@pytest.fixture(autouse=True)
 def _no_dissect(monkeypatch: pytest.MonkeyPatch) -> None:
     """These tests count 1768.py calls: keep dissect.cobaltstrike out (it has its own tests)."""
     monkeypatch.setenv("DOCUTRACEX_DISSECT_CS", "0")
