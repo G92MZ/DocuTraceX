@@ -8211,7 +8211,7 @@ function cxSummaryBox(c, sha, mode) {
         ? `${e(c.decompiler.replace(/ \(deobfuscation on.*$/, ""))} <span class="badge badge-ok" title="${e(c.decompiler)}">deobfuscation on: ${e((/deobfuscation on: ([^ —)]+)/.exec(c.decompiler) || [])[1] || "")}</span>`
         : e(c.decompiler)) : e("rz-ghidra")],
       ["Strings", e(c.strings || 0)],
-      ["Rust code", c.rust ? e(`author ${c.rust.author} · standard library ${c.rust.std}${Object.keys(c.rust.crates || {}).length ? " · crates " + Object.entries(c.rust.crates).map(([k, v]) => `${k} ${v}`).join(", ") : ""} · unknown ${c.rust.unknown} (from the source paths of their panic locations; library code is not decompiled automatically)`) : ""],
+      ["Rust code", c.rust ? e(`author ${c.rust.author} · standard library ${c.rust.std}${Object.keys(c.rust.crates || {}).length ? " · crates " + Object.entries(c.rust.crates).map(([k, v]) => `${k} ${v}`).join(", ") : ""}${c.rust.library ? ` · other libraries ${c.rust.library}` : ""} · probably the author's, or templates compiled for him ${c.rust.unknown} (from the source paths of their panic locations and their place in the file; library code is not decompiled automatically)`) : ""],
       ["Imported APIs", c.apis ? e(c.apis) : ""],
       ["FLOSS tight (priority)", (c.resources || {}).floss_priority_tight != null ? e(`${c.resources.floss_priority_tight} tight string(s) from the priority functions (large file: FLOSS skipped them on the whole binary)`) : ""],
       ["Garble strings", (c.resources || {}).garble_strings ? e(`${c.resources.garble_strings} rebuilt by emulating their decoding closures (Strings tab)`) : ""],

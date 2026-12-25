@@ -1,3 +1,12 @@
+## 1.483.0 — 2026-12-25 (#PRNUM)
+
+**In Rust programs, the author's code comes first**
+
+- The code analysis now finds every function of a Rust program for 64-bit Windows or Linux and shows the author's first: `main`, then the rest of his code. Before, in a real program with well-known crates, a third of them were missing and `main` was in place 146.
+- Checked with four programs built here with their symbols (nine builds): in the ones made like malware usually is, no function of the author's was hidden among those of the libraries.
+- It is faster: a program with 7,000 functions takes one minute instead of a minute and a half, and no longer shows pieces of code that are not functions.
+- Recent Rust for Windows: the standard library's own files are no longer listed as the author's project.
+
 ## 1.482.0 — 2026-12-25 (#609)
 
 **Programs packed with the latest Nuitka are unpacked; nuitka-extractor retired**

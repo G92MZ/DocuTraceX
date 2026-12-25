@@ -453,8 +453,16 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
     with rz.exclusive(lock_path):
         prelude: list[str] = ["f- reloc.*"] if mode == "go" else ["aa"]
         rust = mode == "native" and _is_rust(data)
+        rust_starts: list[int] = []
+        rust_split: dict[str, Any] | None = None
+        rust_entry: set[int] = set()
         if rust:
-            prelude.append("aac")          # stripped Rust: its functions are only found through the calls
+            from . import rustlib
+            rust_starts = rustlib.elf_function_starts(data)
+            if not rust_starts and (table := pe_function_starts(data, 1 << 20)):
+                rust_starts = sorted({*table, *rustlib.pe_leaf_starts(data, reader)})
+            if not rust_starts:
+                prelude.append("aac")      # no table of its functions (x86 PE): the ones the calls reach
         elif mode == "native":
             starts = pe_function_starts(data)
             if starts:                     # x64 PE: every function from .pdata (aa alone finds the entry only)
@@ -495,7 +503,22 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
                         p = op.get("ptr")
                         if op.get("type") == "lea" and isinstance(p, int) and reader.is_code(p) and p not in ptrs:
                             ptrs.append(p)
-                prelude += [f"af @ {p:#x}" for p in ptrs[:32]]
+                            if key == "m":
+                                rust_entry.add(p)
+                if rust_starts:
+                    # thousands of functions, most of them the libraries': the author's first
+                    rust_entry &= set(rust_starts)
+                    if reader.bin.arch == "amd64":
+                        rust_split = rustlib.split(reader, rust_starts, rust_entry)
+                    order = rustlib.order_for_analysis(reader, rust_starts, rust_split or {"evidence": {}, "part": None},
+                                                       rust_entry, INVENTORY_MAX)
+                    # each within its own limits: Rizin follows no jump into the next function, and is much faster
+                    after = dict(zip(rust_starts, [*rust_starts[1:], rust_starts[-1] + 4096]))
+                    prelude += ["e analysis.limits=true",
+                                *(f"e analysis.from={p:#x}\ne analysis.to={after[p]:#x}\naf @ {p:#x}" for p in order),
+                                "e analysis.limits=false"]
+                else:
+                    prelude += [f"af @ {p:#x}" for p in ptrs[:32]]
             # the analysis is saved as a Rizin project: the later steps load it instead of running the
             # prelude again (thousands of functions from .pdata take minutes to analyse, a load seconds)
             import tempfile
@@ -512,10 +535,13 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
                 # killed again, each time with the rest of the hard limit — stop here
                 afl = []
             huge = 0
+            in_table = set(rust_starts)
             for f in afl:
                 nm = f.get("name") or ""
                 if nm.startswith(("sym.imp.", "loc.imp.", "reloc.")):
                     continue
+                if in_table and f["offset"] not in in_table and nm.startswith("fcn."):
+                    continue                                # a jump's target, not a function: the table has them all
                 if (f.get("size") or 0) > MAX_FN_BYTES:
                     # not a function: Rizin walking zeros / data (an entry point at 0, in the
                     # headers, of a PE with no code) — disassembling it as JSON takes minutes
@@ -529,11 +555,12 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
             spans = sorted((n["start"], n["end"]) for n in fn_list if n["end"] - n["start"] > 1)
             fn_list = [n for n in fn_list if n["end"] - n["start"] > 1
                        or not any(s < n["start"] < e for s, e in spans)]
-            fn_list = sorted(fn_list, key=lambda n: (not n["user"], n["start"]))[:INVENTORY_MAX]
+            first = {a: i for i, a in enumerate(order)} if rust_starts else {}
+            fn_list = sorted(fn_list, key=lambda n: (not n["user"], first.get(n["start"], len(first)), n["start"]))[:INVENTORY_MAX]
             if huge:
                 summary["warnings"].append(f"{huge} 'function(s)' larger than {MAX_FN_BYTES // 1024} KB skipped "
                                            "(data or padding walked as code)")
-        summary["functions_total"] = len(names or []) if mode == "go" else len(fn_list)
+        summary["functions_total"] = len(names or []) if mode == "go" else max(len(fn_list), len(rust_starts))
 
         # 1. inventory
         functions: dict[int, dict[str, Any]] = {}
@@ -610,16 +637,20 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
         for f in functions.values():
             f["traits"] = _traits(f, mode)
         if mode == "native":
-            from . import rustlib
-            if _is_rust(data):
+            if rust:
                 # stripped Rust: the standard library and the crates apart from the author's code
-                summary["rust"] = rustlib.classify(functions, reader)
+                summary["rust"] = rustlib.classify(functions, reader, starts=rust_starts, known=rust_split, entry=rust_entry)
         # 3. priority
         for f in functions.values():
             f["score"], f["reasons"], f["categories"] = priority.score(
                 f, f["callee_names"], [s["value"] for s in f["strings"]], mode)
         # the program's own functions first (library ones — FLIRT, std, Rust crates — after, by score)
-        ranked = sorted(functions.values(), key=lambda f: (not f.get("user", True), -f["score"], -(f.get("size") or 0)))
+        # (in Rust, main and those known to be the author's before the ones nothing is known about)
+        main = rust_entry if mode == "native" else set()
+        mine = {a for a, f in functions.items() if a in main or f.get("origin") == "author"}
+        ranked = sorted(functions.values(), key=lambda f: (
+            not f.get("user", True), 0 if f["addr"] in main else 1 if f["addr"] in mine else
+            2 if mine.intersection(f.get("callers") or ()) else 3, -f["score"], -(f.get("size") or 0)))
         for k, f in enumerate(ranked):
             f["rank"] = k + 1
 

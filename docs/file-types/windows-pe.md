@@ -51,11 +51,14 @@ analysed.
       project's own paths and name. Findings: `pe_rust_binary`, `pe_rust_crates_capabilities`,
       `pe_rust_build_user` (ELF / Mach-O: `native_rust_…`; encryption + file-system walking: *the shape of a locker*). Not mined for IOCs (the strings themselves are).
     - **Rust in the code analysis** (`codeanalysis/rustlib.py`): a stripped Rust binary is thousands of `fcn.*`
-      functions, most of them the standard library. Rizin also follows the calls (`aac`) to find them, and each
-      function is labelled by the `core::panic::Location` paths it references — `/rustc/…/library/{std,core,alloc}`
-      and `/rust/deps/…` → *std*, `.cargo/registry/…/<crate>-<ver>/` → *crate:<name>*, any other `.rs` → *author*;
-      a function with no path of its own, called only from one library, belongs to it. Library functions are not
-      decompiled automatically, so the budget goes to the author's code; the summary counts author / std / crates.
+      functions, most of them the libraries'. They are found in the program's own tables (unwind information, and
+      on Windows the holes it leaves), and each is labelled by the `core::panic::Location` paths it references —
+      `/rustc/…/library/{std,core,alloc}` and `/rust/deps/…` → *std*, `cargo/registry/…/<crate>-<ver>/` →
+      *crate:<name>*, any other `.rs` → *author*. Most functions reference none, so their **place** decides: the
+      linker keeps the author's code together, up to where many functions of one library follow each other.
+      What lies there is shown as the program's (*unknown*: his code, and library templates compiled for it);
+      the rest is a library's, is not decompiled automatically and is listed last. On x86 the calls and the paths
+      alone decide. `scripts/rust_check.py` builds a program with its symbols and checks the result.
     - **Rust** (and Go) binaries keep their strings back to back without a NUL: FLOSS's
       *language strings* split them (Rust: also the rustc version), and those are what is
       mined — the static string that merely glues several of them is left out. FLOSS's
