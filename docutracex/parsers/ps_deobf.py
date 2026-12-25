@@ -965,7 +965,7 @@ def _t_brace_vars(code: str) -> tuple[str, int]:
     return new, int(new != code)
 
 
-_SCRIPTBLOCK = re.compile(r"(?i)&?\s*\(?\s*(?:\[scriptblock\]::Create|\$ExecutionContext\.InvokeCommand\.(?:InvokeScript|NewScriptBlock))"
+_SCRIPTBLOCK = re.compile(r"(?i)(?:&\s*)?(?:\(\s*)?(?:\[scriptblock\]::Create|\$ExecutionContext\.InvokeCommand\.(?:InvokeScript|NewScriptBlock))"
                           r"\(\s*(" + _STRLIT + r")\s*\)\s*\)?(?:\.Invoke\(\s*\))?")
 _PIPE_IEX = re.compile(r"(?i)(" + _STRLIT + r")\s*\|\s*(?:iex|Invoke-Expression)\b")
 

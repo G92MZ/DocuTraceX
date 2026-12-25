@@ -459,7 +459,9 @@ def _sandbox_seen(sb: dict[str, Any]) -> dict[str, Any] | None:
 
 def _resolve(code: str, loc: str, alt: str | None) -> dict[str, Any] | None:
     from ..resolve import js_eval, report
-    if not code or not _RESOLVE_WORTH.search(code[:2_000_000]):
+    from . import js_deobf
+    if not code or not (_RESOLVE_WORTH.search(code[:2_000_000])
+                        or {"jsfuck", "aaencode", "jjencode"} & set(js_deobf.detect_schemes(code))):   # only symbols: no name to find
         return None
     return report.run(js_eval.resolve, code, loc, "js", alt)
 

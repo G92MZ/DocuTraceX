@@ -1,3 +1,12 @@
+## 1.478.0 — 2026-12-24 (#605)
+
+**Scripts hidden by the well-known obfuscators are read**
+
+- JavaScript made only of symbols (JSFuck, JJEncode, AAEncode) and js-confuser's output give their URLs and commands.
+- Every encoding and launcher of Invoke-Obfuscation is read, also when cmd hands the code to PowerShell in a variable, its input or the clipboard.
+- Shell scripts from Bashfuscator (tables of characters, numbers in other bases, md5sum, here-strings) are read.
+- Fewer false warnings: an installer's literal `sh -c '…'` is no longer reported.
+
 ## 1.477.0 — 2026-12-24 (#604)
 
 **Installers and large .NET programs are analysed much faster**

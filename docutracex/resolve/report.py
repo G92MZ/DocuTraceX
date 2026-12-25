@@ -38,6 +38,9 @@ def run(resolve: Callable[..., Any], code: str, loc: str, prefix: str, alt: str 
                      "line": st.line, "depth": st.depth, **({"target": st.target} if st.target else {})})
     binaries = [r for r in rows if r["type"] in ("pe", "elf", "zip", "macho") or r["kind"] == "load"]
     codes = [r for r in rows if r["kind"] == "exec" or (r["kind"] == "write" and _SCRIPT.search(str(r.get("target") or "")))]
+    if prefix in ("sh", "shell"):         # sh -c '<what is written there>': installers do it; it is read, not reported
+        codes = [r for r in codes if set(r["recipe"]) - {"literal", r["sink"]} or r["depth"]
+                 or not re.match(r"(?:ba|z|da|k)?sh -c$", r["sink"])]
     if binaries or codes:                 # a text put together or a log written is not a stage
         detail = (f"resolved statically: {len(codes)} code stage(s) and {len(binaries)} binary stage(s) "
                   "(→ Nested, each with its recipe)")

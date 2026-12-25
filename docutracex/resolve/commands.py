@@ -31,6 +31,7 @@ _MSHTA = re.compile(r"(?i)\bmshta(?:\.exe)?\s+[\"']?((?:javascript|vbscript|abou
 _CERTUTIL_DL = re.compile(r"(?i)\bcertutil(?:\.exe)?\b.*?-urlcache\b.*?(https?://[^\s\"']+)(?:[\s\"']+([^\s\"']+))?")
 _BITS = re.compile(r"(?i)\bbitsadmin(?:\.exe)?\b.*?/transfer\b.*?(https?://[^\s\"']+)\s+[\"']?([^\s\"']+)")
 _CURL = re.compile(r"(?i)\b(?:curl|wget)(?:\.exe)?\b(.*)")
+_INTO_SHELL = re.compile(r"\|\s*(?:sudo\s+)?((?:ba|z|da|k)?sh|python[23]?|perl|node|osascript)\b")
 _URL = re.compile(r"https?://[^\s\"'<>|&^]+", re.I)
 _CMDC = re.compile(r"(?is)^\s*[\"']?(?:%comspec%|(?:[a-z]:\\[^\"']*\\)?cmd(?:\.exe)?)[\"']?\s+(?:/[a-z](?::\w+)?\s+)*?/[ck]\s+(.+)$")
 
@@ -40,6 +41,22 @@ def _unquote(s: str) -> str:
     if len(s) >= 2 and s[0] == s[-1] and s[0] in "\"'":
         return s[1:-1]
     return s
+
+
+_PS_SWITCH = re.compile(r"(?i)\s*[-/](?:(?:noe|nol|nop|non)[a-z]*|sta?|mta|(?:w|ex|ep|v|o|if|ou)[a-z]*\s+(?:'[^']*'|\S+)|c[a-z]*)(?=\s|$)")
+
+
+def ps_inline(cmd: str) -> str:
+    """The code of ``powershell [switches] <code>`` (with or without -Command), as PowerShell gets it; "" when it is a
+    file, an encoded command or its standard input."""
+    m = re.search(r"(?is)\b(?:powershell|pwsh)(?:\.exe)?[\"']?(?=\s)", cmd)
+    if not m:
+        return ""
+    rest = cmd[m.end():]
+    while s := _PS_SWITCH.match(rest):
+        rest = rest[s.end():]
+    rest = re.sub(r"\^+([&|<>])", r"\1", _unquote(rest.strip()).replace('\\"', '"')).strip()
+    return "" if len(rest) < 6 or rest[0] == "-" or not re.search(r"[$(;|]", rest) or re.match(r"(?i)\S+\.ps1\b", rest) else rest
 
 
 def launch(sinks: Sinks, cmd: str, recipe: tuple[str, ...] = (), line: int | None = None,
@@ -74,6 +91,9 @@ def launch(sinks: Sinks, cmd: str, recipe: tuple[str, ...] = (), line: int | Non
             if len(code) >= 12:
                 _stage(sinks, code, recipe, "powershell -Command", line, ".ps1")
                 return True
+        elif not e and not re.search(r"(?i)\s-f(?:ile)?\s", cmd[:200]) and (code := ps_inline(cmd)):
+            _stage(sinks, code, recipe, "powershell", line, ".ps1")
+            return True
     m = _MSHTA.search(cmd)
     if m:
         arg = _unquote(m.group(1)).rstrip("\"'")
@@ -105,7 +125,9 @@ def launch(sinks: Sinks, cmd: str, recipe: tuple[str, ...] = (), line: int | Non
             if t in ("-o", "-O", "--output", "--output-document") and i + 1 < len(toks):
                 dest = _unquote(toks[i + 1])
         url = _URL.search(args).group(0)
-        sinks.download(Value("str", url, recipe), cmd.split()[0].rsplit("\\", 1)[-1], "saves it" if dest else "returns it",
+        into = _INTO_SHELL.search(args)
+        sinks.download(Value("str", url, recipe), cmd.split()[0].rsplit("\\", 1)[-1],
+                       f"runs it ({into[1]})" if into else "saves it" if dest else "returns it",
                        line, dest)
         return True
     return False

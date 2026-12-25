@@ -55,6 +55,9 @@ def unk(why: str) -> str:
     return f"\x01{why}\x02"
 
 
+_CMD_C = re.compile(r'(?is)(?:\s|cmd(?:\.exe)?"?)/[ck](?=[\s"%])\s*(.*)$')            # also cmd/c"…"
+
+
 def _split_top(line: str) -> list[tuple[str, str]]:
     """``a & b && c || d | e`` → [(cmd, separator-before)], outside quotes, parentheses and carets."""
     out: list[tuple[str, str]] = []
@@ -163,6 +166,7 @@ class Interp:
         self.sinks = sinks
         self.source = source
         self.env: dict[str, str] = dict(ENV)
+        self.clip: str | None = None                       # ``… | clip``
         self.files: dict[str, dict[str, Any]] = {}
         self.steps = 0
         self.t0 = time.monotonic()
@@ -309,7 +313,8 @@ class Interp:
                 return unk(f"a part of %{name.upper()}% on the victim's machine")
             return f"%{name.upper()}%"
         else:
-            return whole if keep_unknown else ""
+            # set by a command of its own line (cmd /c "set x=…&& cmd /c %x%"): the inner cmd will know it
+            return whole if keep_unknown or re.search(rf"(?i)\bset\s+\"?{re.escape(name)}=", self.source) and len(self.source.splitlines()) < 4 else ""
         if not mod:
             return val
         if mod.startswith(":~"):
@@ -384,11 +389,49 @@ class Interp:
         if data and w in ("powershell", "pwsh") and re.search(r"(?i)(?:^|\s)-(?:c(?:ommand)?\s+)?-(\s|$)|\s-\s*$|^\S+\s*$|-noni|-nop", r):
             self._ps_stage(data, (f"echo … | {w} -",), ln, "piped into powershell (stdin)")
             return
+        if data and w == "clip":
+            self.clip = data
+            return
+        if data and w in ("powershell", "pwsh") and self._ps_given(r, ln, data):
+            return
         if data and w in ("cmd",):
             for ln2 in data.splitlines():
                 self.commands(self.expand(ln2, args), ln, args)
             return
         self.command(right, ln, args)
+
+    def _ps_given(self, cmd: str, ln: int, stdin: str | None = None) -> bool:
+        """``set x=<code>&& powershell iex $env:x``, ``echo <code>| powershell iex $input``, ``… | clip && powershell …``: the
+        PowerShell command is evaluated with what this script gave it, and the code it runs is the stage."""
+        code = commands.ps_inline(cmd)
+        if not code:
+            return False
+        plain = re.sub(r"[`'\"+\s]", "", code).lower()
+        env = {k: v for k, v in self.env.items() if isinstance(v, str) and len(v) >= 12 and not _UNK.search(v)}
+        if stdin is None and self.clip is None and not env:
+            return False
+        if not re.search(r"env|input|clipboard|\{0\}", plain) and not any(k in plain for k in env):
+            return False
+        from .ps_eval import Interp, PSList
+        it = Interp(Sinks("powershell"), code)
+        it.scopes[0].update({f"env:{k}": v for k, v in env.items()})
+        if stdin is not None:
+            it.scopes[0]["input"] = PSList([stdin])
+        it.clipboard = self.clip
+        try:
+            it.run(code)
+        except RecursionError:
+            return False
+        given = [*env.values(), stdin, self.clip]
+        ran = next((st for st in it.sinks.stages if st.kind == "exec" and isinstance(st.data, str)
+                    and any(g and st.data.strip() == g.strip() for g in given)), None)
+        if ran is None:
+            return False
+        how = ("its standard input" if stdin is not None and ran.data.strip() == stdin.strip() else
+               "the clipboard" if self.clip and ran.data.strip() == self.clip.strip() else
+               f"the variable %{next(k for k, v in env.items() if v.strip() == ran.data.strip())}%")
+        self._ps_stage(ran.data, ("batch line", f"given to PowerShell in {how}"), ln, f"powershell ({how})")
+        return True
 
     @staticmethod
     def _word(cmd: str) -> str:
@@ -424,12 +467,14 @@ class Interp:
         if re.match(r"for\b", low):
             return self.for_(cmd, ln, args)
         # cmd /c "…": a line of its own (its !vars! expand as its own commands run)
-        if self._word(_strip_carets(cmd)) == "cmd":
-            m = re.search(r'(?is)\s/[ck]\s+(.*)$', cmd)
+        if self._word(_strip_carets(cmd)) == "cmd" or re.match(r'(?i)"?(?:[^\s"/]*\\)?cmd(?:\.exe)?"?/[ck]', cmd):
+            m = _CMD_C.search(cmd)
             if m:
                 inner = m.group(1).strip()
                 if len(inner) >= 2 and inner[0] == '"' and inner.endswith('"'):
                     inner = inner[1:-1]
+                if re.search(r"%\w+%", inner):          # %x% that an earlier command of the same line set
+                    inner = self.expand(inner, args)
                 self.commands(inner, ln, args)
             return True
         # redirections
@@ -440,8 +485,8 @@ class Interp:
         w = self._word(cmd)
         rest = cmd.split(None, 1)[1] if len(cmd.split(None, 1)) > 1 else ""
         out: str | None = None
-        if w in ("echo", "echo.", "echo:") or re.match(r"(?i)echo[.:(]", cmd):
-            body = re.sub(r"(?i)^echo[.:(\s]?", "", cmd, count=1)
+        if w in ("echo", "echo.", "echo:") or re.match(r"(?i)echo[.:(/\\,;=+\[\]]", cmd):
+            body = re.sub(r"(?i)^echo[.:(/\\,;=+\[\]\s]?", "", cmd, count=1)
             if body.strip().lower() in ("on", "off") and not out_path:
                 return True
             out = body.rstrip(" ") if out_path or capture else None
@@ -520,7 +565,7 @@ class Interp:
             self.certutil(cmd, ln)
             return True
         elif w == "cmd":
-            m = re.search(r'(?is)\s/[ck]\s+(.*)$', cmd)
+            m = _CMD_C.search(cmd)
             if m:
                 inner = m.group(1).strip()
                 if len(inner) >= 2 and inner[0] == '"' and inner[-1] == '"':
@@ -537,6 +582,8 @@ class Interp:
             self.run_file(cmd, w, ln)
             return True
         else:
+            if w in ("powershell", "pwsh") and self._ps_given(cmd, ln):
+                return True
             if not self._launch(cmd, ln):
                 self.run_file(cmd, w, ln, launch=False)
             return True

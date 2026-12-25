@@ -190,14 +190,29 @@ request (`RegRead`, `$_POST`, `$env(…)`, a file) makes the call a dynamic call
 |---|---|---|---|
 | PowerShell | `iex` / `ScriptBlock::Create` / `-enc`, `Assembly.Load`, `WriteAllBytes`, `Start-Process` | base64, AES / 3DES (`CreateDecryptor`), GZip / Deflate, `-bxor` loops, `SecureString -Key`, here-strings | values from the machine (registry, files, `$env:` that is not standard), the network, `Add-Type` C# it does not compile |
 | Python | `exec` / `eval` / `compile`, `ctypes` memory, `subprocess`, `open().write` | base64 / b85 / hex, zlib / gzip / lzma / bz2, `marshal`, PyCryptodome / `cryptography` (AES, Fernet…), XOR comprehensions | C extensions, `pickle`, network data, imported modules not in the file |
-| JavaScript / JScript | `eval` / `Function` / `setTimeout("…")` / `document.write`, `ADODB.Stream` / FSO / `fs` writes, WSH and WMI commands | `atob`, `unescape`, `fromCharCode`, MSXML `bin.base64`, CryptoJS, pako, Node `zlib` / `crypto`, obfuscator.io | DOM events and timers that need a page, anti-analysis that needs a real engine (the V8 sandbox covers part of it) |
+| JavaScript / JScript | `eval` / `Function` / `setTimeout("…")` / `document.write`, `ADODB.Stream` / FSO / `fs` writes, WSH and WMI commands, `<script src>` added to the page, Node `http.get` callbacks | `atob`, `unescape`, `fromCharCode`, MSXML `bin.base64`, CryptoJS, pako, Node `zlib` / `crypto`, obfuscator.io, JSFuck / JJEncode / AAEncode | DOM events and timers that need a page, anti-analysis that needs a real engine (the V8 sandbox covers part of it) |
 | VBScript | `Execute` / `ExecuteGlobal` / `Eval`, the same COM objects as JScript, `Declare`d memory APIs | `Chr` / `Asc` / `Mid` loops, `StrReverse`, `Replace`, `Split` / `Join`, MSXML `bin.base64` | `GetObject` of live objects, classes with behaviour |
 | Batch | `cmd /c`, files written with `echo` / `certutil -decode` / `copy /b` / `more`, `echo … \| powershell -` | `%var:~s,l%`, `%var:a=b%`, `set /a`, `!var!`, `certutil -decode` / `-decodehex` | `for /f` over a command's output, `reg query`, `set /p` (what the user types); lines over 8191 characters (cmd's own limit) |
 | PHP / Perl / Ruby / Lua / AutoHotkey | `eval` / `assert` / `create_function` / `preg_replace /e`, `load`, `instance_eval`; commands; written files | base64, gz*, `str_rot13`, `strrev`, `pack` / `unpack`, `openssl_decrypt`, `s///`, `tr`, `string.char`, XOR loops | the web request (`$_POST`, `$_GET`), extensions / gems / rocks not in the file, object-oriented frameworks |
-| Shell | `\| sh`, `eval`, `sh -c`, `python -c` / `perl -e`, written files, `curl` / `wget` | `base64 -d`, `gunzip` / `xz` / `bzip2`, `xxd -r`, `openssl enc -d`, `printf`, `rev`, `tr`, `sed s///` | commands whose output only the machine knows (`uname`, `cat /etc/…`) |
+| Shell | `\| sh`, `eval`, `sh -c`, `bash <<<`, `python -c` / `perl -e`, written files, `curl` / `wget` | `base64 -d`, `gunzip` / `xz` / `bzip2`, `xxd -r`, `openssl enc -d`, `printf`, `rev`, `tr`, `sed s///`, arrays, `$[ ]` and `base#n`, `md5sum` / `cut -b`, files read back by glob | commands whose output only the machine knows (`uname`, `cat /etc/…`) |
 | AppleScript | `do shell script` / `do script`, `run script`, `osascript -e` from the shell | `&`, `character id`, `ASCII character` / `ASCII number` loops, `reverse`, `text items` / delimiters, `quoted form of`, handlers | dialogs (what the user types), `the clipboard`, application objects (`tell application …` properties) |
 | Tcl | `eval` / `uplevel`, `exec`, `open \|…`, `puts` | `binary decode`, `zlib`, `string reverse` / `map`, `format %c` | Tk widgets, packages not in the file |
 | AutoIt | `Execute`, `Run` / `ShellExecute`, `InetGet`, `FileWrite`, shellcode in `VirtualAlloc` memory | the script's own decoder functions, `_Crypt_DecryptData`, `BinaryToString`, `StringReverse` | `Exit` at the top, UDFs from `#include`s not in the file |
+
+**Encoders measured with the real tools** (harmless scripts, own URLs at `example.net`): the
+evaluators read what these produce, every setting, and the URL comes out.
+
+| Language | Tool and settings | Read |
+|---|---|---|
+| JavaScript | javascript-obfuscator (every preset, RC4 / base64 string arrays, control-flow flattening), JSFuck, JJEncode, AAEncode, js-confuser low / medium / high | all but js-confuser *medium* on a page (its anti-tamper layer runs out of time) |
+| PowerShell | Invoke-Obfuscation: Token, String 1-3, the eight Encoding ones (ASCII, hex, octal, binary, `-bxor`, special characters, whitespace), Compress, AST, and the eight launchers | all, also 12 random variants of each |
+| Shell | Bashfuscator, one and two layers, random mutators | everything the real `bash` runs (25 of 60: the rest is broken output of the tool) and 18 more |
+| VBScript / JScript | `.vbe` / `.jse` (Script Encoder) | all |
+
+What makes it work, for whoever writes the next one: an empty `"$@"` or `${*…}` is no word; a word of
+PowerShell after `.` is a member (`$x.Length-1` is a subtraction); `[char]` digits add as codes; a
+method without `()` prints its signatures; code handed to PowerShell in a variable, its input or the
+clipboard of the `cmd` that starts it is the stage.
 
 **Blind trials.** A blob no evaluator reached (the script decrypts it with a module it imports, a
 native helper, a function the evaluator stops at) is tried with the script's own key material:
