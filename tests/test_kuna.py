@@ -135,6 +135,10 @@ def test_a_virtualised_program_gets_its_own_functions_devirtualised_first() -> N
               {"addr": 0x140002000, "score": 30, "user": False}]                  # a library function
     order = [f["addr"] for f in ca.devirt_order(ranked, own)]
     assert order == [0x140008900, 0x140001840, 0x140001170]
+    # the same score: the shortest as compiled first, so that more of them fit in the time
+    even = [{"addr": a, "score": 0} for a in (0x140001000, 0x140002000, 0x140003000)]
+    spans = {0x140001000: 900, 0x140002000: 40, 0x140003000: 300}
+    assert [f["addr"] for f in ca.devirt_order(even, own, spans)] == [0x140002000, 0x140003000, 0x140001000]
     data = ms.code_samples()["code/sample_stripped_x64_pdata.exe"]
     lo, hi = ca._first_exec_range(data)
     assert lo & 0xFFF == 0 and hi > lo

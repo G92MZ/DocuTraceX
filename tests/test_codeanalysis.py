@@ -670,8 +670,8 @@ def test_virtualised_functions_are_marked() -> None:
     part = done + ", warn: devirtualize: incomplete: 1 unresolved computed jump"
     assert "Kuna rebuilt its code from the virtual machine" in ca.with_vm_note(done, "VMProtect 3.x")
     assert "Kuna rebuilt only part of its code" in ca.with_vm_note(part, "VMProtect 3.x")
-    assert ca.virtualised_functions(Path("x"), b"\x7fELF") == ca.virtualised_functions(Path("x"), b"MZ") == (False, {})
-    assert ca.virtualised_functions(Path("x"), CODE["code/sample_stripped_x64_pdata.exe"]) == (False, {})
+    assert ca.virtualised_functions(Path("x"), b"\x7fELF") == ca.virtualised_functions(Path("x"), b"MZ") == ("", {})
+    assert ca.virtualised_functions(Path("x"), CODE["code/sample_stripped_x64_pdata.exe"]) == ("", {})
 
 
 def test_apis_of_a_rebuilt_function_are_its_callees() -> None:
@@ -688,7 +688,7 @@ def test_apis_of_a_rebuilt_function_are_its_callees() -> None:
 @needs_rizin
 def test_virtualised_program_devirtualises_its_own_functions_one_by_one(tmp_path: Path, monkeypatch) -> None:
     """The protector is known by its sections: Kuna gets the program's functions, never the virtual machine's, one
-    per run, however few of the regions Rizin walks look like junk; the machine's code ranks after the program's."""
+    per run, however few of the regions Rizin walks look like junk; the machine's code is not in the list."""
     from docutracex.codeanalysis import kuna
     asked: list[int] = []
 
@@ -707,8 +707,42 @@ def test_virtualised_program_devirtualises_its_own_functions_one_by_one(tmp_path
     ca.analyze(p, mode="native", names=None, out_file=out, lock_path=tmp_path / "lock")
     own = ca._first_exec_range(data)
     assert asked and all(own[0] <= a < own[1] for a in asked)
-    inside = [own[0] <= f["addr"] < own[1] for f in json.loads(out.read_text())["functions"]]
-    assert inside == sorted(inside, reverse=True)
+    # the list is the program's function table, no more and no less: no piece of the virtual machine
+    assert sorted(f["addr"] for f in json.loads(out.read_text())["functions"]) == sorted(ca.pe_function_starts(data))
+
+
+@needs_rizin
+def test_what_kuna_made_of_each_virtualised_function_is_told(tmp_path: Path, monkeypatch) -> None:
+    """Rebuilt, refused, junk or not reached: never another decompiler's reading of the junk left at the address."""
+    from docutracex.codeanalysis import kuna
+    ok = ("void f(void) // warn: devirtualize: VM-protected function recovered (9 nodes, 90 instructions, 3 rounds)\n"
+          "{\n  while (\"rror 0187\"[i]) i++;\n  g(\"error 0187\", i);\n}")
+
+    def fake(path, addrs, *, per_fn_s, deadline, batch):
+        by = {a & 0xFFFF: a for a in addrs}
+        return {by[0x1000]: {"status": "ok", "code": ok},
+                by[0x1010]: {"status": "failed", "detail": "kuna did not finish (time limit)"},
+                by[0x1020]: {"status": "ok", "code": "void f(void)\n{\n  halt_baddata();\n}"},
+                by[0x1060]: {"status": "ok", "code": ok.replace("0187", "0188")}}          # its jump was not seen
+    monkeypatch.setattr(kuna, "executable", lambda: tmp_path / "kuna")
+    monkeypatch.setattr(kuna, "deobfuscation", lambda: "devirtualize")
+    monkeypatch.setattr(kuna, "version", lambda: "9.1")
+    monkeypatch.setattr(kuna, "decompile", fake)
+    p = tmp_path / "factura.exe"
+    p.write_bytes(ms.protector_layout_exes()["sample_codevirtualizer_layout.exe"])
+    out = tmp_path / "code.json"
+    s = ca.analyze(p, mode="native", names=None, out_file=out, lock_path=tmp_path / "lock")
+    full = json.loads(out.read_text())
+    by = {f["addr"] & 0xFFFF: f for f in full["functions"]}
+    dec = {int(a) & 0xFFFF: d for a, d in full["decompiled"].items()}
+    assert "Kuna rebuilt its code" in dec[0x1000]["code"]
+    assert dec[0x1010]["status"] == "failed" and "time limit" in dec[0x1010]["detail"]
+    assert dec[0x1020]["status"] == "failed" and "only the way into it" in dec[0x1020]["detail"]
+    assert 0x1050 not in dec and "ran out" in by[0x1050]["decompile_note"]
+    assert "virtualised" in by[0x1060]["traits"] and "virtualised" not in by[0x1030]["traits"]
+    texts = [x["value"] for x in full["strings"]]
+    assert "error 0187" in texts and "rror 0187" not in texts              # a rebuilt strlen reads from the 2nd letter
+    assert any("Kuna did not get to 2 of the 6" in w for w in s["warnings"]), s["warnings"]
 
 
 def test_on_demand_pseudocode_of_a_virtualised_function_says_so(tmp_path: Path, monkeypatch) -> None:

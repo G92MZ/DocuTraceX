@@ -35,7 +35,7 @@ from . import demutate, kuna, priority, rz
 
 log = get_logger(__name__)
 
-ENGINE_VERSION = "5"
+ENGINE_VERSION = "6"
 
 
 def _env_int(name: str, default: int) -> int:
@@ -235,11 +235,15 @@ def prologue_starts(data: bytes, limit: int = 4000) -> list[int]:
     return out
 
 
-def devirt_order(ranked: list[dict[str, Any]], own: tuple[int, int]) -> list[dict[str, Any]]:
+def devirt_order(ranked: list[dict[str, Any]], own: tuple[int, int],
+                 spans: dict[int, int] | None = None) -> list[dict[str, Any]]:
     """The functions to devirtualise, in order: the program's own (in its original code section), its entry
-    point first, then by score and address; the virtual machine's code (elsewhere) is not among them."""
+    point first, then by score; with the same one, the shortest as compiled (``spans``: its bytes in the function
+    table) before, so that more of them fit in the time. The virtual machine's code (elsewhere) is not among them."""
+    spans = spans or {}
     return sorted((f for f in ranked if f.get("user", True) and own[0] <= f["addr"] < own[1]),
-                  key=lambda f: ("entry" not in (f.get("traits") or []), -(f.get("score") or 0), f["addr"]))
+                  key=lambda f: ("entry" not in (f.get("traits") or []), -(f.get("score") or 0),
+                                 spans.get(f["addr"], 0), f["addr"]))
 
 
 def _first_exec_range(data: bytes) -> tuple[int, int] | None:
@@ -358,12 +362,12 @@ def pe_function_starts(data: bytes, limit: int = INVENTORY_MAX) -> list[int]:
         return []
 
 
-def virtualised_functions(path: Path, data: bytes) -> tuple[bool, dict[int, str]]:
-    """(a code virtualiser protects the program, {virtual address: protector} of its functions that VMProtect or
+def virtualised_functions(path: Path, data: bytes) -> tuple[str, dict[int, str]]:
+    """(the code virtualiser that protects the program or "", {virtual address: protector} of its functions that VMProtect or
     CodeVirtualizer rewrote): what is left at the address is the way into the virtual machine. Some entries hide
     their jump: the program can be virtualised and list fewer than there are, or none."""
     if data[:2] != b"MZ":
-        return False, {}
+        return "", {}
     try:
         import pefile
 
@@ -371,10 +375,10 @@ def virtualised_functions(path: Path, data: bytes) -> tuple[bool, dict[int, str]
         with pefile.PE(data=data, fast_load=True) as pe:
             base = pe.OPTIONAL_HEADER.ImageBase
             prot = [x for x in unpack.code_protection(pe) if x["kind"] == "virtualiser"]
-            return bool(prot), {base + a: x["label"] for x in prot for a in x.get("entries") or []}
+            return (prot[0]["label"] if prot else ""), {base + a: x["label"] for x in prot for a in x.get("entries") or []}
     except Exception as exc:  # noqa: BLE001  (a mark on the list, never worth losing the analysis)
         log.warning("virtualised functions of %s: %s", path.name, exc)
-        return False, {}
+        return "", {}
 
 
 def vm_note(label: str, code: str = "") -> str:
@@ -468,6 +472,13 @@ def _trim_ops(ops: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{k: o[k] for k in keep if k in o} for o in ops[:OPS_KEEP]]
 
 
+def _within_limits(ends: dict[int, int]) -> list[str]:
+    """Rizin commands that define a function at each start and follow no jump out of [start, end)."""
+    return ["e analysis.limits=true",
+            *(f"e analysis.from={a:#x}\ne analysis.to={e:#x}\naf @ {a:#x}" for a, e in ends.items()),
+            "e analysis.limits=false"]
+
+
 def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_file: Path,
             lock_path: Path, progress=None) -> dict[str, Any]:
     """Analyse one binary; the full result goes to ``out_file`` (JSON) and a
@@ -501,6 +512,8 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
         rust_starts: list[int] = []
         rust_split: dict[str, Any] | None = None
         rust_entry: set[int] = set()
+        table_ends: dict[int, int] = {}          # a virtualised program's functions: {start: where the next begins}
+        protected, vm_entries = virtualised_functions(path, data) if mode == "native" else ("", {})
         if rust:
             from . import rustlib
             rust_starts = rustlib.elf_function_starts(data)
@@ -510,7 +523,13 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
                 prelude.append("aac")      # no table of its functions (x86 PE): the ones the calls reach
         elif mode == "native":
             starts = pe_function_starts(data)
-            if starts:                     # x64 PE: every function from .pdata (aa alone finds the entry only)
+            if starts and protected and (own_range := _first_exec_range(data)):
+                # virtualised: what the compiler wrote over is junk and jumps into the virtual machine. Following
+                # them (aa too) gives pieces that are not functions and functions of megabytes: each of the
+                # table's within its own limits, and nothing else
+                table_ends = dict(zip(sorted(starts), [*sorted(starts)[1:], own_range[1]]))
+                prelude = [*_within_limits(table_ends)]
+            elif starts:                   # x64 PE: every function from .pdata (aa alone finds the entry only)
                 prelude += [f"af @ {a:#x}" for a in starts]
             elif len(data) <= AAC_MAX_BYTES:
                 prelude.append("aac")      # no .pdata (x86, ELF…): the functions the calls reach
@@ -559,9 +578,7 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
                                                        rust_entry, INVENTORY_MAX)
                     # each within its own limits: Rizin follows no jump into the next function, and is much faster
                     after = dict(zip(rust_starts, [*rust_starts[1:], rust_starts[-1] + 4096]))
-                    prelude += ["e analysis.limits=true",
-                                *(f"e analysis.from={p:#x}\ne analysis.to={after[p]:#x}\naf @ {p:#x}" for p in order),
-                                "e analysis.limits=false"]
+                    prelude += _within_limits({p: after[p] for p in order})
                 else:
                     prelude += [f"af @ {p:#x}" for p in ptrs[:32]]
             # the analysis is saved as a Rizin project: the later steps load it instead of running the
@@ -580,7 +597,7 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
                 # killed again, each time with the rest of the hard limit — stop here
                 afl = []
             huge = 0
-            in_table = set(rust_starts)
+            in_table = set(rust_starts) or set(table_ends)
             for f in afl:
                 nm = f.get("name") or ""
                 if nm.startswith(("sym.imp.", "loc.imp.", "reloc.")):
@@ -690,7 +707,6 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
             f["score"], f["reasons"], f["categories"] = priority.score(
                 f, f["callee_names"], [s["value"] for s in f["strings"]], mode)
         own = _first_exec_range(data) if mode == "native" else None
-        protected, vm_entries = virtualised_functions(path, data) if mode == "native" else (False, {})
         for a, label in vm_entries.items():
             if a in functions:
                 f = functions[a]
@@ -732,12 +748,12 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
         # of the program — the devirtualiser gets the time, slowly, on the right ones, the program's entry first
         devirt = bool((junky or protected) and own and kuna.executable() is not None and kuna.deobfuscation())
         if devirt:
-            mine = devirt_order(ranked, own)
+            mine = devirt_order(ranked, own, {a: e - a for a, e in table_ends.items()})
             todo = mine[:DECOMPILE_N]
             summary["warnings"].append(f"virtualised program: Kuna devirtualises the {len(mine)} function(s) of its "
                                        "original code section first (slow: up to "
                                        f"{DEC_DEVIRT_FN_S} s each, {DEC_DEVIRT_TOTAL_S // 60} min in all); the rest "
-                                       "on demand (Functions → Decompile), the virtual machine's own code too")
+                                       "on demand (Functions → Decompile, or Decompile all)")
         dec_end = time.monotonic() + (DEC_DEVIRT_TOTAL_S if devirt else DEC_JUNK_S if junky else DEC_TOTAL_S)
         if junky and not devirt:
             summary["warnings"].append(f"{huge} of {huge + len(fn_list)} code regions look like data or a virtual "
@@ -752,6 +768,22 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
                                   batch=1 if devirt else kuna.BATCH)
             for f in todo:
                 k = kres.get(f["addr"]) or {}
+                rebuilt = "VM-protected function recovered" in (k.get("code") or "")
+                if rebuilt and protected and not f.get("virtualised"):
+                    f["virtualised"] = protected          # its jump into the machine was hidden: Kuna found it
+                    f["traits"].append("virtualised")
+                    f["reasons"].append(f"virtualised by {protected}: its code runs in a virtual machine")
+                if devirt and f.get("virtualised") and not rebuilt and (
+                        k.get("status") != "ok" or "halt_baddata" in k["code"]):
+                    # no other decompiler reads it: what they write is the junk left at the address
+                    if not k:
+                        f["decompile_note"] = "the time ran out before this virtualised function: decompile it on demand"
+                    else:
+                        why = k.get("detail") if k.get("status") != "ok" else "only the way into it can be read"
+                        decompiled[str(f["addr"])] = {"status": "failed", "engine": "kuna", "detail":
+                                                      f"virtualised by {f['virtualised']}, and Kuna did not rebuild it from "
+                                                      f"the virtual machine ({why}). What it does is seen in Dynamic"}
+                    continue
                 if k.get("status") == "ok":
                     decompiled[str(f["addr"])] = {"code": k["code"], "status": "ok", "engine": "kuna"}
                     f["decompiled"] = True
@@ -760,7 +792,12 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
             if kuna.deobfuscation():
                 summary["decompiler"] += (f" (deobfuscation on: {kuna.deobfuscation()} — VMProtect / Themida "
                                           "devirtualisation)")
-            todo = [f for f in todo if not f.get("decompiled")]
+            if devirt:
+                left_out = sum(1 for f in todo if f["addr"] not in kres)
+                if left_out:
+                    summary["warnings"].append(f"decompilation time used up: Kuna did not get to {left_out} of the "
+                                               f"{len(todo)} functions; Decompile all takes them")
+            todo = [f for f in todo if not f.get("decompiled") and not (devirt and f.get("virtualised"))]
         for i in range(0, len(todo), DEC_BATCH):
             now = time.monotonic()
             if now > dec_end:
@@ -886,8 +923,11 @@ def _from_decompiled(ranked: list[dict[str, Any]], decompiled: dict[str, Any], a
             continue
         code = d["code"]
         have = {x["value"] for x in f["strings"]}
-        for m in _C_LIT.finditer(code):
-            v = _c_unescape(m.group(1))
+        lits = [_c_unescape(m.group(1)) for m in _C_LIT.finditer(code)]
+        if "VM-protected function recovered" in code:
+            # a rebuilt strlen starts at the text's second character: the same string without its first one
+            lits = [v for v in lits if not any(len(w) == len(v) + 1 and w.endswith(v) for w in lits)]
+        for v in lits:
             if len(v) >= 4 and v not in have and len(f["strings"]) < 100:
                 have.add(v)
                 f["strings"].append({"value": v[:500], "addr": None, "at": None, "source": "decompiled"})
