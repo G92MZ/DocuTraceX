@@ -23,7 +23,7 @@ def test_every_platform_has_its_pin(monkeypatch: pytest.MonkeyPatch) -> None:
             monkeypatch.setattr(S.sys, "platform", plat)
             monkeypatch.setattr(S.platform, "machine", lambda m=machine: m)
             for name in (S._pypy_asset(), S._node_asset()[0], S._pwsh_asset(), f"cfr-{S.CFR_VERSION}.jar"):
-                if name != "pypy2.7-v7.3.17-aarch64.tar.bz2" or plat == "linux":
+                if name != "pypy2.7-v8.1.1-aarch64.tar.gz" or plat == "linux":
                     assert len(S.PINNED_SHA256[name]) == 64, name
     assert set(S.DIDIER_FILES) == set(S.DIDIER_SHA256)
     assert "master" not in S.BOXPS_ZIP + S.DIDIER_BASE

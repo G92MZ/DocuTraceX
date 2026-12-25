@@ -37,10 +37,10 @@ from . import sandbox, wsl
 
 WORKER = "dtx"
 # Versions the runner is tested with; prepare_dtx.sh installs exactly these.
-PINNED = {"speakeasy-emulator": "2.1.0", "qiling": "1.4.6"}
+PINNED = {"speakeasy-emulator": "2.2.0", "qiling": "1.4.6"}
 # Extended mode (scripts): optional, a missing one only means those scripts cannot run.
-XPINNED = {"box-js": ("box-js", "1.9.29"), "pwsh": ("PowerShell", "7.4.6"),
-           "box-ps": ("box-ps", "f9d9498b98976b026e7ba13ec3e8404fa0e19557"), "lupa": ("winmock", "2.8"),
+XPINNED = {"box-js": ("box-js", "1.9.29"), "pwsh": ("PowerShell", "7.4.22"),
+           "box-ps": ("box-ps", "f9d9498b98976b026e7ba13ec3e8404fa0e19557"), "lupa": ("winmock", "2.9"),
            "stpyv8": ("WSH model", "13.1.201.22")}
 # CPython builds (python-build-standalone) in /opt/dtx/py/<minor>/, one per version: bytecode (.pyc, PyInstaller,
 # py2exe, cx_Freeze) only runs on the Python version that compiled it. prepare_dtx.sh installs exactly these.

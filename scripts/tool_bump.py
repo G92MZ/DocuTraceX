@@ -29,6 +29,7 @@ import tool_updates as tu
 ROOT = HERE.parent
 MIN_DAYS = 7
 BRANCH = "tools/auto-update"
+PINS = ("scripts/setup_portable_python.py", "docutracex/dynamic/prepare_dtx.sh", "docutracex/dynamic/hardening.py")
 NAMES = ("Node.js", "PowerShell", "7-Zip")
 CHECKS = ("security.yml", "tools.yml", "false-positives.yml")
 _SHA = re.compile(r"[0-9a-f]{64}")
@@ -81,15 +82,15 @@ def _put(text: str, old: str, new: str, times: int = 1) -> str:
     return text.replace(old, new)
 
 
-def change(name: str, old: str, new: str, hashes: dict[str, str], setup: str, image: str) -> tuple[str, str]:
-    """The installer and the image script with the new version. Raises when a hash is missing or a line is not as expected."""
+def change(name: str, old: str, new: str, hashes: dict[str, str], setup: str, image: str, checks: str) -> tuple[str, str, str]:
+    """The installer, the image script and the image checks with the new version. Raises when a hash is missing or a line is not as expected."""
     if name == "7-Zip":
         o, n = old.replace(".", ""), new.replace(".", "")
         was = re.search(r'^SEVENZIP_SHA256 = "([0-9a-f]{64})"', setup, re.MULTILINE).group(1)
         setup = _put(setup, f'SEVENZIP_VERSION = "{old}"', f'SEVENZIP_VERSION = "{new}"')
         setup = _put(setup, f"/download/{old}/7z{o}-x64.msi", f"/download/{new}/7z{n}-x64.msi")
         setup = setup.replace(f"7z{o}-extra.7z", f"7z{n}-extra.7z")
-        return _put(setup, was, hashes[f"7z{n}-x64.msi"]), image
+        return _put(setup, was, hashes[f"7z{n}-x64.msi"]), image, checks
     var, prefix = ("NODE_VERSION", f"node-v{old}-") if name == "Node.js" else ("PWSH_VERSION", f"powershell-{old}-")
     setup = _put(setup, f'{var} = "{old}"', f'{var} = "{new}"')
     rows = [m for m in re.finditer(r'"([^"\n]+)": "([0-9a-f]{64})"', setup) if m.group(1).lower().startswith(prefix)]
@@ -100,10 +101,11 @@ def change(name: str, old: str, new: str, hashes: dict[str, str], setup: str, im
         setup = _put(setup, m.group(0), f'"{file}": "{hashes[file]}"')
     if name == "PowerShell":
         image = _put(image, f"PWSH={old}\n", f"PWSH={new}\n")
+        checks = _put(checks, f'("PowerShell", "{old}")', f'("PowerShell", "{new}")')
         for var, arch in (("X64", "x64"), ("ARM64", "arm64")):
             image = re.sub(rf"^PWSH_SHA256_{var}=[0-9a-f]{{64}}$",
                            f"PWSH_SHA256_{var}={hashes[f'powershell-{new}-linux-{arch}.tar.gz']}", image, flags=re.MULTILINE)
-    return setup, image
+    return setup, image, checks
 
 
 def next_version(version: str) -> str:
@@ -139,13 +141,13 @@ def wanted(today: dt.date, look=tu.look, get=fetch) -> tuple[list[dict], list[st
 
 def apply(done: list[dict], today: dt.date, root: Path = ROOT, number: str = "PR") -> str:
     """Change the files; the new version of DocuTraceX."""
-    setup_f, image_f = root / "scripts/setup_portable_python.py", root / "docutracex/dynamic/prepare_dtx.sh"
-    setup, image = setup_f.read_text(encoding="utf-8"), image_f.read_text(encoding="utf-8")
+    files = [root / f for f in PINS]
+    texts = [f.read_text(encoding="utf-8") for f in files]
     for d in done:
-        setup, image = change(d["name"], d["pin"], d["last"], d["hashes"], setup, image)
+        texts = list(change(d["name"], d["pin"], d["last"], d["hashes"], *texts))
     version = next_version((root / "VERSION").read_text(encoding="utf-8"))
     log = changelog((root / "CHANGELOG.md").read_text(encoding="utf-8"), version, today.isoformat(), done, number)
-    for f, text in ((setup_f, setup), (image_f, image), (root / "CHANGELOG.md", log), (root / "VERSION", version)):
+    for f, text in (*zip(files, texts, strict=True), (root / "CHANGELOG.md", log), (root / "VERSION", version)):
         f.write_text(text, encoding="utf-8", newline="\n")
     return version
 
@@ -177,7 +179,7 @@ def publish(done: list[dict], today: dt.date) -> str:
     run("git", "checkout", "-B", BRANCH)
     number = str(mine["number"]) if mine else ""
     apply(done, today, number=number or "PR")
-    files = ("scripts/setup_portable_python.py", "docutracex/dynamic/prepare_dtx.sh", "CHANGELOG.md", "VERSION")
+    files = (*PINS, "CHANGELOG.md", "VERSION")
     who = ("-c", "user.name=github-actions[bot]", "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com")
     run("git", "add", *files)
     run("git", *who, "commit", "-m", title)

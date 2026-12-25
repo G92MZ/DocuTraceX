@@ -794,7 +794,7 @@ def run_checks() -> dict[str, Any]:
             detail="ilspycmd + .NET runtime present" if ok else
                    ("ilspycmd missing" if _dnd.dotnet_executable() else "portable .NET runtime missing"),
             remedy="" if ok else
-                   "press Retry (downloads the .NET 8 runtime into tools/dotnet/ and ilspycmd into tools/ilspy/); "
+                   "press Retry (downloads the .NET 10 runtime into tools/dotnet/ and ilspycmd into tools/ilspy/); "
                    "without it the .NET view shows the IL listing only",
             purpose="Decompiles the prioritised .NET methods to C# when you press Decompile (separate process)",
             retry="ilspy",

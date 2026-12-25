@@ -127,6 +127,17 @@ def test_module_runs_one_ilspy_per_type(tmp_path: Path, fake_tools: Path) -> Non
     assert sum(1 for x in fake_tools.read_text().splitlines() if x.startswith("ilspy")) == 1
 
 
+def test_a_method_ilspy_gives_up_on_is_an_error_and_the_rest_stay(tmp_path: Path, fake_tools: Path) -> None:
+    exe = Path(os.environ["DOCUTRACEX_DOTNET"])
+    exe.write_text(exe.read_text().replace('// " + m + " body', '" + ("// ILSpy could not decompile this member: Error '
+                                           'decompiling @06000002: bad cast" if m == "Fetch" else "// body") + "'), encoding="utf-8")
+    case, exe, obj = _case(tmp_path)
+    got = dd.decompile(case, exe, obj, dd.priority_methods(obj))["methods"]
+    assert got["InvoiceSyncAgent.Agent::Fetch"] == {"status": "error", "detail": "ILSpy: Error decompiling @06000002: bad cast"}
+    assert got["InvoiceSyncAgent.Agent::Report"]["status"] == "ok"
+    assert "--ignore-decompilation-errors" in fake_tools.read_text()
+
+
 def test_without_ilspy_nothing_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DOCUTRACEX_DOTNET", str(tmp_path / "none"))
     monkeypatch.setattr(dd, "dotnet_executable", lambda: None)

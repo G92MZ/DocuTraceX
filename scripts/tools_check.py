@@ -7,6 +7,9 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+import tempfile
+import zipfile
+from pathlib import Path
 
 import setup_portable_python as sp
 
@@ -32,12 +35,27 @@ def check() -> list[str]:
     return bad
 
 
+def use() -> list[str]:
+    """ILSpy and ViperMonkey do their work on a sample: a new version can install well and not run."""
+    bad = []
+    with tempfile.TemporaryDirectory() as td, zipfile.ZipFile(Path(__file__).resolve().parent.parent / "samples/samples.zip") as z:
+        exe = z.extract("dotnet/sample_dotnet_decompile.exe", td, pwd=b"infected")
+        r = subprocess.run([str(sp._dotnet_exe()), str(sp._ilspy_dll()), "--disable-updatecheck", "-t", "InvoiceSyncAgent.Agent",
+                            "--ignore-decompilation-errors", exe], capture_output=True, text=True, timeout=120)
+        if r.returncode or "DownloadData" not in r.stdout:
+            bad.append(f"ILSpy does not decompile (exit {r.returncode}: {(r.stderr or r.stdout).strip()[-300:]})")
+    if not sp._vipermonkey_ok():
+        bad.append("ViperMonkey does not load")
+    print("in use:", bad or "ILSpy and ViperMonkey work")
+    return bad
+
+
 def main() -> int:
-    parts = ["boxjs", "boxps", "kuna"] + (["7zip"] if sys.platform.startswith("win") else [])
+    parts = ["boxjs", "boxps", "kuna", "ilspy", "vipermonkey"] + (["7zip"] if sys.platform.startswith("win") else [])
     failed = [p for p in parts if not sp.install_component(p)] + ([] if sp.install_jre() else ["jre"])
     bad = check()
     # an older install: its note says so, and its program is not the pinned one
-    tools = [t for t in sp.pinned_tools() if t["name"] in ("node", "pwsh", "7zip", "jre", "boxjs") and t["ok"]()]
+    tools = [t for t in sp.pinned_tools() if t["name"] in ("node", "pwsh", "7zip", "jre", "boxjs", "ilspy", "pypy") and t["ok"]()]
     for t in tools:
         (t["dir"] / sp.VERSION_NOTE).write_text("0.1", encoding="utf-8")
         (t["dir"] / "of-the-old-version.txt").write_text("x", encoding="utf-8")
@@ -45,7 +63,7 @@ def main() -> int:
     for t in tools:
         if (t["dir"] / "of-the-old-version.txt").exists() or sp.installed_version(t) != t["version"]:
             bad.append(f"{t['name']} was not replaced")
-    bad += check()
+    bad += check() + use()
     print("failed to install:", failed or "none", "| wrong:", bad or "none")
     return 1 if failed or bad else 0
 

@@ -48,7 +48,7 @@ grep -rlsE '(^|[^#[:alnum:]_])dtx([^[:alnum:]_]|$)' /etc/sudoers.d | xargs -r rm
 
 # Tested versions, pinned so every sandbox behaves the same (DocuTraceX checks them). Update them together
 # with DocuTraceX, not on their own.
-SPEAKEASY=2.1.0
+SPEAKEASY=2.2.0
 SPEAKEASY_UNICORN=2.1.4
 QILING=1.4.6
 ROOTFS_COMMIT=df3fa4dfc0b9d4164f8678699d8923df847eb3d2
@@ -61,7 +61,7 @@ PWSH_SHA256_ARM64=ef95973facf60cf735f6d8caef3383394b9e8200cbd078d6068f7e14ca6b90
 BOXPS_COMMIT=f9d9498b98976b026e7ba13ec3e8404fa0e19557
 # Extended mode (scripts with their own interpreter): winmock runs Lua (LuaJIT, through lupa) and Python scripts
 # with their calls into Windows answered by a model.
-LUPA=2.8
+LUPA=2.9
 # Python bytecode: one CPython per version (python-build-standalone), minor:version:release:sha256 x86_64:sha256 aarch64
 PYTHONS="
 3.8:3.8.20:20241002:a3a75094545912d4e9413673441b3f0d2e58ce9b264477f910800148801ccf11:75a187ebfab81096e3f3d91d70c1349e64defbdfb0e8a067cb5233d017655e31

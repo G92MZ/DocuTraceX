@@ -43,6 +43,9 @@ PRIORITY = {"network", "exfiltration", "crypto", "execution", "loader", "persist
 # MethodDef row, so a renamed method is still found by its row.
 DE4DOT_ARGS = ["-p", "un", "--strtyp", "none", "--preserve-tokens"]
 
+# what ILSpy 11 writes in the place of a method it cannot decompile
+_FAILED = re.compile(r"// ILSpy could not decompile this member:([^\n]*)")
+
 _locks: dict[str, threading.Lock] = {}
 _locks_guard = threading.Lock()
 
@@ -67,7 +70,7 @@ def ilspy_dll() -> Path | None:
     if env and Path(env).is_file():
         return Path(env)
     base = _tools() / "ilspy"
-    found = sorted(base.glob("tools/net*/any/ilspycmd.dll")) if base.is_dir() else []
+    found = sorted(base.glob("tools/*/any/ilspycmd.dll")) if base.is_dir() else []
     return found[-1] if found else None
 
 
@@ -352,9 +355,11 @@ def decompile(case_root: Path, target: Path, obj: dict[str, Any], methods: list[
             t, m = split_method(names_now.get(allowed[full]) or full)
             by_type.setdefault(t, []).append((full, m))
         dotnet, dll = dotnet_executable(), ilspy_dll()
+        # since 11, a method it cannot decompile makes it fail; the rest of the type is still good
+        partial = [] if "net8.0" in dll.parts else ["--ignore-decompilation-errors"]
         for t, names in by_type.items():
             try:
-                rc, so, se = _run([str(dotnet), str(dll), "--disable-updatecheck", "-t", t, str(asm)],
+                rc, so, se = _run([str(dotnet), str(dll), "--disable-updatecheck", "-t", t, *partial, str(asm)],
                                   _store(case_root))
                 err = "" if rc == 0 and so.strip() else f"exit {rc}: {(se or so).strip()[-300:]}"
             except (OSError, TimeoutError) as exc:
@@ -364,6 +369,9 @@ def decompile(case_root: Path, target: Path, obj: dict[str, Any], methods: list[
                     data["methods"][key] = {"status": "error", "detail": err}
                     continue
                 code = cut_method(so, t, m)
+                if code and (failed := _FAILED.search(code)):
+                    data["methods"][key] = {"status": "error", "detail": f"ILSpy: {failed.group(1).strip()[:300]}"}
+                    continue
                 renamed = f"{t}::{m}" if f"{t}::{m}" != key else ""
                 data["methods"][key] = ({"status": "ok", "code": code[:MAX_CODE], "renamed": renamed} if code else
                                         {"status": "partial", "detail": "method not found in the type's C#; "

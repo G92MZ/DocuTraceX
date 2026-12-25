@@ -1,3 +1,11 @@
+## 1.492.0 — 2026-12-26 (#622)
+
+**ILSpy 11.3, Java 21.0.13.1, PyPy 8.1.1, speakeasy 2.2.0 and lupa 2.9**
+
+- ILSpy, its .NET runtime (now .NET 10), Java and PyPy are downloaded once on the next start; if one fails, the installed one stays. Java on Windows ARM waits for its new version.
+- Dynamic analysis: speakeasy knows more Windows calls. Run `prepare_dtx.sh` again and create a new image to get it and lupa; the image you have keeps working, with a warning.
+- The image check no longer warns about PowerShell 7.4.22, the version the script installs.
+
 ## 1.491.1 — 2026-12-26 (#620)
 
 **The weekly list of tool updates says what each one changes**

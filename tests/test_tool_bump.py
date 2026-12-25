@@ -19,6 +19,7 @@ import tool_bump as tb
 
 TODAY = dt.date(2027, 1, 18)
 SETUP = (ROOT / "scripts/setup_portable_python.py").read_text(encoding="utf-8")
+CHECKS = (ROOT / "docutracex/dynamic/hardening.py").read_text(encoding="utf-8")
 IMAGE = (ROOT / "docutracex/dynamic/prepare_dtx.sh").read_text(encoding="utf-8")
 
 
@@ -45,8 +46,9 @@ def pins(setup: str) -> dict:
 
 
 def test_node_and_powershell_change_their_six_hashes_and_the_image() -> None:
-    s, i = tb.change("Node.js", sp.NODE_VERSION, "22.99.0", node_hashes("22.99.0"), SETUP, IMAGE)
-    s, i = tb.change("PowerShell", sp.PWSH_VERSION, "7.4.99", pwsh_hashes("7.4.99"), s, i)
+    s, i, c = tb.change("Node.js", sp.NODE_VERSION, "22.99.0", node_hashes("22.99.0"), SETUP, IMAGE, CHECKS)
+    s, i, c = tb.change("PowerShell", sp.PWSH_VERSION, "7.4.99", pwsh_hashes("7.4.99"), s, i, c)
+    assert '("PowerShell", "7.4.99")' in c
     p = pins(s)
     assert (p["NODE_VERSION"], p["PWSH_VERSION"]) == ("22.99.0", "7.4.99")
     assert p["sha"] == {**node_hashes("22.99.0"), **pwsh_hashes("7.4.99")}
@@ -57,19 +59,19 @@ def test_node_and_powershell_change_their_six_hashes_and_the_image() -> None:
 
 
 def test_7zip_changes_its_address_and_hash() -> None:
-    s, i = tb.change("7-Zip", sp.SEVENZIP_VERSION, "27.01", {"7z2701-x64.msi": "ab" * 32}, SETUP, IMAGE)
+    s, i, c = tb.change("7-Zip", sp.SEVENZIP_VERSION, "27.01", {"7z2701-x64.msi": "ab" * 32}, SETUP, IMAGE, CHECKS)
     p = pins(s)
     assert p["SEVENZIP_VERSION"] == "27.01" and p["SEVENZIP_URL"].endswith("/27.01/7z2701-x64.msi")
-    assert p["SEVENZIP_SHA256"] == "ab" * 32 and i == IMAGE
+    assert p["SEVENZIP_SHA256"] == "ab" * 32 and i == IMAGE and c == CHECKS
 
 
 def test_nothing_is_changed_without_every_hash() -> None:
     some = node_hashes("22.99.0")
     some.popitem()
     with pytest.raises(KeyError):
-        tb.change("Node.js", sp.NODE_VERSION, "22.99.0", some, SETUP, IMAGE)
+        tb.change("Node.js", sp.NODE_VERSION, "22.99.0", some, SETUP, IMAGE, CHECKS)
     with pytest.raises(ValueError):
-        tb.change("Node.js", "1.2.3", "22.99.0", node_hashes("22.99.0"), SETUP, IMAGE)
+        tb.change("Node.js", "1.2.3", "22.99.0", node_hashes("22.99.0"), SETUP, IMAGE, CHECKS)
 
 
 def test_hash_lists_as_they_are_published() -> None:
@@ -112,6 +114,7 @@ def test_a_file_that_is_not_the_published_one_is_left() -> None:
 @pytest.fixture
 def repo(tmp_path, monkeypatch):
     for f, text in (("scripts/setup_portable_python.py", SETUP), ("docutracex/dynamic/prepare_dtx.sh", IMAGE),
+                    ("docutracex/dynamic/hardening.py", CHECKS),
                     ("CHANGELOG.md", "# Changelog\n\n## 1.2.3 — 2027-01-01 (#9)\n\n**x**\n"), ("VERSION", "1.2.3")):
         (tmp_path / f).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / f).write_text(text, encoding="utf-8")

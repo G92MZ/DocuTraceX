@@ -31,7 +31,7 @@ lo unknown
 @@worker
 1000
 @@tools
-speakeasy-emulator 2.1.0
+speakeasy-emulator 2.2.0
 qiling 1.4.6
 @@probe
 internet fail
@@ -150,7 +150,7 @@ def test_hardened_distro_is_ready() -> None:
     assert calls[-3][:6] == ["wsl.exe", "-d", "dtx-sandbox", "-u", "root", "--exec"] and calls[-1] == ["wsl.exe", "--version"]
     assert "unshare" in calls[-2] and "setpriv" in calls[-2]
     d = {c["id"]: c["detail"] for c in r["checks"]}
-    assert d["tool:speakeasy"] == "2.1.0" and "pin:speakeasy" not in d
+    assert d["tool:speakeasy"] == "2.2.0" and "pin:speakeasy" not in d
     assert d["run_sandbox"].startswith("uid 1001, read-only filesystem")
 
 
@@ -328,7 +328,7 @@ def test_prepare_script_parts() -> None:
 
 
 def test_missing_parts_say_how_to_add_them() -> None:
-    c = {x["id"]: x for x in hardening.judge(HARDENED.replace("speakeasy-emulator 2.1.0", "speakeasy-emulator -")
+    c = {x["id"]: x for x in hardening.judge(HARDENED.replace("speakeasy-emulator 2.2.0", "speakeasy-emulator -")
                                              + "\n@@xtools\nmono 6.12\ncecil yes\njava -\n")}
     assert c["tool:speakeasy"]["warn"] and "'base' part" in c["tool:speakeasy"]["fix"]
     assert c["tool:java"]["warn"] and "sh -s -- java" in c["tool:java"]["fix"] and c["tools"]["ok"]
