@@ -23,6 +23,7 @@ from typing import Any
 
 from .. import aside
 from ..logging_config import get_logger
+from . import with_vm_note
 
 log = get_logger(__name__)
 
@@ -391,11 +392,17 @@ def _sound(res: Any, addrs: list[int]) -> dict[int, dict[str, Any]]:
     return out
 
 
+def _virtualised(full: dict[str, Any]) -> dict[int, str]:
+    return {f["addr"]: f["virtualised"] for f in full.get("functions") or [] if f.get("virtualised")}
+
+
 def decompile_on_demand(root: Path, path: Path, sha256: str, mode: str, addr: int) -> dict[str, Any]:
     full = load(root, sha256, mode)
     if full is None:
         raise FileNotFoundError("no code analysis for this object")
     r = _sound(_decompile(root, path, mode, [addr], one=True), [addr])[addr]
+    if r.get("status") == "ok":
+        r["code"] = with_vm_note(r["code"], _virtualised(full).get(addr))
     if r.get("status") == "ok" or r.get("ops"):
         _merge(root, sha256, mode, {addr: r if r.get("status") == "ok" else {"ops": r["ops"]}})
     return r
@@ -458,9 +465,10 @@ def _merge(root: Path, sha256: str, mode: str, results: dict[int, dict[str, Any]
         full = load(root, sha256, mode)
         if full is None:
             return
+        vm = _virtualised(full)
         for addr, r in results.items():
             if r.get("status") == "ok":
-                full.setdefault("decompiled", {})[str(addr)] = {"code": r["code"], "status": "ok", "on_demand": True}
+                full.setdefault("decompiled", {})[str(addr)] = {"code": with_vm_note(r["code"], vm.get(addr)), "status": "ok", "on_demand": True}
                 for f in full.get("functions") or []:
                     if f["addr"] == addr:
                         f["decompiled"] = True

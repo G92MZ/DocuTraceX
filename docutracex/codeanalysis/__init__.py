@@ -30,11 +30,12 @@ from pathlib import Path
 from typing import Any
 
 from ..logging_config import get_logger
+from .. import pefuncs
 from . import demutate, kuna, priority, rz
 
 log = get_logger(__name__)
 
-ENGINE_VERSION = "2"
+ENGINE_VERSION = "3"
 
 
 def _env_int(name: str, default: int) -> int:
@@ -264,7 +265,8 @@ def _first_exec_range(data: bytes) -> tuple[int, int] | None:
 
 def pe_function_starts(data: bytes, limit: int = INVENTORY_MAX) -> list[int]:
     """Where the functions of an x64 PE start, from its exception directory (.pdata): every function
-    that has a stack frame has a RUNTIME_FUNCTION entry, chained ones (a function's later parts) skipped.
+    that has a stack frame has a RUNTIME_FUNCTION entry, chained ones (a function's later parts) skipped;
+    the leaf functions, which need none, by the direct calls that reach them (``pefuncs``).
     Rizin's ``aa`` only follows the entry point and the symbols, so without this a binary with no
     export / debug symbols shows a single function. Virtual addresses, in order; [] for anything else."""
     import struct
@@ -335,6 +337,11 @@ def pe_function_starts(data: bytes, limit: int = INVENTORY_MAX) -> list[int]:
         first = min((i for i in by if i >= 0), default=-1)
         keep = first if by.get(first, 0) * 10 >= len(out) else max(by, key=by.get)
         own = [b for b in out if sec_of(b) == keep][:limit]
+        # and the leaf functions, which have no .pdata entry: the direct calls reach them (in the room left)
+        leaves = [b for b in pefuncs.leaf_starts(data) if sec_of(b) == keep and b not in seen]
+        leaves = leaves[:limit - len(own)]
+        seen.update(leaves)
+        own = sorted(own + leaves)
         # code obfuscators that move each function's body into a section of their own (Alcatraz, Perses,
         # es3n1n/obfuscator) leave at the old address only a jump to it: the body is the function to read
         moved = []
@@ -349,6 +356,37 @@ def pe_function_starts(data: bytes, limit: int = INVENTORY_MAX) -> list[int]:
         return [base + b for b in moved[:max(0, limit - len(own))] + own]
     except (struct.error, IndexError):
         return []
+
+
+def virtualised_functions(path: Path, data: bytes) -> dict[int, str]:
+    """{virtual address: protector} of the program's functions that a code virtualiser rewrote (VMProtect,
+    CodeVirtualizer): what is left at the address is the way into its virtual machine."""
+    if data[:2] != b"MZ":
+        return {}
+    try:
+        import pefile
+
+        from ..parsers import unpack
+        with pefile.PE(data=data, fast_load=True) as pe:
+            base = pe.OPTIONAL_HEADER.ImageBase
+            return {base + a: x["label"] for x in unpack.code_protection(pe) if x["kind"] == "virtualiser"
+                    for a in x.get("entries") or []}
+    except Exception as exc:  # noqa: BLE001  (a mark on the list, never worth losing the analysis)
+        log.warning("virtualised functions of %s: %s", path.name, exc)
+        return {}
+
+
+def vm_note(label: str) -> str:
+    """What the pseudocode of a virtualised function is, as its first line."""
+    if "CodeVirtualizer" in label:          # no decompiler here undoes it
+        return (f"// DocuTraceX: function virtualised by {label}: this is only the way into its virtual machine, "
+                "not what the function does (see it in Dynamic)\n")
+    return (f"// DocuTraceX: function virtualised by {label}: where this reads as jumps and constants it is the way "
+            "into the virtual machine, not what the function does (see it in Dynamic)\n")
+
+
+def with_vm_note(code: str, label: str | None) -> str:
+    return code if not label or "function virtualised by" in code[:400] else vm_note(label) + code
 
 
 def _is_rust(data: bytes) -> bool:
@@ -618,6 +656,13 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
         for f in functions.values():
             f["score"], f["reasons"], f["categories"] = priority.score(
                 f, f["callee_names"], [s["value"] for s in f["strings"]], mode)
+        if mode == "native":
+            for a, label in virtualised_functions(path, data).items():
+                if a in functions:
+                    f = functions[a]
+                    f["virtualised"] = label
+                    f["traits"].append("virtualised")
+                    f["reasons"].append(f"virtualised by {label}: its code is the way into a virtual machine")
         # the program's own functions first (library ones — FLIRT, std, Rust crates — after, by score)
         ranked = sorted(functions.values(), key=lambda f: (not f.get("user", True), -f["score"], -(f.get("size") or 0)))
         for k, f in enumerate(ranked):
@@ -713,6 +758,11 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
                 summary["warnings"].append(f"Rizin stopped while decompiling ({r['killed']}); retried one by one")
                 if kills >= 5:
                     break
+
+        for f in ranked:
+            d = decompiled.get(str(f["addr"])) if f.get("virtualised") else None
+            if d and d.get("code"):
+                d["code"] = with_vm_note(d["code"], f["virtualised"])
 
         # 5. imported APIs (PE / ELF / Mach-O import tables) and who calls them
         apis = _imports(path, ranked)
