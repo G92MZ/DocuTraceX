@@ -51,7 +51,7 @@ What the script leaves:
 | `/etc/wsl.conf` | `[automount] enabled = false`, `[interop] enabled = false`, `[network] generateResolvConf = false`, `[boot] systemd = false` and runs `/opt/dtx/boot.sh` (every interface but `lo` down, DNS-tunnel address removed, `/mnt/wslg`, `/tmp/.X11-unix` and `/mnt/wsl` unmounted) |
 | `/etc/resolv.conf` | no nameserver |
 | user `dtx` | non-root, no login shell, in no privileged group and not in sudoers; the runs use it |
-| `/opt/dtx/speakeasy` | venv with `speakeasy-emulator` 2.1.0 (unicorn 2.1.4), PE / shellcode — pinned, tested versions |
+| `/opt/dtx/speakeasy` | venv with `speakeasy-emulator` 2.2.0 (unicorn 2.1.4), PE / shellcode — pinned, tested versions |
 | `/opt/dtx/qiling` + `/opt/dtx/qiling-rootfs` | venv with `qiling` 1.4.6 and its rootfs at a fixed commit (ELF) — separate venvs because they need different unicorn versions |
 
 `/opt/dtx` is owned by root and not writable by `dtx`.
@@ -280,7 +280,7 @@ and `/mnt/wsl` after the boot command, so the distro itself may show them (a war
 them in its own mount namespace. A listener owned by WSL's `init` (its DNS relay) is a warning too: a run has
 its own empty network namespace and cannot reach it.
 
-Versions other than the tested ones (speakeasy 2.1.0, Qiling 1.4.6) are a warning; `prepare_dtx.sh` installs
+Versions other than the tested ones (speakeasy 2.2.0, Qiling 1.4.6) are a warning; `prepare_dtx.sh` installs
 exactly those.
 
 Blocking (all must pass): Windows drives, Windows programs, interfaces / default route, WSLg, `/mnt/wsl`,
@@ -490,7 +490,7 @@ value); the C runtime is where it hurt: `feof` / `ferror` answering 1 right afte
 reads a file in a loop give up at once (an interpreter reading its script said *cannot read*), and a cdecl call
 handled as stdcall leaves the stack broken.
 
-The runner adds, before the emulator starts, real handlers for the C runtime calls speakeasy 2.1 lacks (a
+The runner adds, before the emulator starts, real handlers for the C runtime calls speakeasy lacks (a
 newer speakeasy that has one keeps its own):
 
 - files and streams: `feof`, `ferror`, `clearerr`, `rewind`, `_ftelli64`, `_filelengthi64`, `fgetwc`, `fgetws`,

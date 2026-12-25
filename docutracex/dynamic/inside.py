@@ -463,7 +463,7 @@ def use_real_dlls(dlls):
 # ---- set of files (end) -------------------------------------------------------------------------------------
 
 
-# ---- C runtime calls speakeasy 2.1 has no handler for. Unknown APIs get a blind stub that answers 1 and, on
+# ---- C runtime calls speakeasy has no handler for. Unknown APIs get a blind stub that answers 1 and, on
 # x86, pops four stack slots as if stdcall: for a cdecl C runtime call that is a wrong answer AND a broken stack.
 # feof / ferror answering 1 right after fopen made every program that reads a file in a loop give up (an
 # interpreter reading its script). These are real handlers, added to speakeasy's msvcrt (the UCRT api sets map
@@ -1206,6 +1206,15 @@ def count_by_block(se):
         return emu.add_block_hook(cb=count_block)
     orig = emu._add_counting_hook
     emu._add_counting_hook = add
+    emu.counts_instructions = lambda: True             # since 2.2 speakeasy only counts with an instruction limit
+
+
+def run_exports(mod, ordered):
+    """The module's exports to run, in this order: speakeasy takes its own list, up to a limit of its own."""
+    import speakeasy.windows.win32 as _w32
+    import speakeasy.windows.winemu as _we
+    _w32.MAX_EXPORTS_TO_EMULATE = _we.MAX_EXPORTS_TO_EMULATE = len(ordered)      # read in win32, in winemu since 2.2
+    mod.get_exports()[:] = ordered
 
 
 def _before_run(se):
@@ -1511,9 +1520,7 @@ def run_speakeasy():
         all_exports = list(mod.get_exports() or [])
         if all_exports or CFG.get("export"):
             ordered, exports_info = plan_exports(all_exports, CFG.get("export") or "")
-            import speakeasy.windows.win32 as _w32
-            _w32.MAX_EXPORTS_TO_EMULATE = len(ordered)
-            mod.get_exports()[:] = ordered           # speakeasy runs the module's exports list, in its order
+            run_exports(mod, ordered)
         _before_run(se)
         se.run_module(mod)
     else:

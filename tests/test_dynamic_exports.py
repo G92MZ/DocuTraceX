@@ -56,3 +56,20 @@ def test_dotnet_needs_mono_in_the_image(tmp_path) -> None:  # noqa: ANN001
     out = runs._execute(sample, "factura.exe", image={"path": str(tmp_path / "x.vhdx"), "tools": {}}, exe="wsl.exe",
                         run=lambda a: called.append(a) or (0, b""), long_run=lambda a: called.append(a) or (0, b""))
     assert out["state"] == "not_supported" and "no Mono" in out["error"] and ".NET tab" in out["error"] and not called
+
+
+def test_speakeasy_runs_the_exports_it_is_given() -> None:
+    """Whatever module of speakeasy keeps the limit: win32, or winemu since 2.2."""
+    pytest.importorskip("speakeasy")
+    import speakeasy.windows.win32 as w32
+    import speakeasy.windows.winemu as we
+    src = INSIDE[INSIDE.index("def run_exports("):INSIDE.index("def _before_run(")]
+    g: dict = {}
+    exec(compile(src, "inside-run-exports", "exec"), g)  # noqa: S102
+    old = we.MAX_EXPORTS_TO_EMULATE
+    exports = _exp([f"F{i}" for i in range(45)])
+    try:
+        g["run_exports"](NS(get_exports=lambda: exports), exports[::-1][:40])
+        assert w32.MAX_EXPORTS_TO_EMULATE == we.MAX_EXPORTS_TO_EMULATE == 40 and exports[0].name == "F44"
+    finally:
+        we.MAX_EXPORTS_TO_EMULATE = w32.MAX_EXPORTS_TO_EMULATE = old

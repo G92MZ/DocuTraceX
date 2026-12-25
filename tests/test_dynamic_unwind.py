@@ -1,6 +1,6 @@
 """x64 unwinding (RtlAddFunctionTable, RtlCaptureContext, RtlLookupFunctionEntry, RtlUnwindEx…) in the emulator:
 a program that unwinds by itself — LuaJIT on every Lua error — resumes where it asked instead of carrying on in the
-wrong place. speakeasy 2.1.0 implements these on its SEH engine; this guards it with an end-to-end sample."""
+wrong place. speakeasy implements these on its SEH engine; this guards it with an end-to-end sample."""
 from __future__ import annotations
 
 import sys
@@ -34,7 +34,7 @@ def test_unwind_resumes_at_target(tmp_path, monkeypatch) -> None:
 
 
 def test_speakeasy_has_the_unwind_apis() -> None:
-    """speakeasy (2.1.0, the version the image pins) hooks these on its own SEH engine; if a future version
+    """speakeasy (the version the image pins) hooks these on its own SEH engine; if a future version
     dropped one, the sample above would fall through to "NOT unwound"."""
     pytest.importorskip("speakeasy")
     from speakeasy.winenv.api.usermode import kernel32, ntdll

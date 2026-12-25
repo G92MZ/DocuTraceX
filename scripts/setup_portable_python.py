@@ -77,7 +77,7 @@ DIDIER_FILES = [
 # Second portable interpreter: PyPy 2.7, used only by ViperMonkey (VBA emulation),
 # whose code is Python 2 only. Official builds from pypy.org (MIT).
 PYPY_DIR = TOOLS / "pypy"
-PYPY_VERSION = "7.3.17"
+PYPY_VERSION = "8.1.1"
 PYPY_BASE = "https://downloads.python.org/pypy/"
 # ViperMonkey (BSD-like, P. Lagadec / K. Sayre), pinned to a known-good commit.
 VIPERMONKEY_COMMIT = "73547cef7f82dbcb10e22e36b84b558a07f7d21d"
@@ -116,11 +116,11 @@ def _asset_suffix() -> str:
 # SHA-256 of what is downloaded and run, as each project publishes it for that version
 # (python.org / pypy.org, nodejs.org release notes, PowerShell's hashes.sha256; CFR: of the released jar).
 PINNED_SHA256 = {
-    "pypy2.7-v7.3.17-win64.zip": "2ce2f4c205819902ee3ea2e80f8fc9ae9b18647bcfc8046ba83fe46b4139f734",
-    "pypy2.7-v7.3.17-linux64.tar.bz2": "9f3497f87b3372d17e447369e0016a4bec99a6b4d2a59aba774a25bfe4353474",
-    "pypy2.7-v7.3.17-aarch64.tar.bz2": "a8df5ce1650f4756933f8780870c91a0a40e7c9870d74629bf241392bcb5c2e3",
-    "pypy2.7-v7.3.17-macos_arm64.tar.bz2": "8573172db377ee0831bf20492cdee9bac4e0b194e3dfe8bf7c44ee257a824766",
-    "pypy2.7-v7.3.17-macos_x86_64.tar.bz2": "e3e1af1d6ad15e51d8d19ea36e1ac65c4c792314cc8b8dc5cf771ec4353b50f8",
+    "pypy2.7-v8.1.1-win64.zip": "59bb8a0ec7d42bb0fbf45eee84a405d518a30d6e210fd0e8746f390788a85f84",
+    "pypy2.7-v8.1.1-linux64.tar.gz": "7f5b4e888da76bdf4c0e4d13a6bb978650b2d47bd715c89c72e7492808ba5812",
+    "pypy2.7-v8.1.1-aarch64.tar.gz": "a5b9128dfb83aa008c02efc2aa34f2185286644f04b5c7780b01d7b7638f4bb7",
+    "pypy2.7-v8.1.1-macos_arm64.tar.gz": "627339c8c54842990400a0233b0d8483aa1b99d6572ad37f8f724d37808a8ea5",
+    "pypy2.7-v8.1.1-macos_x86_64.tar.gz": "c593751299861b7f068d5e4508f159e684a75bc1f7f9c062054612c5b78a6d62",
     "node-v22.24.0-win-x64.zip": "4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366",
     "node-v22.24.0-win-arm64.zip": "05f458a6f16a9f035b1ee8e007416892b081fc3e3ce89f8f60feba99a8efae61",
     "node-v22.24.0-darwin-x64.tar.gz": "c31d8e8e0312aa534472f9bbc08745cc00df11ec32038a29a52c34a486478741",
@@ -312,8 +312,8 @@ def _pypy_asset() -> str:
     if sys.platform.startswith("win"):
         return f"pypy2.7-v{PYPY_VERSION}-win64.zip"
     if sys.platform == "darwin":
-        return f"pypy2.7-v{PYPY_VERSION}-macos_{'arm64' if arch == 'aarch64' else 'x86_64'}.tar.bz2"
-    return f"pypy2.7-v{PYPY_VERSION}-{'aarch64' if arch == 'aarch64' else 'linux64'}.tar.bz2"
+        return f"pypy2.7-v{PYPY_VERSION}-macos_{'arm64' if arch == 'aarch64' else 'x86_64'}.tar.gz"
+    return f"pypy2.7-v{PYPY_VERSION}-{'aarch64' if arch == 'aarch64' else 'linux64'}.tar.gz"
 
 
 def pypy_executable() -> Path | None:
@@ -343,7 +343,7 @@ def install_pypy() -> bool:
                 with zipfile.ZipFile(io.BytesIO(data)) as z:
                     z.extractall(tdp)
             else:
-                with tarfile.open(fileobj=io.BytesIO(data), mode="r:bz2") as t:
+                with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t:
                     try:
                         t.extractall(tdp, filter="tar")  # keeps the bin/ symlinks
                     except TypeError:
@@ -799,15 +799,16 @@ def _cfr_ok() -> bool:
 # Portable JRE (Eclipse Temurin 21, GPLv2 + Classpath Exception) for CFR, only
 # when the host has no JVM. Pinned release; each archive verified by SHA-256.
 JRE_DIR = TOOLS / "jre"
-JRE_TAG, JRE_VER = "jdk-21.0.12+8", "21.0.12_8"
+JRE_TAG, JRE_VER = "jdk-21.0.13.1+2", "21.0.13.1_2"
+JRE_OLDER = {("windows", "aarch64"): ("jdk-21.0.12+8", "21.0.12_8")}     # Temurin has not published the new one there
 JRE_BASE = "https://github.com/adoptium/temurin21-binaries/releases/download/"
 JRE_SHA256 = {
-    ("windows", "x86_64"): "b8aa18fef5edb69bee8618f99677d66d0873d22cb40d974c15ac9ffcdecf73ba",
+    ("windows", "x86_64"): "e15ee1e54a5a3b38027a09cedfa87bc3348d7dd3ce50866dd3d9671d7fffc6c1",
     ("windows", "aarch64"): "a50ed83b6a88d3127d406713f5057d78f845c3412d59e201dac6db37714af85c",
-    ("linux", "x86_64"): "8a379a67c91a3ae61ffb33d46e0a40c7ba35e70713c4db31cfca30492f792eff",
-    ("linux", "aarch64"): "5f9c96b656827b9d14ebeda7739e25be554fa6d25669b03847c1df6e869c0679",
-    ("mac", "x86_64"): "539706197baea8189c9a677aea5bf44671b74a71baa42dde436e312f2158fa3a",
-    ("mac", "aarch64"): "36bb71d6fa5184e12a6483e7662783c2cbd383f5dca8034140f0a84dd5aa797d",
+    ("linux", "x86_64"): "18f44fab9065217f3ba61d0eef8a7b5f3c3713aa7293001b0d4ac10ede3850f0",
+    ("linux", "aarch64"): "52bc58323d9266538a6361a3cf8365fc1186dd9510d7f33f623681c4aabb7e72",
+    ("mac", "x86_64"): "10cee6ba4cd83fd4613a3f0bb3ef9dddd68c68d5f3ccfcc7e456707c9e1eafe0",
+    ("mac", "aarch64"): "848feb1906c7de79de4f8391636042193fbd46eff86e26299506c4656f62c260",
 }
 
 
@@ -826,22 +827,31 @@ def _java() -> Path | None:
     return Path(found) if found else None
 
 
+def _jre_platform() -> tuple[str, str]:
+    return "windows" if sys.platform.startswith("win") else ("mac" if sys.platform == "darwin" else "linux"), _arch()
+
+
+def _jre_pin() -> tuple[str, str]:
+    """(tag, version) of the Java runtime of this platform."""
+    return JRE_OLDER.get(_jre_platform(), (JRE_TAG, JRE_VER))
+
+
 def install_jre() -> bool:
     """Download the pinned Temurin JRE into tools/jre/ (bin/java directly under it)."""
     import hashlib
     import io
 
-    osname = "windows" if sys.platform.startswith("win") else ("mac" if sys.platform == "darwin" else "linux")
-    arch = _arch()
+    osname, arch = _jre_platform()
+    tag, ver = _jre_pin()
     sha = JRE_SHA256.get((osname, arch))
     if not sha:
         print(f"[!] No portable JRE for {osname}/{arch}; install a Java runtime to decompile .class files.")
         return False
     ext = "zip" if osname == "windows" else "tar.gz"
-    name = f"OpenJDK21U-jre_{'x64' if arch == 'x86_64' else 'aarch64'}_{osname}_hotspot_{JRE_VER}.{ext}"
+    name = f"OpenJDK21U-jre_{'x64' if arch == 'x86_64' else 'aarch64'}_{osname}_hotspot_{ver}.{ext}"
     print(f"[>] Downloading a portable Java runtime (Temurin 21 JRE, ~45 MB) into tools/jre/: {name}")
     try:
-        data = _get(JRE_BASE + JRE_TAG.replace("+", "%2B") + "/" + name)
+        data = _get(JRE_BASE + tag.replace("+", "%2B") + "/" + name)
     except Exception as exc:  # noqa: BLE001
         print(f"[!] Could not download the JRE ({exc}); .class decompilation stays disabled.")
         return False
@@ -2048,12 +2058,13 @@ def _tool_deps_ok(py: Path) -> bool:
 # de4dot-cex (GPL-3) used ONLY with ``--strtyp none``. Both run in a separate
 # process, on demand. Nothing is installed globally: everything under tools/.
 DOTNET_DIR = TOOLS / "dotnet"
-DOTNET_CHANNEL = "8.0"                           # ilspycmd 9.x targets net8.0
+DOTNET_CHANNEL = "10.0"                          # ilspycmd 11.x targets net10.0
 DOTNET_META = f"https://builds.dotnet.microsoft.com/dotnet/release-metadata/{DOTNET_CHANNEL}/releases.json"
 ILSPY_DIR = TOOLS / "ilspy"
-ILSPY_VERSION = "9.1.0.7988"                     # ilspycmd (MIT), from nuget.org
-ILSPY_NUPKG = f"https://api.nuget.org/v3-flatcontainer/ilspycmd/{ILSPY_VERSION}/ilspycmd.{ILSPY_VERSION}.nupkg"
-ILSPY_REG = f"https://api.nuget.org/v3/registration5-semver1/ilspycmd/{ILSPY_VERSION}.json"
+ILSPY_VERSION = "11.3.0.10298"                   # ilspycmd (MIT), from nuget.org
+# since 11 "ilspycmd" only points to one package per platform; ".any" is the one that runs on the .NET runtime
+ILSPY_NUPKG = f"https://api.nuget.org/v3-flatcontainer/ilspycmd.any/{ILSPY_VERSION}/ilspycmd.any.{ILSPY_VERSION}.nupkg"
+ILSPY_REG = f"https://api.nuget.org/v3/registration5-semver1/ilspycmd.any/{ILSPY_VERSION}.json"
 DE4DOT_DIR = TOOLS / "de4dot"
 DE4DOT_REPO, DE4DOT_TAG = "ViRb3/de4dot-cex", "v4.0.0"   # GPL-3: downloaded here, never in the repo
 
@@ -2071,7 +2082,7 @@ def _dotnet_ok() -> bool:
 
 
 def _ilspy_dll() -> Path | None:
-    found = sorted(ILSPY_DIR.glob("tools/net*/any/ilspycmd.dll")) if ILSPY_DIR.is_dir() else []
+    found = sorted(ILSPY_DIR.glob("tools/*/any/ilspycmd.dll")) if ILSPY_DIR.is_dir() else []
     return found[-1] if found else None
 
 
@@ -2089,7 +2100,7 @@ def _dotnet_rid() -> str | None:
 
 
 def install_dotnet_runtime() -> bool:
-    """The latest .NET 8 runtime (MIT) into tools/dotnet/, verified with the
+    """The latest .NET 10 runtime (MIT) into tools/dotnet/, verified with the
     SHA-512 Microsoft publishes in its release metadata."""
     import hashlib
     import io
@@ -2115,8 +2126,7 @@ def install_dotnet_runtime() -> bool:
     if hashlib.sha512(data).hexdigest().lower() != str(f.get("hash", "")).lower():
         print("[!] .NET runtime: SHA-512 mismatch — NOT installed.")
         return False
-    shutil.rmtree(DOTNET_DIR, ignore_errors=True)
-    try:
+    try:                                         # beside an older one, which goes when the new ILSpy is in
         if ext == "zip":
             _safe_extract_zip(data, DOTNET_DIR)
         else:
@@ -2167,6 +2177,10 @@ def install_ilspy() -> bool:
         shutil.rmtree(ILSPY_DIR, ignore_errors=True)
         _safe_extract_zip(data, ILSPY_DIR)
     ok = _ilspy_ok()
+    if ok:
+        for old in (DOTNET_DIR / "shared" / "Microsoft.NETCore.App").iterdir():
+            if not old.name.startswith(f"{DOTNET_CHANNEL}."):
+                shutil.rmtree(old, ignore_errors=True)
     print(f"[+] ILSpy CLI at {ILSPY_DIR}" if ok else "[!] ilspycmd extracted but its dll was not found.")
     return ok
 
@@ -2277,7 +2291,7 @@ def pinned_tools() -> list[dict]:
          "ok": lambda: _ilspy_dll() is not None, "install": install_ilspy},
         {"name": "de4dot", "dir": DE4DOT_DIR, "version": DE4DOT_TAG, "before": "v4.0.0",
          "ok": _de4dot_ok, "install": install_de4dot},
-        {"name": "jre", "dir": JRE_DIR, "version": JRE_VER, "before": "21.0.12_8",
+        {"name": "jre", "dir": JRE_DIR, "version": _jre_pin()[1], "before": "21.0.12_8",
          "ok": lambda: any((JRE_DIR / "bin" / n).is_file() for n in ("java.exe", "java")), "install": install_jre},
         # ViperMonkey lives inside it: it is only updated if both can be installed again
         {"name": "pypy", "dir": PYPY_DIR, "version": PYPY_VERSION, "before": "7.3.17",

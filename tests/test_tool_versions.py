@@ -135,3 +135,20 @@ def test_the_old_rules_stay_with_the_old_library(tmp_path, monkeypatch, pip_ok, 
     tool, rules = _library(tmp_path, monkeypatch, pip_ok=pip_ok, rules_ok=rules_ok)
     sp._refresh_pinned()
     assert sp.installed_version(tool) == "1.0" and (rules / "r.yml").read_text() == "old" and sp._marked("capa-update")
+
+
+def test_the_image_checks_expect_what_the_script_installs() -> None:
+    import tool_updates as tu
+
+    from docutracex.dynamic import hardening as h
+    img = tu.image_pins((ROOT / "docutracex/dynamic/prepare_dtx.sh").read_text(encoding="utf-8"))
+    assert (h.PINNED["speakeasy-emulator"], h.PINNED["qiling"]) == (img["SPEAKEASY"], img["QILING"])
+    got = {k: h.XPINNED[k][1] for k in ("box-js", "pwsh", "box-ps", "lupa", "stpyv8")}
+    assert got == {"box-js": img["BOXJS"], "pwsh": img["PWSH"], "box-ps": img["BOXPS_COMMIT"], "lupa": img["LUPA"], "stpyv8": img["STPYV8"]}
+
+
+def test_a_platform_without_the_new_java_keeps_the_older_one(monkeypatch) -> None:
+    monkeypatch.setattr(sp, "_jre_platform", lambda: ("windows", "aarch64"))
+    assert sp._jre_pin()[1] == "21.0.12_8" == next(t for t in sp.pinned_tools() if t["name"] == "jre")["version"]
+    monkeypatch.setattr(sp, "_jre_platform", lambda: ("windows", "x86_64"))
+    assert sp._jre_pin() == (sp.JRE_TAG, sp.JRE_VER)

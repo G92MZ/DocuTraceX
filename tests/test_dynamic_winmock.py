@@ -101,8 +101,8 @@ def test_scripts_cannot_reach_the_system(tmp_path) -> None:
 
 def test_checks_report_winmock() -> None:
     from test_dynamic_hardening import HARDENED
-    c = {x["id"]: x for x in hardening.judge(HARDENED + "\n@@xtools\nlupa 2.8\n")}
-    assert c["tool:winmock"]["ok"] and c["tool:winmock"]["detail"] == "2.8"
+    c = {x["id"]: x for x in hardening.judge(HARDENED + "\n@@xtools\nlupa 2.9\n")}
+    assert c["tool:winmock"]["ok"] and c["tool:winmock"]["detail"] == "2.9"
 
 
 def _pwsh() -> str | None:
