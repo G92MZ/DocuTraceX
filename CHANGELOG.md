@@ -1,3 +1,12 @@
+## 1.475.0 — 2026-12-24 (#602)
+
+**Loaders that looked like ordinary programs are recognised**
+
+- A signed program that was rewritten after being signed is found, and so is one that says it is from Microsoft, NVIDIA and others but carries somebody else's signature.
+- .NET: a program that decrypts or downloads another one and starts it in memory is reported as what it is, and payloads kept as base64 text are opened with the key beside them.
+- Go: programs that load another one in memory by hand, and crypters with random function names.
+- Programs filled with text without words, to look less packed, are reported. 64-bit .NET programs are no longer said to have no imports.
+
 ## 1.474.0 — 2026-12-24 (#601)
 
 **Decompiling from the page, in the container too**

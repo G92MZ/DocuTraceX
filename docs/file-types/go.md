@@ -8,6 +8,8 @@ Go binaries — Windows, Linux or macOS — are recognised even stripped, and ge
       **build account and project folder** when the author left them in the paths.
     - **Functions get their names back** from the pclntab, with their **source file and line**;
       types, structures, interfaces and methods are rebuilt.
+    - **Loaders and crypters**: the author's own functions with random names, or named like the steps
+      that put a program in memory by hand.
     - **Garble**: obfuscated builds are recognised (even without a pclntab), and their hidden
       strings are rebuilt by emulating only the decoding routines on a simulated CPU.
     - Embedded resources (`embed` files, certificates and keys) are recovered and analysed.

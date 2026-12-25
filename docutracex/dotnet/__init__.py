@@ -374,6 +374,31 @@ def _resource_payload(t, resources: list[dict[str, Any]]) -> bool:  # noqa: ANN0
     return bool(names & _READ_CALLS) and bool(names & _RUN_CALLS)
 
 
+_CLIENTS = {"System.Net.WebClient", "System.Net.Http.HttpClient", "System.Net.WebRequest", "System.Net.HttpWebRequest", "System.Net.Sockets.TcpClient"}
+
+
+def _runs_in_memory(r: dict[str, Any], loc: str) -> list[dict[str, Any]]:
+    """A program that starts another one inside itself: it loads an assembly and calls its entry point. Development tools do
+    it with what is on the disk; the ones that first decrypt it, or that bring it from the network, are loaders."""
+    apis = {a["type"]: set(a["members"]) for a in r.get("apis") or []}
+    asm = apis.get("System.Reflection.Assembly", set())
+    if "get_EntryPoint" not in asm or not (r.get("loads_bytes") or asm & {"Load", "LoadFile", "LoadFrom", "UnsafeLoadFrom"}) \
+            or not any("Invoke" in apis.get(t, ()) for t in ("System.Reflection.MethodBase", "System.Reflection.MethodInfo")):
+        return []
+    out = []
+    if any("CreateDecryptor" in m for m in apis.values()):
+        out.append({"rule": "dotnet:decrypts_and_runs", "severity": "high", "tool": "dotnet", "location": loc,
+                    "detail": "loader: it decrypts data, loads an assembly and starts it inside itself (EntryPoint.Invoke)",
+                    "evidence": "CreateDecryptor → Assembly.Load → EntryPoint.Invoke", "attack": "T1620"})
+    net = sorted(_CLIENTS & set(r.get("typerefs") or [])) + sorted({str(p.get("dll")).lower() for p in r.get("pinvoke") or []
+                                                                    if re.match(r"(?i)(?:winhttp|wininet|urlmon)", str(p.get("dll")))})
+    if net:
+        out.append({"rule": "dotnet:downloads_and_runs", "severity": "high" if len(r.get("types") or []) <= 40 else "medium", "tool": "dotnet", "location": loc,
+                    "detail": "it connects, loads an assembly and starts it inside itself (EntryPoint.Invoke): a program that can bring another",
+                    "evidence": ", ".join(net), "attack": "T1105"})
+    return out
+
+
 def _really_decoded(got: list[dict[str, Any]], literals: list[Any], data: bytes) -> bool:
     """Did the method decode anything? Ordinary code also has methods that return a string for another one: a text of its
     resources, a message with colours around it, an expression put together from pieces. What those return can be read in
@@ -427,6 +452,7 @@ def _findings(item: dict[str, Any]) -> list[dict[str, Any]]:
                     "detail": "loads an assembly from bytes in memory (Assembly.Load(byte[])) (T1620)" if mem
                               else "loads an assembly at run time, by its name or from a file (Assembly.Load) (T1620)",
                     "evidence": "System.Reflection.Assembly.Load", "attack": "T1620"})
+    out += _runs_in_memory(r, loc)
     cil = r.get("cil") or {}
     loaders = [m for m in cil.get("interesting") or [] if "loader" in m["categories"]
                and any(c.startswith("System.Reflection.Assembly::Load") for c in m["calls"])]
@@ -579,6 +605,18 @@ def _backwards(raw: bytes) -> tuple[str, bytes, str] | None:
     else:
         return None
     return how, flip, "exe" if flip[:2] == b"MZ" else "bin"
+
+
+def _from_base64(raw: bytes) -> bytes | None:
+    """What a resource that is one long base64 text holds."""
+    import base64
+    import binascii
+    if len(raw) < 1024 or not re.fullmatch(rb"[A-Za-z0-9+/\r\n]{1000}", raw[:1000]):
+        return None
+    try:
+        return base64.b64decode(b"".join(raw.split()), validate=True)
+    except (binascii.Error, ValueError):
+        return None
 
 
 def _keyed(raw: bytes, strings: list[Any]) -> tuple[str, bytes, str] | None:
@@ -748,9 +786,13 @@ def analyze_case(root: Path, original: Path, nested_tree: list[dict[str, Any]]) 
                 res.setdefault("_children", []).append(child)
         for x in r.get("resources") or []:
             raw = x.pop("_data", b"")
-            if meths and x.get("entropy", 0) >= 7.0 and not is_resources(raw) and not x["name"].lower().startswith("costura."):
+            text = _from_base64(raw)
+            if meths and (x.get("entropy", 0) >= 7.0 or text is not None) and not is_resources(raw) and not x["name"].lower().startswith("costura."):
                 from .strdec import decrypt_blob
                 got = decrypt_blob(raw, meths) or _backwards(raw) or _keyed(raw, r.get("strings") or [])
+                if not got and text is not None:
+                    got = decrypt_blob(text, meths) or _keyed(text, r.get("strings") or [])
+                    got = got and (f"base64, {got[0]}", *got[1:])
                 if got:
                     how, plain, ext = got
                     x["decrypted"] = {"how": how, "size": len(plain), "type": ext}

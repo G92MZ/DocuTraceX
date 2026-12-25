@@ -4,7 +4,8 @@ Managed assemblies get their own **.NET** tab on top of the [PE triage](windows-
 code is CIL: it is disassembled and read, never run.
 
 Loading another assembly by its name is how any program with plug-ins works, so it is low; loading it from bytes in memory
-(`Assembly.Load(byte[])`) is medium. Programs put in one file with ILMerge, ILRepack or Costura are noted, not flagged.
+(`Assembly.Load(byte[])`) is medium. A program that decrypts data or connects, and then loads an assembly and calls its entry
+point, is a loader and is high. Programs put in one file with ILMerge, ILRepack or Costura are noted, not flagged.
 
 ??? abstract ".NET — identity, code of interest, strings and resources"
 

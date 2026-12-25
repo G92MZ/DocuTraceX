@@ -556,7 +556,7 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | `msi_embedded_cab` | info | T1027 | embedded CAB archive(s): … |
 | `msi_install_sequence` | info | — | install sequence tables schedule custom actions |
 
-### Windows programs (43)
+### Windows programs (44)
 
 | Rule | Severity | ATT&CK | What it says |
 |---|---|---|---|
@@ -567,6 +567,7 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | `pe_embedded_pe` | high / medium / low | T1027.009 | embedded PE in a resource of a binary with a valid Authenticode signature — normal for installers and bootstrappers; what it carries is analysed as a child |
 | `pe_inject_imports` | high | T1055 | can write into another process and run there (injection / hollowing) |
 | `pe_masquerade` | high / medium | T1036, T1036.005 | OriginalFilename '…' differs from the file name '…' |
+| `pe_nonsense_text` | high | T1027.001 | … KB of text without words fill the program: padding that lowers its entropy and hides what it carries |
 | `pe_packed` | high | T1027.002 | …/… sections have high entropy (≥7.2) — likely packed/encrypted |
 | `pe_pdb_words` | high | T1587.001 | the project it was built from says what it is ('…') |
 | `pe_antidebug_imports` | medium | T1622 | looks for a debugger |
@@ -604,7 +605,7 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | `pe_signed` | info | — | carries an Authenticode signature (not verified here) |
 | `pe_capa_capability` | varies | — | capa: … […] |
 
-### Structure of programs (PE, ELF, Mach-O) with LIEF (22)
+### Structure of programs (PE, ELF, Mach-O) with LIEF (24)
 
 | Rule | Severity | ATT&CK | What it says |
 |---|---|---|---|
@@ -613,11 +614,13 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | `lief_elf_remote_shell` | high | T1059.004 | ELF ties a network connection to a program it starts (socket, dup2, exec): a remote shell |
 | `lief_forwarded_exports` | high / low | T1574.001 | … of its … functions are handed to '…': a proxy DLL (side-loading) / … forwarded export(s): … |
 | `lief_signature_invalid` | high | T1553.002 | Authenticode signature does NOT verify (…) — tampered, or a copied/forged signature |
+| `pe_signature_lost` | high | T1553.002 | a signed program rewritten after being signed: where its header places the signature there is now other content (…) |
 | `lief_elf_packed` | medium | T1027.002 | ELF looks packed (no section table, or high-entropy sections) |
 | `lief_elf_ptrace` | medium | T1055.008 | ptrace (injection / anti-debug) |
 | `lief_elf_rpath` | medium | T1574.006 | RPATH/RUNPATH points to a writable or relative location (library hijacking) |
 | `lief_manifest_autoelevate` | medium | T1548.002 | manifest sets autoElevate=true (UAC auto-elevation / bypass pattern) |
 | `lief_overlay_encrypted` | medium | T1027 | high-entropy overlay (… bytes, entropy …) — appended encrypted/compressed payload |
+| `pe_signed_by_other` | medium | T1036.001 | it says it is a program of …, but it is signed by … |
 | `lief_checksum_mismatch` | low | — | PE header checksum … does not match the file (…) — modified after linking (patched/packed) |
 | `lief_elf_exec` | low | T1059.004 | process execution |
 | `lief_elf_hide` | low | T1129 | dynamic loading |
@@ -727,11 +730,13 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | `replyto_mismatch` | low | — | Reply-To domain (…) != From domain (…) |
 | `tracking_pixel` | low | — | … remote 1x1 tracking image(s) — … (opening the email tells the sender) |
 
-### .NET programs (14)
+### .NET programs (16)
 
 | Rule | Severity | ATT&CK | What it says |
 |---|---|---|---|
 | `dotnet:bitmap_payload` | high | T1027.003 | … hidden in the pixels of the Bitmap … › … (… bytes) — steganographic loader |
+| `dotnet:decrypts_and_runs` | high | T1620 | loader: it decrypts data, loads an assembly and starts it inside itself (EntryPoint.Invoke) |
+| `dotnet:downloads_and_runs` | high / medium | T1105 | it connects, loads an assembly and starts it inside itself (EntryPoint.Invoke): a program that can bring another |
 | `dotnet:packed_payload` | high / medium | T1027.002 | packer: an encrypted resource / packer: a …-byte encrypted static array, decrypted with the key the assembly keeps beside it into / , decrypted by the assembly's own code (CIL emulation) into … PE payload(s) — Nested chi |
 | `dotnet:pinvoke_injection` | high | T1055 | P/Invoke of memory / thread APIs used for shellcode loading or injection (T1055) |
 | `dotnet:reactor` | high / medium | T1140 | .NET Reactor undone by interpreting its own routines: … / .NET Reactor: its strings could not be read (…) |
@@ -745,6 +750,17 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | `dotnet:strings_emulated` | medium | T1027 | … encoded literal(s) and the assembly's own decoder: … string(s) recovered by CIL emulation |
 | `dotnet:identified` | info | — | .NET assembly … (runtime …, … types) |
 | `dotnet:merged_libraries` | info | — | libraries put inside the program with … |
+
+### Go programs (6)
+
+| Rule | Severity | ATT&CK | What it says |
+|---|---|---|---|
+| `go:memory_loader` | high | T1620 | its own code loads a program in memory by hand (reserves memory, writes it, applies relocations): a loader |
+| `go:garble` | medium | — | … |
+| `go:random_names` | medium | T1027 | … of the … functions its author wrote have random names: a crypter or an obfuscated build |
+| `go:metadata_altered` | low | — | Go metadata incomplete or altered: … |
+| `go:build_paths` | info | — | Go binary built without -trimpath: it keeps the developer's source paths (account(s): …) |
+| `go:identified` | info | — | … |
 
 ### Network checks (only when you ask for one) (17)
 
