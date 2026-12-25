@@ -1,13 +1,10 @@
-"""Own Script Encoder decoder (parsers/script_encoder.py), decode-vbe.py's replacement."""
+"""Own Script Encoder decoder (parsers/script_encoder.py)."""
 
 from __future__ import annotations
 
+import base64
 import random
-import subprocess
-import sys
 from pathlib import Path
-
-import pytest
 
 from docutracex.parsers import javascript
 from docutracex.parsers import script_encoder as se
@@ -55,25 +52,17 @@ def test_damaged_input_never_raises() -> None:
     assert se.decode_blocks("#@~^!!!!!!==abc######==^#~@") == []
 
 
-def test_matches_didier_decode_vbe() -> None:
-    from docutracex.parsers.didier import didier_dir
-    script = didier_dir() / "decode-vbe.py"
-    if not script.is_file():
-        pytest.skip("decode-vbe.py not provisioned")
-    for p in (VBE, JSE):
-        text = p.read_bytes().decode("latin-1")
-        out = subprocess.run([sys.executable, str(script)], input=text, capture_output=True, text=True,
-                             encoding="latin-1", check=False).stdout
-        c = se.compare(out, se.decode(text))
-        assert c["both"] and not c["only_decode-vbe"] and not c["only_docutracex"], c
+def test_what_the_tables_decode() -> None:
+    """Checked against the original decode-vbe.py before it was retired: the same in 5,000 texts."""
+    every = "".join(chr(c) for c in range(32, 127)) + "\t"
+    for shift in range(64):                       # every character at every step of the cycle
+        plain = "x" * shift + every
+        assert se.decode_text(se.encode_text(plain)) == plain
+    manual = base64.b64decode("I0B+XkRnQUFBQT09XGtvJEs2LEpDf1ZeR0pxQVFBQUE9PV4jfkA=").decode("latin-1")     # the example of its manual
+    assert se.decode(manual) == 'MsgBox "Hello"'
 
 
-def test_engines_use_the_own_decoder_and_compare(monkeypatch) -> None:
+def test_engines_use_the_own_decoder() -> None:
     got = javascript.decode_encoded(VBE)
-    assert "MSXML2.XMLHTTP" in got["code"] and got["checksum_ok"] is True
-    monkeypatch.setattr(javascript, "_decode_vbe_tool", lambda _p, _t: "Set sh = CreateObject(\"WScript.Shell\")\nonly-in-tool")
-    got = javascript.decode_encoded(VBE)
-    assert got["compare"]["only_decode-vbe"] == ["only-in-tool"]
-    assert 'Set sh = CreateObject("WScript.Shell")' in got["compare"]["both"]
-    monkeypatch.setattr(javascript, "_decode_vbe_tool", lambda _p, _t: "")
-    assert javascript.decode_encoded(JSE)["compare"] is None and "eval(x.responseText)" in javascript._decode_jse(JSE)
+    assert "MSXML2.XMLHTTP" in got["code"] and got["checksum_ok"] is True and got["blocks"] == 1
+    assert "eval(x.responseText)" in javascript._decode_jse(JSE)

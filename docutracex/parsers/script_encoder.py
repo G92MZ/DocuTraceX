@@ -1,6 +1,6 @@
 """Own decoder for Microsoft Script Encoder output (``.vbe`` / ``.jse`` / ``VBScript.Encode``).
 
-DocuTraceX's replacement for Didier Stevens' ``decode-vbe.py``. An encoded block is
+An encoded block is
 
     #@~^LLLLLL==<encoded text>CCCCCC==^#~@
 
@@ -109,10 +109,3 @@ def decode_blocks(text: str) -> list[dict[str, Any]]:
 def decode(text: str) -> str:
     """All the blocks' code, one after the other ("" when there is none)."""
     return "\n".join(b["code"] for b in decode_blocks(text))
-
-
-def compare(theirs: str, ours: str) -> dict[str, list[str]]:
-    """decode-vbe's output against the own decoder's, line by line."""
-    a = {ln.strip() for ln in theirs.splitlines() if ln.strip()}
-    b = {ln.strip() for ln in ours.splitlines() if ln.strip()}
-    return {"both": sorted(a & b)[:500], "only_decode-vbe": sorted(a - b)[:500], "only_docutracex": sorted(b - a)[:500]}

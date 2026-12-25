@@ -18,7 +18,7 @@ nothing the own code misses.
 | Office / VBA | oletools (olevba, oleid, mraptor, msodde, oleobj, rtfobj), pcodedmp, pcode2code, ViperMonkey (on PyPy 2.7), msoffcrypto-tool, own XLM evaluator (`xlm_eval`), XLMMacroDeobfuscator, pyxlsb2, own shellcode / embedded-file scan (`embedscan`) |
 | PDF | own object parser (`pdf_objects`), pikepdf, peepdf-3, pyHanko, pdfium, zxing-cpp |
 | Email | extract-msg, dkimpy |
-| Didier Stevens Suite | oledump (+ plugins), zipdump, emldump, rtfdump, decode-vbe, 1768 (Cobalt Strike configurations) |
+| Didier Stevens Suite | oledump (+ plugins), zipdump, emldump, rtfdump, 1768 (Cobalt Strike configurations) |
 | Shortcuts | own MS-SHLLINK reader (`lnk_read`) |
 | .NET | dnfile and dncil (MIT) — CLR metadata, CIL and the readable IL listing; ILSpy CLI `ilspycmd` (MIT) on a portable .NET 8 runtime (MIT) — C# of the prioritised methods, on demand; de4dot-cex (GPL-3.0) — renaming + control-flow clean-up of obfuscated assemblies before ILSpy, only as `-p un --strtyp none --preserve-tokens` (never decrypts strings, so it never invokes or emulates the sample's methods) |
 | Go | GoReSym (Mandiant, MIT) — contrast for the own Go parser; Unicorn (GPL-2) — emulates only Garble's string-decoding closures, in a separate process |

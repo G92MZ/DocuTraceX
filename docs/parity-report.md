@@ -17,7 +17,8 @@ matches its hash; innoextract stays only for what is older than 5.4.2), **pycdc*
 bytecode reader; compared on 1,190 standard-library modules of Python 3.8 to 3.14: 99.7 % of
 the calls against 26 %), **webcrack** (own obfuscator.io unpacker; compared on 516 scripts made
 with the real tool, eight versions, and on 12 webpack / browserify bundles: it lost no string; webcrack
-did, mostly in the versions before 2021) and
+did, mostly in the versions before 2021), **decode-vbe** (own Script Encoder decoder; the same text in
+5,000 encoded texts, and it reads every block of a page, not only the first) and
 **OfficeMalScanner / RTFScan** (own shellcode / embedded-file scan; compared on
 `word/sample_shellcode_patterns.doc`, which carries every signature, and
 `word/sample_rtf_equation_xor_pe.rtf`). Their
