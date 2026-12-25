@@ -59,6 +59,9 @@ def test_one_issue_opened_updated_and_closed() -> None:
     bot = {"number": 7, "title": tu.TITLE, "body": body, "author": {"is_bot": True}}
     assert tu.issue(news, [], "text", _gh([bot], [])) == "no change"
     calls = []
+    assert tu.issue(news, [], "better text", _gh([bot], calls)) == "text updated"             # same versions: no comment
+    assert [c[1] for c in calls] == ["list", "edit"]
+    calls = []
     assert tu.issue([{**ROW, "last": "1.4"}], [], "text", _gh([bot], calls)) == "updated"
     assert [c[1] for c in calls] == ["list", "edit", "comment"]
     assert tu.issue([{**ROW, "last": "1.4"}], ["x (URLError)"], "text", _gh([bot], [])) == "no change"

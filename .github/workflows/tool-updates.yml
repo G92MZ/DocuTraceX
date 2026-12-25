@@ -27,7 +27,8 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: python scripts/tool_updates.py --issue
+        # from another branch it only prints the list
+        run: python scripts/tool_updates.py ${{ github.ref == 'refs/heads/main' && '--issue' || '' }}
 
   pull-request:
     if: github.ref == 'refs/heads/main'

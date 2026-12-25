@@ -21,6 +21,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import setup_portable_python as sp  # noqa: E402
+import tool_notes  # noqa: E402
 
 TITLE = "Tool updates available"
 SH = HERE.parent / "docutracex" / "dynamic" / "prepare_dtx.sh"
@@ -121,9 +122,9 @@ def link(source: str, last: str) -> str:
 def markdown(news: list[dict], failed: list[str], total: int) -> str:
     lines = [f"{len(news)} of the {total} tools with a pinned version have a newer one.", ""]
     if news:
-        lines += ["| Tool | In use | Newest | Used by | |", "|---|---|---|---|---|"]
+        lines += ["| Tool | In use | Newest | What changes | Used by | To keep in mind |", "|---|---|---|---|---|---|"]
         lines += [f"| {n['name']} | {n['pin'].removeprefix('v')} | [{n['last']}]({link(n['source'], n['last'])}) "
-                  f"| {n['where']} | {n['note']} |" for n in news]
+                  f"| {n.get('changes', '')} | {n['where']} | {n['note']} |" for n in news]
         lines += ["", "To update one: change its version and its SHA-256 in `scripts/setup_portable_python.py` (and in "
                       "`docutracex/dynamic/prepare_dtx.sh` if the Dynamic image has it) and open a pull request. The "
                       "`tools` check installs it, and copies already installed are replaced on the next start. For Node.js, "
@@ -158,9 +159,11 @@ def issue(news: list[dict], failed: list[str], text: str, gh=_gh) -> str:
     if not number:
         gh("issue", "create", "--title", TITLE, body=body)
         return "opened"
-    if f"<!-- tool-updates {mark} -->" in mine[0]["body"] or failed:
+    if failed or mine[0]["body"].replace("\r", "").strip() == body.strip():
         return "no change"                       # with something not looked up, the list may be short: wait
     gh("issue", "edit", number, body=body)
+    if f"<!-- tool-updates {mark} -->" in mine[0]["body"]:
+        return "text updated"                    # the same versions: nobody is told again
     gh("issue", "comment", number, body="The list has changed:\n\n" + text)
     return "updated"
 
@@ -171,6 +174,8 @@ def main() -> int:
     args = ap.parse_args()
     rows = watched()
     news, failed = look(rows)
+    for n in news:
+        n["changes"] = tool_notes.cell(n, key)
     text = markdown(news, failed, len(rows))
     print(text)
     if args.issue:
