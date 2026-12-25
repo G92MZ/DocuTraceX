@@ -65,6 +65,7 @@ def test_vmonkey_failed_emulation_is_not_an_ioerror(tmp_path: Path, monkeypatch:
     def fake_run(cmd, label, timeout=None, cwd=None, **kw):  # noqa: ANN001, ANN003, ANN202
         seen["env"] = kw.get("extra_env")
         seen["launcher"] = Path(cmd[1])
+        seen["file"] = cmd[-1]
         out = Path(cmd[cmd.index("-o") + 1])
         seen["prefilled"] = out.read_text()                 # the empty object is there before it runs
         return {"returncode": 0, "output": "FILE: x\n", "stderr": "ERROR    VBA looks corrupted. Not analyzing.\n"}
@@ -74,8 +75,21 @@ def test_vmonkey_failed_emulation_is_not_an_ioerror(tmp_path: Path, monkeypatch:
     r = vm.analyze(doc, tmp_path / "ex")
     assert seen["prefilled"] == "{}"
     assert seen["launcher"].name == "_dtx_vmonkey.py" and seen["env"]["DTX_VM_TMP"].endswith("tmp")
+    assert seen["file"].endswith("/x.doc") and "\\" not in seen["file"]          # its folder is what goes before the last "/"
     assert r["status"] == "ok" and r["emulation"] == "no_result"
     assert r["step_note"].startswith("no emulation result: the VBA looks corrupted")
+
+
+def test_vmonkey_keeps_what_a_macro_drops(tmp_path: Path) -> None:
+    """With the real ViperMonkey (the ``isolation`` workflow installs it on Windows)."""
+    from docutracex.config import settings
+    from docutracex.parsers import vipermonkey as vm
+    if settings.pypy_python() is None:
+        pytest.skip("ViperMonkey not provisioned")
+    r = vm.analyze(ROOT / "samples" / "excel" / "sample.xls", tmp_path / "extracted")
+    assert r["status"] == "ok_with_findings", r.get("step_note") or r.get("error")
+    assert any(a["action"] == "Dropped File Hash" for a in r["actions"])
+    assert r["artifacts"] and all((tmp_path / a).is_file() for a in r["artifacts"])
 
 
 def test_launcher_maps_tmp_paths(tmp_path: Path) -> None:

@@ -53,3 +53,8 @@ jobs:
           python-version: "3.13"
       - run: python install.py
       - run: python scripts/isolation_compare.py --page
+      # ViperMonkey is only installed here
+      - if: always()
+        run: |
+          python -m pip install -q pytest
+          python -m pytest -q -rs tests/test_xlm_vmonkey_fixes.py
