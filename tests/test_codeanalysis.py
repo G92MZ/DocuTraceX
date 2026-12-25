@@ -634,6 +634,65 @@ def test_pdata_lists_functions_no_call_reaches() -> None:
     assert ca.pe_function_starts(bytes(junk)) == []
 
 
+def test_leaf_functions_without_pdata_are_found_by_their_calls() -> None:
+    """A leaf function has no .pdata entry: the call to it finds it. Padding, a target outside the code, an import's
+    stub, code a .pdata function already covers and a target in the middle of something are not functions."""
+    import struct
+
+    from docutracex import pefuncs
+    data = ms.protector_layout_exes()["sample_codevirtualizer_layout.exe"]
+    base = struct.unpack_from("<Q", data, struct.unpack_from("<I", data, 0x3C)[0] + 24 + 24)[0]
+    assert pefuncs.leaf_starts(data) == [0x1050, 0x1060]
+    assert ca.pe_function_starts(data) == [base + a for a in (0x1000, 0x1010, 0x1020, 0x1030, 0x1050, 0x1060)]
+    at = data.index(b"\x48\x83\xec\x28\xe8") + 5                # the first call's displacement (its next: 0x1039)
+    for target in (0x1010, 0x1058, 0x1048, 0x1062, 0x9000, 0x0800):
+        other = bytearray(data)
+        struct.pack_into("<i", other, at, target - 0x1039)
+        assert pefuncs.leaf_starts(bytes(other)) == [0x1060], hex(target)
+    stub = bytearray(data)
+    stub[at - 5 + 0x20:at - 5 + 0x22] = b"\xff\x25"              # 0x1050 becomes jmp [import]
+    assert pefuncs.leaf_starts(bytes(stub)) == [0x1060]
+    for junk in (b"", b"MZ", b"MZ" + b"\0" * 200, b"\x7fELF", data[:0x200], CODE["go/sample_go_code.exe"][:0x300]):
+        assert pefuncs.leaf_starts(junk) == []
+
+
+def test_virtualised_functions_are_marked() -> None:
+    data = ms.protector_layout_exes()["sample_codevirtualizer_layout.exe"]
+    got = ca.virtualised_functions(Path("x.exe"), data)
+    assert sorted(a & 0xFFFF for a in got) == [0x1000, 0x1010, 0x1020, 0x1050]
+    label = next(iter(got.values()))
+    code = ca.with_vm_note("void f(void)\n{\n}", label)
+    assert "virtualised by Oreans CodeVirtualizer" in code and "only the way into its virtual machine" in code
+    assert ca.with_vm_note(code, label) == code and ca.with_vm_note("x", None) == "x"          # once, and only these
+    assert "where this reads as" in ca.vm_note("VMProtect 3.x")          # Kuna may undo VMProtect
+    assert ca.virtualised_functions(Path("x"), b"\x7fELF") == {} and ca.virtualised_functions(Path("x"), b"MZ") == {}
+
+
+def test_on_demand_pseudocode_of_a_virtualised_function_says_so(tmp_path: Path, monkeypatch) -> None:
+    sha = "ab" * 32
+    f = code_case.result_file(tmp_path, sha, "native")
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({"functions": [{"addr": 1, "virtualised": "VMProtect 3.x"}, {"addr": 2}]}))
+    monkeypatch.setattr(code_case, "_decompile", lambda *a, **k: {x: {"status": "ok", "code": "void f(void);"} for x in (1, 2)})
+    assert "virtualised by VMProtect" in code_case.decompile_on_demand(tmp_path, tmp_path, sha, "native", 1)["code"]
+    assert code_case.decompile_on_demand(tmp_path, tmp_path, sha, "native", 2)["code"] == "void f(void);"
+    saved = code_case.load(tmp_path, sha, "native")["decompiled"]
+    assert saved["1"]["code"].count("virtualised by") == 1 and "virtualised" not in saved["2"]["code"]
+
+
+@needs_rizin
+def test_native_engine_reads_leaf_and_marks_virtualised(tmp_path: Path) -> None:
+    p = tmp_path / "factura.exe"
+    p.write_bytes(ms.protector_layout_exes()["sample_codevirtualizer_layout.exe"])
+    out = tmp_path / "code.json"
+    ca.analyze(p, mode="native", names=None, out_file=out, lock_path=tmp_path / "lock")
+    full = json.loads(out.read_text())
+    by = {f["addr"] & 0xFFFF: f for f in full["functions"]}
+    assert {0x1030, 0x1050, 0x1060} <= set(by)
+    assert "virtualised" in by[0x1050]["traits"] and "virtualised" not in by[0x1060]["traits"]
+    assert "Factura 2026-0187" in {s["value"] for s in full["strings"]}
+
+
 @needs_rizin
 def test_native_engine_finds_functions_reached_through_pointers(tmp_path: Path) -> None:
     p = tmp_path / "factura.exe"
