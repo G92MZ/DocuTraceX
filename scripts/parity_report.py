@@ -106,9 +106,7 @@ PAIRS: list[Pair] = [
     Pair("zipdump", "zipdump (Didier Stevens)", "zipfile (OOXML / archive reader)"),
     Pair("emldump", "emldump (Didier Stevens)", "email parser (parsers/mail.py)"),
     Pair("rtfdump", "rtfdump (Didier Stevens)", "rtfobj (oletools) + parsers/rtf.py"),
-    # Not replaced yet: listed so the report shows what is still pending.
-
-    Pair("pcodedmp", "pcodedmp / pcode2code", "", "own VBA p-code disassembler pending"),
+    Pair("pcodedmp", "pcodedmp / pcode2code", "VBA p-code reader (parsers/vba_pcode.py)", aliases=("pcode2code",)),
 ]
 _BY_ID = {p.id: p for p in PAIRS} | {a: p for p in PAIRS for a in p.aliases}
 

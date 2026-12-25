@@ -1,3 +1,12 @@
+## 1.486.0 — 2026-12-25 (#PRNUM)
+
+**Macros are read from their compiled code too, and written back as source**
+
+- Office keeps each macro twice: its source and its compiled code, which is what runs. DocuTraceX now reads the compiled one by itself and writes it back as VBA, declarations included, from Office 97 to today.
+- When both are not the same (*VBA stomping*), the new finding `vba_stomping` says which lines are only in each side, and the compiled code is the one analysed: its URLs, its strings, and what runs in Dynamic.
+- The finding for a macro whose source was removed did not appear when olevba added its own listing. It does now.
+- Checked with 88 public documents (89,685 lines of macros): all but one line come back equal to their source. pcodedmp and pcode2code still run next to it, to compare.
+
 ## 1.485.0 — 2026-12-25 (#612)
 
 **Code: in a protected program, the time to undo the protection goes to the program's own functions**

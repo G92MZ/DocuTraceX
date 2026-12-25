@@ -14,9 +14,11 @@ import argparse
 import bz2
 import gzip
 import hashlib
+import io
 import lzma
 import multiprocessing as mp
 import random
+import struct
 import sys
 import time
 import traceback
@@ -36,7 +38,7 @@ MAX_SEED = 48 * 1024
 SCRIPTS = {"ps_eval": ".ps1", "js_eval": ".js .jse", "vbs_eval": ".vbs", "bat_eval": ".bat .cmd", "sh_eval": ".sh", "py_eval": ".py",
            "tcl_eval": ".tcl", "as_eval": ".applescript", "au3_eval": ".au3", "vba_eval": ".bas .vba .vbs",
            "PHP": ".php", "Perl": ".pl", "Ruby": ".rb", "Lua": ".lua"}
-BLOBS = ("inflate", "transforms", "aplib", "rtf", "autoit", "msap", "nuitka", "inno", "rtf_html")
+BLOBS = ("inflate", "transforms", "aplib", "rtf", "autoit", "msap", "nuitka", "inno", "rtf_html", "pcode")
 _NUMS = ("0", "-1", "1", "2", "255", "65536", "2147483647", "4294967296", "99999999999", "1e308", "0x7fffffff")
 
 
@@ -50,7 +52,7 @@ def _target(name: str) -> Callable[[bytes], Any]:
         mod = importlib.import_module(f"docutracex.resolve.{name}")
         return lambda b: mod.resolve(b.decode("utf-8", "replace"))
     from docutracex import inflate, msap
-    from docutracex.parsers import evb_read, inno_read, msg_rtf, nuitka_read
+    from docutracex.parsers import evb_read, inno_read, msg_rtf, nuitka_read, vba_pcode
     from docutracex.resolve import transforms as T
     from docutracex.vendor.autoit_ripper import decompress as au3
     from docutracex.vendor.autoit_ripper.utils import ByteStream
@@ -73,6 +75,7 @@ def _target(name: str) -> Callable[[bytes], Any]:
         "autoit": every(*(lambda b, m=m: au3.decompress(ByteStream(m + b)) for m in (b"EA05", b"EA06", b"JB00", b"JB01"))),
         "msap": every(lambda b: msap._decompress(b"\0" + b[:4] + msap.CAPI_MAGIC + b[4:])),
         "nuitka": every(lambda b: nuitka_read._unzstd(b"\x28\xb5\x2f\xfd" + b, 64 << 20)),
+        "pcode": every(lambda b: vba_pcode.fuzzed(b)),
         "inno": every(lambda b: inno_read._lzma1(b, {"errors": []})),
     }[name]
 
@@ -98,6 +101,13 @@ def _packed(r: random.Random) -> list[bytes]:
 
 
 def _seeds(name: str, folder: Path | None, r: random.Random) -> list[bytes]:
+    if name == "pcode":                                      # a VBA project and one of its modules, compiled
+        import olefile
+        with zipfile.ZipFile(ROOT / "samples" / "samples.zip") as z:
+            doc = zipfile.ZipFile(io.BytesIO(z.read("word/sample_vba_stomped.docm", b"infected")))
+        ole = olefile.OleFileIO(io.BytesIO(doc.read("word/vbaProject.bin")))
+        project = ole.openstream("VBA/_VBA_PROJECT").read()
+        return [struct.pack("<I", len(project)) + project + ole.openstream("VBA/NewMacros").read()]
     if name in BLOBS:
         return [s[:MAX_SEED] for s in _packed(r)]
     ext, got = tuple(SCRIPTS[name].split()), []

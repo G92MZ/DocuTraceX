@@ -2,9 +2,10 @@
 
 Runs alongside oletools (olevba, oleid, ...) and ViperMonkey:
 
-- pcodedmp: disassembles the compiled VBA p-code. pcode2code: rebuilds VBA
-  source from that p-code. Together with olevba (which reports "VBA Stomping"
-  when pcodedmp is installed) they expose code that only exists compiled.
+- Own p-code reader (vba_pcode): the source written back from the compiled code,
+  and what it has that the source of the document does not show (VBA stomping).
+  pcodedmp (the instructions) and pcode2code (the source) run next to it and are
+  compared.
 - Didier Stevens' oledump plugins: VBA summary, Declare/CreateObject lines
   (plugin_vba_dco), routines, HTTP-looking strings in obfuscated code
   (plugin_http_heuristics), generic stream objects and BIFF/XLM records.
@@ -24,6 +25,7 @@ import re
 import shutil
 import tempfile
 import zipfile
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -130,18 +132,56 @@ def _trailing_data(ole_path: Path, location: str, res: dict[str, Any]) -> None:
         ole.close()
 
 
+_LISTING_MAX = 400_000
+_INSTRUCTION = re.compile(r"^\t([A-Za-z]\w*)", re.MULTILINE)
+
+
+def _pcode(path: Path, location: str, res: dict[str, Any]) -> None:
+    """The compiled code of every module, read by DocuTraceX, against the source it goes with."""
+    from . import vba_pcode
+    own = vba_pcode.read(path)
+    theirs = (res["tools"].get("pcodedmp") or {}).get("output") or ""
+    if theirs and own["modules"]:
+        # the instructions both read, one by one (the names pcodedmp gives are not compared: its numbering is off in VBA 7)
+        a = Counter(x.replace("DoUnitil", "DoUntil") for x in _INSTRUCTION.findall(theirs))
+        b = Counter(x for m in own["modules"] for x in _INSTRUCTION.findall(m["listing"]))
+        own["compare"] = {"both": [], "both_count": sum((a & b).values()),
+                          "only_pcodedmp": [f"{k} x{n}" for k, n in sorted((a - b).items())][:50],
+                          "only_docutracex": [f"{k} x{n}" for k, n in sorted((b - a).items())][:50]}
+    for m in own["modules"]:
+        m["listing"], m["listing_truncated"] = m["listing"][:_LISTING_MAX], len(m["listing"]) > _LISTING_MAX
+        m["code"], m["code_truncated"] = m["code"][:_LISTING_MAX], len(m["code"]) > _LISTING_MAX
+        extra, gone = m["only_pcode"], m["only_source"]
+        m["only_pcode_count"], m["only_source_count"] = len(extra), len(gone)
+        if m["source_lines"] and extra:
+            res["findings"].append(_finding(
+                "vba_stomping", "high" if len(extra) >= 3 else "medium",
+                f"VBA stomping (T1564.007): {len(extra)} line(s) of the compiled code of {m['name']} are not in its source"
+                + (f", and {len(gone)} of the source are not in the compiled code" if gone else ""),
+                location, "\n".join(x.strip() for x in extra[:20])))
+        m["only_pcode"], m["only_source"] = extra[:200], gone[:200]
+    res["pcode"] = own
+
+
 def _pcode_checks(res: dict[str, Any], olevba_modules: list[dict[str, Any]]) -> None:
     """VBA source removed (or replaced by blanks) while the p-code still exists."""
-    dis = (res["tools"].get("pcodedmp") or {}).get("output", "")
-    pcode_lines = len(re.findall(r"^Line #\d+:\s*\n\s+\S", dis, re.MULTILINE))
-    src = "\n".join(m.get("code") or "" for m in olevba_modules)
-    real_src = [ln for ln in src.splitlines()
-                if ln.strip() and not ln.strip().lower().startswith("attribute ")]
-    if pcode_lines >= 3 and not real_src:
+    mods = (res.get("pcode") or {}).get("modules") or []
+    bare = [m for m in mods if m["lines"] >= 3 and not m["source_lines"]]
+    pcode_lines, where = sum(m["lines"] for m in bare), ""
+    evidence = "\n".join(x.strip() for m in bare for x in m["only_pcode"][:20])
+    if bare and len(bare) < sum(1 for m in mods if m["lines"]):
+        where = f" in {', '.join(m['name'] for m in bare)}"
+    if not mods:                                     # not read here: by what the tools say
+        dis = (res["tools"].get("pcodedmp") or {}).get("output", "")
+        pcode_lines = len(re.findall(r"^Line #\d+:\s*\n\s+\S", dis, re.MULTILINE))
+        src = "\n".join(m.get("code") or "" for m in olevba_modules if m.get("stream") != "VBA P-code")
+        if any(ln.strip() and not ln.strip().lower().startswith("attribute ") for ln in src.splitlines()):
+            return
+    if pcode_lines >= 3:
         res["findings"].append(_finding(
             "vba_source_removed", "high",
-            "VBA p-code present but the source code is empty (stomped / stripped source)",
-            "vba", f"{pcode_lines} p-code line(s), 0 source lines"))
+            "VBA p-code present but the source code is empty (stomped / stripped source, T1564.007)" + where,
+            "vba", f"{pcode_lines} p-code line(s), 0 source lines" + (f"\n{evidence}" if evidence else "")))
 
 
 def _plugin_findings(res: dict[str, Any]) -> None:
@@ -184,6 +224,10 @@ def analyze(original_path: Path, family: str, vba_present: bool,
                                              f"pcode2code {name}")
             # rev: gmzpt
             _project_checks(ole_path, location, res)
+            try:
+                _pcode(original_path, location, res)
+            except Exception as exc:  # noqa: BLE001  (never let the reader break the rest)
+                log.warning("own p-code reader failed on %s: %s", name, exc)
             _pcode_checks(res, olevba_modules or [])
             if oledump.is_file():
                 for plugin in ("plugin_vba_summary.py", "plugin_vba_dco.py",

@@ -1669,12 +1669,35 @@ function paneVba(ole, vt, vm) {
     const trunc = m.code_truncated ? ` — truncated at ${(m.code || "").length} of ${m.code_length} chars` : "";
     html += `<details class="disclose" open><summary><span class="mono">${escapeHtml(name)}</span>
         <span class="hint-line">${escapeHtml(m.stream || "")} · ${m.code_length} chars${escapeHtml(trunc)}</span>
-        ${hidden ? '<span class="badge badge-bad">hidden from the VBA editor</span>' : ""}</summary>
+        ${hidden ? '<span class="badge badge-bad">hidden from the VBA editor</span>' : ""}${m.from_pcode ? '<span class="badge badge-bad">compiled code: not what the source shows</span>' : ""}</summary>
       <pre class="text-sample">${escapeHtml(m.code || "")}</pre></details>`;
   });
   if (!modules.length) html += `<p class="hint-line">No VBA source extracted.</p>`;
 
   html += `<h3 class="formats-title">Compiled p-code</h3>`;
+  const pcode = (vt && vt.pcode) || {};
+  if ((pcode.modules || []).length) {
+    html += `<p class="hint-line">What Office runs when the document comes from its same version. Read by DocuTraceX and written back as source (${escapeHtml(pcode.version || "")}, ${escapeHtml(String(pcode.bits || 32))}-bit)</p>`;
+    pcode.modules.forEach((m) => {
+      if (!m.lines && !m.error) return;
+      const n = m.only_pcode_count || 0, gone = m.only_source_count || 0;
+      const same = m.lines && m.source_lines && !n && !gone && !m.unread;
+      const badge = !m.lines ? `<span class="badge badge-muted">not read</span>`
+        : !m.source_lines ? '<span class="badge badge-bad">no source</span>'
+        : n ? `<span class="badge badge-bad">${n} line(s) not in the source</span>`
+        : same ? '<span class="badge badge-ok">same as the source</span>' : "";
+      const only = n ? `<p class="hint-line">Only in the compiled code</p><pre class="text-sample">${escapeHtml((m.only_pcode || []).join("\n"))}</pre>` : "";
+      const lost = gone ? `<p class="hint-line">Only in the source (${gone})</p><pre class="text-sample">${escapeHtml((m.only_source || []).join("\n"))}</pre>` : "";
+      html += `<details class="disclose"${n || (m.lines && !m.source_lines) ? " open" : ""}><summary><span class="mono">${escapeHtml(m.name)}</span>
+          <span class="hint-line">${m.lines} line(s)${m.unread ? ` · ${m.unread} shown as instructions` : ""}${m.error ? " · " + escapeHtml(m.error) : ""}</span> ${badge}</summary>
+        ${only}${lost}
+        ${m.code ? `<p class="hint-line">Source written back from the p-code${m.code_truncated ? " (truncated)" : ""}</p><pre class="text-sample">${escapeHtml(m.code)}</pre>` : ""}
+        ${m.listing ? `<details class="disclose"><summary>Instructions${m.listing_truncated ? " (truncated)" : ""}</summary><pre class="text-sample">${escapeHtml(m.listing)}</pre></details>` : ""}</details>`;
+    });
+    if (pcode.compare) html += `<p class="hint-line">Compared with pcodedmp, instruction by instruction: ${pcode.compare.both_count} in both, ${pcode.compare.only_pcodedmp.length} kind(s) only there, ${pcode.compare.only_docutracex.length} only here</p>`;
+  } else if ((pcode.errors || []).length) {
+    html += `<p class="hint-line">${escapeHtml(pcode.errors.join("; "))}</p>`;
+  }
   html += toolOutputBlock("VBA rebuilt from p-code (pcode2code)", tools.pcode2code, false);
   html += toolOutputBlock("p-code disassembly (pcodedmp)", tools.pcodedmp, false);
   const plugins = Object.keys(tools).filter((k) => k.startsWith("oledump plugin_vba") || k.includes("http_heuristics"));

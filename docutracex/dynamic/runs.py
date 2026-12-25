@@ -72,11 +72,15 @@ def vba_project(data: bytes, name: str) -> dict | None:
         try:
             vp = VBA_Parser(str(p))
             try:
-                mods = [(n, c) for _f, _s, n, c in vp.extract_macros() if (c or "").strip()] if vp.detect_vba_macros() else []
+                found = [(s, n, c) for _f, s, n, c in vp.extract_macros()] if vp.detect_vba_macros() else []
             finally:
                 vp.close()
         except Exception:  # noqa: BLE001 - a file olevba cannot read has no macros for us
             return None
+        # a module whose compiled code is not what its source shows runs as it was compiled (VBA stomping)
+        from ..parsers.oletools_suite import from_pcode
+        compiled = {m["stream"]: (m["vba_filename"], m["code"]) for m in from_pcode(p)} if found else {}
+        mods = [(n, c) for s, n, c in found if (c or "").strip() and s not in compiled] + list(compiled.values())
         code = "\n".join(c if isinstance(c, str) else c.decode("latin-1") for _n, c in mods)
         if not code.strip():
             return None
