@@ -46,4 +46,5 @@ LZX are read with 7-Zip.
 ![MSI tab of sample_installer.msi](../assets/shots/installers/msi.webp){ .shot }
 
 Other installers (Inno Setup, NSIS, WinRAR / 7-Zip SFX…) are unpacked from the
-**Binary** tab of [Windows executables](windows-pe.md).
+**Binary** tab of [Windows executables](windows-pe.md). When the script of an installer joins several of its files into a
+program, that program is [put together and analysed](scripts.md#batch-resolved-statically).

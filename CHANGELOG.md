@@ -1,3 +1,11 @@
+## 1.476.0 — 2026-12-24 (#603)
+
+**Programs that an installer brings in pieces are put together and opened**
+
+- A batch script that joins the files beside it (`copy /b a+b+c`, `findstr /V`, a cabinet) is followed: what it puts together appears in Nested, also when its commands are hidden among lines that run nothing.
+- AutoIt loaders: the program they carry as encrypted text is opened with the key that the script has, and scripts that hide their strings behind `Call` and negative numbers are read.
+- Files named as Office documents are analysed as what they are: a script, a piece of a program.
+- Self-extracting 7-Zip and RAR files with a signature or other data at the end are opened too, and what they run is said.
 ## 1.475.0 — 2026-12-24 (#602)
 
 **Loaders that looked like ordinary programs are recognised**

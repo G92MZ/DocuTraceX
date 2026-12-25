@@ -19,8 +19,8 @@ of a shortcut, a PDF, an archive entry — and on the stages those scripts decod
    was carved (kind, offset, size); the script recovered from it (a decompiled AutoIt script) gets
    a direct tab, *AutoIt · script.au3*, with its code, decrypted strings and findings.
 
-   Compiled AutoIt is always decompiled: AutoIt-Ripper (MIT) ships with DocuTraceX and is used when
-   the portable Python does not have its own copy.
+   Compiled AutoIt is always decompiled: AutoIt-Ripper (MIT) ships with DocuTraceX and reads the
+   script also when there are bytes before its mark.
 
 1. **Deobfuscate first.** Script Encoder output (`.vbe`, `.jse`, `VBScript.Encode` /
    `JScript.Encode` blocks in a page) is decoded by DocuTraceX's own decoder — every block, with
@@ -133,6 +133,10 @@ code). What it writes is a stage with its recipe (`the script's own file → bas
 `echo … | powershell -`, `mshta`, `certutil -urlcache`, `bitsadmin`, `curl`), and a command read
 from the machine (`for /f` over `reg query`) is a dynamic call not resolved.
 
+A script that came out of an archive or an installer also sees **the files beside it**, and only those: the pieces that
+`copy /b a+b+c`, `findstr /V` or `extrac32` join are put together, and the program they make goes to Nested. Lines that run
+nothing, which some loaders write by the hundred between the commands, are left out.
+
 ## PHP, Perl, Ruby, Lua, Tcl, shell, AppleScript, AutoIt and AutoHotkey resolved statically
 
 The languages without an engine of their own are evaluated too (nothing runs):
@@ -174,7 +178,7 @@ The languages without an engine of their own are evaluated too (nothing runs):
 - **AutoIt** runs the script's top level on the same evaluator that decrypts its strings: `Execute`,
   `Run` / `ShellExecute`, `InetGet`, `FileWrite`, `_Crypt_DecryptData` (key from `CryptDeriveKey`),
   and shellcode copied with `DllStructSetData` into `VirtualAlloc` memory and run with
-  `CallWindowProc`.
+  `CallWindowProc`. A program kept as encrypted text (RC4, usually with LZNT1) is opened with the strings of the script.
 
 Each stage goes to Nested with its recipe (`base64 → inflate → eval`, `number array d → sub(9) →
 eval`, `Binary → decrypt (CryptDeriveKey) → DllStructSetData`); a value read from the machine or the
