@@ -1,3 +1,9 @@
+## 1.491.1 — 2026-12-26 (#620)
+
+**The weekly list of tool updates says what each one changes**
+
+- For the project only: a short summary of each tool's own release notes. Nothing changes in the app.
+
 ## 1.491.0 — 2026-12-25 (#619)
 
 **FLOSS, capa, Java, PyPy and box-js are replaced too when DocuTraceX changes their version**
