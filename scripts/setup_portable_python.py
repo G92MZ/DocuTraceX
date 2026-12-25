@@ -26,6 +26,7 @@ import contextlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -2276,11 +2277,59 @@ def pinned_tools() -> list[dict]:
          "ok": lambda: _ilspy_dll() is not None, "install": install_ilspy},
         {"name": "de4dot", "dir": DE4DOT_DIR, "version": DE4DOT_TAG, "before": "v4.0.0",
          "ok": _de4dot_ok, "install": install_de4dot},
+        {"name": "jre", "dir": JRE_DIR, "version": JRE_VER, "before": "21.0.12_8",
+         "ok": lambda: any((JRE_DIR / "bin" / n).is_file() for n in ("java.exe", "java")), "install": install_jre},
+        # ViperMonkey lives inside it: it is only updated if both can be installed again
+        {"name": "pypy", "dir": PYPY_DIR, "version": PYPY_VERSION, "before": "7.3.17",
+         "ok": lambda: pypy_executable() is not None, "install": install_vipermonkey},
+        {"name": "boxjs", "dir": BOXJS_DIR, "version": BOXJS_VERSION, "before": "1.9.29",
+         "ok": _boxjs_ok, "install": install_boxjs},
+        # libraries of the portable Python: what is installed is known, and pip changes it in place
+        {"name": "capa", "dir": CAPA_RULES_DIR, "version": CAPA_LIB.split("==")[1], "before": "10.0.0",
+         "ok": _capa_ok, "install": install_capa, "installed": lambda: _portable_version("flare-capa"), "update": _update_capa},
+        {"name": "floss", "dir": PY_DIR, "version": FLOSS_LIB.split("==")[1], "before": "3.2.0",
+         "ok": _floss_ok, "install": install_floss, "installed": lambda: _portable_version("flare-floss"),
+         "update": lambda: _pip_portable(*FLOSS_DEPS) and _pip_portable("--no-deps", FLOSS_LIB)},
     ]
 
 
+def _portable_version(package: str) -> str:
+    """The version of a library of the portable Python, from its folder on disk; "" when it is not there."""
+    if not _portable_present():
+        return ""
+    py, stem = _portable_python(), re.sub(r"[-_.]+", "_", package).lower()
+    for root in (py.parent, py.parent.parent):
+        for site in ("Lib/site-packages", "lib/site-packages", "lib/python3*/site-packages"):
+            for folder in root.glob(site):
+                for info in folder.glob("*.dist-info"):
+                    name, _, version = info.name.removesuffix(".dist-info").partition("-")
+                    if name.lower() == stem:
+                        return version
+    return ""
+
+
+def _update_capa() -> bool:
+    """capa and its rules go together: the new rules first, and the old ones back if either part fails."""
+    aside = CAPA_RULES_DIR.with_name(CAPA_RULES_DIR.name + ".old")
+    shutil.rmtree(aside, ignore_errors=True)
+    if CAPA_RULES_DIR.is_dir():
+        CAPA_RULES_DIR.rename(aside)
+    done = False
+    try:
+        done = install_capa_rules() and _pip_portable(CAPA_LIB)
+    finally:
+        if done:
+            shutil.rmtree(aside, ignore_errors=True)
+        elif aside.is_dir():
+            shutil.rmtree(CAPA_RULES_DIR, ignore_errors=True)
+            aside.rename(CAPA_RULES_DIR)
+    return done
+
+
 def installed_version(tool: dict) -> str:
-    """The version of an installed pinned tool, from the note its install left."""
+    """The version of an installed pinned tool: what the library says, or the note its install left."""
+    if "installed" in tool:
+        return tool["installed"]() or tool["before"]
     try:
         return (tool["dir"] / VERSION_NOTE).read_text(encoding="utf-8").strip() or tool["before"]
     except OSError:
@@ -2347,7 +2396,7 @@ def _refresh_pinned() -> None:
         name, folder = tool["name"], tool["dir"]
         aside = folder.with_name(folder.name + ".old")
         try:
-            if aside.is_dir():
+            if "update" not in tool and aside.is_dir():
                 if tool["ok"]():
                     shutil.rmtree(aside, ignore_errors=True)
                 else:                                    # stopped half way the last time
@@ -2360,10 +2409,14 @@ def _refresh_pinned() -> None:
             print(f"[>] {name}: {installed_version(tool)} installed, {tool['version']} is the version in use now — updating")
             done = False
             try:
-                done = _install_again(tool)
+                if "update" in tool:
+                    done = bool(tool["update"]()) and tool["ok"]() and installed_version(tool) == tool["version"]
+                else:
+                    done = _install_again(tool)
             finally:
                 if done:
-                    _note_version(tool)
+                    if "installed" not in tool:
+                        _note_version(tool)
                     _clear_mark(f"{name}-update")
                 else:
                     _mark_failed(f"{name}-update")
@@ -2387,7 +2440,7 @@ def _noting_versions():
         yield
     finally:
         for t in pinned_tools():
-            if t["name"] not in before and there(t):
+            if t["name"] not in before and "installed" not in t and there(t):
                 _note_version(t)
         for t in unpinned_tools():
             try:

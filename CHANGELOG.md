@@ -1,3 +1,11 @@
+## 1.491.0 — 2026-12-25 (#619)
+
+**FLOSS, capa, Java, PyPy and box-js are replaced too when DocuTraceX changes their version**
+
+- The start now replaces these five as it did with the others; if the new one cannot be installed, the installed one stays. None changes in this version. capa and its rules always change together.
+- Diagnostics → Tool versions shows them.
+- In the project, updates of Node.js, PowerShell and 7-Zip are prepared by themselves every week, and still reviewed and tested before they reach you.
+
 ## 1.490.0 — 2026-12-25 (#617)
 
 **Code: functions are scored with the Windows APIs of capa's rules, kept up to date by themselves**

@@ -546,7 +546,7 @@ def _tool_version_checks() -> list[Check]:
         for t in sp.pinned_tools():
             if not (t["ok"]() and t["dir"].is_dir()):
                 continue                                     # missing: its own check says so
-            have, want = (v.removeprefix("v") for v in (sp.installed_version(t), t["version"]))
+            have, want = (v.removeprefix("v").replace("_", "+") for v in (sp.installed_version(t), t["version"]))
             checks.append(Check(
                 category="Tool versions", name=_TOOL_NAMES.get(t["name"], t["name"]), status="ok" if have == want else "warn",
                 detail=f"installed {have} · in use now {want}",
@@ -579,7 +579,8 @@ def _tool_version_checks() -> list[Check]:
 
 
 _TOOL_NAMES = {"node": "Node.js", "pwsh": "PowerShell", "7zip": "7-Zip", "cfr": "CFR", "goresym": "GoReSym",
-               "rizin": "Rizin + rz-ghidra (Cutter)", "ilspy": "ILSpy CLI", "upx": "UPX", "die": "Detect It Easy"}
+               "rizin": "Rizin + rz-ghidra (Cutter)", "ilspy": "ILSpy CLI", "jre": "Java runtime (Temurin 21)",
+               "pypy": "PyPy 2.7 (ViperMonkey)", "boxjs": "box-js", "capa": "capa", "floss": "FLOSS", "upx": "UPX", "die": "Detect It Easy"}
 
 
 # pzFQkCWMlr

@@ -1,5 +1,6 @@
 # Every Monday: do the tools DocuTraceX pins (7-Zip, Node.js, Rizin, speakeasy…) have a newer version? The answer
-# goes to one issue, updated or closed by itself. Nothing is changed here.
+# goes to one issue, updated or closed by itself. For Node.js, PowerShell and 7-Zip, within their branch and when the
+# release is a week old, it also opens a pull request with the change; merging it is the owner's.
 name: tool-updates
 on:
   schedule:
@@ -27,3 +28,25 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: python scripts/tool_updates.py --issue
+
+  pull-request:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write        # its own branch, tools/auto-update
+      pull-requests: write
+      actions: write         # start the checks: what this token pushes does not start them
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh auth setup-git
+          python scripts/tool_bump.py --publish

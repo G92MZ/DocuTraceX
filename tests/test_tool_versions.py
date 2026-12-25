@@ -79,10 +79,59 @@ def test_a_tool_that_was_there_is_not_noted_as_new(tool) -> None:
 
 def test_the_table_and_the_dynamic_image_agree_with_the_pins() -> None:
     tools = {t["name"]: t for t in sp.pinned_tools()}
-    assert len(tools) == 8 and all(t["version"] and t["before"] and t["dir"].parent == sp.TOOLS for t in tools.values())
+    assert len(tools) == 13 and all(t["version"] and t["before"] and t["dir"].parent == sp.TOOLS for t in tools.values())
     sh = (ROOT / "docutracex" / "dynamic" / "prepare_dtx.sh").read_text(encoding="utf-8")
     pin = dict(re.findall(r"^([A-Z0-9_]+)=([\w.]+)", sh, re.M))
     assert pin["PWSH"] == sp.PWSH_VERSION and pin["BOXJS"] == sp.BOXJS_VERSION
     assert pin["PWSH_SHA256_X64"] == sp.PINNED_SHA256[f"powershell-{sp.PWSH_VERSION}-linux-x64.tar.gz"]
     assert pin["PWSH_SHA256_ARM64"] == sp.PINNED_SHA256[f"powershell-{sp.PWSH_VERSION}-linux-arm64.tar.gz"]
+    assert sp.JRE_VER.replace("_", "+") == sp.JRE_TAG.removeprefix("jdk-")
+    assert sp.CAPA_RULES_URL.endswith(f"/v{tools['capa']['version']}.zip")          # the rules of that capa
     assert sp.SEVENZIP_VERSION.replace(".", "") in sp.SEVENZIP_URL and sp.SEVENZIP_VERSION in sp.SEVENZIP_URL
+
+
+def _library(tmp_path, monkeypatch, *, pip_ok: bool, rules_ok: bool = True):
+    """capa 1.0 in a portable Python, with its rules; pip and the rules' download do what they are told."""
+    py = tmp_path / "python"
+    site = py / "Lib" / "site-packages"
+    (site / "flare_capa-1.0.dist-info").mkdir(parents=True)
+    rules = tmp_path / "capa-rules"
+    rules.mkdir()
+    (rules / "r.yml").write_text("old")
+    monkeypatch.setattr(sp, "TOOLS", tmp_path)
+    monkeypatch.setattr(sp, "CAPA_RULES_DIR", rules)
+    monkeypatch.setattr(sp, "CAPA_LIB", "flare-capa==2.0")
+    monkeypatch.setattr(sp, "_portable_present", lambda: True)
+    monkeypatch.setattr(sp, "_portable_python", lambda: py / "python.exe")
+
+    def pip(*_args):
+        if pip_ok:
+            (site / "flare_capa-1.0.dist-info").rename(site / "flare_capa-2.0.dist-info")
+        return pip_ok
+
+    def new_rules():
+        if rules_ok:
+            rules.mkdir()
+            (rules / "r.yml").write_text("new")
+        return rules_ok
+    monkeypatch.setattr(sp, "_pip_portable", pip)
+    monkeypatch.setattr(sp, "install_capa_rules", new_rules)
+    monkeypatch.setattr(sp, "_capa_ok", lambda: True)
+    tool = next(t for t in sp.pinned_tools() if t["name"] == "capa")
+    monkeypatch.setattr(sp, "pinned_tools", lambda: [tool])
+    return tool, rules
+
+
+def test_a_library_and_its_rules_are_updated_together(tmp_path, monkeypatch) -> None:
+    tool, rules = _library(tmp_path, monkeypatch, pip_ok=True)
+    assert sp.installed_version(tool) == "1.0"
+    sp._refresh_pinned()
+    assert sp.installed_version(tool) == "2.0" and (rules / "r.yml").read_text() == "new"
+    assert not rules.with_name("capa-rules.old").exists() and not (rules / sp.VERSION_NOTE).exists()
+
+
+@pytest.mark.parametrize(("pip_ok", "rules_ok"), [(False, True), (True, False)])
+def test_the_old_rules_stay_with_the_old_library(tmp_path, monkeypatch, pip_ok, rules_ok) -> None:
+    tool, rules = _library(tmp_path, monkeypatch, pip_ok=pip_ok, rules_ok=rules_ok)
+    sp._refresh_pinned()
+    assert sp.installed_version(tool) == "1.0" and (rules / "r.yml").read_text() == "old" and sp._marked("capa-update")
