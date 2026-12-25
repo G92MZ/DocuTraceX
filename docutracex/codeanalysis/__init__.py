@@ -801,8 +801,8 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
         for i in range(0, len(todo), DEC_BATCH):
             now = time.monotonic()
             if now > dec_end:
-                summary["warnings"].append(f"decompilation time used up: {len(decompiled)} of {len(todo)} functions "
-                                           "decompiled automatically, the rest on demand")
+                summary["warnings"].append(f"decompilation time used up: {len(todo) - i} function(s) were left without "
+                                           "pseudocode; decompile them on demand")
                 break
             if now > hard or (now > deadline and not decompiled):
                 summary["warnings"].append(f"time limit reached: {len(decompiled)} of {len(todo)} functions decompiled")
