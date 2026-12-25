@@ -995,14 +995,14 @@ def install_goresym() -> bool:
 # "kuna-latest" (Diagnostics → Update) takes the newest release and checks it against the SHA-256 GitHub
 # publishes for the asset.
 KUNA_DIR = TOOLS / "kuna"
-KUNA_VERSION = "1.999"
+KUNA_VERSION = "1.1024"
 KUNA_REPO = "Noelo-Lab/kuna"
 KUNA_ASSETS = {      # (platform name in the asset, archive, SHA-256 of the pinned release)
-    ("windows", "x86_64"): ("windows-x86_64", "zip", "24c04c333e5c6c36450f4e737da2459c7eaae15dab196c1ec8e2603d4f348f36"),
-    ("linux", "x86_64"): ("linux-x86_64", "tar.gz", "0338191719a97664835e4dd739ba29a6ffecba223b1b4d6162d52c384c75454c"),
-    ("linux", "aarch64"): ("linux-arm64", "tar.gz", ""),
-    ("darwin", "aarch64"): ("macos-arm64", "tar.gz", ""),
-    ("darwin", "x86_64"): ("macos-x86_64", "tar.gz", ""),
+    ("windows", "x86_64"): ("windows-x86_64", "zip", "f089b7fe6689322c5dda1a435766af0d6787292cce4517eec7cd3b0c77208efe"),
+    ("linux", "x86_64"): ("linux-x86_64", "tar.gz", "4969ca7510bb4acbb359bd9fa9a3d09d6ec436e892f8547c4844bf090e4fe987"),
+    ("linux", "aarch64"): ("linux-arm64", "tar.gz", "8ea2e2cf07951ea8a4f62faad243caae5c17c2747b40cb16b67148a047fa58a7"),
+    ("darwin", "aarch64"): ("macos-arm64", "tar.gz", "85a8b5ffbcf9f32d30c61abccdf2e7165f9216a767e60ba747a134ae682ea867"),
+    ("darwin", "x86_64"): ("macos-x86_64", "tar.gz", "3fb64e9d733201e02ce3be756aa54ed3016a2e6eebd9a5d273e369eabf169167"),
 }
 
 
@@ -2294,6 +2294,52 @@ def _note_version(tool: dict) -> None:
         pass
 
 
+# not pinned: the newest release when they were installed, so what says if they are old is their age
+UNPINNED_DAYS = 30
+
+
+def unpinned_tools() -> list[dict]:
+    return [{"name": "upx", "dir": UPX_DIR, "ok": _upx_ok, "install": install_upx},
+            {"name": "die", "dir": DIE_DIR, "ok": _die_ok, "install": install_die}]
+
+
+def _install_again(tool: dict) -> bool:
+    """Install a tool that is there already, set aside meanwhile: it comes back if the new one fails."""
+    folder = tool["dir"]
+    aside = folder.with_name(folder.name + ".old")
+    if not folder.is_dir():
+        return bool(tool["install"]()) and tool["ok"]()
+    shutil.rmtree(aside, ignore_errors=True)
+    folder.rename(aside)
+    done = False
+    try:
+        done = bool(tool["install"]()) and tool["ok"]()
+    finally:
+        if done:
+            shutil.rmtree(aside, ignore_errors=True)
+        else:
+            shutil.rmtree(folder, ignore_errors=True)
+            aside.rename(folder)
+    return done
+
+
+def _refresh_unpinned(name: str) -> bool:
+    """The newest release of UPX or Detect It Easy (Diagnostics → Retry)."""
+    tool = next(t for t in unpinned_tools() if t["name"] == name)
+    done = _install_again(tool)
+    if done:
+        (tool["dir"] / VERSION_NOTE).write_text("latest\n", encoding="utf-8")     # its date is the install's
+    return done
+
+
+def _retry_pinned() -> bool:
+    """Replace the outdated pinned tools now, whatever failed before."""
+    for t in pinned_tools():
+        _clear_mark(f"{t['name']}-update")
+    _refresh_pinned()
+    return all(installed_version(t) == t["version"] for t in pinned_tools() if t["ok"]() and t["dir"].is_dir())
+
+
 def _refresh_pinned() -> None:
     """Replace the tools installed at another version than the pinned one, once per app version when it fails.
     The installed one is set aside and comes back if the new one cannot be installed: a tool is never lost."""
@@ -2312,18 +2358,14 @@ def _refresh_pinned() -> None:
             if _marked(f"{name}-update"):
                 continue
             print(f"[>] {name}: {installed_version(tool)} installed, {tool['version']} is the version in use now — updating")
-            folder.rename(aside)
             done = False
             try:
-                done = bool(tool["install"]()) and tool["ok"]()
+                done = _install_again(tool)
             finally:
                 if done:
                     _note_version(tool)
                     _clear_mark(f"{name}-update")
-                    shutil.rmtree(aside, ignore_errors=True)
                 else:
-                    shutil.rmtree(folder, ignore_errors=True)
-                    aside.rename(folder)
                     _mark_failed(f"{name}-update")
                     print(f"[!] {name}: could not be updated; the installed {installed_version(tool)} stays.")
         except (Exception, SystemExit) as exc:  # noqa: BLE001  (never stops the start)
@@ -2340,12 +2382,19 @@ def _noting_versions():
         except Exception:  # noqa: BLE001
             return False
     before = {t["name"] for t in pinned_tools() if there(t)}
+    loose = {t["name"] for t in unpinned_tools() if there(t)}
     try:
         yield
     finally:
         for t in pinned_tools():
             if t["name"] not in before and there(t):
                 _note_version(t)
+        for t in unpinned_tools():
+            try:
+                if t["name"] not in loose and t["ok"]() and t["dir"].is_dir():
+                    (t["dir"] / VERSION_NOTE).write_text("latest\n", encoding="utf-8")
+            except Exception:  # noqa: BLE001
+                pass
 
 
 def _ensure_optional() -> None:
@@ -2485,6 +2534,9 @@ COMPONENTS: dict = {
     "upx": lambda: bool(install_upx()) and _upx_ok(),
     "7zip": lambda: bool(install_7zip()) and _sevenzip_ok(),
     "die": lambda: bool(install_die()) and _die_ok(),
+    "upx-latest": lambda: _refresh_unpinned("upx"),
+    "die-latest": lambda: _refresh_unpinned("die"),
+    "tools-update": _retry_pinned,
     "innoextract": lambda: bool(install_innoextract()) and _innoextract_ok(),
     "autoit-ripper": lambda: bool(install_autoit_ripper()) and _portable_import_ok("autoit_ripper"),
     "evbunpack": lambda: bool(install_evbunpack()) and _portable_import_ok("evbunpack"),

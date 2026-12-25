@@ -21,6 +21,7 @@ def check() -> list[str]:
     bad = []
     for name, exe, pin in (("Node.js", sp.node_executable(), sp.NODE_VERSION),
                            ("PowerShell", sp.pwsh_executable(), sp.PWSH_VERSION),
+                           ("Kuna", sp._kuna_exe(), sp.KUNA_VERSION),
                            ("7-Zip", sp.SEVENZIP_DIR / "7z.exe" if sys.platform.startswith("win") else None, sp.SEVENZIP_VERSION)):
         if exe is None and name == "7-Zip":
             continue                                        # provisioned on Windows only
@@ -32,7 +33,7 @@ def check() -> list[str]:
 
 
 def main() -> int:
-    parts = ["boxjs", "boxps"] + (["7zip"] if sys.platform.startswith("win") else [])
+    parts = ["boxjs", "boxps", "kuna"] + (["7zip"] if sys.platform.startswith("win") else [])
     failed = [p for p in parts if not sp.install_component(p)]
     bad = check()
     # an older install: its note says so, and its program is not the pinned one

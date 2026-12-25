@@ -1,3 +1,12 @@
+## 1.489.0 — 2026-12-25 (#616)
+
+**Diagnostics shows the version of each downloaded tool; newer ones are looked for every week**
+
+- **Diagnostics → Tool versions** says which version of each tool is installed and which one DocuTraceX uses now, with a Retry when they differ.
+- UPX and Detect It Easy, which have no fixed version, warn when they were downloaded more than 30 days ago; Retry brings the newest.
+- Newer versions of the tools are looked for every week in the project, and tested before they reach you with an update of DocuTraceX. Nothing changes by itself.
+- New installs get Kuna 1.1024, which undoes part of VMProtect. If you have an older one, Diagnostics offers it as before.
+
 ## 1.488.0 — 2026-12-25 (#615)
 
 **7-Zip, Node.js and PowerShell updated; tools are now replaced when DocuTraceX changes their version**

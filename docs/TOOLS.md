@@ -55,6 +55,12 @@ Classpath Exception) downloaded into `tools/jre/`. `python run.py` provisions
 the optional runtimes on start when they are missing; a failed attempt is not
 repeated until the next update — press **Retry** in Diagnostics to try again.
 
+**Versions.** Each downloaded tool has a fixed version, tested with DocuTraceX and checked by its hash. When an update
+of DocuTraceX changes it, the next start replaces the installed one; if that fails, the installed one stays.
+**Diagnostics → Tool versions** shows both. UPX and Detect It Easy are the exception: they are installed at their
+newest release, and Diagnostics says when that was more than 30 days ago. Every week a GitHub task
+(`scripts/tool_updates.py`) looks for newer versions of all of them and keeps one issue with the list.
+
 ## Optional components
 
 ILSpy CLI and the .NET runtime it runs on (`--component ilspy`, ~30 MB in

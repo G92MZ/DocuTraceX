@@ -533,6 +533,46 @@ def _unpacker_checks() -> list[Check]:
     return checks
 
 
+def _tool_version_checks() -> list[Check]:
+    """The tools under tools/ that are not DocuTraceX's own code: the version installed and the one in use now. The
+    versions are chosen, and tested, with each version of DocuTraceX; a newer one arrives with an update of it."""
+    import time
+    scripts = str(settings.tools_dir.parent / "scripts")
+    if scripts not in sys.path:
+        sys.path.append(scripts)
+    try:
+        import setup_portable_python as sp
+        checks = []
+        for t in sp.pinned_tools():
+            if not (t["ok"]() and t["dir"].is_dir()):
+                continue                                     # missing: its own check says so
+            have, want = (v.removeprefix("v") for v in (sp.installed_version(t), t["version"]))
+            checks.append(Check(
+                category="Tool versions", name=_TOOL_NAMES.get(t["name"], t["name"]), status="ok" if have == want else "warn",
+                detail=f"installed {have} · in use now {want}",
+                remedy="" if have == want else "restart DocuTraceX (it is replaced on start), or press Retry",
+                purpose="Version of a downloaded tool", retry="tools-update"))
+        for t in sp.unpinned_tools():
+            if not (t["ok"]() and t["dir"].is_dir()):
+                continue
+            note = t["dir"] / sp.VERSION_NOTE
+            days = int((time.time() - (note if note.is_file() else t["dir"]).stat().st_mtime) // 86400)
+            old = days > sp.UNPINNED_DAYS
+            checks.append(Check(
+                category="Tool versions", name=_TOOL_NAMES.get(t["name"], t["name"]), status="warn" if old else "ok",
+                detail=f"the newest release {days} day(s) ago" if days else "the newest release, installed today",
+                remedy="press Retry: downloads the newest release" if old else "",
+                purpose="Version of a downloaded tool", retry=f"{t['name']}-latest"))
+        return checks
+    except Exception as exc:  # noqa: BLE001
+        log.warning("tool versions: %s", exc)
+        return []
+
+
+_TOOL_NAMES = {"node": "Node.js", "pwsh": "PowerShell", "7zip": "7-Zip", "cfr": "CFR", "goresym": "GoReSym",
+               "rizin": "Rizin + rz-ghidra (Cutter)", "ilspy": "ILSpy CLI", "upx": "UPX", "die": "Detect It Easy"}
+
+
 # pzFQkCWMlr
 def run_checks() -> dict[str, Any]:
     """Run all diagnostics for the UI/endpoint.
@@ -887,6 +927,7 @@ def run_checks() -> dict[str, Any]:
 
     # PE unpackers (parsers/unpack.py) — optional; a packed PE is otherwise analysed as its stub.
     checks.extend(_unpacker_checks())
+    checks.extend(_tool_version_checks())
 
     # Didier Stevens oledump plugins (presence).
     try:

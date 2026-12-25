@@ -20,7 +20,8 @@ SETUP = ROOT / "scripts" / "setup_portable_python.py"
 COMPONENTS = ("portable", "tool-deps", "didier", "ipdb", "chromium",
               "vipermonkey", "boxjs", "boxps", "cfr", "floss", "capa",
               "upx", "7zip", "die", "innoextract",
-              "autoit-ripper", "evbunpack", "ember", "goresym", "rizin", "kuna", "kuna-latest", "ilspy", "de4dot")
+              "autoit-ripper", "evbunpack", "ember", "goresym", "rizin", "kuna", "kuna-latest", "ilspy", "de4dot",
+              "upx-latest", "die-latest", "tools-update")
 APP_DEP_PREFIX = "app-dep:"
 _LOG_LINES = 400
 _TIMEOUT = 3600
