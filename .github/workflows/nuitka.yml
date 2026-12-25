@@ -1,0 +1,42 @@
+# The own Nuitka onefile reader against programs built here with real Nuitka, old and new. Runs when the reader
+# changes, and once a month with the newest Nuitka: its payload format has changed before.
+name: nuitka
+
+on:
+  pull_request:
+    paths: ["docutracex/parsers/nuitka_read.py", "scripts/nuitka_check.py", ".github/workflows/nuitka.yml"]
+  schedule:
+    - cron: "17 4 3 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nuitka-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {python: "3.13", versions: '4.4.4 2.8.10 "4.4.4 --onefile-no-compression"'}
+          - {python: "3.13", versions: '"4.4.4 --onefile-as-archive" "4.4.4 --onefile-tempdir-spec={CACHE_DIR}/x/1" "4.4.4 --onefile-no-dll"'}
+          - {python: "3.11", versions: '1.9.7 2.4.11 "2.4.11 --onefile-as-archive"'}
+          - {python: "3.13", versions: 'latest'}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -q -e . zstandard
+      - shell: bash
+        env:
+          PYTHONUTF8: "1"
+        run: python scripts/nuitka_check.py ${{ matrix.versions }}

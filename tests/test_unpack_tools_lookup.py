@@ -10,7 +10,6 @@ TOOLS = [
     (unpack.sevenzip_exe, "DOCUTRACEX_7Z", "7zip", "7z.exe"),
     (unpack.innoextract_exe, "DOCUTRACEX_INNOEXTRACT", "innoextract", "innoextract.exe"),
     (unpack.die_exe, "DOCUTRACEX_DIEC", "die", "diec.exe"),
-    (unpack.nuitka_exe, "DOCUTRACEX_NUITKA_EXTRACTOR", "nuitka-extractor", "nuitka-extractor.exe"),
 ]
 
 @pytest.fixture()

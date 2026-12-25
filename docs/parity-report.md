@@ -18,7 +18,9 @@ bytecode reader; compared on 1,190 standard-library modules of Python 3.8 to 3.1
 the calls against 26 %), **webcrack** (own obfuscator.io unpacker; compared on 516 scripts made
 with the real tool, eight versions, and on 12 webpack / browserify bundles: it lost no string; webcrack
 did, mostly in the versions before 2021), **decode-vbe** (own Script Encoder decoder; the same text in
-5,000 encoded texts, and it reads every block of a page, not only the first) and
+5,000 encoded texts, and it reads every block of a page, not only the first), **nuitka-extractor**
+(own Nuitka onefile reader; checked with programs built with real Nuitka, 1.9 to 4.4, on Windows and Linux: every
+file is the one Nuitka packed; on Linux the tool gave none of them right, and it cannot open those of 4.4) and
 **OfficeMalScanner / RTFScan** (own shellcode / embedded-file scan; compared on
 `word/sample_shellcode_patterns.doc`, which carries every signature, and
 `word/sample_rtf_equation_xor_pe.rtf`). Their

@@ -1,3 +1,11 @@
+## 1.482.0 — 2026-12-25 (#609)
+
+**Programs packed with the latest Nuitka are unpacked; nuitka-extractor retired**
+
+- The latest Nuitka changed how a one-file program carries its files, and neither DocuTraceX nor nuitka-extractor could open it. Now its files are extracted and analysed like the rest.
+- Checked on Windows and Linux with programs built with real Nuitka, from 1.9 to 4.4: every file extracted is the one Nuitka packed. Programs built with `--onefile-as-archive` or without compression on Windows, which were missed, are read too.
+- One tool less to download and to run in each analysis.
+
 ## 1.481.0 — 2026-12-25 (#608)
 
 **decode-vbe retired: encoded scripts are read by DocuTraceX alone**

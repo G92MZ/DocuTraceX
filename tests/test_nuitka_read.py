@@ -62,6 +62,18 @@ def test_symlink_entry_posix() -> None:
     assert r["files"][1]["data"] == b"\x7fELF"
 
 
+@pytest.mark.parametrize("wide", [True, False])
+@pytest.mark.parametrize("how", ["plain", pytest.param("archive", marks=needs_zstd)])
+def test_compiled_in_without_a_stream_to_mark_it(how: str, wide: bool) -> None:
+    """Nuitka 1.9 to 2.8 on Windows compiles the payload into the program: no size after it to find its start."""
+    import binkit
+    names = {k.replace("/", "\\") if wide else k: v for k, v in FILES.items()}
+    payload = n.build(names, wide=wide, crc=False, compress=how == "archive", archive=how == "archive")[:-8]
+    base = binkit.pe(bits=64, strings=["NUITKA_ONEFILE_PARENT KAY KAX"]) if wide else _elf(b"KAX KAY\x00")
+    r = n.parse(base + payload + b"the program goes on" * 9)
+    assert r["where"] == "embedded" and {f["name"]: f["data"] for f in r["files"]} == names
+
+
 def test_damaged_payload_reports_never_raises() -> None:
     good = _elf(n.build(FILES, wide=False, compress=False, crc=True))
     for cut in (40, 200, len(good) - 30):
@@ -80,16 +92,60 @@ def test_path_traversal_is_neutralised(tmp_path: Path) -> None:
     assert all(p.resolve().is_relative_to(tmp_path) for p in tmp_path.rglob("*"))
 
 
-def test_compare_with_tool_output(tmp_path: Path) -> None:
-    own = n.parse(_elf(n.build(FILES, wide=False, compress=False)))
-    tool = tmp_path / "x_extracted"
-    for name, data in list(FILES.items())[:2]:
-        (tool / name).parent.mkdir(parents=True, exist_ok=True)
-        (tool / name).write_bytes(data)
-    (tool / "extra.bin").write_bytes(b"only the tool")
-    cmp = n.compare(own, tool)
-    assert len(cmp["both"]) == 2 and cmp["only_docutracex"][0].startswith("config/visor.ini")
-    assert cmp["only_nuitka_extractor"][0].startswith("extra.bin")
+FOUR = {"wide": False, "toc": True, "links": {"libpython3.so": "libpython3.13.so.1.0"}}
+
+
+@pytest.mark.parametrize("compress", [False, pytest.param(True, marks=needs_zstd)])
+@pytest.mark.parametrize("crc", [True, False])
+@pytest.mark.parametrize("wide", [True, False])
+def test_table_of_contents_reads_back(wide: bool, crc: bool, compress: bool) -> None:
+    """Nuitka 4.x: at the end of the file, and compiled in, where nothing marks it."""
+    names = {k.replace("/", "\\") if wide else k: v for k, v in {**FILES, "vacio.txt": b""}.items()}
+    payload = n.build(names, wide=wide, compress=compress, crc=crc, executable={"factura_2026-0187.exe"}, toc=True)
+    for blob, where in ((_elf(payload), "appended"), (_elf(payload[:-8] + b"more of the program" * 9), "embedded")):
+        r = n.parse(blob)
+        assert r["found"] and not r["errors"] and r["where"] == where
+        assert {f["name"]: f["data"] for f in r["files"]} == names
+        assert ("CRC32" in r["layout"]) == crc and ("utf-16le" in r["layout"]) == wide and r["compressed"] == compress
+        assert r["files"][0]["executable"] is True and r["files"][1]["executable"] is False
+
+
+def test_table_of_contents_symlink_and_debug_mark() -> None:
+    payload = n.build(FILES, compress=False, **FOUR)
+    r = n.parse(_elf(b"KAYKAY!" + payload[:-8] + b"\x90" * 64))
+    assert r["files"][-1] == {"size": 0, "crc32": 1, "name": "libpython3.so", "link": "libpython3.13.so.1.0"}
+    assert [f["data"] for f in r["files"][:-1]] == list(FILES.values())
+
+
+def test_table_of_contents_damaged() -> None:
+    good = n.build(FILES, compress=False, **FOUR)
+    bad = bytearray(good)
+    bad[-40] ^= 0xFF                                     # a byte of the last file: only that one is lost
+    r = n.parse(_elf(bytes(bad)))
+    assert len(r["errors"]) == 1 and "damaged" in r["errors"][0] and sum("data" in f for f in r["files"]) == 2
+    for cut in (60, 200, len(good) - 30):                # cut: nothing is read as if it were whole
+        assert n.parse(_elf(good[:cut]))["errors"]
+
+
+def test_appended_before_the_certificate_of_a_signed_program() -> None:
+    import binkit
+    pe = bytearray(binkit.pe(bits=64, strings=["NUITKA_ONEFILE_PARENT"]))
+    pe += bytes(-len(pe) % 8) + n.build(FILES, compress=False, toc=True)
+    at = struct.unpack_from("<I", pe, 0x3C)[0] + 24 + 144
+    struct.pack_into("<II", pe, at, len(pe), 64)
+    r = n.parse(bytes(pe) + b"\x40\x00\x00\x00\x00\x02\x02\x00" + b"\x30" * 56)
+    assert r["where"] == "appended" and {f["name"]: f["data"] for f in r["files"]} == FILES
+
+
+@needs_zstd
+def test_sample_of_nuitka_4(tmp_path: Path) -> None:
+    blob = _sample("windows-pe/sample_nuitka4_onefile.exe")
+    assert any(h["family"] == "nuitka" for h in unpack.heuristics(blob, None))
+    p = tmp_path / "s.exe"
+    p.write_bytes(blob)
+    rec = unpack.process(p, blob, pefile.PE(data=blob), tmp_path / "out", use_die=False)
+    assert rec["status"] == "unpacked"
+    assert {f["name"] for f in rec["files"]} == {"factura_2026-0214.exe", "python314.dll", "config/visor.ini"}
 
 
 @needs_zstd
