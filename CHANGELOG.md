@@ -1,4 +1,4 @@
-## 1.483.0 — 2026-12-25 (#PRNUM)
+## 1.483.0 — 2026-12-25 (#611)
 
 **In Rust programs, the author's code comes first**
 
