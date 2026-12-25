@@ -56,5 +56,5 @@ jobs:
       # ViperMonkey is only installed here
       - if: always()
         run: |
-          python -m pip install -q pytest
-          python -m pytest -q -rs tests/test_xlm_vmonkey_fixes.py
+          tools/python/python.exe -m pip install -q pytest
+          tools/python/python.exe -m pytest -q -rs tests/test_xlm_vmonkey_fixes.py
