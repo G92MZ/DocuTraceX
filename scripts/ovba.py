@@ -13,12 +13,18 @@ olevba, mraptor, oledump and ViperMonkey read it like any real project.
 ``hidden=True`` on a module omits it from the PROJECT stream, which hides it
 from the VBA editor while it still runs — the EvilClippy trick. ``locked=True``
 adds a DPB (password-protected project) line.
+
+``pcode`` on a module adds compiled code (:class:`Compiled`), so a sample can carry
+one thing in the source and another in the p-code (VBA stomping), as Office 2016
+(32-bit) would leave it. Office of any other version compiles the source again.
 """
 
 from __future__ import annotations
 
 import struct
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 from cfb import build_cfb
 
@@ -29,6 +35,109 @@ class Module:
     code: str
     document: bool = False   # document/class module (ThisDocument, ThisWorkbook...)
     hidden: bool = False     # EvilClippy: not listed in PROJECT (hidden from the VBE)
+    pcode: "Compiled | None" = None
+
+
+# --- compiled code (p-code) --------------------------------------------------------
+
+class Compiled:
+    """The p-code of one module, line by line: ``line(4, ("LitStr", "x"), ("St", "u"))`` is ``    u = "x"``.
+
+    An instruction is its name, a flag (an int after the name, when it has one) and its operands: names as text,
+    counts as numbers. ``proc``, ``var`` and ``const`` give the records that FuncDefn and VarDefn point at."""
+
+    VERSION = 0xB2                                            # Office 2016, 32-bit
+
+    def __init__(self) -> None:
+        root = str(Path(__file__).resolve().parents[1])
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        from docutracex.parsers import vba_pcode
+        self.words = vba_pcode._WORDS
+        ops = [op for op in vba_pcode._OPS if op[0] not in vba_pcode._LACKS[7]]
+        self.ops = {name: (i, kinds) for i, (name, kinds) in enumerate(ops)}
+        self.names: list[str] = []
+        self.records = bytearray(8)                           # (no record at 0: there it would mean none)
+        self.lines: list[tuple[int, bytes]] = []
+
+    def name(self, text: str) -> int:
+        """The number of a name: the language's own, or the project's in the order they come."""
+        if text in self.words:
+            n = self.words.index(text)
+            return (n + 1 if n >= 0xC3 else n) << 1
+        if text not in self.names:
+            self.names.append(text)
+        return (self.names.index(text) + 0x104) << 1
+
+    def _record(self, data: bytes) -> int:
+        at = len(self.records)
+        self.records += data + bytes(-len(data) % 8)
+        return at
+
+    def var(self, name: str, kind: int = 8, *, shown: bool = True, new: bool = False) -> int:
+        """A variable of a built-in type (8 String, 9 Object, 2 Integer…)."""
+        return self._record(struct.pack("<BBHIIHHI", 0x60 if shown else 0x40, 0xA4 if new else 0x84, self.name(name),
+                                        0xFFFFFFFF, 0xFFFFFFFF, kind, 0xFFFF, 0))
+
+    def const(self, name: str, kind: int = 8) -> int:
+        return self.var(name, kind | 0x40)
+
+    def proc(self, name: str, args: list[tuple[str, int, int]] | None = None, *, function: int = 0, public: bool = True) -> int:
+        """A Sub, or a Function that returns ``function`` (a type); ``args``: name, type, options (4 ByVal, 1 none)."""
+        first = 0xFFFFFFFF
+        for arg, kind, options in reversed(args or []):
+            first = self._record(struct.pack("<BBHIIHHIIHH", 0x69, 0x83, self.name(arg), 0xFFFFFFFF, 0xFFFFFFFF, kind, 0xFFFF,
+                                             0, first, 0x80 | options, 0))
+        head = struct.pack("<BBH", 0x2B if function else 0x0B, 0x12, self.name(name)).ljust(40, b"\xff")
+        tail = struct.pack("<IHHHH6xBBBBH", first, function or 0xFFFF, 0xFFFF, 0xFFFF, 0, 0x84, len(args or []), 0,
+                           3 if public else 1, 0)
+        return self._record(head + tail)
+
+    def line(self, indent: int = 0, *ops: tuple) -> None:
+        out = bytearray()
+        for op in ops:
+            number, kinds = self.ops[op[0]]
+            rest = list(op[1:])
+            flags = rest.pop(0) if len(rest) > len(kinds) else 0
+            out += struct.pack("<H", number | flags << 10)
+            for kind, a in zip(kinds, rest, strict=True):
+                if kind == "n":
+                    out += struct.pack("<H", self.name(a) if isinstance(a, str) else a)
+                elif kind in "wo":
+                    out += struct.pack("<H", a)
+                elif kind == "s":
+                    raw = a.encode("cp1252") if isinstance(a, str) else a
+                    out += struct.pack("<H", len(raw)) + raw + bytes(len(raw) & 1)
+                else:
+                    out += struct.pack("<I", a)
+        self.lines.append((indent, bytes(out)))
+
+    def stream(self) -> bytes:
+        """What goes before the compressed source in the module's stream."""
+        out = bytearray(b"\x01\x16\x03\x00").ljust(0x90, b"\0")
+        struct.pack_into("<I", out, 0x11, len(out) - 10)
+        out += struct.pack("<I", len(self.records)) + self.records
+        struct.pack_into("<I", out, 5, len(out) - 0x8A)
+        out += struct.pack("<I", 0) + b"\xff\xff\x01\x01" + struct.pack("<I", 0)
+        struct.pack_into("<I", out, 0x19, len(out) - 0x3C)
+        table, code = bytearray(), bytearray()
+        for indent, data in self.lines:
+            table += struct.pack("<IHHI", 0x8000 | 8 << 16 | indent << 24, len(data), 0, len(code) if data else 0xFFFFFFFF)
+            code += data + bytes(-len(data) % 8)
+        out += struct.pack("<HHH", 0xCAFE, 1, len(self.lines)) + table
+        return bytes(out + b"\xff\xff\xff\xff\x01\x01" + struct.pack("<I", len(code)) + code)
+
+    @staticmethod
+    def project(names: list[str]) -> bytes:
+        """The _VBA_PROJECT stream: its version and the names (no references, no module descriptions)."""
+        out = bytearray(struct.pack("<HHBHH", 0x61CC, Compiled.VERSION, 0, 0xFF, 0x0409)).ljust(0x1E, b"\0")
+        out += struct.pack("<HH", 0, 0) + struct.pack("<HHH", 0, 0, 0) + b"\xff\xff" * 3 + bytes(0x64)
+        out += struct.pack("<H", 0) + bytes(6) + struct.pack("<I", 0) + bytes(6)
+        out += struct.pack("<HHH", len(names), len(names), 0) + bytes(4)
+        for n in names:
+            raw = n.encode("cp1252")
+            out += struct.pack("<BB", len(raw), 0) + raw + bytes(4)
+        return bytes(out)
 
 
 # --- MS-OVBA compression (2.4.1) ---------------------------------------------------
@@ -104,7 +213,8 @@ def _rec(rid: int, payload: bytes) -> bytes:
 def _dir_stream(project: str, modules: list[Module], codepage: int = 1252) -> bytes:
     enc = f"cp{codepage}"
     d = bytearray()
-    d += _rec(0x0001, struct.pack("<I", 0x03))            # PROJECTSYSKIND: 64-bit Windows
+    compiled = [m.pcode.stream() if m.pcode else b"" for m in modules]
+    d += _rec(0x0001, struct.pack("<I", 1 if any(compiled) else 3))      # PROJECTSYSKIND: 32 / 64-bit Windows
     d += _rec(0x0002, struct.pack("<I", 0x0409))          # PROJECTLCID
     d += _rec(0x0014, struct.pack("<I", 0x0409))          # PROJECTLCIDINVOKE
     d += _rec(0x0003, struct.pack("<H", codepage))        # PROJECTCODEPAGE
@@ -121,13 +231,13 @@ def _dir_stream(project: str, modules: list[Module], codepage: int = 1252) -> by
     d += struct.pack("<HII", 0x000D, 4 + len(libid) + 6, len(libid)) + libid + struct.pack("<IH", 0, 0)
     d += _rec(0x000F, struct.pack("<H", len(modules)))   # PROJECTMODULES
     d += _rec(0x0013, struct.pack("<H", 0xFFFF))         # PROJECTCOOKIE
-    for m in modules:
+    for m, before in zip(modules, compiled):
         d += _rec(0x0019, m.name.encode(enc))             # MODULENAME
         d += _rec(0x0047, m.name.encode("utf-16-le"))     # MODULENAMEUNICODE
         d += _rec(0x001A, m.name.encode(enc))             # MODULESTREAMNAME
         d += _rec(0x0032, m.name.encode("utf-16-le"))
         d += _rec(0x001C, b"") + _rec(0x0048, b"")        # MODULEDOCSTRING (+unicode)
-        d += _rec(0x0031, struct.pack("<I", 0))           # MODULEOFFSET: no p-code
+        d += _rec(0x0031, struct.pack("<I", len(before)))   # MODULEOFFSET: after the p-code, when there is any
         d += _rec(0x001E, struct.pack("<I", 0))           # MODULEHELPCONTEXT
         d += _rec(0x002C, struct.pack("<H", 0xFFFF))      # MODULECOOKIE
         d += _rec(0x0022 if m.document else 0x0021, b"")  # MODULETYPE
@@ -177,12 +287,15 @@ def _projectwm(modules: list[Module]) -> bytes:
 
 def vba_storage(modules: list[Module], project: str = "Project", locked: bool = False) -> dict:
     """The VBA project as a CFB tree: {PROJECT, PROJECTwm, VBA: {...}}."""
+    coded = [m.pcode for m in modules if m.pcode]
+    if len(coded) > 1:                                        # one table of names for the whole project
+        raise ValueError("only one module with p-code")
     vba: dict = {
-        "_VBA_PROJECT": struct.pack("<HHBH", 0x61CC, 0xFFFF, 0x00, 0x0000),
+        "_VBA_PROJECT": Compiled.project(coded[0].names) if coded else struct.pack("<HHBH", 0x61CC, 0xFFFF, 0x00, 0x0000),
         "dir": _dir_stream(project, modules),
     }
     for m in modules:
-        vba[m.name] = compress(_module_source(m))
+        vba[m.name] = (m.pcode.stream() if m.pcode else b"") + compress(_module_source(m))
     return {"PROJECT": _project_stream(project, modules, locked),
             "PROJECTwm": _projectwm(modules), "VBA": vba}
 

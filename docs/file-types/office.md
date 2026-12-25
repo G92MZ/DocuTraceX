@@ -14,9 +14,14 @@ extracts each one, deobfuscates it and, for VBA, **emulates** it.
 
 ??? abstract "VBA — the macros, deobfuscated and emulated"
 
-    - **VBA source** as olevba extracts it, the **compiled p-code** (which still holds the real
-      code when the source was *stomped*), and the **deobfuscated VBA** from the static string
+    - **VBA source** as olevba extracts it, and the **deobfuscated VBA** from the static string
       resolver (hex, `Chr()`, concatenations, `StrReverse`…).
+    - **Compiled p-code**, which is what Office runs when the document comes from its same version.
+      DocuTraceX reads it by itself (`vba_pcode`, Office 97 to today, 32 and 64-bit) and **writes the
+      source back** from it, declarations included, so each module says whether both are the same. When
+      they are not (**VBA stomping**: the source removed or changed, finding `vba_stomping`), the lines of
+      each side are shown and the compiled code is the one analysed: strings, URLs, static evaluation and
+      Dynamic. pcodedmp (the instructions) and pcode2code (the source) still run next to it and are compared.
     - **Emulation (ViperMonkey)**: what the macro would do — the URLs it would download, the
       files it would write, the commands it would run — as a list of actions with their
       parameters.

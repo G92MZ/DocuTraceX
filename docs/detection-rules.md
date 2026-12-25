@@ -408,7 +408,7 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | `qr_code` | low | — | … code on page … |
 | `qr_code_url` | varies | — | … code on page … … |
 
-### Office documents (54)
+### Office documents (55)
 
 | Rule | Severity | ATT&CK | What it says |
 |---|---|---|---|
@@ -438,7 +438,8 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | `vba_hidden_module` | high | — | VBA module(s) hidden from the VBA editor (EvilClippy): … |
 | `vba_hidden_url` | high | — | … URL(s) recovered from obfuscated strings (oledump plugin_http_heuristics) |
 | `vba_risky_api_declare` | high | — | … Windows API declaration(s) often used by droppers |
-| `vba_source_removed` | high | — | VBA p-code present but the source code is empty (stomped / stripped source) |
+| `vba_source_removed` | high | — | VBA p-code present but the source code is empty (stomped / stripped source, T1564.007)… |
+| `vba_stomping` | high / medium | — | VBA stomping (T1564.007): … line(s) of the compiled code of … are not in its source, and … of the source are not in the compiled code |
 | `vsto_addin` | high / medium | — | loads a .NET add-in (VSTO) when it opens from another computer |
 | `xlm_auto_open` | high / medium | — | Auto-run name '…' (runs an XLM macro on open/close) |
 | `xlm_dangerous_function` | high | — | … XLM formula(s) with dangerous functions (EXEC/CALL/REGISTER/URLDownloadToFile/...) |

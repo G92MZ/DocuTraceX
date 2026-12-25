@@ -542,7 +542,8 @@ def _vba_project(res: dict[str, Any], original: Path, modules: dict[str, Any]) -
     entry points run with the document's text, properties, cells and form controls; what the macros launch,
     download or write goes to Nested like any script's stages."""
     olevba = (((modules.get("oletools") or {}).get("tools") or {}).get("olevba") or {})
-    mods = [m for m in olevba.get("modules") or [] if (m.get("code") or "").strip()]
+    from .vba_pcode import as_run
+    mods = [m for m in as_run(olevba.get("modules") or []) if (m.get("code") or "").strip()]
     if not olevba.get("macros") or not mods:
         return
     from ..resolve import report, vba_eval

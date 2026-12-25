@@ -115,6 +115,22 @@ def _olevba_evidence(kind: str, keyword: str, desc: str, modules: list[dict[str,
     return "\n".join(lines[:_EVIDENCE_LINES])
 
 
+def from_pcode(path: Path) -> list[dict[str, Any]]:
+    """The modules whose compiled code does something that their source does not show (VBA stomping): what Office
+    runs is the compiled one, so its code, written back, is analysed with the rest."""
+    out = []
+    try:
+        from . import vba_pcode
+        for m in vba_pcode.read(path)["modules"]:
+            if m["code"].strip() and vba_pcode.differs(m):
+                out.append({"stream": m["stream"], "vba_filename": f"{m['name']} (from its p-code)", "from_pcode": True,
+                            "code_length": len(m["code"]), "code": m["code"][:_MODULE_BOUND],
+                            "code_truncated": len(m["code"]) > _MODULE_BOUND})
+    except Exception as exc:  # noqa: BLE001  (the source is analysed all the same)
+        log.warning("p-code of %s: %s", path.name, exc)
+    return out
+
+
 def _run_olevba(path: Path, result: dict[str, Any]) -> str:
     """Returns the extracted VBA source (for mraptor / IOC)."""
     code = ""
@@ -137,6 +153,9 @@ def _run_olevba(path: Path, result: dict[str, Any]) -> str:
                     })
                     if c:
                         parts.append(c)
+                for m in from_pcode(path):
+                    info["modules"].append(m)
+                    parts.append(m["code"])
                 code = "\n".join(parts)
                 info["_full_code"] = code  # complete VBA source, dumped to disk whole
                 # Deobfuscate-first fallback: resolve VBA string tricks statically

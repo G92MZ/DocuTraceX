@@ -15,7 +15,7 @@ nothing the own code misses.
 | Area | Projects |
 |---|---|
 | Type identification | libmagic |
-| Office / VBA | oletools (olevba, oleid, mraptor, msodde, oleobj, rtfobj), pcodedmp, pcode2code, ViperMonkey (on PyPy 2.7), msoffcrypto-tool, own XLM evaluator (`xlm_eval`), XLMMacroDeobfuscator, pyxlsb2, own shellcode / embedded-file scan (`embedscan`) |
+| Office / VBA | oletools (olevba, oleid, mraptor, msodde, oleobj, rtfobj), own VBA p-code reader (`vba_pcode`), pcodedmp, pcode2code, ViperMonkey (on PyPy 2.7), msoffcrypto-tool, own XLM evaluator (`xlm_eval`), XLMMacroDeobfuscator, pyxlsb2, own shellcode / embedded-file scan (`embedscan`) |
 | PDF | own object parser (`pdf_objects`), pikepdf, peepdf-3, pyHanko, pdfium, zxing-cpp |
 | Email | extract-msg, dkimpy |
 | Didier Stevens Suite | oledump (+ plugins), zipdump, emldump, rtfdump, 1768 (Cobalt Strike configurations) |
