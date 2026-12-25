@@ -1,4 +1,4 @@
-## 1.481.0 — 2026-12-25 (#PRNUM)
+## 1.481.0 — 2026-12-25 (#608)
 
 **decode-vbe retired: encoded scripts are read by DocuTraceX alone**
 
