@@ -25,6 +25,7 @@ def releases(*rs) -> str:
     ("Fix the [parser](https://a.example/1) by @someone in https://github.com/x/y/pull/3", "Fix the parser"),
     ("**cli**: `--x` | <b>bold</b> <!-- tool-updates 1 --> x/y#12 GH#4", "cli: --x bold"),
     ("[[`0a1b2c3d4e`](https://a.example)] - **http**: faster (Some One) [#123](https://a.example)", "http: faster (Some One)"),
+    ("PR #12: Support x (#12)", "Support x"),
     ("Faster loops (:issue:`5773`, :issue:`5799`)", "Faster loops"),
 ])
 def test_nothing_is_a_link_a_mention_or_html(raw, out) -> None:

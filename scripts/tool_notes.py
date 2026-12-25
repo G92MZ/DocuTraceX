@@ -23,6 +23,8 @@ _SECURITY = re.compile(r"\bCVE-\d|security|vulnerab", re.IGNORECASE)
 
 _PYPY_OURS = re.compile(r"2\.7|openssl|libexpat|^windows", re.IGNORECASE)      # its notes cover Python 3 and every system
 
+_ILSPY_OURS = re.compile(r"ilspycmd|command.line|decompil|\bC#|\.NET\b|CVE-\d|crash", re.IGNORECASE)      # not its window
+
 
 def fetch(url: str) -> str:
     head = {"User-Agent": "DocuTraceX-tool-updates"}
@@ -42,7 +44,7 @@ def plain(text: str) -> str:
     t = re.sub(r"\(\s*:issue:'?[^\s,)]*(?:,\s*:issue:'?[^\s,)]*)*\)", " ", t)
     t = re.sub(r"\(?(?:\bGH|[\w.-]+/[\w.-]+)?#\d+\)?:?", " ", t)
     t = re.sub(r"[<>|\\\[\]]", " ", t).replace("@", "")
-    t = re.sub(r"\(\s*[,;]?\s*\)", " ", t)
+    t = re.sub(r"^\W*PR\s+(?=\S)", "", re.sub(r"\(\s*[,;]?\s*\)", " ", t))
     t = re.sub(r"\s+([.,;:])", r"\1", re.sub(r"\s+", " ", t)).strip(" -–:;,")
     return t if len(t) <= LONGEST else t[:LONGEST].rsplit(" ", 1)[0].rstrip(" ,;:.") + "…"
 
@@ -84,7 +86,8 @@ def notes(row: dict, key, get=fetch) -> tuple[list[str], int]:
     name, last = row["name"], row["last"]
     if name.startswith("Java"):
         found = json.loads(get(JAVA.format(v=last.replace("+", "%2B")))).get("release_notes") or []
-        items = [f"{n.get('title', '')} ({n.get('component', '')})" for n in found]
+        items = [f"{n['title']} ({n.get('component') or 'other'})" for n in found
+                 if n.get("title") and not re.match(r"bump |update version|\W*backport", n["title"], re.IGNORECASE)]
         first = sorted(items, key=lambda t: "security-libs" not in t)
         return ([f"{len(items)} fixes"] if items else []) + [plain(t) for t in first[:ITEMS - 1]], 0
     if name.startswith("PyPy"):
@@ -99,7 +102,7 @@ def notes(row: dict, key, get=fetch) -> tuple[list[str], int]:
                  for r in json.loads(get(f"https://api.github.com/repos/{repo}/releases?per_page=100"))
                  if not r.get("draft") and not r.get("prerelease") and (m := re.match(pattern, r["tag_name"]))]
     new = sorted(((v, t) for v, t in every if key(row["pin"]) < key(v) <= key(last)), key=lambda x: key(x[0]), reverse=True)
-    return summary([t for _, t in new]), len(new)
+    return summary([t for _, t in new], _ILSPY_OURS if name.startswith("ILSpy") else _SECURITY), len(new)
 
 
 def cell(row: dict, key, get=fetch) -> str:
@@ -110,4 +113,4 @@ def cell(row: dict, key, get=fetch) -> str:
         items, count = [], 0
     if not items:
         return "no summary: see its notes"
-    return "<br>".join([f"• {i}" for i in items] + ([f"({count} versions in between, the newest first)"] if count > 1 else []))
+    return "<br>".join([f"• {i}" for i in items] + ([f"({count} versions since the one in use, the newest first)"] if count > 1 else []))
