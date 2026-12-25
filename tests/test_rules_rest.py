@@ -111,6 +111,33 @@ def test_a_capability_needs_what_makes_it_telling(callees, strings, want) -> Non
     assert _caps(callees, strings) == want
 
 
+def test_a_library_loading_its_own_dlls_is_not_its_user_resolving_apis() -> None:
+    """golang.org/x/sys/windows loads its DLLs through its own functions in every Go program for Windows."""
+    lib = {"addr": 1, "name": "golang.org/x/sys/windows.(*LazyDLL).Load", "user": True, "calls": [],
+           "callee_names": ["golang.org/x/sys/windows.LoadLibraryEx", "golang.org/x/sys/windows.GetProcAddress"],
+           "strings": [{"value": "kernel32.dll"}]}
+    assert caps.analyze({"functions": [lib]}, {"edges": [], "roots": []})["capabilities"] == []
+    # the same calls made by the program itself still count
+    for name in ("main.resolve", "github.com/acme/loader.resolve"):
+        own = dict(lib, name=name)
+        assert [c["id"] for c in caps.analyze({"functions": [own]}, {"edges": [], "roots": []})["capabilities"]] == ["dynamic_api"]
+    assert caps._pkg("golang.org/x/sys/windows.(*LazyProc).Find") == "golang.org/x/sys/windows"
+    assert caps._pkg("syscall.LoadLibrary") == "syscall" and caps._pkg("net/http.(*Client).Do") == "net/http"
+
+
+@pytest.mark.parametrize("plain, reads", [
+    (b"http://update.example/a.bin", True),
+    (b"Global\\SessionMutexName", True),
+    (b"ABABABABABABABABABABABAB", False),          # one letter pattern: a table, no word
+    (b"! # % ' ) + - / 1 3 5 7 9 ; = ?", False),   # visible, but no four letters together
+    (b"         abcd           ", False),          # mostly one byte
+    (b"short", False),
+])
+def test_a_guessed_xor_must_give_something_to_read(plain, reads) -> None:
+    from docutracex.codeanalysis import crypto as ccrypto
+    assert ccrypto._reads(plain) is reads
+
+
 def test_every_severity_is_one_the_rest_of_the_app_knows() -> None:
     known = {"high", "medium", "low", "info"}
     assert {r["severity"] for r in caps.RULES} | {r.get("with_string", "low") for r in caps.RULES} <= known
