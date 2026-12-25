@@ -1,3 +1,11 @@
+## 1.492.1 — 2026-12-26 (#623)
+
+**ViperMonkey works again on Windows for the .xlsm and .pptm macros it used to lose**
+
+- On Windows the emulation of 2007+ workbooks and presentations could end with no result ("[Error 32] … being used by another process"). It now gives the same as on Linux.
+- Long loops run many times faster on every system, so more scripts finish before the 5-minute limit.
+- Analyse again the cases whose ViperMonkey step says "no emulation result".
+
 ## 1.492.0 — 2026-12-26 (#622)
 
 **ILSpy 11.3, Java 21.0.13.1, PyPy 8.1.1, speakeasy 2.2.0 and lupa 2.9**

@@ -115,3 +115,36 @@ def test_launcher_maps_tmp_paths(tmp_path: Path) -> None:
                        capture_output=True, text=True, timeout=60)
     assert "WROTE ['-s', 'x.doc']" in r.stdout, r.stdout + r.stderr
     assert vtmp.is_dir() and not marker.exists()                      # written there, then removed there
+
+
+def test_launcher_keeps_the_emulation_when_a_copy_is_still_open(tmp_path: Path) -> None:
+    """Windows refuses to delete an open file, and PyPy closes late: it cost the whole emulation of .xlsm and .pptm.
+    The refusal is simulated, so this holds on any system. A missing file or one of somebody else still fails."""
+    import os
+    fake = tmp_path / "pkg" / "vipermonkey"
+    fake.mkdir(parents=True)
+    (fake / "__init__.py").write_text("")
+    (fake / "vmonkey.py").write_text(
+        "import inspect, os, sys, tempfile\n"
+        "f = tempfile.NamedTemporaryFile(delete=False); f.write(b'PK'); f.flush()\n"
+        "print('IN', os.path.realpath(os.path.dirname(f.name)) == os.path.realpath(os.environ['DTX_VM_TMP']))\n"
+        "os.remove(f.name)\n"
+        "print('KEPT', os.path.exists(f.name))\n"
+        "for p in (f.name + '.none', os.environ['OTHER']):\n"
+        "    try:\n"
+        "        os.remove(p); print('NO ERROR')\n"
+        "    except OSError:\n"
+        "        print('REFUSED')\n"
+        "def deep(n):\n"
+        "    return deep(n - 1) if n else len(inspect.getouterframes(inspect.currentframe()))\n"
+        "print('DEPTH', deep(30) - deep(10))\n")
+    launcher = tmp_path / "_dtx_vmonkey.py"
+    deny = ("import os\n_real = os.remove\ndef _deny(p, *a, **k):\n    if os.path.exists(p):\n"
+            "        raise OSError(13, 'being used by another process')\n    return _real(p, *a, **k)\n"
+            "os.remove = os.unlink = _deny\n")
+    launcher.write_text(deny + (ROOT / "docutracex" / "parsers" / "_vmonkey_launch.py").read_text())
+    other = tmp_path / "other.txt"
+    other.write_text("x")
+    env = {**os.environ, "DTX_VM_TMP": str(tmp_path / "vtmp"), "OTHER": str(other), "PYTHONPATH": str(tmp_path / "pkg")}
+    r = subprocess.run([sys.executable, str(launcher)], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
+    assert r.stdout.split("\n")[:5] == ["IN True", "KEPT True", "REFUSED", "REFUSED", "DEPTH 20"], r.stdout + r.stderr
