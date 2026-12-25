@@ -140,9 +140,11 @@ def analyze(original_path: Path, extracted_dir: Path | None = None) -> dict[str,
         shutil.copyfile(Path(__file__).with_name("_vmonkey_launch.py"), launcher)
         vtmp = work / "tmp"
         vtmp.mkdir()
+        # The file goes with "/": ViperMonkey looks for one to know its folder. With "\" alone the folder for what a macro
+        # drops became ".//C:\…", that Windows does not allow, and the whole emulation was lost.
         rec = toolrun.run(
             [str(exe), str(launcher), "-s", "-c", "-t", str(EMULATION_MINUTES),
-             "-l", "warning", "-o", str(out_json), str(target)],
+             "-l", "warning", "-o", str(out_json), target.as_posix()],
             f"vmonkey -s -c -t {EMULATION_MINUTES} {original_path.name}",
             timeout=PROCESS_TIMEOUT, cwd=work, extra_env={"DTX_VM_TMP": str(vtmp)})
         result["tool"] = rec

@@ -1,3 +1,10 @@
+## 1.480.0 — 2026-12-25 (#607)
+
+**On Windows, macros that write a file are emulated to the end**
+
+- The emulation of a VBA macro was lost on Windows as soon as the macro wrote a file ("no emulation result: [Error 123]"). Its actions, addresses and commands are shown again.
+- The files the macro would have dropped are kept with the case and analysed, as on Linux.
+
 ## 1.479.0 — 2026-12-24 (#606)
 
 **Fewer false warnings in the code of ordinary programs**
