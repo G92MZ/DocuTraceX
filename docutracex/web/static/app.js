@@ -8072,8 +8072,8 @@ function paneGo(g) {
 // Summaries travel with the case; the function list, strings, APIs and each
 // function's pseudocode / disassembly are fetched from the API when shown.
 const _cx = { data: {}, fn: {}, sel: {}, flt: {}, loading: {} };
-const CX_CAT_CLS = { process: "bad", exec: "bad", network: "warn", crypto: "warn", persistence: "warn",
-                     transform: "muted", files: "muted", recon: "muted" };
+const CX_CAT_CLS = { process: "bad", exec: "bad", credentials: "bad", capture: "bad", network: "warn", crypto: "warn",
+                     persistence: "warn", privileges: "warn", antianalysis: "warn", transform: "muted", files: "muted", recon: "muted" };
 const cxHex = (n) => (n == null ? "" : "0x" + Number(n).toString(16));
 const cxTraits = (ts) => (ts || []).map((t) => `<span class="badge cg-trait">${escapeHtml(t)}</span>`).join(" ");
 const cxCats = (cs) => (cs || []).map((c) => `<span class="badge badge-${CX_CAT_CLS[c] || "muted"}">${escapeHtml(c)}</span>`).join(" ");

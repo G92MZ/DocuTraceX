@@ -1333,7 +1333,7 @@ SCHEMAS = [
                                       "description": "Functions (native / Go) or .NET methods of interest of one object, most interesting first, with behaviour categories (network, crypto, injection, persistence, loader…).",
                                       "parameters": {"type": "object", "properties": {
                                           **_CASE, "object": {"type": "string", "description": "sha256 prefix or label from list_code_objects."},
-                                          "category": {"type": "string", "description": "e.g. network, crypto, injection, persistence, loader, stego."},
+                                          "category": {"type": "string", "description": "e.g. network, crypto, exec, process, persistence, credentials, capture, privileges, antianalysis, loader, stego."},
                                           "name": {"type": "string", "description": "Substring of the function name."},
                                           "limit": {"type": "integer"}}, "required": ["case_id", "object"]}}},
     {"type": "function", "function": {"name": "get_function",

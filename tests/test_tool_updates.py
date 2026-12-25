@@ -86,14 +86,14 @@ def _install(monkeypatch, tmp_path, *, note: str, pin: str = "2.0"):
 def test_diagnostics_says_which_version_is_installed(monkeypatch, tmp_path) -> None:
     from docutracex import deps, diag_retry
     loose = _install(monkeypatch, tmp_path, note="1.0")
-    node, upx = deps._tool_version_checks()
+    node, upx, _apis = deps._tool_version_checks()
     assert node.name == "Node.js" and node.status == "warn" and node.detail == "installed 1.0 · in use now 2.0"
     assert upx.status == "ok"
     assert {node.retry, upx.retry} <= set(diag_retry.COMPONENTS) <= set(sp.COMPONENTS)
     (tmp_path / "node" / sp.VERSION_NOTE).write_text("2.0")
     month_ago = time.time() - 40 * 86400
     os.utime(loose / sp.VERSION_NOTE, (month_ago, month_ago))
-    node, upx = deps._tool_version_checks()
+    node, upx, _apis = deps._tool_version_checks()
     assert node.status == "ok" and upx.status == "warn" and "40 day(s) ago" in upx.detail
 
 

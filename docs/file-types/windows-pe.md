@@ -87,7 +87,8 @@ analysed.
 ??? abstract "Code — functions ranked by what they do"
 
     The functions of the binary (Rizin), ordered by behaviour — network, crypto, execution,
-    injection, persistence — with **pseudocode and disassembly side by side**, callers and
+    injection, persistence, credentials, keyboard and screen capture, privileges, anti-analysis (what each
+    Windows API is used for comes from capa's rules, refreshed weekly) — with **pseudocode and disassembly side by side**, callers and
     callees, the strings and imported APIs each one uses, a navigable **call graph** with the
     paths that lead to sensitive code, and each function's control flow. Functions that a code
     virtualiser (VMProtect, Code Virtualizer) rewrote are marked *virtualised*: unless Kuna rebuilt

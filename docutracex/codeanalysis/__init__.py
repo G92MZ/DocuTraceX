@@ -35,7 +35,7 @@ from . import demutate, kuna, priority, rz
 
 log = get_logger(__name__)
 
-ENGINE_VERSION = "6"
+ENGINE_VERSION = "7"
 
 
 def _env_int(name: str, default: int) -> int:
@@ -801,8 +801,8 @@ def analyze(path: Path, *, mode: str, names: list[dict[str, Any]] | None, out_fi
         for i in range(0, len(todo), DEC_BATCH):
             now = time.monotonic()
             if now > dec_end:
-                summary["warnings"].append(f"decompilation time used up: {len(decompiled)} of {len(todo)} functions "
-                                           "decompiled automatically, the rest on demand")
+                summary["warnings"].append(f"decompilation time used up: {len(todo) - i} function(s) were left without "
+                                           "pseudocode; decompile them on demand")
                 break
             if now > hard or (now > deadline and not decompiled):
                 summary["warnings"].append(f"time limit reached: {len(decompiled)} of {len(todo)} functions decompiled")
@@ -976,11 +976,10 @@ def _imports(path: Path, ranked: list[dict[str, Any]]) -> list[dict[str, Any]]:
         name = i.get("name") or ""
         if not name:
             continue
-        low = name.lower()
-        cats = [k for k, c in priority.CATEGORIES.items() if any(x in low for x in c.get("api", ()))]
+        cats = priority.api_categories(name)
         out.append({"name": name, "lib": i.get("libname") or "", "ordinal": i.get("ordinal"),
                     "plt": i.get("plt"), "categories": cats,
-                    "used_by": list(dict.fromkeys(users.get(low, [])))[:50]})
+                    "used_by": list(dict.fromkeys(users.get(name.lower(), [])))[:50]})
     out.sort(key=lambda x: (not x["categories"], not x["used_by"], (x["lib"] or "").lower(), x["name"].lower()))
     return out[:5000]
 

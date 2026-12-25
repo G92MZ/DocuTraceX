@@ -563,6 +563,15 @@ def _tool_version_checks() -> list[Check]:
                 detail=f"the newest release {days} day(s) ago" if days else "the newest release, installed today",
                 remedy="press Retry: downloads the newest release" if old else "",
                 purpose="Version of a downloaded tool", retry=f"{t['name']}-latest"))
+        from . import capaapis
+        c = capaapis.status()
+        checks.append(Check(
+            category="Tool versions", name="Windows API catalogue (capa's rules)", status="ok" if c["apis"] else "warn",
+            detail=(f"{c['apis']} APIs, updated {c['updated']} (looked for every week)" if c["updated"] else
+                    f"{c['apis']} APIs, of the rules installed with capa" if c["apis"] else
+                    "not downloaded yet: the built-in list is used"),
+            remedy="" if c["apis"] else "it is downloaded in the background on start, with Internet access",
+            purpose="What each Windows API is used for, to score the functions of the Code tab"))
         return checks
     except Exception as exc:  # noqa: BLE001
         log.warning("tool versions: %s", exc)
