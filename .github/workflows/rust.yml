@@ -1,0 +1,37 @@
+# How the code analysis tells an author's Rust from the libraries', on programs built here with their symbols (real
+# crates, Windows and Linux). Runs when that changes, and once a month with the newest compiler.
+name: rust
+
+on:
+  pull_request:
+    paths: ["docutracex/codeanalysis/rustlib.py", "scripts/rust_check.py", ".github/workflows/rust.yml"]
+  schedule:
+    - cron: "47 4 3 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -q -e .
+      - run: rustup update stable --no-self-update
+      - run: python scripts/rust_check.py
+      - run: python scripts/rust_check.py --lto

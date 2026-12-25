@@ -5,7 +5,7 @@ built with (panic locations, ``file!()``): from them come
 
 - the **compiler**: ``/rustc/<commit>/library/...`` (the rustc commit; FLOSS's table, when
   installed, turns it into a version) or ``rustc/1.74.0``;
-- the **crates** and their versions: ``.cargo/registry/src/<index>/<crate>-<version>/`` (and
+- the **crates** and their versions: ``cargo/registry/src/<index>/<crate>-<version>/`` (and
   git dependencies, ``.cargo/git/checkouts/<repo>-<hash>/``) — what the binary is made of:
   an HTTP client, encryption, string obfuscation, screen capture…;
 - the **author's machine**: the home folder those paths live in (``C:\\Users\\<user>\\.cargo``,
@@ -27,10 +27,10 @@ MAX_BYTES = 128 * 1024 * 1024
 _COMMIT = re.compile(rb"/rustc/([0-9a-f]{40})[\\/]library")
 _VERSION = re.compile(rb"rustc/(\d{1,2}\.\d{1,3}\.\d{1,3})[\\/]")
 _SEP = rb"[\\/]"
-_REGISTRY = re.compile(rb"\.cargo" + _SEP + rb"registry" + _SEP + rb"src" + _SEP + rb"[^\\/\x00]{1,80}" + _SEP
+_REGISTRY = re.compile(rb"cargo" + _SEP + rb"registry" + _SEP + rb"src" + _SEP + rb"[^\\/\x00]{1,80}" + _SEP
                        + rb"([A-Za-z0-9_][A-Za-z0-9_\-]{0,63}?)-(\d{1,4}\.\d{1,4}\.\d{1,4}(?:-[0-9A-Za-z.\-]{1,40})?)"
                        + _SEP)
-_GIT = re.compile(rb"\.cargo" + _SEP + rb"git" + _SEP + rb"checkouts" + _SEP + rb"([A-Za-z0-9_\-]{1,64})-([0-9a-f]{6,16})"
+_GIT = re.compile(rb"cargo" + _SEP + rb"git" + _SEP + rb"checkouts" + _SEP + rb"([A-Za-z0-9_\-]{1,64})-([0-9a-f]{6,16})"
                   + _SEP)
 _HOME = re.compile(rb"(?:([A-Za-z]):\\(?:Users|Documents and Settings)\\([^\\/\x00:*?\"<>|]{1,64})\\"
                    rb"|/(?:home|Users)/([^/\x00]{1,64})/|/(root)/)")
@@ -41,8 +41,9 @@ _HOME = re.compile(rb"(?:([A-Za-z]):\\(?:Users|Documents and Settings)\\([^\\/\x
 _RS_END = re.compile(rb"\.rs(?!rc)")             # (glued: the next string may start with a letter; not .rsrc)
 _ROOT = re.compile(rb"[A-Za-z]:\\|/(?:home|Users|root|tmp|opt|mnt|builds|workspace)/")
 _REL_TAIL = re.compile(rb"((?:[A-Za-z0-9_\-]{1,64}[\\/]){0,4}src[\\/][A-Za-z0-9_\-\\/.]{1,160}\.rs)$")
+_LIBRARY_BEFORE = re.compile(rb"[\\/](?:cargo|deps|rustc)[\\/][\w.\-\\/]*$")
 _PATH_OK = re.compile(rb"^[^\x00\"<>|*?\r\n]+$")
-_TOOLCHAIN = re.compile(r"(?i)[\\/]\.cargo[\\/]|[\\/]\.rustup[\\/]|/rustc/|[\\/]rustc[\\/]|[\\/]library[\\/](?:std|core|alloc)[\\/]")
+_TOOLCHAIN = re.compile(r"(?i)[\\/]\.cargo[\\/]|[\\/]cargo[\\/](?:registry|git)[\\/]|[\\/]\.rustup[\\/]|/rustc/|[\\/]rustc[\\/]|[\\/]library[\\/](?:std|core|alloc)[\\/]")
 
 # what a crate says about the binary (the crates a malware author reaches for)
 CRATE_ROLES: dict[str, tuple[str, ...]] = {
@@ -112,7 +113,8 @@ def analyze_bytes(data: bytes) -> dict[str, Any] | None:
         cand = seg[roots[-1]:] if roots else None
         if cand is None or not _PATH_OK.match(cand):
             rel = _REL_TAIL.search(seg)
-            cand = rel.group(1) if rel else None
+            # the end of a longer path: std's own dependencies, /cargo/registry/<hash>\gimli-0.34.0\src\…
+            cand = rel.group(1) if rel and not _LIBRARY_BEFORE.search(seg[:rel.start()]) else None
         if cand and re.search(rb"[\\/]src[\\/]|^src[\\/]", cand):    # a crate's sources live in src/
             p = cand.decode("utf-8", "replace")
             if not _TOOLCHAIN.search("/" + p):

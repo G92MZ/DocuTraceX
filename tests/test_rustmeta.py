@@ -118,3 +118,12 @@ def test_case_routes_the_rust_elf(tmp_path: Path, monkeypatch) -> None:  # noqa:
         time.sleep(0.1)
     res = read_json(CasePaths(m["analysis_id"], cases_dir=tmp_path / "cases").subresult("msi"))
     assert res["items"][0]["rust"]["projects"] == ["nas-locker"]
+
+
+def test_std_dependencies_are_not_the_project() -> None:
+    """Recent Rust for Windows keeps std's own crates under /cargo/registry/<hash>\\: not the author's sources."""
+    data = (b"\x00/cargo/registry/25cdd57fae9f0462\\gimli-0.34.0\\src\\read\\line.rs\x00src/main.rs\x00"
+            b"/usr/local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ureq-2.12.1/src/agent.rs\x00")
+    info = rustmeta.analyze_bytes(data)
+    assert info["project_paths"] == ["src/main.rs"] and info["projects"] == []
+    assert [c["name"] for c in info["crates"]] == ["ureq"]
