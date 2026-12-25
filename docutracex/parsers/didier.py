@@ -30,7 +30,6 @@ SCRIPTS = {
     "zipdump": "zipdump.py",
     "emldump": "emldump.py",
     "rtfdump": "rtfdump.py",
-    "decode-vbe": "decode-vbe.py",
     "1768": "1768.py",            # Cobalt Strike configs, run by docutracex.c2 (not per family)
 }
 

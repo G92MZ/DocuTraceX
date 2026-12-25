@@ -55,7 +55,6 @@ DIDIER_SHA256 = {
     "zipdump.py": "d283209f3953cff908b1ebb35db30a6197bf35173b916335a3667aaeba33f448",
     "emldump.py": "02b218d7e8f2ab2000970d0c443dbac7e6449651abc8fc84db4640ecdac41baf",
     "rtfdump.py": "3c57fa8192bc0d3179ae750b8d79240173ec6c68fcb50df7a29762e03cac875d",
-    "decode-vbe.py": "1c2287db4df125814ae6f547af0c943deb2b9a282cbec5f55723b8e13285c85e",
     "1768.py": "38aed900f5fe0c9272e66451266ab6888401b95c50920eff268bbbba4db4b040",
     "plugin_biff.py": "4073d1edbff47cb33fed7bdd7bb104b5f1729bd6f28a2f2b10165a9c77857230",
     "plugin_vba_summary.py": "d3b2b804a5992de17935dc43bd38c4cf371789c90c81f359eb61495b208ec071",
@@ -66,7 +65,6 @@ DIDIER_SHA256 = {
 }
 DIDIER_FILES = [
     "oledump.py", "zipdump.py", "emldump.py", "rtfdump.py",
-    "decode-vbe.py",  # decodes Script Encoder (.jse/.vbe) payloads
     "1768.py",        # Cobalt Strike beacon / stager configuration (C2 / Beacons tab)
     # oledump plugins (loaded with -p): BIFF/XLM records, VBA summary/DCO/routines,
     # HTTP-looking strings and generic stream object heuristics.

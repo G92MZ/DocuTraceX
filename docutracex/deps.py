@@ -608,7 +608,7 @@ def run_checks() -> dict[str, Any]:
             detail=f"{present}/{total} scripts in tools/didier/"
                    + ("" if present == total else " (missing ones are skipped)"),
             remedy="" if present == total else "run scripts/setup_portable_python.py to download them",
-            purpose="oledump/zipdump (Office/OLE), emldump (email), rtfdump, decode-vbe, 1768.py (Cobalt Strike)",
+            purpose="oledump/zipdump (Office/OLE), emldump (email), rtfdump, 1768.py (Cobalt Strike)",
             retry="didier",
         ))
     except Exception:  # noqa: BLE001

@@ -24,8 +24,7 @@ of a shortcut, a PDF, an archive entry — and on the stages those scripts decod
 
 1. **Deobfuscate first.** Script Encoder output (`.vbe`, `.jse`, `VBScript.Encode` /
    `JScript.Encode` blocks in a page) is decoded by DocuTraceX's own decoder — every block, with
-   its length and checksum checked; Didier Stevens' decode-vbe runs next to it while it is kept,
-   and the script's note says if one of them decoded a line the other did not. Encodings (Base64, hex, percent, char codes), XOR and compression
+   its length and checksum checked. Encodings (Base64, hex, percent, char codes), XOR and compression
    layers, string tricks (concatenation, reversal, `replace`, format operators) and the usual
    obfuscators (obfuscator.io, JSFuck, Invoke-Obfuscation, DOSfuscation, PyArmor…) are peeled,
    layer by layer, with the recipe of each.

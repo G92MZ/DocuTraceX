@@ -1,3 +1,10 @@
+## 1.481.0 — 2026-12-25 (#608)
+
+**decode-vbe retired: encoded scripts are read by DocuTraceX alone**
+
+- `.vbe`, `.jse` and the encoded scripts of a page are decoded by DocuTraceX's own decoder. Compared with decode-vbe on 5,000 encoded texts, it gave the same every time, and it also reads the second and later scripts of a page.
+- One tool less to download and to run in each analysis.
+
 ## 1.480.0 — 2026-12-25 (#607)
 
 **On Windows, macros that write a file are emulated to the end**
