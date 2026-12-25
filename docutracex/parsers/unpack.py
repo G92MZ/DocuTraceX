@@ -31,6 +31,7 @@ Protectors with no static unpacker (Themida, VMProtect, ...) are only reported.
 
 from __future__ import annotations
 
+import bisect
 import json
 import os
 import re
@@ -44,6 +45,7 @@ from typing import Any
 
 from ..logging_config import get_logger
 from ..config import tmo
+from ..pefuncs import leaf_starts
 
 log = get_logger(__name__)
 
@@ -398,8 +400,8 @@ def _vm_entries(pe: Any, vm: Any, span: int = 5, mutated: bool = False) -> list[
     """RVAs of the program's functions that a code virtualiser (Code Virtualizer, VMProtect) virtualised: each
     puts a ``jmp`` / ``call rel32`` into its VM section (``vm``) in the function: Code Virtualizer over the first
     5 bytes (``span`` 5), VMProtect after mutated code, anywhere in the first ``span`` bytes. Chained unwind
-    entries (the rest of a function already listed) are left out. Found among the functions the exception directory (.pdata) places in the program's own
-    code, not in the VM section."""
+    entries (the rest of a function already listed) are left out. Found among the functions the exception directory
+    (.pdata) places in the program's own code, not in the VM section, and its leaf functions (no .pdata entry)."""
     try:
         d = pe.OPTIONAL_HEADER.DATA_DIRECTORY[3]
         if not (d.VirtualAddress and d.Size):
@@ -409,13 +411,24 @@ def _vm_entries(pe: Any, vm: Any, span: int = 5, mutated: bool = False) -> list[
         own = [(s.VirtualAddress, s.VirtualAddress + max(s.Misc_VirtualSize, s.SizeOfRawData)) for s in pe.sections
                if s.Characteristics & 0x20000000 and s is not vm]
         out: list[int] = []
+        spans: list[tuple[int, int]] = []
+        begins: list[int] = []
         for i in range(0, len(raw) - 11, 12):
             b = int.from_bytes(raw[i:i + 4], "little")
+            begins.append(b)
             if not any(a <= b < z for a, z in own):
                 continue
             e, unwind = int.from_bytes(raw[i + 4:i + 8], "little"), int.from_bytes(raw[i + 8:i + 12], "little")
             if unwind & 1 or (pe.get_data(unwind, 1)[0] >> 3) & 0x4:
                 continue                                    # chained: the rest of a function already listed
+            spans.append((b, e))
+        # a leaf function's size is written nowhere: it ends at the next function at the latest
+        leaves = [b for b in leaf_starts(bytes(pe.__data__)) if any(a <= b < z for a, z in own)]
+        begins = sorted(set(begins + leaves))
+        for b in leaves:
+            k = bisect.bisect_right(begins, b)
+            spans.append((b, begins[k] if k < len(begins) else b + span))
+        for b, e in spans:
             head = pe.get_data(b, min(span, max(e - b, 0)))
             if mutated and not (b"\x9c" in head[:24] or head[:1] in (b"\xe8", b"\xe9") or _IMM64.search(head[:24])):
                 continue

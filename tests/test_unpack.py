@@ -318,9 +318,10 @@ def test_code_protectors_are_named_from_their_layout() -> None:
                 assert any("at least 3 function(s) inside it, VM code of the 3.12.x generation, 3 import(s) redirected"
                            in f["detail"] for f in rec["findings"]), rec["findings"]
             if name == "sample_codevirtualizer_layout.exe":
-                # the program's functions that start with a jump into .rtcod are the virtualised ones: 3 of the 4
-                assert hit["functions"] == 3 and hit["entries"] == [0x1000, 0x1010, 0x1020], hit
-                assert any("3 function(s) inside it (at 0x1000, 0x1010, 0x1020)" in f["detail"] for f in rec["findings"])
+                # the program's functions that start with a jump into .rtcod are the virtualised ones: 4 of the 6
+                # (0x1050 is a leaf function: no .pdata entry, found by the call to it)
+                assert hit["functions"] == 4 and hit["entries"] == [0x1000, 0x1010, 0x1020, 0x1050], hit
+                assert any("4 function(s) inside it (at 0x1000, 0x1010, 0x1020, 0x1050)" in f["detail"] for f in rec["findings"])
             rule = "pe_code_virtualised" if kind == "virtualiser" else "pe_code_obfuscated"
             assert any(f["rule"] == rule and label in f["detail"] for f in rec["findings"]), rec["findings"]
         else:
