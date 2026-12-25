@@ -46,9 +46,26 @@ CATEGORIES: dict[str, dict[str, Any]] = {
     "recon": {"weight": 10, "label": "environment reconnaissance",
               "go": ("os.Hostname", "os/user.", "runtime.GOOS", "net.Interfaces", "os.Getenv"),
               "api": ("getcomputername", "getusername", "getversion", "getsysteminfo", "isdebuggerpresent",
-                      "checkremotedebugger", "getadaptersinfo")},
+                      "getadaptersinfo")},
+    # IsDebuggerPresent stays above: the C runtime of every Visual C++ program calls it
+    "capture": {"weight": 25, "label": "keyboard, screen, clipboard or microphone capture", "go": (),
+                "api": ("setwindowshookex", "getasynckeystate", "getrawinputdata", "getkeyboardstate", "bitblt",
+                        "getclipboarddata", "capcreatecapturewindow", "waveinopen")},
+    "credentials": {"weight": 35, "label": "credentials and secrets", "go": (),
+                    "api": ("minidumpwritedump", "cryptunprotectdata", "cryptunprotectmemory", "credenumerate", "credread",
+                            "creduiprompt", "lsaenumeratelogonsessions", "lsagetlogonsessiondata",
+                            "lsaretrieveprivatedata", "vaultenumerate")},
+    "privileges": {"weight": 20, "label": "privileges and other users' identity", "go": (),
+                   "api": ("adjusttokenprivileges", "rtladjustprivilege", "impersonateloggedonuser", "duplicatetokenex",
+                           "logonuser")},
+    "antianalysis": {"weight": 15, "label": "anti-analysis or clean-up of traces", "go": (),
+                     "api": ("checkremotedebugger", "ntqueryinformationprocess", "ntsetinformationthread",
+                             "cleareventlog", "evtclearlog")},
 }
 URL = re.compile(r"(?i)\b(?:https?|ftp|wss?)://[\w.-]+|(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?::\d{2,5})?(?![\d.])|\.onion\b")
+
+
+_DLL = re.compile(r"(?i)\.(?:dll|drv|exe|sys|ocx|cpl)_")
 
 
 def _api_name(callee: str) -> str:
@@ -59,10 +76,28 @@ def _api_name(callee: str) -> str:
     return n.rsplit("_", 1)[-1] if ".dll_" in n else n
 
 
+def _catalogued(callee: str, mode: str) -> list[str]:
+    """What capa's rules use a Windows API for (``capaapis``); [] for a function that is not one."""
+    from .. import capaapis
+    if mode == "go":
+        return capaapis.categories(callee.rsplit(".", 1)[-1]) if "syscall" in callee or "windows" in callee else []
+    m = _DLL.search(callee)
+    return capaapis.categories(callee[m.end():]) if m else []
+
+
+def api_categories(name: str) -> list[str]:
+    """The categories of an imported Windows API, by its name."""
+    from .. import capaapis
+    low = name.lower()
+    listed = capaapis.categories(name)
+    return [k for k, c in CATEGORIES.items() if k in listed or any(x in low for x in c.get("api", ()))]
+
+
 def score(fn: dict[str, Any], callee_names: list[str], strings: list[str], mode: str) -> tuple[int, list[str], list[str]]:
     pts = 0
     reasons: list[str] = []
     cats: list[str] = []
+    listed = {name: _catalogued(name, mode) for name in callee_names}
     for key, c in CATEGORIES.items():
         hit = None
         for name in callee_names:
@@ -73,6 +108,8 @@ def score(fn: dict[str, Any], callee_names: list[str], strings: list[str], mode:
             if any(a in api for a in c.get("api", ())) and (mode != "go" or "syscall" in name or "windows" in name):
                 hit = name
                 break
+        if hit is None:
+            hit = next((name for name in callee_names if key in listed[name]), None)
         if hit is None and c.get("strings"):
             hit = next((s for s in strings if any(re.search(p, s.lower()) for p in c["strings"])), None)
         if hit:

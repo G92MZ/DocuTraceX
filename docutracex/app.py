@@ -99,6 +99,11 @@ def create_app() -> FastAPI:
             hijacklibs.refresh_in_background()
         except Exception as exc:  # noqa: BLE001
             log.warning("HijackLibs catalogue not refreshed: %s", exc)
+        try:                                       # what each Windows API is used for (capa's rules): weekly
+            from . import capaapis
+            capaapis.refresh_in_background()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("API catalogue not refreshed: %s", exc)
         try:                                       # RECmd batch files (registry catalogue): weekly
             from .registry import catalog as reg_catalog
             reg_catalog.refresh_in_background()

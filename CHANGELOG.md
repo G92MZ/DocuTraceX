@@ -1,3 +1,12 @@
+## 1.490.0 — 2026-12-25 (#617)
+
+**Code: functions are scored with the Windows APIs of capa's rules, kept up to date by themselves**
+
+- About 430 Windows APIs now say what a function is for, over 200 of them new. They come from the rules of capa (Mandiant), looked for every week; without Internet access the last copy is used.
+- Four new categories: *credentials*, *capture* (keyboard, screen, clipboard, microphone), *privileges* and *antianalysis*. A function that dumps another process's memory or hooks the keyboard now goes to the top.
+- APIs that ordinary programs call all the time are left out, so that normal functions do not go up.
+- Programs already analysed show the change after a Re-run.
+
 ## 1.489.0 — 2026-12-25 (#616)
 
 **Diagnostics shows the version of each downloaded tool; newer ones are looked for every week**
