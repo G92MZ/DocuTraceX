@@ -198,6 +198,21 @@ async def get_case(analysis_id: str) -> dict:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+@router.delete("/{analysis_id}")
+async def delete_case(analysis_id: str, request: Request) -> dict:
+    """Delete a case and its folder, for good (admin only: ``authmw.py``)."""
+    from .. import retention
+    from ..errors import StorageError
+    try:
+        name = await asyncio.to_thread(retention.delete_now, analysis_id)
+    except (CaseError, StorageError, ValueError) as exc:
+        raise HTTPException(status_code=404, detail="Case not found.") from exc
+    except retention.Busy as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    request.state.audit_detail = name
+    return {"deleted": analysis_id}
+
+
 @router.get("/{analysis_id}/components")
 async def get_components(analysis_id: str) -> JSONResponse:
     """Return the component/relationship analysis for a case (OOXML for now)."""

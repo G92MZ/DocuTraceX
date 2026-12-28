@@ -312,6 +312,13 @@ class TaskManager:
             task = self._tasks.get(tid)
             return task.public() if task else None
 
+    def forget(self, analysis_id: str) -> None:
+        """Drop the finished tasks of a case that was deleted."""
+        with self._lock:
+            for tid in [t.id for t in self._tasks.values() if t.analysis_id == analysis_id and t.state not in _ACTIVE]:
+                del self._tasks[tid]
+                self._order.remove(tid)
+
     def list(self, analysis_id: str | None = None) -> list[dict[str, Any]]:
         with self._lock:
             tasks = [self._tasks[i] for i in reversed(self._order)]

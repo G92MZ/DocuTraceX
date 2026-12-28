@@ -62,6 +62,13 @@ which also happens when your DNS answers a blocked domain with an internal *sink
 - **Settings → Network → AI endpoints on the internal network**: where the AI tab may connect inside (your company's LiteLLM,
   Ollama or LM Studio, already listed on this machine). Public APIs need no listing.
 
+## Deleting cases
+
+**Cases → Delete**, at the end of each row, deletes that case and its folder on the disk: the file, the results, the marks
+and comments, and the reports. **Only admins see it**, and the server refuses it to anybody else. It asks first and
+cannot be undone. A case with a task waiting or running cannot be deleted, nor one with a file open in another program:
+then nothing is lost. The audit trail keeps who deleted what, with the name of the file.
+
 ## Old cases
 
 **Settings → Data → Old cases** deletes by themselves the cases where nothing has changed for the days you set: no new
