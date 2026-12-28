@@ -398,7 +398,8 @@ def test_ent8_is_opened_without_running_it(tmp_path) -> None:  # noqa: ANN001
     from docutracex.parsers import ent8
     _s.path.insert(0, str(_P(__file__).resolve().parents[1] / "scripts"))
     import make_samples as ms
-    variants = [{"mode": 0}, {"mode": 1, "pad": 0xCC}, {"mode": 2}, {"stored": True}, {"named": False}, {"bits": 32}, {"bits": 32, "named": False}]
+    variants = [{"mode": 0}, {"mode": 1, "pad": 0xCC}, {"mode": 2}, {"stored": True}, {"named": False}, {"short": True}, {"mode": 1, "short": True},
+                {"bits": 32}, {"bits": 32, "named": False}, {"bits": 32, "short": True}]
     for kw in variants:
         data = ms.ent8_packed_exe(**kw)
         src = tmp_path / "factura.exe"
@@ -430,6 +431,23 @@ def test_ent8_is_opened_without_running_it(tmp_path) -> None:  # noqa: ANN001
     (tmp_path / "n.exe").write_bytes(data)
     rec = unpack.process(tmp_path / "n.exe", data, pefile.PE(data=data, fast_load=True), tmp_path / "n", use_die=False)
     assert rec["status"] == "no_static" and "could not open it" in rec["detail"] and "_files" not in rec, rec
+
+    # masks whose difference ends in many zeros (one file in 8,000) have more candidates: found, within a limit of work
+    gen, s0 = (0x9B3D1F01, 0x2F6E2D55, 9), 0x1234A000
+    want = next(s for s in range(s0, s0 + (1 << 20)) if (ent8._rol(s * gen[0] + gen[1] & ent8.M, gen[2]) - s) & 0x3FFF == 0x2000)
+    s1 = ent8._rol(want * gen[0] + gen[1] & ent8.M, gen[2])
+    assert gen in ent8._generators(want, s1, ent8._rol(s1 * gen[0] + gen[1] & ent8.M, gen[2]), [1 << 22])
+    with pytest.raises(ent8.Unreadable):
+        list(ent8._generators(want, s1, ent8._rol(s1 * gen[0] + gen[1] & ent8.M, gen[2]), [100]))
+
+    # a kernel driver is not encrypted: it is said to be rewritten, and capa / FLOSS run on it
+    pe = pefile.PE(data=ms.ent8_layout_exe(), fast_load=True)
+    pe.OPTIONAL_HEADER.Subsystem = 1
+    pe.set_bytes_at_offset(0x1000, b"\x90" * 0x3000)
+    data = bytes(pe.write())
+    rec = unpack.process(tmp_path / "n.exe", data, pefile.PE(data=data, fast_load=True), tmp_path / "d", use_die=False)
+    assert rec["status"] == "none" and not rec["no_static"], rec
+    assert [(f["rule"], "not encrypt" in f["evidence"]) for f in rec["findings"]] == [("pe_code_obfuscated", True)]
 
     rnd = random.Random(8)
     for bits in (64, 32):
