@@ -139,8 +139,29 @@ def _unfinished(work: Path) -> dict[str, Any]:
     return report
 
 
+_FAKE_DRIVE = re.compile(r"^/([A-Za-z])_DRIVE(?=/|$)")
+
+
+def indicators(raw: Any) -> list[dict[str, str]]:
+    """The addresses and the paths box-ps found in what the script ran: [{kind: network | file, value}]. Its report has
+    them in two lists, ``PotentialIndicators`` = {network, file_system}; the host of an address already there is left out."""
+    lists = raw.get("PotentialIndicators") if isinstance(raw, dict) else None
+    out: list[dict[str, str]] = []
+    for key, kind in (("network", "network"), ("file_system", "file")):
+        got = lists.get(key) if isinstance(lists, dict) else None
+        values = list(dict.fromkeys(str(v)[:400] for v in ([got] if isinstance(got, str) else got or []) if v))
+        for v in values:
+            if kind == "network" and any(v != o and re.search(rf"://(?:[^/@]*@)?{re.escape(v)}(?=[:/?#]|$)", o) for o in values):
+                continue
+            drive = _FAKE_DRIVE.match(v) if kind == "file" else None          # box-ps's own stand-in for C:\\
+            if drive:
+                v = (drive[1].upper() + ":" + v[drive.end():]).replace("/", "\\")
+            out.append({"kind": kind, "value": v})
+    return out
+
+
 def analyze(code: str, location: str = "powershell") -> dict[str, Any]:
-    result: dict[str, Any] = {"available": False, "actions": [], "iocs": [],
+    result: dict[str, Any] = {"available": False, "actions": [], "iocs": [], "indicators": [],
                               "artifacts": [], "layers": [], "findings": [], "error": None}
     pwsh = settings.pwsh_executable()
     box = settings.boxps_script()
@@ -189,11 +210,8 @@ def analyze(code: str, location: str = "powershell") -> dict[str, Any]:
                     "tool": "boxps", "rule": rule, "severity": sev,
                     "detail": f"PowerShell sandbox (box-ps): {label}",
                     "location": location, "evidence": line or text[:400]})
-        # Network indicators the report surfaces directly.
-        raw = report.get("raw") or {}
-        for key in ("PotentialIndicators", "Indicators", "Network", "network"):
-            for ind in (raw.get(key) or []) if isinstance(raw, dict) else []:
-                result["iocs"].append(str(ind)[:400])
+        result["indicators"] = indicators(report.get("raw"))
+        result["iocs"] = [i["value"] for i in result["indicators"]]
     except Exception as exc:  # noqa: BLE001
         result["error"] = str(exc)
     finally:

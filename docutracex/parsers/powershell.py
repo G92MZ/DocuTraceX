@@ -304,7 +304,8 @@ def analyze(original: Path, extracted_dir: Path, modules: dict[str, Any],
                                                  "ext": ".ps1", "sink": "box-ps"})
             ev = [{"kind": "behaviour", "what": ", ".join(a.get("behaviours") or [])[:120], "detail": a.get("line", "")}
                   for a in sb.get("actions") or [] if a.get("behaviours")]
-            ev += [{"kind": "network", "what": "indicator", "detail": i} for i in sb.get("iocs") or []]
+            ev += [{"kind": i["kind"], "what": "address in the script" if i["kind"] == "network" else "path in the script",
+                    "detail": i["value"]} for i in sb.get("indicators") or []]
             ev[:0] = [{"kind": "runs code", "what": "deobfuscated layer", "detail": x[:300], "size": len(x)} for x in layers]
             if ev:
                 script.setdefault("resolution", {"stages": [], "downloads": [], "unresolved": [], "steps": []})[

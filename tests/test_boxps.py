@@ -84,3 +84,32 @@ def test_what_it_had_done_when_its_time_was_over(tmp_path) -> None:
     r = boxps._unfinished(tmp_path)
     assert r["layers"] == ["Get-Date"] and [a["Behaviors"] for a in r["actions"]] == [["network"]] * 2
     assert boxps._unfinished(tmp_path / "none")["actions"] == []
+
+
+def test_the_indicators_are_what_the_lists_hold_not_their_names(tmp_path, monkeypatch) -> None:
+    """box-ps gives two lists by name: the names were shown as if they were addresses, in every script."""
+    raw = {"PotentialIndicators": {
+        "file_system": ["/C_DRIVE/Users/victim/AppData/Local/Temp/factura.exe", "/tmp/x"],
+        "network": ["http://198.51.100.23/a.ps1", "198.51.100.23", "http://198.51.100.23/a.ps1", "198.51.100.2", "cdn.example"]}}
+    assert boxps.indicators(raw) == [
+        {"kind": "network", "value": "http://198.51.100.23/a.ps1"}, {"kind": "network", "value": "198.51.100.2"},
+        {"kind": "network", "value": "cdn.example"},
+        {"kind": "file", "value": "C:\\Users\\victim\\AppData\\Local\\Temp\\factura.exe"}, {"kind": "file", "value": "/tmp/x"}]
+    empty = {"PotentialIndicators": {"file_system": [], "network": []}}
+    assert boxps.indicators(empty) == boxps.indicators({}) == boxps.indicators(None) == boxps.indicators({"PotentialIndicators": None}) == []
+    assert boxps.indicators({"PotentialIndicators": {"network": "http://one.example/"}}) == [{"kind": "network", "value": "http://one.example/"}]
+
+    from docutracex.parsers import powershell
+    monkeypatch.setattr(powershell.boxps, "boxps_status", lambda: {"available": True})
+    monkeypatch.setattr("docutracex.appsettings.sandbox_wanted", lambda *a: True)
+    (tmp_path / "extracted").mkdir()
+    f = tmp_path / "f.ps1"
+    f.write_text("Write-Host hola\n", encoding="utf-8")
+    for given, events in ((empty, []), (raw, ["address in the script"] * 3 + ["path in the script"] * 2)):
+        ind = boxps.indicators(given)
+        got = {"available": True, "actions": [], "iocs": [i["value"] for i in ind], "indicators": ind, "findings": [],
+               "error": None, "layers": []}
+        monkeypatch.setattr(powershell.boxps, "analyze", lambda c, loc="", got=got: got)
+        r = powershell.analyze(f, tmp_path / "extracted", {}, fallback=True, fallback_text="Write-Host hola\n")
+        seen = ((r["scripts"][0].get("resolution") or {}).get("sandbox") or {}).get("events", [])
+        assert [e["what"] for e in seen] == events
