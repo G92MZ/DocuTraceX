@@ -754,15 +754,18 @@ def build(result: dict | None, run_dir: Path, dropped_zip: bytes = b"", memdump_
         folder = {str(p.get("path") or "").lower().rpartition("\\")[0] for p in t["processes"] if p.get("op") == "process"}
         used: dict[str, dict] = {}
         for f in t["files"]:
-            d, _, base = str(f.get("path") or "").lower().rpartition("\\")
-            if f.get("op") == "file_read" and d in folder:
-                used.setdefault(base, f)
+            p = str(f.get("path") or "").lower()
+            if f.get("op") == "file_read":
+                for d in folder:                  # next to the sample or in a sub-folder (its path from there)
+                    if d and p.startswith(d + "\\"):
+                        used.setdefault(p[len(d) + 1:], f)
         t["companions"] = []
         for c in comps:
-            n = c["name"].lower()
+            n = c["name"].lower().replace("/", "\\")
+            read = used.get(n)
+            n = n.rpartition("\\")[2]
             stem = n.removesuffix(".dll")
             loaded = stem in loaded_names or n in loaded_names
-            read = used.get(n)
             t["companions"].append({**c, "loaded": loaded, "read": bool(read)})
             if read:
                 t["highlights"].append({"cat": "file", "i": read.get("i"), "text": f"{c['name']} read by the sample from its own folder"

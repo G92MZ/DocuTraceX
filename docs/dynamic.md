@@ -203,11 +203,12 @@ registry writes and deletions (a Run key is persistence in the Timeline), a **`.
 `AddReg` entries, and a **`.msc`** the `javascript:` / `vbscript:` it hides in its strings (GrimResource) or its
 `<script>` blocks, run on the evaluators. Compiled AutoIt (`.a3x`) is not run.
 
-A **container** — ISO / IMG, ZIP / 7z / RAR / CAB / TAR (the usual archive passwords tried, one archive inside opened
+A **container** — ISO / IMG (UDF-only images too, whatever their name), ZIP / 7z / RAR / CAB / TAR (the usual archive passwords tried, one archive inside opened
 too) or a OneNote page's embedded files — is opened on the host as the static analysis does, and the file a victim
 would open in it runs with its own runner: a shortcut first, then a script, a program, the other launchers, a macro
-document, a DLL; at the top of the image before a sub-folder. The rest of the container is placed next to it (a
-shortcut's `rundll32 factlib.dll` finds its DLL). The run says which file ran and lists the others; a container with
+document, a DLL; at the top of the image before a sub-folder. The rest of the container is placed next to it, each
+file in its sub-folder (a program that opens `datos\factura.cfg` finds it); the DLL a shortcut launches
+(`rundll32 factlib.dll,Start`) is recorded in *Processes*, not run: run it as the dropper does. The run says which file ran and lists the others; a container with
 nothing a victim would run ends as `not_supported`. A **VHD / VHDX** is opened the same way with 7-Zip (`tools/7zip`, downloaded by the setup or by *Retry* on 7-Zip in Diagnostics; without it the run says so):
 the files of its volume, the shortcut first.
 

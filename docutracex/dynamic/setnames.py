@@ -95,7 +95,8 @@ def _own_names(main: bytes, others: list[bytes]) -> tuple[list[str], list[str]]:
 def fix(main: bytes, companions: list[tuple[str, bytes]], arguments: str = "") -> tuple[list[tuple[str, bytes]], list[str], list[str]]:
     """Returns (companions with the names the program needs, notes on each rename, imports nothing provides:
     neither the set nor Windows; Visual C++ runtimes included, see ``RUNTIME``)."""
-    names = [n for n, _b in companions]
+    folders = [n.rpartition("/")[0] for n, _b in companions]       # a container's file keeps its sub-folder
+    names = [n.rpartition("/")[2] for n, _b in companions]
     taken = {n.lower() for n in names}
     notes = []
 
@@ -132,4 +133,4 @@ def fix(main: bytes, companions: list[tuple[str, bytes]], arguments: str = "") -
                 rename(i, a, "named on the command line")
                 break
     missing = [imp for imp in wanted if imp.lower() not in taken and not _SYSTEM.match(imp)]
-    return [(names[i], b) for i, (_n, b) in enumerate(companions)], notes, missing
+    return [(f"{folders[i]}/{names[i]}" if folders[i] else names[i], b) for i, (_n, b) in enumerate(companions)], notes, missing

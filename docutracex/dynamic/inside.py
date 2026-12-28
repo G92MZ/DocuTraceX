@@ -418,27 +418,72 @@ def plan_exports(exports, wanted=""):
 GUEST_DIR = "C:\\Users\\Public\\Downloads"
 
 
-def write_set(main_name, main, companions, base):
-    """The sample and its companions side by side in a private folder (the run's own /tmp); returns the
-    sample's path and {dll stem: bytes} of the companion DLLs (PE files with the DLL flag)."""
+SET_FOLDERS = {}                           # {dll stem: its sub-folder} of the companion DLLs not next to the sample
+
+
+def safe_rel(name):
+    """A companion's relative path with safe characters: its sub-folders kept, never out of the folder."""
+    parts = [_re.sub(r"[^A-Za-z0-9._ -]+", "_", p).strip(" .")[:100] for p in str(name).replace("\\", "/").split("/")]
+    return "/".join([p for p in parts if p][-8:]) or "file"
+
+
+def place(base, name, data):
+    """A companion written under ``base``, in its sub-folder; what is already there is never replaced. Its relative
+    path, or '' when it was not written."""
     import os
-    safe = [_re.sub(r"[^A-Za-z0-9._ -]+", "_", n).strip(" .")[:100] or "file" for n, _ in companions]
+    rel = safe_rel(name)
+    for r in dict.fromkeys((rel, rel.rpartition("/")[2])):       # a file with the folder's name: next to the sample
+        p = os.path.join(base, *r.split("/"))
+        try:
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "xb") as f:
+                f.write(data)
+            return r
+        except FileExistsError:
+            if os.path.isfile(p):
+                return ""
+        except OSError:
+            pass
+    return ""
+
+
+def write_set(main_name, main, companions, base):
+    """The sample and its companions in a private folder (the run's own /tmp), each in its sub-folder; returns the
+    sample's path and {dll stem: bytes} of the companion DLLs (PE files with the DLL flag; one next to the sample
+    before one in a sub-folder)."""
+    import os
     mname = _re.sub(r"[^A-Za-z0-9._ -]+", "_", main_name).strip(" .")[:100] or "sample.exe"
     os.makedirs(base, exist_ok=True)
     with open(os.path.join(base, mname), "wb") as f:
         f.write(main)
     dlls = {}
-    for n, (_orig, data) in zip(safe, companions):
-        with open(os.path.join(base, n), "wb") as f:
-            f.write(data)
-        if data[:2] == b"MZ":
+    SET_FOLDERS.clear()
+    for orig, data in sorted(companions, key=lambda c: safe_rel(c[0]).count("/")):
+        rel = place(base, orig, data)
+        folder, _, n = rel.rpartition("/")
+        stem = n.lower().removesuffix(".dll")
+        if rel and data[:2] == b"MZ" and stem not in dlls:
             try:
                 e = int.from_bytes(data[0x3C:0x40], "little")
                 if data[e:e + 4] == b"PE\0\0" and int.from_bytes(data[e + 22:e + 24], "little") & 0x2000:
-                    dlls[n.lower().removesuffix(".dll")] = data
+                    dlls[stem] = data
+                    if folder:
+                        SET_FOLDERS[stem] = folder.replace("/", "\\")
             except (IndexError, ValueError):
                 pass
     return os.path.join(base, mname), dlls
+
+
+def subfolder_files(base):
+    """speakeasy mounts the files next to the sample, not those in its sub-folders: their entries."""
+    import os
+    out = []
+    for d, _dirs, names in os.walk(base):
+        rel = os.path.relpath(d, base)
+        if rel != ".":
+            out += [{"mode": "full_path", "emu_path": "\\".join([GUEST_DIR, *rel.split(os.sep), n]),
+                     "path": os.path.join(d, n)} for n in sorted(names)]
+    return out
 
 
 def command_line(main_name, arguments):
@@ -457,7 +502,8 @@ def use_real_dlls(dlls):
         key = W.module_name(name).lower()
         key = key.removesuffix(".dll")
         if data is None and key in dlls and self.get_mod_by_name(key) is None:
-            return orig(self, key, emu_path=f"{GUEST_DIR}\\{key}.dll", base=base, native_path=None, data=dlls[key])
+            folder = GUEST_DIR + ("\\" + SET_FOLDERS[key] if key in SET_FOLDERS else "")
+            return orig(self, key, emu_path=f"{folder}\\{key}.dll", base=base, native_path=None, data=dlls[key])
         return orig(self, name, emu_path=emu_path, base=base, native_path=native_path, data=data)
     W.WindowsEmulator.load_module_by_name = load
 # ---- set of files (end) -------------------------------------------------------------------------------------
@@ -1484,7 +1530,11 @@ def run_speakeasy():
     set_dlls = {}
     if COMPANIONS and CFG["kind"] == "pe":
         import tempfile
-        main_path, set_dlls = write_set(CFG["name"], SAMPLE, COMPANIONS, tempfile.mkdtemp(prefix="dtx-set-"))
+        main_path, set_dlls = write_set(CFG["name"], SAMPLE, COMPANIONS, (base := tempfile.mkdtemp(prefix="dtx-set-")))
+        conf["filesystem"]["files"] = subfolder_files(base) + conf["filesystem"]["files"]
+        # Windows looks for a DLL next to the program, not in its sub-folders: its own one wins over those
+        own = {str(m.get("name", "")).lower() for m in conf["modules"]["user"]}
+        set_dlls = {k: v for k, v in set_dlls.items() if k not in SET_FOLDERS or k not in own}
         conf["process"]["current_dir"] = GUEST_DIR      # the sample and its files live together there
         conf["modules"]["user"] = [m for m in conf["modules"]["user"] if str(m.get("name", "")).lower() not in set_dlls]
         use_real_dlls(set_dlls)
@@ -1798,10 +1848,7 @@ def run_script():
         if c.returncode != 0 or not os.path.isfile(agent):
             raise RuntimeError("the Java agent did not build: " + (c.stdout + c.stderr).decode("utf-8", "replace")[-400:])
         for cname, cdata in COMPANIONS:           # its libraries next to it (a Class-Path in its manifest)
-            cp = os.path.join(work, _re.sub(r"[^A-Za-z0-9._ -]+", "_", cname).strip(" .")[:100] or "file")
-            if not os.path.exists(cp):
-                with open(cp, "wb") as f:
-                    f.write(cdata)
+            place(work, cname, cdata)
         import shlex as _shlex
         cmd = ["/usr/bin/java", "-Xmx512m", "-XX:+UseSerialGC", "-XX:-UsePerfData", "-Djava.io.tmpdir=" + work,
                "-javaagent:" + agent + "=" + out, "-jar", src] + _shlex.split(CFG.get("arguments") or "")
@@ -1825,10 +1872,7 @@ def run_script():
         if c.returncode != 0 or not os.path.isfile(host):
             raise RuntimeError("the .NET host did not compile: " + (c.stdout + c.stderr).decode("utf-8", "replace")[-400:])
         for cname, cdata in COMPANIONS:           # the assembly's own DLLs next to it
-            cp = os.path.join(work, _re.sub(r"[^A-Za-z0-9._ -]+", "_", cname).strip(" .")[:100] or "file")
-            if not os.path.exists(cp):
-                with open(cp, "wb") as f:
-                    f.write(cdata)
+            place(work, cname, cdata)
         import shlex as _shlex
         cmd = ["/usr/bin/mono", host, out, src] + _shlex.split(CFG.get("arguments") or "")
     elif CFG["kind"] in ("vbs", "bat", "lnk", "hta", "wsf", "vba", "au3", "sh", "tcl", "applescript", "php",
@@ -1862,10 +1906,7 @@ def run_script():
         _winmock_parts(work)
         # the script's companions (its data files) next to it, as the host would find them
         for cname, cdata in COMPANIONS:
-            cp = os.path.join(work, _re.sub(r"[^A-Za-z0-9._ -]+", "_", cname).strip(" .")[:100] or "file")
-            if not os.path.exists(cp):
-                with open(cp, "wb") as f:
-                    f.write(cdata)
+            place(work, cname, cdata)
         if str(CFG.get("python") or "") == "2.7":
             # Python 2.7 bytecode: winmock is Python 3, so its recorders in Python 2 (winmock27.py) run it
             wm = os.path.join(work, "winmock27.py")
