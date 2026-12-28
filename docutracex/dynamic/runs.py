@@ -112,7 +112,19 @@ def is_container(data: bytes, name: str) -> bool:
         return True
     if data[:8] in (b"conectix", b"vhdxfile") or data[-512:-504] == b"conectix":       # VHD / VHDX
         return True
-    return data[0x8001:0x8006] == b"CD001" or data[0x9001:0x9006] == b"CD001"       # ISO 9660
+    if data[0x8001:0x8006] == b"CD001" or data[0x9001:0x9006] == b"CD001":             # ISO 9660
+        return True
+    return data[0x8001:0x8006] == b"BEA01" and data[0x8801:0x8805] == b"NSR0"          # UDF only (as unlock.detect)
+
+
+def rel_name(name: str, base: str = "") -> str:
+    """``name`` as a relative path with ``/`` (no drive, no ``..``), without the folders it shares with ``base``:
+    a container's file keeps the sub-folder a program run from ``base`` will look for it in."""
+    parts = [p for p in str(name).replace("\\", "/").split("/") if p not in ("", ".", "..") and not p.endswith(":")]
+    top = [p for p in str(base).replace("\\", "/").split("/") if p not in ("", ".", "..") and not p.endswith(":")]
+    while top and len(parts) > 1 and parts[0].lower() == top[0].lower():
+        parts, top = parts[1:], top[1:]
+    return "/".join(parts) or "file"
 
 
 OPEN_ERRORS: dict[str, str] = {}                # container name → why its reader failed (said in the run)
@@ -347,7 +359,8 @@ _PY2EXE_CODE = re.compile(b"P\0Y\0T\0H\0O\0N\0S\0C\0R\0I\0P\0T\0", re.I)
 _CXFREEZE_RUN = """# DocuTraceX: a cx_Freeze program's main module (lib/library.zip), run as its launcher does
 import os, runpy, sys
 here = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(here, "library.zip"))
+sys.path[:0] = [p for p in (os.path.join(here, "lib", "library.zip"), os.path.join(here, "library.zip"),
+                            os.path.join(here, "lib")) if os.path.exists(p)]     # as in its folder, or given loose
 sys.frozen = True
 runpy.run_module(%r, run_name="__main__", alter_sys=True)
 """
@@ -427,7 +440,7 @@ def _run_python_bytecode(data: bytes, name: str, image: dict | None, **kw) -> di
                                         "Its code only runs on its own Python version; the static analysis covers "
                                         "the executable."),
                     "log": [f"not run: {fz['tool']} bytecode of a Python the image does not have"], "warnings": []}
-        kw["companions"] = list(kw.get("companions") or []) + fz["files"]
+        kw["companions"] = list(kw.get("companions") or []) + [(Path(n).name, b) for n, b in fz["files"]]
         kw["python"] = avail[fz["version"]]
         r = _execute(fz["run"], f"{Path(name or 'main').stem}_{fz['tool'].lower().replace('_', '')}.py", image=image, **kw)
         how = f"its bytecode runs as it is on the image's Python {fz['version']}"
@@ -766,7 +779,8 @@ def execute(sample: bytes, name: str = "sample", *, image: dict | None = None, *
 
 def _run_container(sample: bytes, name: str, **kw) -> dict:
     """An ISO / IMG / ZIP / 7z / RAR / CAB / TAR / OneNote: opened here, the file a victim would open in it is run
-    (with its runner) and the rest of the container is placed next to it, as on the mounted drive."""
+    (with its runner) and the rest of the container is placed around it, each file in its sub-folder, as on the
+    mounted drive."""
     files = open_container(sample, name)
     pick = entry_of(files) if files else None
     if not files and Path(name or "").suffix.lower() in (".vhd", ".vhdx"):
@@ -786,14 +800,18 @@ def _run_container(sample: bytes, name: str, **kw) -> dict:
                 "stderr": "", "log": [f"not run: container {what}"], "warnings": [], "container_files": [n for n, _b in files]}
     i, why = pick
     entry, data = files[i]
-    rest = [(Path(n).name, b) for j, (n, b) in enumerate(files) if j != i]
+    folder = entry.replace("\\", "/").rpartition("/")[0]
+    # those of its own folder first: a file outside it with the same path does not take their place
+    rest = [(rel_name(n, folder), b) for j, (n, b) in sorted(
+        enumerate(files), key=lambda x: not x[1][0].replace("\\", "/").startswith(folder + "/" if folder else ""))
+        if j != i]
     kw["companions"] = list(kw.get("companions") or []) + rest
     r = _execute(data, Path(entry).name, **kw)
     # the rest of the container is placed next to the entry as on the mounted drive, whatever runs it
     r["warnings"] = [w for w in r.get("warnings") or [] if not w.startswith("Companion files are only used")]
     r["container"] = {"name": Path(name or "").name, "ran": entry, "why": why, "files": [n for n, _b in files]}
     r.setdefault("warnings", []).insert(0, f"{Path(name or '').name} opened as Explorer would show it: ran {entry} ({why}); "
-                                           f"the other {len(rest)} file(s) placed next to it. To run another one, extract "
+                                           f"the other {len(rest)} file(s) placed next to it, in their folders. To run another one, extract "
                                            "it in the case and run it on its own.")
     r.setdefault("log", []).insert(0, f"container {Path(name or '').name}: {len(files)} file(s), ran {entry}")
     return r
@@ -824,7 +842,7 @@ def _run_msi(sample: bytes, name: str, **kw) -> dict:
     sample2, name2, extra = msirun.job(a, p["props"])
     kw = dict(kw, arguments=extra.get("arguments", ""), export=extra.get("export", kw.get("export") or ""))
     if a["kind"] in ("exe", "dll"):              # the package's other files next to the program, as installed
-        kw["companions"] = list(kw.get("companions") or []) + [(n, b) for n, b in p["files"].items()
+        kw["companions"] = list(kw.get("companions") or []) + [(Path(n).name, b) for n, b in p["files"].items()
                                                                 if n.lower() != name2.lower() and b != a["blob"]]
     r = _execute(sample2, name2, **kw)
     r["msi"] = dict(base["msi"], ran=a["action"])
@@ -1028,7 +1046,7 @@ def _execute(sample: bytes, name: str = "sample", *, image: dict | None = None, 
         out["error"] = f"The image {tar.name} is missing or its SHA-256 no longer matches the manifest: create it again."
         return out
     log.append(f"image {tar.name} verified ({how}, SHA-256 {image['sha256'][:16]}…)")
-    companions = [(Path(n).name, b) for n, b in (companions or []) if b]
+    companions = [(rel_name(n), b) for n, b in (companions or []) if b]
     try:
         responses = clean_responses(responses)
     except ValueError as e:

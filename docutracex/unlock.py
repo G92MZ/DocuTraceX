@@ -613,7 +613,8 @@ def _iso_extract(path: Path, out_dir: Path, pw: str | None) -> list[dict[str, An
                 if len(entries) >= MAX_ENTRIES or total >= MAX_TOTAL:
                     break
                 full = (dirpath.rstrip("/") + "/" + fn)
-                clean = fn.split(";")[0]  # drop the ISO9660 ";1" version
+                # with its folder, like the other archives; without the ISO9660 ";1" version
+                clean = full.lstrip("/").split(";")[0]
                 import io
                 bio = io.BytesIO()
                 try:

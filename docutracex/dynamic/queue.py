@@ -222,7 +222,7 @@ def start(analysis_id: str, rel: str, timeout: int = runs.DEFAULT_TIMEOUT, arch:
             if not builtin_responses:
                 extra["builtin_responses"] = False
             if others:
-                extra["companions"] = [(_named(p, root, names), p.read_bytes()) for p in others]
+                extra["companions"] = [(Path(_named(p, root, names)).name, p.read_bytes()) for p in others]
             out = execute(target.read_bytes(), _named(target, root, names), timeout=timeout, arch=arch, cancel=cancel, **extra,
                           on_progress=lambda p: manager.set_step_detail(task, detail(p)))
         finally:

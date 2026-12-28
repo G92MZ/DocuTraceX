@@ -1,9 +1,17 @@
-## 1.495.1 — 2026-12-28 (#628)
+## 1.496.1 — 2026-12-28 (#628)
 
 **PowerShell sandbox: the addresses and paths are shown, not the names of their lists**
 
 - "Seen in the sandbox" listed "network" and "file_system" as indicators in every script. It now lists the addresses and the file paths that box-ps found, and nothing when there are none.
 - Cases already analysed show it after a Re-run.
+
+## 1.496.0 — 2026-12-28 (#627)
+
+**Dynamic: an ISO keeps its folders, and a UDF image is opened whatever its name**
+
+- The files of an ISO, ZIP or disk image are placed in their own sub-folders, so a program that opens `datos\factura.cfg` finds it.
+- An ISO shows each file with its folder, and Dynamic runs the file at the top before one hidden in a sub-folder.
+- A UDF-only disk image without the `.iso` or `.img` extension is opened too, instead of being run as shellcode.
 
 ## 1.495.0 — 2026-12-28 (#626)
 
