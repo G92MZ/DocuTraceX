@@ -83,8 +83,8 @@ class Settings:
 
     def node_executable(self) -> Path | None:
         """Portable Node.js under ``tools/node/`` (for box-js — WSH
-        emulation). ``DOCUTRACEX_NODE`` overrides the location; a Node on
-        PATH is a last resort (handled by the caller, not here)."""
+        emulation). ``DOCUTRACEX_NODE`` overrides the location; a Node
+        installed on the computer is never used."""
         env = os.environ.get("DOCUTRACEX_NODE")
         if env and Path(env).is_file():
             return Path(env)
@@ -128,11 +128,9 @@ class Settings:
         return None
 
     def java_executable(self) -> Path | None:
-        """A JVM to run CFR with: a portable one under ``tools/jre/`` if present,
-        else ``JAVA_HOME``/``java`` or ``java`` on PATH. ``DOCUTRACEX_JAVA``
-        overrides. Used only by the optional Java decompiler."""
-        import shutil
-
+        """The JVM that runs CFR: the portable one under ``tools/jre/``, downloaded
+        with it. A Java installed on the computer (``JAVA_HOME``, PATH) is never used;
+        ``DOCUTRACEX_JAVA`` overrides. Used only by the optional Java decompiler."""
         env = os.environ.get("DOCUTRACEX_JAVA")
         if env and Path(env).is_file():
             return Path(env)
@@ -140,13 +138,7 @@ class Settings:
                   self.tools_dir / "jre" / "bin" / "java"):
             if c.is_file():
                 return c
-        jh = os.environ.get("JAVA_HOME")
-        if jh:
-            for c in (Path(jh) / "bin" / "java.exe", Path(jh) / "bin" / "java"):
-                if c.is_file():
-                    return c
-        found = shutil.which("java")
-        return Path(found) if found else None
+        return None
 
     def cfr_jar(self) -> Path | None:
         """CFR decompiler jar under ``tools/cfr/`` (MIT, downloaded at setup).

@@ -823,14 +823,14 @@ def run_checks() -> dict[str, Any]:
         java = _sj.java_executable()
         ok = bool(cfr and java)
         detail = ("CFR + JVM present" if ok else
-                  "CFR jar missing" if not cfr else "no JVM found to run CFR")
+                  "CFR jar missing" if not cfr else "no Java runtime in tools/jre/ to run CFR")
         checks.append(Check(
             category="External tools",
             name="CFR (.class decompiler)",
             status="ok" if ok else "warn",
             detail=detail,
             remedy="" if ok else
-                   "press Retry (downloads cfr.jar and, if there is no Java, a portable JRE into tools/jre/); "
+                   "press Retry (downloads cfr.jar and the Java runtime that runs it into tools/); "
                    "without it .class is analysed from the constant pool, not decompiled",
             purpose="Decompiles .class back to Java source (jar/war and loose classes)",
             retry="cfr",

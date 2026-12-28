@@ -49,9 +49,11 @@ DocuTraceX is Apache-2.0 and ships no GPL code. GPL/LGPL tools (pcodedmp,
 peepdf-3, py7zr, box-ps and de4dot-cex — GPL-3.0 —, UPX, 7-Zip, Rizin / rz-ghidra, Unicorn) are installed into
 the portable at provisioning time or picked up from `tools/`, and invoked as
 separate processes, never shipped in this repository. PowerShell Core and Node
-are MIT. CFR runs on the host's Java or,
-when there is none, on a portable Eclipse Temurin 21 JRE (GPL-2.0 with the
-Classpath Exception) downloaded into `tools/jre/`. `python run.py` provisions
+are MIT. CFR runs on a portable Eclipse
+Temurin 21 JRE (GPL-2.0 with the Classpath Exception) downloaded into `tools/jre/`.
+**Programs installed on the computer are never used** as analysis tools (its Java, Node, 7-Zip, UPX…): only
+what is in `tools/`, or, for the tools that accept one, what you point to yourself with a `DOCUTRACEX_*` variable. What belongs to Windows itself is
+another matter: PowerShell to check signatures, WSL for Dynamic. `python run.py` provisions
 the optional runtimes on start when they are missing; a failed attempt is not
 repeated until the next update — press **Retry** in Diagnostics to try again.
 

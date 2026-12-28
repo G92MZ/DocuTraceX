@@ -1,3 +1,11 @@
+## 1.494.0 — 2026-12-28 (#625)
+
+**Programs installed on your computer are never used: Java comes with DocuTraceX too**
+
+- Java files are decompiled with a Java runtime of DocuTraceX's own, also when your computer has one. If it is missing, the next start downloads it once (about 45 MB) and Diagnostics → Tool versions shows it.
+- The emulation of JavaScript droppers (box-js) no longer falls back to a Node.js installed on your computer.
+- If the download fails, Java classes are still read, without decompiling them with CFR; press Retry on CFR in Diagnostics.
+
 ## 1.493.0 — 2026-12-28 (#624)
 
 **Programs protected with ent8 are recognised, also when its sections are renamed**

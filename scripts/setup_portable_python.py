@@ -796,8 +796,9 @@ def _cfr_ok() -> bool:
     return _cfr_jar_ok() and _java() is not None
 
 
-# Portable JRE (Eclipse Temurin 21, GPLv2 + Classpath Exception) for CFR, only
-# when the host has no JVM. Pinned release; each archive verified by SHA-256.
+# Portable JRE (Eclipse Temurin 21, GPLv2 + Classpath Exception) for CFR, whether
+# the computer has a Java of its own or not: that one is never used. Pinned
+# release; each archive verified by SHA-256.
 JRE_DIR = TOOLS / "jre"
 JRE_TAG, JRE_VER = "jdk-21.0.13.1+2", "21.0.13.1_2"
 JRE_OLDER = {("windows", "aarch64"): ("jdk-21.0.12+8", "21.0.12_8")}     # Temurin has not published the new one there
@@ -813,18 +814,11 @@ JRE_SHA256 = {
 
 
 def _java() -> Path | None:
-    """A JVM: tools/jre/, then JAVA_HOME, then java on PATH (like the app)."""
-    import os
+    """The JVM of tools/jre/, or None (like the app: one installed on the computer is not used)."""
     for c in (JRE_DIR / "bin" / "java.exe", JRE_DIR / "bin" / "java"):
         if c.is_file():
             return c
-    jh = os.environ.get("JAVA_HOME")
-    if jh:
-        for c in (Path(jh) / "bin" / "java.exe", Path(jh) / "bin" / "java"):
-            if c.is_file():
-                return c
-    found = shutil.which("java")
-    return Path(found) if found else None
+    return None
 
 
 def _jre_platform() -> tuple[str, str]:
@@ -845,7 +839,7 @@ def install_jre() -> bool:
     tag, ver = _jre_pin()
     sha = JRE_SHA256.get((osname, arch))
     if not sha:
-        print(f"[!] No portable JRE for {osname}/{arch}; install a Java runtime to decompile .class files.")
+        print(f"[!] No portable JRE for {osname}/{arch}: .class files are read without CFR.")
         return False
     ext = "zip" if osname == "windows" else "tar.gz"
     name = f"OpenJDK21U-jre_{'x64' if arch == 'x86_64' else 'aarch64'}_{osname}_hotspot_{ver}.{ext}"
@@ -887,7 +881,7 @@ def install_jre() -> bool:
 
 def install_cfr() -> bool:
     """CFR (MIT) Java decompiler jar into tools/cfr/ — optional. Just a download
-    (no build); run with any JVM on the host. Absent (or no JVM) → the Java
+    (no build), and the portable JRE that runs it. Absent (or no JRE) → the Java
     engine falls back to .class constant-pool mining."""
     if _cfr_ok():
         return True
@@ -904,7 +898,7 @@ def install_cfr() -> bool:
             print("[!] CFR download did not produce a jar.")
             return False
         print(f"[+] CFR at {CFR_DIR}")
-    if _java() is None and not install_jre():   # no JVM on the host → a portable one
+    if _java() is None and not install_jre():
         return False
     return _cfr_ok()
 
@@ -1999,7 +1993,7 @@ def provision(version: str = DEFAULT_VERSION, force: bool = False) -> None:
     _clear_mark("de4dot")
     install_boxps()      # PowerShell Core + box-ps (PowerShell sandbox)
     install_boxjs()      # box-js on the portable Node (JScript / WSH emulator)
-    install_cfr()        # CFR (.class decompiler jar; run with the host JVM)
+    install_cfr()        # CFR (.class decompiler jar; run with the JRE in tools/jre/)
     install_floss()      # Mandiant FLOSS, Python library (PE obfuscated strings)
     install_capa()       # Mandiant capa, Python library + rules (PE capabilities / ATT&CK)
     install_goresym()    # Mandiant GoReSym (Go metadata recovery; Go Malware Intelligence)

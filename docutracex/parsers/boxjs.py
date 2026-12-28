@@ -25,7 +25,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -47,11 +46,7 @@ _BOGUS = re.compile(r"^\s*__bogus_var_name__\s*=\s*\d+;\s*")   # box-js's prefix
 
 
 def _node() -> Path | None:
-    exe = settings.node_executable()
-    if exe:
-        return exe
-    p = shutil.which("node")
-    return Path(p) if p else None
+    return settings.node_executable()
 
 
 def _runner() -> Path | None:
