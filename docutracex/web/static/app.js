@@ -5592,7 +5592,8 @@ async function loadYaraRules() {
       body.innerHTML = "";
       return;
     }
-    summary.textContent = `${d.rule_count || 0} rules · ${d.file_count || 0} files · compiled ${d.compiled_utc || ""}`
+    const again = (d.repeated_files || []).length;
+    summary.textContent = `${d.rule_count || 0} rules · ${d.file_count || 0} files${again ? ` (${again} not loaded: their rules are all in others)` : ""} · compiled ${d.compiled_utc || ""}`
       + (d.stale ? " · rules changed, recompile" : "");
     summary.className = "status " + (d.stale ? "bad-text" : "ok-text");
     const errs = d.errors || [];
@@ -5815,7 +5816,7 @@ function setupYara() {
           if (!line) continue;
           let x; try { x = JSON.parse(line); } catch (_) { continue; }
           if (x.fatal) { status.textContent = x.fatal; prog.style.display = "none"; return; }
-          if (x.done) { status.textContent = `Compiled ${x.rule_count} rules from ${x.file_count} files · ${(x.errors || []).length} error(s)`; prog.value = 100; }
+          if (x.done) { status.textContent = `Compiled ${x.rule_count} rules from ${x.file_count} files · ${(x.errors || []).length} error(s)${x.repeated ? ` · ${x.repeated} file(s) not loaded: their rules are all in others` : ""}`; prog.value = 100; }
           else if (x.total > 0 && x.i) { prog.value = Math.round(x.i / x.total * 100); status.textContent = `Compiling ${x.i}/${x.total} · ${x.file || ""}`; }
         }
       }

@@ -10,7 +10,8 @@ Recompile (the compiled ruleset and a report are cached in the rule store) and
 a case is scanned only on demand. Every hit becomes a finding the analyst marks.
 
 Compilation is namespaced per source file, so a broken rule file is reported on
-its own without sinking the rest. yara-python (Apache-2.0) always runs on the
+its own without sinking the rest. A file whose rules are all in others already loaded
+(a copy, an index of ``include`` lines) is not loaded again. yara-python (Apache-2.0) always runs on the
 portable Python under ``tools/`` (where the analysis runs): when this module is
 used from another interpreter (the web app), compilation and listing are
 delegated to the portable, so rules are validated by the same YARA that scans.
@@ -186,6 +187,9 @@ def reset(scope: str = "compiled") -> dict[str, Any]:
     return {"scope": scope, "removed": removed}
 
 
+_SET_ASIDE = {"quarantine", "_quarantine"}          # folders of a registered one whose rules somebody put aside
+
+
 def _iter_rule_files(external_paths: list[str]) -> list[Path]:
     files: list[Path] = []
     if rules_dir().is_dir():
@@ -199,9 +203,84 @@ def _iter_rule_files(external_paths: list[str]) -> list[Path]:
         elif ep.is_dir():
             for p in sorted(ep.rglob("*")):
                 # rev: gmzpt
-                if p.is_file() and p.suffix.lower() in _RULE_EXT:
+                if p.suffix.lower() in _RULE_EXT and p.is_file() \
+                        and not _SET_ASIDE & {x.lower() for x in p.relative_to(ep).parts[:-1]}:
                     files.append(p)
     return files
+
+
+_COMMENT_LINES = re.compile(r"^[ \t]*(?:/\*.*?\*/[ \t]*$|//[^\n]*$)", re.MULTILINE | re.DOTALL)
+_INCLUDE = re.compile(r'^[ \t]*include[ \t]+"([^"\n]+)"[^\n]*$', re.MULTILINE)
+_IMPORT = re.compile(r'^[ \t]*import[ \t]+"[^"\n]+"[^\n]*$', re.MULTILINE)
+_RULE_HEAD = re.compile(r"^[ \t]*((?:(?:private|global)\s+)*)rule\s+(\w+)", re.MULTILINE)
+
+
+class _Rules:
+    """The rules of each file, read from their text, to tell a file that adds nothing to the ones already loaded.
+
+    Two rules are the same when their name and their text are, apart from line ends, indentation, blank lines and whole
+    lines of comment. Anything else, a comment beside a string included, makes them different: when in doubt, load it."""
+
+    def __init__(self) -> None:
+        self._own: dict[Path, tuple[frozenset[tuple[str, str]], bool, tuple[Path, ...]]] = {}
+        self._loaded: set[tuple[str, str]] = set()
+        self._files: list[frozenset[tuple[str, str]]] = []
+
+    def _read(self, path: Path) -> tuple[frozenset[tuple[str, str]], bool, tuple[Path, ...]]:
+        """(its own rules, any of them global, the files it includes)"""
+        if path not in self._own:
+            import hashlib
+            text = _COMMENT_LINES.sub("", path.read_text(encoding="utf-8", errors="replace").lstrip("\ufeff"))
+            includes = tuple((path.parent / i.replace("\\", "/")).resolve() for i in _INCLUDE.findall(text))
+            text = _IMPORT.sub("", _INCLUDE.sub("", text))
+            heads = list(_RULE_HEAD.finditer(text))
+            rules = set()
+            for h, nxt in zip(heads, [*heads[1:], None], strict=False):       # (an index has no rule)
+                body = text[h.start():nxt.start() if nxt else len(text)]
+                body = "\n".join(line for line in (x.strip() for x in body.splitlines()) if line)
+                rules.add((h[2], hashlib.sha256(body.encode("utf-8", "replace")).hexdigest()))
+            self._own[path] = (frozenset(rules), any("global" in h[1] for h in heads), includes)
+        return self._own[path]
+
+    def of(self, path: Path) -> tuple[frozenset[tuple[str, str]], bool]:
+        """(the rules of a file and of those it includes, any of them global)"""
+        todo, seen, rules, has_global = [path.resolve()], set(), set(), False
+        while todo:
+            p = todo.pop()
+            if p in seen:
+                continue
+            seen.add(p)
+            own, g, includes = self._read(p)
+            rules |= own
+            has_global |= g
+            todo += includes
+        return frozenset(rules), has_global
+
+    def only_includes(self, path: Path) -> bool:
+        try:
+            own, _g, includes = self._read(path.resolve())
+        except OSError:
+            return False
+        return bool(includes) and not own
+
+    def repeated(self, path: Path) -> bool:
+        """Every rule of the file is loaded already. A global rule decides over the others of its file, so a file with
+        one is only a repeated one when a single loaded file has them all."""
+        try:
+            rules, has_global = self.of(path)
+        except OSError:
+            return False
+        if not rules or not rules <= self._loaded:
+            return False
+        return not has_global or any(rules <= f for f in self._files)
+
+    def add(self, path: Path) -> None:
+        try:
+            rules, _g = self.of(path)
+        except OSError:
+            return
+        self._loaded |= rules
+        self._files.append(rules)
 
 
 # --- compilation + scanning --------------------------------------------------
@@ -329,15 +408,26 @@ def compile_stream():
     files = _iter_rule_files(cfg.get("external_paths", []))
     yield {"total": len(files)}
     ok_files: dict[str, str] = {}
+    of_file: dict[str, Any] = {}
     errors: list[dict[str, Any]] = []
-    for i, f in enumerate(files, 1):
+    repeated: list[str] = []
+    texts = _Rules()
+    # the indexes last: what they include is loaded from its own file, which is the one a hit then shows
+    for i, f in enumerate(sorted(files, key=texts.only_includes), 1):
         ns = _namespace(f)
         try:
-            yara.compile(filepath=str(f))  # validate individually first
+            if texts.repeated(f):
+                repeated.append(str(f))
+                yield {"i": i, "total": len(files), "file": f.name, "ok": len(ok_files), "errors": len(errors)}
+                continue
+            one = yara.compile(filepath=str(f))  # validate individually first
             base, k = ns, 1
             while ns in ok_files:
                 ns = f"{base}_{k}"; k += 1
             ok_files[ns] = str(f)
+            of_file[ns] = [{"name": r.identifier, "namespace": ns, "description": str(
+                (r.meta or {}).get("description") or (r.meta or {}).get("desc") or "")} for r in one]
+            texts.add(f)
         except Exception as exc:  # noqa: BLE001
             errors.append({"path": str(f), "error": str(exc)})
         yield {"i": i, "total": len(files), "file": f.name,
@@ -351,20 +441,17 @@ def compile_stream():
             tmp = _compiled_path().with_suffix(".yarc.tmp")      # swapped in whole: a scan running now keeps a valid file
             compiled.save(str(tmp))
             tmp.replace(_compiled_path())
-            for r in compiled:
-                meta = dict(getattr(r, "meta", {}) or {})
-                rules.append({"name": r.identifier, "namespace": getattr(r, "namespace", ""),
-                              "description": str(meta.get("description") or meta.get("desc") or "")})
+            rules = [r for ns in ok_files for r in of_file[ns]]
         except Exception as exc:  # noqa: BLE001
             errors.append({"path": "<combined>", "error": str(exc)})
     report = {
         "compiled_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "rule_count": len(rules), "file_count": len(files), "errors": errors,
+        "rule_count": len(rules), "file_count": len(files), "errors": errors, "repeated_files": repeated,
         "sources": [{"namespace": ns, "path": p} for ns, p in ok_files.items()],
         "snapshot": _sources_snapshot(), "rules": rules,
     }
     _report_path().write_text(json.dumps(report), encoding="utf-8")
-    yield {"done": True, "rule_count": len(rules), "file_count": len(files), "errors": errors}
+    yield {"done": True, "rule_count": len(rules), "file_count": len(files), "errors": errors, "repeated": len(repeated)}
 
 
 def recompile_in_background() -> None:
@@ -404,6 +491,20 @@ def list_rules() -> dict[str, Any]:
     return {**report, "compiled": True, "stale": stale, "sources_config": snap}
 
 
+def rule_files(report: dict[str, Any]) -> dict[str, str]:
+    """namespace → the file it was loaded from"""
+    return {s["namespace"]: s["path"] for s in report.get("sources") or [] if s.get("namespace")}
+
+
+def same_name(report: dict[str, Any]) -> list[dict[str, Any]]:
+    """The rule names loaded from more than one file, with those files; the most repeated first. After leaving out the
+    repeated files these are rules that share their name with a different text, or copies in files that have others too."""
+    files, by_name = rule_files(report), {}
+    for r in report.get("rules") or []:
+        by_name.setdefault(r["name"], []).append(files.get(r.get("namespace") or "", ""))
+    return sorted(({"name": n, "files": f} for n, f in by_name.items() if len(f) > 1), key=lambda x: (-len(x["files"]), x["name"]))
+
+
 def compile_rules() -> tuple[Any, dict[str, Any]]:
     """Load the compiled ruleset for scanning. Returns (compiled_or_None, report).
 
@@ -420,7 +521,7 @@ def compile_rules() -> tuple[Any, dict[str, Any]]:
     except Exception as exc:  # noqa: BLE001
         return None, {"available": True, "rule_count": 0, "errors": [],
                       "error": f"Compiled rules could not be loaded ({exc}); recompile them."}
-    meta = {k: v for k, v in report.items() if k not in ("rules", "snapshot")}
+    meta = {k: v for k, v in report.items() if k not in ("rules", "snapshot", "repeated_files")}
     return compiled, {"available": True, **meta}
 
 

@@ -1,3 +1,12 @@
+## 1.497.0 — 2026-12-28 (#631)
+
+**YARA: a rule that is in several files is loaded, and matches, once**
+
+- With the root of a big collection registered, the index, the copies and the cloned repositories were all loaded, and each rule matched three or four times. Files whose rules are all in others are now left out, and the card says how many.
+- Rules in a folder called `quarantine` or `_quarantine` are not read.
+- MCP: `list_yara_rules` gives the file of each rule, the compile errors only with the first page and, with `duplicates_only`, the names that are in more than one file.
+- The rules are compiled again on start; cases already scanned keep their matches until YARA is run on them again.
+
 ## 1.496.3 — 2026-12-28 (#630)
 
 **MCP: the case overview counts YARA objects right and names the right tool**

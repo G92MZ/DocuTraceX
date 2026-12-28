@@ -283,3 +283,96 @@ def test_yara_reaches_extracted_objects(client: TestClient, env: Path) -> None:
     ymod = client.get(f"/api/cases/{cid}/components").json()["modules"]["yara"]
     assert ymod["files_scanned"] >= 2
     assert [h["file"] for h in ymod["scanned"]] and all(h["file"] != "original" for h in ymod["scanned"])
+
+
+def _rules_tree(root: Path) -> Path:
+    """A collection as they come: loose rules, an index that includes them, the cloned repository, a quarantine."""
+    pe = 'rule PE_File\n{\n    strings:\n        $a = "MZ"\n    condition:\n        $a at 0\n}\n'
+    files = {
+        "rules/01_pe.yar": "/*\n  from a repository\n*/\n" + pe,
+        "rules/02_type.yar": 'import "pe"\nrule Type_A { condition: true }\n\n// another\nrule Type_B { condition: false }\n',
+        "rules/03_other.yar": 'rule PE_File { condition: uint16(0) == 0x5A4D }\n',           # same name, another rule
+        "rules/_quarantine/bad.yar": "rule Broken { condition: nope }\n",
+        "custom/type.yar": 'rule Type_A { condition: true }\nrule Type_B { condition: false }\n',
+        "temp/repo/PE.rule": pe.replace("\n", "\r\n").replace("    ", "\t"),
+        "index/repo.yar": 'include "../rules/01_pe.yar"\n',
+        "index.yar": '// everything\ninclude "./index/repo.yar"\ninclude "./rules/02_type.yar"\n',
+    }
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, newline="")
+    return root
+
+
+def test_a_collection_with_its_index_and_its_copies_is_loaded_once(client: TestClient, env: Path) -> None:
+    root = _rules_tree(env / "collection")
+    assert client.post("/api/yara/path", json={"path": str(root)}).json()["rule_files"] == 7      # not the quarantine
+    done = _compile(client)
+    assert done["errors"] == [] and done["rule_count"] == 4 and done["repeated"] == 4
+    got = client.get("/api/yara").json()
+    left = sorted(Path(p).relative_to(root).as_posix() for p in got["repeated_files"])
+    assert left == ["index.yar", "index/repo.yar", "rules/02_type.yar", "temp/repo/PE.rule"]
+    compiled, _report = yara_engine.compile_rules()
+    f = env / "x.exe"
+    f.write_bytes(b"MZ" + bytes(64))
+    hits = yara_engine.scan_path(compiled, f, set())
+    assert sorted(m["rule"] for m in hits) == ["PE_File", "PE_File", "Type_A"]                     # two different PE_File
+    assert {m["namespace"] for m in hits} == {"01_pe", "03_other", "type"}
+
+
+@pytest.mark.parametrize("second, again", [
+    ('rule A { strings: $u = "http://a.example/1" condition: $u }', True),
+    ('rule A { strings: $u = "http://a.example/2" condition: $u }', False),
+    ('rule A { strings: $u = "http://a.example/1" // c\n condition: $u }', False),
+    ('private rule A { strings: $u = "http://a.example/1" condition: $u }', False),
+    ('rule A { strings: $u = "http://a.example/1" condition: $u }\nrule B { condition: true }', False),
+])
+def test_only_the_same_rule_is_a_repeated_one(tmp_path: Path, second: str, again: bool) -> None:
+    a, b = tmp_path / "a.yar", tmp_path / "b.yar"
+    a.write_text('rule A { strings: $u = "http://a.example/1" condition: $u }')
+    b.write_text(second)
+    r = yara_engine._Rules()
+    r.add(a)
+    assert r.repeated(b) is again
+
+
+def test_a_global_rule_keeps_its_file(tmp_path: Path) -> None:
+    """It decides over the rules of its own file: the same rules, apart in others, are not the same thing."""
+    for name, text in (("g", "global rule G { condition: filesize < 10 }"), ("a", "rule A { condition: true }"),
+                       ("both", "global rule G { condition: filesize < 10 }\nrule A { condition: true }"),
+                       ("copy", "global rule G { condition: filesize < 10 }\nrule A { condition: true }")):
+        (tmp_path / f"{name}.yar").write_text(text)
+    r = yara_engine._Rules()
+    r.add(tmp_path / "g.yar")
+    r.add(tmp_path / "a.yar")
+    assert not r.repeated(tmp_path / "both.yar")
+    r.add(tmp_path / "both.yar")
+    assert r.repeated(tmp_path / "copy.yar")
+
+
+def test_an_index_is_loaded_when_what_it_includes_does_not_compile_alone(client: TestClient, env: Path) -> None:
+    d = env / "needs"
+    d.mkdir()
+    (d / "a.yar").write_text("private rule Base { condition: true }")
+    (d / "b.yar").write_text("rule Uses { condition: Base }")
+    (d / "index.yar").write_text('include "a.yar"\ninclude "b.yar"\n')
+    client.post("/api/yara/path", json={"path": str(d)})
+    _compile(client)
+    assert "Uses" in {r["name"] for r in client.get("/api/yara").json()["rules"]}
+
+
+def test_the_mcp_lists_the_file_of_each_rule_and_the_repeated_names(client: TestClient, env: Path) -> None:
+    from docutracex import ai_tools
+    client.post("/api/yara/path", json={"path": str(_rules_tree(env / "collection"))})
+    (env / "collection/rules/bad.yar").write_text("rule Broken { condition: nope }")
+    _compile(client)
+    with ai_tools.paged():
+        r = ai_tools.list_yara_rules()
+        assert {Path(x["rule_file"]).name for x in r["rules"] if x["name"] == "PE_File"} == {"01_pe.yar", "03_other.yar"}
+        assert all(x["namespace"] and x["rule_file"] for x in r["rules"])
+        assert len(r["compile_errors"]) == r["compile_error_count"] == 1 and r["repeated_files_not_loaded"] == 4
+        later = ai_tools.list_yara_rules(offset=2)
+        assert "compile_errors" not in later and later["compile_error_count"] == 1 and later["returned"] == r["total"] - 2
+        d = ai_tools.list_yara_rules(duplicates_only=True)
+    assert d["names_in_several_files"] == d["total"] == 1 and "rules" not in d
+    assert d["duplicates"][0]["name"] == "PE_File" and len(d["duplicates"][0]["files"]) == 2
