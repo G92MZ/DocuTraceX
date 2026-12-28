@@ -15,8 +15,8 @@ analysis. The original stays untouched; it keeps only the encryption findings.
 * ZIP (ZipCrypto and WinZip AES: pyzipper, stdlib fallback) and 7z (py7zr):
   entries extracted with bounds against archive bombs.
 * RAR (RAR4 and RAR5, also with encrypted headers): the 7-Zip command line (``7z``),
-  the same bounds; 7-Zip is looked up in tools/7zip/, ``DOCUTRACEX_7Z``, the PATH
-  and its usual install folders (see ``parsers.unpack.sevenzip_exe``).
+  the same bounds; 7-Zip is the one in tools/7zip/, never one installed on
+  the computer (see ``parsers.unpack.sevenzip_exe``).
 
 Nothing is brute-forced: only the candidates above are tried.
 """
@@ -884,7 +884,7 @@ def extract_msi(path: Path, out_dir: Path, location: str = "document",
         rec["findings"].append(_finding(
             "msi_not_extracted", "medium",
             f"MSI '{name or path.name}' was not extracted: 7-Zip is unavailable "
-            "(tools/7zip/, DOCUTRACEX_7Z or PATH; Retry on 7-Zip in Diagnostics downloads it). MSI static metadata analysis was retained.",
+            "(tools/7zip/; Retry on 7-Zip in Diagnostics downloads it). MSI static metadata analysis was retained.",
             location))
         return rec
     if listing.get("timed_out"):
@@ -1010,7 +1010,7 @@ def _extract_with(path: Path, out_dir: Path, tries: list[dict[str, str]], det: d
                 rec["findings"].append(_finding(
                     "archive_not_extracted", "medium",
                     f"{archive_label(det['kind'], 'Archive')} '{name or path.name}' was not extracted: 7-Zip was not found "
-                    "(tools/7zip/, DOCUTRACEX_7Z or a 7-Zip install; Retry on 7-Zip in Diagnostics downloads it) — its content was not analysed.",
+                    "(tools/7zip/; Retry on 7-Zip in Diagnostics downloads it) — its content was not analysed.",
                     location))
             return rec
         except Exception as exc:  # noqa: BLE001  (wrong password, corrupt, bomb)

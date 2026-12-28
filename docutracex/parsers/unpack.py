@@ -116,36 +116,7 @@ def _first_file(env: str, *cands: Path) -> Path | None:
     return None
 
 
-# Where an analyst box (FLARE-VM via Chocolatey, REMnux, a package manager) already has these tools.
-# Order of lookup for every tool: its DOCUTRACEX_* variable → tools/<tool>/ → the PATH → these folders.
-def _install_dirs() -> list[Path]:
-    out: list[Path] = []
-    for v in ("ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"):
-        if os.environ.get(v):
-            out.append(Path(os.environ[v]))
-    if os.environ.get("ChocolateyInstall"):
-        out.append(Path(os.environ["ChocolateyInstall"]) / "bin")
-    out += [Path("C:/ProgramData/chocolatey/bin"), Path("C:/Tools"), Path("/usr/bin"), Path("/usr/local/bin"),
-            Path("/opt/homebrew/bin")]
-    return out
-
-
-def _system_tool(names: tuple[str, ...], subdirs: tuple[str, ...] = ()) -> Path | None:
-    """An installed copy of a tool: on the PATH, else ``<install dir>/<subdir>/<name>``."""
-    for n in names:
-        hit = shutil.which(n)
-        if hit:
-            return Path(hit)
-    for base in _install_dirs():
-        for sub in ("", *subdirs):
-            for n in names:
-                p = base / sub / n if sub else base / n
-                if p.is_file():
-                    return p
-    return None
-
-
-def _tool(env: str, bundled: tuple[Path, ...], names: tuple[str, ...], subdirs: tuple[str, ...] = ()) -> Path | None:
+def _tool(*bundled: Path) -> Path | None:
     """Resolve unpacker binaries exclusively from the application's tools/ directory.
 
     Environment overrides, PATH and system-wide installation folders are deliberately
@@ -163,26 +134,23 @@ def _tool(env: str, bundled: tuple[Path, ...], names: tuple[str, ...], subdirs: 
 
 def die_exe() -> Path | None:
     t = _tools_dir() / "die"
-    return _tool("DOCUTRACEX_DIEC", (t / "diec.exe", t / "die" / "diec.exe", t / "diec"),
-                 ("diec.exe", "diec"), ("die", "Detect It Easy", "DIE"))
+    return _tool(t / "diec.exe", t / "die" / "diec.exe", t / "diec")
 
 
 def upx_exe() -> Path | None:
     t = _tools_dir() / "upx"
-    return _tool("DOCUTRACEX_UPX", (t / "upx.exe", t / "upx"), ("upx.exe", "upx"), ("upx", "UPX"))
+    return _tool(t / "upx.exe", t / "upx")
 
 
 def innoextract_exe() -> Path | None:
     t = _tools_dir() / "innoextract"
-    return _tool("DOCUTRACEX_INNOEXTRACT", (t / "innoextract.exe", t / "innoextract"),
-                 ("innoextract.exe", "innoextract"), ("innoextract",))
+    return _tool(t / "innoextract.exe", t / "innoextract")
 
 
 def sevenzip_exe() -> Path | None:
-    """7-Zip's CLI. Needed for SFX archives and RAR (FLARE-VM: C:\\Program Files\\7-Zip\\7z.exe)."""
+    """7-Zip's CLI (tools/7zip/). Needed for SFX archives and RAR."""
     t = _tools_dir() / "7zip"
-    return _tool("DOCUTRACEX_7Z", (t / "7z.exe", t / "7z", t / "7zz"),
-                 ("7z.exe", "7z", "7zz", "7za"), ("7-Zip",))
+    return _tool(t / "7z.exe", t / "7z", t / "7zz")
 
 
 def _portable() -> Path | None:
