@@ -46,8 +46,9 @@ SAYS = {"virtualizer": "its code runs inside a virtual machine of the protector"
 
 
 def _structural(data: bytes) -> list[dict[str, str]]:
-    """Native code virtualisers found by the layout and code of the PE, not by a name (VMProtect 3.x gives its
-    section a random one): the PE analysis's protection check, so both tabs say the same. A virtualised PE is
+    """ent8 (by name, signature or layout) and native code virtualisers found by the layout and code of the PE, not by
+    a name (VMProtect 3.x gives its section a random one): the PE analysis's protection check, so both tabs say the
+    same. A virtualised PE is
     ``partial`` when only some of its functions are: its strings and imports are still readable."""
     if data[:2] != b"MZ":
         return []
@@ -56,6 +57,10 @@ def _structural(data: bytes) -> list[dict[str, str]]:
 
         from ..parsers import codeobf, unpack
         pe = pefile.PE(data=data, fast_load=True)
+        e8 = unpack.ent8(pe)
+        if e8:                                  # the whole program is encrypted: nothing else to look at
+            return [{"name": e8["label"], "kind": "protector",
+                     "evidence": e8["evidence"] + "; part of its functions run in its own virtual machine"}]
         found = [x for x in unpack.code_protection(pe) if x["kind"] == "virtualiser"]
         if not found:
             found = [{"label": t["label"], "evidence": t["detail"], "functions": t["functions"], "whole": False}

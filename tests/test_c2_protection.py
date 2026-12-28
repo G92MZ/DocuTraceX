@@ -62,3 +62,10 @@ def test_virtualisers_found_by_layout_not_by_name() -> None:
     cv = protection.detect(exes["sample_codevirtualizer_layout.exe"])
     assert cv and cv[0]["name"].startswith("Oreans CodeVirtualizer")
     assert protection.detect(exes["sample_enigma_protector_layout.exe"]) == []   # not a virtualiser: untouched
+
+
+def test_ent8_explains_why_there_is_no_configuration() -> None:
+    for named, name in ((True, "ent8"), (False, "ent8 (by its layout)")):
+        (hit,) = protection.detect(ms.ent8_layout_exe(named=named))
+        assert hit["name"] == name and hit["kind"] == "protector" and "virtual machine" in hit["evidence"]
+        assert f"protected with {name}" in protection.note([hit]) and "cannot be read statically" in protection.note([hit])

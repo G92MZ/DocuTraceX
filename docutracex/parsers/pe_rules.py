@@ -121,7 +121,8 @@ _PACKERS = {"upx": "UPX", ".aspack": "ASPack", ".adata": "ASPack", "aspack": "AS
             ".rlpack": "RLPack", ".yp": "Y0da Protector", ".y0da": "Y0da Protector", ".perplex": "Perplex", ".svkp": "SVKP",
             ".wwpack": "WWPack", "wwp32": "WWPack", ".neolit": "NeoLite", ".boom": "The Boomerang", ".ccg": "CCG", "kkrunchy": "kkrunchy",
             ".sforce": "StarForce", ".spack": "Simple Pack", ".taz": "PESpin", ".tsuarch": "TSULoader", ".charmve": "PIN tool",
-            ".obsidium": "Obsidium", ".arch": "Alienyze", ".alien": "Alienyze", ".dyamar": "DYAMAR", ".netshrink": ".netshrink"}
+            ".obsidium": "Obsidium", ".arch": "Alienyze", ".alien": "Alienyze", ".dyamar": "DYAMAR", ".netshrink": ".netshrink",
+            ".ent8": "ent8"}
 
 
 def packer_of(section: str) -> str | None:

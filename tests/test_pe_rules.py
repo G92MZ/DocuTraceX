@@ -40,6 +40,7 @@ def test_an_ordinary_program_allows_nothing_serious() -> None:
 
 def test_section_names_of_packers() -> None:
     assert pe_rules.packer_of("UPX0") == "UPX" and pe_rules.packer_of(".vmp1") == "VMProtect"
+    assert pe_rules.packer_of(".ent83") == "ent8" and pe_rules.packer_of(".ent8x") is None
     assert pe_rules.packer_of(".mewstuff") is None and pe_rules.packer_of(".text") is None
 
 
