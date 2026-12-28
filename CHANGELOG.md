@@ -1,3 +1,10 @@
+## 1.495.1 — 2026-12-28 (#627)
+
+**PowerShell sandbox: the addresses and paths are shown, not the names of their lists**
+
+- "Seen in the sandbox" listed "network" and "file_system" as indicators in every script. It now lists the addresses and the file paths that box-ps found, and nothing when there are none.
+- Cases already analysed show it after a Re-run.
+
 ## 1.495.0 — 2026-12-28 (#626)
 
 **Admins can delete a case from the Cases tab**
