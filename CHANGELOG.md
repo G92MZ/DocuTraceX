@@ -1,3 +1,11 @@
+## 1.498.0 — 2026-12-28 (#632)
+
+**Programs protected with ent8 are opened without running them**
+
+- The code, the strings and the hidden Windows functions of the program come out in clear, in 64 and 32 bits. The result is analysed in Nested, with its own strings, imports, capa, FLOSS and Code.
+- The *Packer / unpack* tab lists the strings and the functions that were hidden.
+- The functions that ent8 runs in its own virtual machine stay closed: Dynamic is still the way to see them. When a file cannot be opened, it says why and is reported as before.
+
 ## 1.497.0 — 2026-12-28 (#631)
 
 **YARA: a rule that is in several files is loaded, and matches, once**

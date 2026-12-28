@@ -20,9 +20,10 @@ analysed.
       payload read by DocuTraceX itself: every layout, the one of Nuitka 4 too, zstd, CRC32, archive mode),
       AutoIt, Enigma Virtual Box (its virtual files read by DocuTraceX itself, aPLib and the
       older layout included, and the packed program restored without its .enigma sections;
-      evbunpack, when present, is compared)…; protectors such as Themida, VMProtect, ent8
-      (also with its sections renamed) or .NET virtualisers are named, with why their content cannot be
-      read statically.
+      evbunpack, when present, is compared), ent8 (told also with its sections renamed; its code,
+      strings and hidden imports are decrypted by DocuTraceX itself without running anything, x64 and x86,
+      and only the functions of its virtual machine stay closed)…; protectors such as Themida, VMProtect
+      or .NET virtualisers are named, with why their content cannot be read statically.
     - **Debloat**: padded binaries (hundreds of MB of zeros to evade scanners) are shrunk to
       their real size and analysed.
     - **FLOSS** strings (static, stack, decoded) and **capa** capabilities with ATT&CK. The

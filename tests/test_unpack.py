@@ -386,6 +386,67 @@ def test_ent8_by_name_signature_and_layout() -> None:
         assert unpack.ent8(pefile.PE(data=data, fast_load=True)) is None, name
 
 
+def test_ent8_is_opened_without_running_it(tmp_path) -> None:  # noqa: ANN001
+    """The program inside comes out with its strings, its real imports and its code, in every variant of the format;
+    the result is no longer taken for a protected file, and a damaged one gives a reason, never an exception."""
+    import random
+    import sys as _s
+    from pathlib import Path as _P
+
+    import pefile
+
+    from docutracex.parsers import ent8
+    _s.path.insert(0, str(_P(__file__).resolve().parents[1] / "scripts"))
+    import make_samples as ms
+    variants = [{"mode": 0}, {"mode": 1, "pad": 0xCC}, {"mode": 2}, {"stored": True}, {"named": False}, {"bits": 32}, {"bits": 32, "named": False}]
+    for kw in variants:
+        data = ms.ent8_packed_exe(**kw)
+        src = tmp_path / "factura.exe"
+        src.write_bytes(data)
+        out = tmp_path / f"out{variants.index(kw)}"
+        rec = unpack.process(src, data, pefile.PE(data=data, fast_load=True), out, use_die=False)
+        assert rec["status"] == "unpacked" and rec["family"] == "ent8" and not rec["no_static"], (kw, rec)
+        (f,) = [x for x in rec["findings"] if x["rule"] == "pe_protector"]
+        assert f["severity"] == "high" and "opened without running it" in f["detail"] and "WriteProcessMemory" in f["evidence"]
+        assert [x["rule"] for x in rec["findings"]].count("pe_unpacked") == 1
+        texts = rec["ent8"]["strings"]
+        assert len(texts) == rec["ent8"]["strings_total"] == 10
+        assert {"http://cdn-update.example.net/factura-2026-0187.bin", "Contoso Billing", "192.0.2.187", "id=%s&host=%s"} <= set(texts), texts
+        ((path, name),) = rec["_files"]
+        assert name == "factura.unpacked.exe"
+        new = _P(path).read_bytes()
+        pe = pefile.PE(data=new)
+        names = [i.name.decode() for e in pe.DIRECTORY_ENTRY_IMPORT for i in e.imports]
+        assert names == ["CreateToolhelp32Snapshot", "WriteProcessMemory", "IsDebuggerPresent", "ExitProcess"], (kw, names)
+        assert b"texto en claro dentro del tramo cifrado" in new and b"\x90" * 40 + b"\xc3" in new, kw
+        assert unpack.ent8(pe) is None and pe.OPTIONAL_HEADER.SizeOfImage % 0x1000 == 0
+        if kw.get("bits") != 32:
+            assert pe.OPTIONAL_HEADER.AddressOfEntryPoint == pe.sections[-1].VirtualAddress + 0x3000
+
+    # payload after the last section stays; the noise of the layout samples has nothing inside: said, not guessed
+    data = ms.ent8_packed_exe() + b"PAYLOAD" * 9
+    assert ent8.unpack(data, pefile.PE(data=data, fast_load=True))["data"].endswith(b"PAYLOAD" * 9)
+    data = ms.ent8_layout_exe()
+    (tmp_path / "n.exe").write_bytes(data)
+    rec = unpack.process(tmp_path / "n.exe", data, pefile.PE(data=data, fast_load=True), tmp_path / "n", use_die=False)
+    assert rec["status"] == "no_static" and "could not open it" in rec["detail"] and "_files" not in rec, rec
+
+    rnd = random.Random(8)
+    for bits in (64, 32):
+        good = ms.ent8_packed_exe(bits=bits)
+        for i in range(60):
+            bad = bytearray(good)
+            for _ in range(1 + i % 6):
+                at = rnd.choice((rnd.randrange(0x1000, len(bad)), 0x7100 + rnd.randrange(0x300), 0x4000 + rnd.randrange(0x1000)))
+                bad[at] ^= 1 << rnd.randrange(8)
+            if i % 10 == 0:
+                del bad[rnd.randrange(0x7000, len(bad)):]
+            try:
+                ent8.unpack(bytes(bad), pefile.PE(data=bytes(bad), fast_load=True))
+            except (ent8.Unreadable, pefile.PEFormatError):
+                pass
+
+
 def test_compiler_level_obfuscation_from_the_code_shape() -> None:
     """No section of their own: flattening + opaque predicates (OLLVM), a bytecode interpreter in the program
     (xVMP) and a binary rewritten after linking (binprotect) are told by the code; clean code shows nothing."""

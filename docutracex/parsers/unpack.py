@@ -39,6 +39,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import time
 import zlib
 from pathlib import Path
 from typing import Any
@@ -60,6 +61,7 @@ FAMILIES: dict[str, str] = {
     "nuitka": "Nuitka onefile",
     "evb": "Enigma Virtual Box",
     "enigma": "Enigma Protector",
+    "ent8": "ent8",
     "autoit": "AutoIt (compiled script)",
     "ahk": "AutoHotkey (compiled script, Ahk2Exe)",
     "inno": "Inno Setup",
@@ -334,7 +336,7 @@ def ent8(pe: Any | None) -> dict[str, Any] | None:
     """ent8 (github.com/x86byte/ent8): {label, by (name | signature | layout), evidence} or None.
 
     It adds three sections, .ent80 to .ent89, which anyone can rename afterwards, and signs the DOS stub. When both
-    are gone its layout still tells, the same in its three profiles (light, balanced, max)."""
+    are gone its layout still tells, the same in its three profiles (light, balanced, max). parsers/ent8.py opens it."""
     if pe is None:
         return None
     try:
@@ -1189,6 +1191,54 @@ def _emulate_enigma(path: Path, pe: Any, out_dir: Path, rec: dict[str, Any]) -> 
     _add_findings(rec)
 
 
+def _open_ent8(path: Path, blob: bytes, pe: Any, out_dir: Path, rec: dict[str, Any], found: dict[str, Any]) -> None:
+    """ent8, opened by reading (parsers/ent8.py): the program with its code, strings and imports in clear joins the
+    record as an unpacked file, analysed in Nested. When it cannot be opened the file stays no_static, with the reason."""
+    from . import ent8 as e8
+    t0 = time.perf_counter()
+    res: dict[str, Any] = {"tool": "DocuTraceX ent8 reader", "family": "ent8"}
+    rec["attempts"] = [res]
+    try:
+        got = e8.unpack(blob, pe)
+    except Exception as exc:  # noqa: BLE001  (never let the reader break the analysis)
+        if not isinstance(exc, e8.Unreadable):
+            log.warning("ent8 reader failed on %s: %s", path.name, exc)
+        res.update(status="error", detail=str(exc)[:300], duration_s=round(time.perf_counter() - t0, 3))
+        why = f" · its reader could not open it: {res['detail']}"
+        rec["detail"] += why
+        next(x for x in rec["findings"] if x["rule"] == "pe_protector")["detail"] += why
+        return
+    sub = out_dir / "ent8"
+    sub.mkdir(parents=True, exist_ok=True)
+    name = path.stem + ".unpacked" + (path.suffix or ".exe")
+    (sub / name).write_bytes(got["data"])
+    texts = [t for _, t in got["strings"]]
+    bits = [f"{len(texts)} string(s) decrypted", f"{len(got['imports'])} hidden import(s) named", f"{got['functions']} rewritten function(s) found"]
+    if got["hidden"] > len(got["imports"]):
+        bits.append(f"{got['hidden'] - len(got['imports'])} import(s) without a name")
+    if got["missing"]:
+        bits.append(f"{got['missing']} table row(s) left closed")
+    detail = f"code decrypted, {', '.join(bits)}"
+    res.update(status="ok", detail=detail, duration_s=round(time.perf_counter() - t0, 3))
+
+    def shown(b: bytes) -> str:
+        wide = len(b) > 3 and not any(b[1::2])
+        return b.decode("utf-16-le" if wide else "latin-1", "replace").rstrip("\0")
+    rec["ent8"] = {"strings": [shown(t)[:300] for t in texts[:500]], "strings_total": len(texts), "imports": got["imports"],
+                   "functions": got["functions"], "entry": got["entry"], "bits": got["bits"]}
+    rec.update(status="unpacked", family="ent8", tool=res["tool"], detail=f"{found['label']}: {detail}", duration_s=res["duration_s"],
+               detected=[{"family": "ent8", "label": found["label"], "by": found["by"], "evidence": found["evidence"]}], no_static=[])
+    rec["files"] = [{"name": name, "size": len(got["data"])}]
+    rec["files_total"], rec["_files"] = 1, [(str(sub / name), name)]
+    f = next(x for x in rec["findings"] if x["rule"] == "pe_protector")
+    f["detail"] = ("protected with ent8, which encrypts the whole program, its strings and its sensitive imports: opened without running "
+                   f"it ({detail}); the functions it runs in its own virtual machine stay closed, and are seen in Dynamic. The result is "
+                   "to be read, it does not run, and still has ent8's loader: anti-debugging tricks found in it can be the protector's · T1027.002")
+    if got["imports"]:
+        f["evidence"] += "\nhidden imports: " + ", ".join(x["name"] for x in got["imports"][:60])
+    _add_findings(rec)
+
+
 def process(path: Path, blob: bytes, pe: Any | None, out_dir: Path | None,
             use_die: bool = True) -> dict[str, Any]:
     """Detect the packer/installer of a PE and, with ``out_dir``, unpack it.
@@ -1277,7 +1327,9 @@ def process(path: Path, blob: bytes, pe: Any | None, out_dir: Path | None,
                 "detail": rec["detail"] + how + " (FLOSS/capa skipped: they would only see the stub)"
                           " · T1027.002",
                 "location": "unpack", "evidence": e8["evidence"] if e8 else ", ".join(rec["no_static"])})
-            if out_dir is not None and "Enigma Protector" in rec["no_static"]:
+            if e8 and out_dir is not None:
+                _open_ent8(path, blob, pe, out_dir, rec, e8)
+            elif out_dir is not None and "Enigma Protector" in rec["no_static"]:
                 _emulate_enigma(path, pe, out_dir, rec)
         return rec
     rec["status"] = "detected"
