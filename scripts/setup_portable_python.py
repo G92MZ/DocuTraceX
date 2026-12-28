@@ -1000,14 +1000,14 @@ def install_goresym() -> bool:
 # "kuna-latest" (Diagnostics → Update) takes the newest release and checks it against the SHA-256 GitHub
 # publishes for the asset.
 KUNA_DIR = TOOLS / "kuna"
-KUNA_VERSION = "1.1024"
+KUNA_VERSION = "1.1025"
 KUNA_REPO = "Noelo-Lab/kuna"
 KUNA_ASSETS = {      # (platform name in the asset, archive, SHA-256 of the pinned release)
-    ("windows", "x86_64"): ("windows-x86_64", "zip", "f089b7fe6689322c5dda1a435766af0d6787292cce4517eec7cd3b0c77208efe"),
-    ("linux", "x86_64"): ("linux-x86_64", "tar.gz", "4969ca7510bb4acbb359bd9fa9a3d09d6ec436e892f8547c4844bf090e4fe987"),
-    ("linux", "aarch64"): ("linux-arm64", "tar.gz", "8ea2e2cf07951ea8a4f62faad243caae5c17c2747b40cb16b67148a047fa58a7"),
-    ("darwin", "aarch64"): ("macos-arm64", "tar.gz", "85a8b5ffbcf9f32d30c61abccdf2e7165f9216a767e60ba747a134ae682ea867"),
-    ("darwin", "x86_64"): ("macos-x86_64", "tar.gz", "3fb64e9d733201e02ce3be756aa54ed3016a2e6eebd9a5d273e369eabf169167"),
+    ("windows", "x86_64"): ("windows-x86_64", "zip", "9155a4844bc3e989119acc3c864064402062908fdeb16936fe192aacb6ecd69f"),
+    ("linux", "x86_64"): ("linux-x86_64", "tar.gz", "675a08ef7685e11a64b2765858fca5949915c0b686660afc63e8f109e0b3dde0"),
+    ("linux", "aarch64"): ("linux-arm64", "tar.gz", "584742a3d594317c5c2b10197221856eddfddbc3d4b9030223d0ec4dd6c855b5"),
+    ("darwin", "aarch64"): ("macos-arm64", "tar.gz", "e222b461ba9e31381cba21a53720ac00653a074ac5503b9bd214f1a8e4b60aa9"),
+    ("darwin", "x86_64"): ("macos-x86_64", "tar.gz", "d8ea74a88b732b60c129d7205130eb67da4fd79d08cf0752fc7a3c83f42553ac"),
 }
 
 

@@ -1,3 +1,10 @@
+## 1.498.2 — 2026-12-28 (#634)
+
+**Kuna 1.1025 for new installs**
+
+- It finds a few more functions around the start of 32-bit programs, and no longer says that a function takes no arguments when it could not tell (`KUNA_ANY_ARGS`).
+- If you have an older one, Diagnostics offers it as before.
+
 ## 1.498.1 — 2026-12-28 (#633)
 
 **ent8: strings and functions that stayed closed in some files**
