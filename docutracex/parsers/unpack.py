@@ -323,7 +323,7 @@ def no_static_hits(pe: Any | None, blob: bytes = b"") -> list[str]:
     if "Enigma Protector" not in out and _enigma_protector(pe, blob):
         out.append("Enigma Protector")
     e8 = ent8(pe)
-    if e8:
+    if e8 and not e8.get("clear"):
         out.append(e8["label"])
     return out
 
@@ -333,19 +333,25 @@ _ENT8_SIGNATURE = b"Protected by ent8"       # in the DOS stub, part of the key:
 
 
 def ent8(pe: Any | None) -> dict[str, Any] | None:
-    """ent8 (github.com/x86byte/ent8): {label, by (name | signature | layout), evidence} or None.
+    """ent8 (github.com/x86byte/ent8): {label, by (name | signature | layout), evidence} or None. ``clear``: a kernel
+    driver, which it does not encrypt: its functions are moved and rewritten, its strings and imports stay.
 
     It adds three sections, .ent80 to .ent89, which anyone can rename afterwards, and signs the DOS stub. When both
     are gone its layout still tells, the same in its three profiles (light, balanced, max). parsers/ent8.py opens it."""
     if pe is None:
         return None
+    clear: dict[str, Any] = {}
     try:
+        from .pe_rules import entropy
+        code = next((s for s in pe.sections if s.Characteristics & 0x20000000), None)
+        if pe.OPTIONAL_HEADER.Subsystem == 1 and code is not None and entropy(code.get_data()[:1 << 20]) < 7:
+            clear = {"clear": True}
         named = [s.Name.rstrip(b"\0").decode("latin-1") for s in pe.sections if _ENT8_SECTION.fullmatch(s.Name.rstrip(b"\0"))]
         if named:
-            return {"label": "ent8", "by": "name", "evidence": "sections " + ", ".join(named)}
+            return {"label": "ent8", "by": "name", "evidence": "sections " + ", ".join(named), **clear}
         if _ENT8_SIGNATURE in bytes(pe.__data__[0x40:min(pe.DOS_HEADER.e_lfanew, 0x1000)]):
             return {"label": "ent8", "by": "signature",
-                    "evidence": f"'{_ENT8_SIGNATURE.decode()}' in the DOS stub (its sections are renamed)"}
+                    "evidence": f"'{_ENT8_SIGNATURE.decode()}' in the DOS stub (its sections are renamed)", **clear}
         found = _ent8_layout(pe)
     except Exception:  # noqa: BLE001  (a damaged header)
         return None
@@ -570,6 +576,11 @@ def code_protection(pe: Any | None) -> list[dict[str, Any]]:
     names = {s.Name.rstrip(b"\x00").decode("latin-1", "replace").lower(): s for s in secs}
     text = names.get(".text")
     own = _pdata_in(pe, text) if text is not None else 0
+    e8 = ent8(pe)
+    if e8 and e8.get("clear"):
+        out.append({"label": "ent8", "kind": "obfuscator", "section": "", "functions": _pdata_in(pe, secs[-1]), "whole": False,
+                    "evidence": e8["evidence"] + "; a kernel driver, which ent8 does not encrypt: its functions are moved to the last "
+                                "section, rewritten, and some may run in its virtual machine"})
     for s in secs:
         raw = s.Name.rstrip(b"\x00").decode("latin-1", "replace")
         n = raw.lower()
@@ -1320,6 +1331,7 @@ def process(path: Path, blob: bytes, pe: Any | None, out_dir: Path | None,
             rec["detail"] = (f"packed/protected with {', '.join(rec['no_static'])} — "
                              f"static unpacking not possible")
             e8 = ent8(pe)
+            e8 = e8 if e8 and not e8.get("clear") else None
             how = ("; the code of the whole program and most of its strings are encrypted, and part of its functions run in "
                    "ent8's virtual machine: what it does is seen in Dynamic") if e8 else ""
             rec["findings"].append({

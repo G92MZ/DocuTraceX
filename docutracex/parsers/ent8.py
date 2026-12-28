@@ -107,13 +107,14 @@ def _xor(a: bytes | bytearray, b: bytes) -> bytes:
     return (int.from_bytes(a, "little") ^ int.from_bytes(b, "little")).to_bytes(len(a), "little") if a else b""
 
 
-def _generators(s0: int, s1: int, s2: int) -> Any:
-    """(mul, add, rot) of every generator that goes s0 → s1 → s2 with ent8's fixed bits."""
+def _generators(s0: int, s1: int, s2: int, work: list[int]) -> Any:
+    """(mul, add, rot) of every generator that goes s0 → s1 → s2 with ent8's fixed bits. ``work``: how many may still
+    be tried in the whole file (few in a real one; a file made on purpose could ask for billions)."""
     d = (s1 - s0) & M
     if not d:
         return
     k = (d & -d).bit_length() - 1
-    if k > 12:
+    if k > 20:
         return
     mod = 1 << (32 - k)
     inv = pow(d >> k, -1, mod)
@@ -123,6 +124,9 @@ def _generators(s0: int, s1: int, s2: int) -> Any:
         if e & ((1 << k) - 1):
             continue
         m0 = (e >> k) * inv % mod
+        work[0] -= 1 << k
+        if work[0] < 0:
+            raise Unreadable("the packer's record was not found")
         for j in range(1 << k):
             mul = m0 + j * mod
             if mul & 0x01000001 == 0x01000001 and (add := (r1 - s0 * mul) & M) & 1:
@@ -141,11 +145,12 @@ def _pack_record(im: _Image) -> tuple[int, tuple[int, int, int], int, list[int]]
     raw = im.code.SizeOfRawData
     offsets = list(range(0, len(im.ld) - 128, 4096))
     offsets += [o for o in range(0, min(len(im.ld), 1 << 20) - 128, 16) if o % 4096]
+    work = [1 << 22]
     for o in offsets:
         w = struct.unpack_from("<32I", im.ld, o)
         for known in (sure, (0, 0, 0)):
             s = [w[10 + i] ^ known[i] for i in range(3)]
-            for mul, add, rot in _generators(*s):
+            for mul, add, rot in _generators(*s, work):
                 inv = pow(mul, -1, 1 << 32)
                 st = [0] * 32
                 st[10] = s[0]
@@ -255,21 +260,22 @@ def _open_x64(im: _Image) -> None:
 
 def _find(rx: bytes, b: bytes) -> list[int] | None:
     m = re.search(rx, b, re.S)
-    return [_u(g) for g in m.groups()] if m else None
+    return [_u(g) for g in m.groups() if g is not None] if m else None
 
 
+# (a multiplier under 128 has a shorter instruction, 6B with one byte; a rotation of 1 too, D1 without it)
 _CIPHERS = {
     True: ((("m0", "rot", "mul"), rb"\x41\x69\xc0" + _I + rb"\x01\xd8\x44\x31\xc8\xc1\xc0(.)\x69\xc0" + _I),
            (("m1", "m2", "m3"), rb"\x41\x69\xc0" + _I + rb"\x31\xd8\x41\x69\xc8" + _I + rb"\x44\x01\xc9\x41\xbc" + _I),
            (("m4", "m5", "inv"), rb"\x41\x69\xc0" + _I + rb"\x01\xd8\x89\xc1\xc1\xe9\x10\x31\xc1\x41\x69\xc0" + _I
-            + rb"\x44\x31\xc8.{10,16}?\x69\xc0" + _I),
+            + rb"\x44\x31\xc8.{10,16}?(?:\x69\xc0" + _I + rb"|\x6b\xc0(.))"),
            (("m6",), rb"\x44\x01\xc0\x05" + _I + rb"\xc1\xc0\x07"),
            (("f0", "f1"), rb"\x41\x89\xdc\x41\x81\xf4" + _I + rb"\x45\x89\xcd\x41\x81\xc5" + _I),
            (("m7",), rb"\x44\x89\xf8\xc1\xc0\x07\x69\xc0" + _I + rb"\x44\x01\xf8")),
     False: ((("m0", "rot", "mul"), rb"\x69\xc3" + _I + rb"\x03\x44\x24\x04\x33\x44\x24\x08\xc1\xc0(.)\x69\xc0" + _I),
             (("m1", "m2", "m3"), rb"\x69\xc3" + _I + rb"\x33\x44\x24\x04\x69\xcb" + _I + rb"\x03\x4c\x24\x08\x53\x57\xbd" + _I),
             (("m4", "m5", "inv"), rb"\x69\xc3" + _I + rb"\x03\x44\x24\x04\x89\xc1\xc1\xe9\x10\x31\xc1\x69\xc3" + _I
-             + rb"\x33\x44\x24\x08.{10,16}?\x69\xc0" + _I),
+             + rb"\x33\x44\x24\x08.{10,16}?(?:\x69\xc0" + _I + rb"|\x6b\xc0(.))"),
             (("m6",), rb"\x89\xe8\x01\xd8\x05" + _I + rb"\xc1\xc0\x07"),
             (("f0", "f1"), rb"\x81\xf5" + _I + rb"\x8b\x74\x24\x08\x81\xc6" + _I),
             (("m7",), rb"\x89\xe8\xc1\xc0\x07\x69\xc0" + _I + rb"\x01\xe8")),
@@ -437,7 +443,8 @@ def _import_names(im: _Image, hashes: set[int]) -> dict[int, str]:
     three numbers. The multiplier and the rotation are used all over the loader; the start value is one of the constants
     it loads, the one with which the hashes turn out to be names of Windows functions."""
     b = im.ld
-    pairs = Counter((_u(m[1]), m[2][0]) for m in re.finditer(rb"\x69[\xc0-\xff]" + _I + rb"[\x40-\x4f]?\xc1[\xc0-\xc7](.)", b, re.S))
+    pairs = Counter((_u(m[1]), m[2][0] if m[2] else 1)
+                    for m in re.finditer(rb"\x69[\xc0-\xff]" + _I + rb"[\x40-\x4f]?(?:\xc1[\xc0-\xc7](.)|\xd1[\xc0-\xc7])", b, re.S))
     starts = dict.fromkeys(_u(m[1]) for m in re.finditer(rb"(?=[\xb8-\xbf]" + _I + rb")", b, re.S))
     for m in re.finditer(rb"[\xb8-\xbf]" + _I + rb"[\x40-\x4f]?(?:\x35|\x81[\xf0-\xf7])" + _I, b, re.S):
         starts[_u(m[1]) ^ _u(m[2])] = None                # written in two halves
@@ -564,6 +571,8 @@ def _x64(im: _Image) -> dict[str, Any]:
             hidden = {a: b for a, b in opened}
         elif cipher:
             _put_strings(im, cipher, opened, done)
+        else:
+            missing += t.count
     moved: list[int] = []
     if key is not None and (tk := _find(rb"\xbd" + _I + rb"\x44\x31\xe5", im.ld)):
         m = re.search(rb"\x49\x8d\xb3" + _I + rb"\xbb" + _I + rb"\x44\x31\xe3\x45\x31\xd2\x41\x69\xc2" + _I + rb"\x31\xd8\x05" + _I + _JUMP_TAIL
@@ -688,11 +697,13 @@ def _x86(im: _Image) -> dict[str, Any]:
 
     # strings opened at the call (up to 64), then the ones opened at start-up
     m = re.search(rb"\x83\xf9(.)\x0f\x83.{4}\x69\xc1" + _I + rb"\x35" + _I + rb"(\x33\x45.)?.{0,8}?\x81\xc6" + _I, helper, re.S)
-    if m and cipher:
-        t = _Table(_u(m[5]), m[1][0], 4, 3, [_u(m[2])])
-        rows = t.open(t.rows(im), _u(m[3]) ^ (rt if m[4] else 0)) if t.count else []
-        _put_strings(im, cipher, rows, done)
     missing = 0
+    if m and m[1][0]:
+        t = _Table(_u(m[5]), m[1][0], 4, 3, [_u(m[2])])
+        if cipher:
+            _put_strings(im, cipher, t.open(t.rows(im), _u(m[3]) ^ (rt if m[4] else 0)), done)
+        else:
+            missing += t.count
     for t, k1, masked in tables:
         rows = t.open(t.rows(im), k1 ^ (rt if masked else 0))
         if t.width == 2:

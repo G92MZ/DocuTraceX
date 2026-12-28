@@ -1,3 +1,11 @@
+## 1.498.1 — 2026-12-28 (#633)
+
+**ent8: strings and functions that stayed closed in some files**
+
+- In some files, about half of those tried with encrypted strings, the strings encrypted one by one were left closed without saying so; in a few, the hidden functions had no name. Both come out now, and what cannot be opened is always counted.
+- Kernel drivers protected with ent8 are reported as rewritten code, not as encrypted (ent8 does not encrypt them), and capa and FLOSS run on them.
+- Files already analysed show it after a Re-run.
+
 ## 1.498.0 — 2026-12-28 (#632)
 
 **Programs protected with ent8 are opened without running them**

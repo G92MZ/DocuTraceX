@@ -58,7 +58,7 @@ def _structural(data: bytes) -> list[dict[str, str]]:
         from ..parsers import codeobf, unpack
         pe = pefile.PE(data=data, fast_load=True)
         e8 = unpack.ent8(pe)
-        if e8:                                  # the whole program is encrypted: nothing else to look at
+        if e8 and not e8.get("clear"):                 # the whole program is encrypted: nothing else to look at
             return [{"name": e8["label"], "kind": "protector",
                      "evidence": e8["evidence"] + "; the program is opened and looked at in Nested, except the "
                      "functions that run in its own virtual machine"}]
