@@ -219,10 +219,11 @@ def build_server():
         return call(ai_tools.get_yara, case_id, rule, object, offset)
 
     @server.tool()
-    def list_yara_rules(contains: Optional[str] = None, offset: int = 0) -> dict:
-        """The compiled YARA ruleset (rules, source files, compile errors) and the C2 family rule sets
-        (CAPE / ditekSHen). Paged (next_offset)."""
-        return call(ai_tools.list_yara_rules, contains, offset)
+    def list_yara_rules(contains: Optional[str] = None, offset: int = 0, duplicates_only: bool = False) -> dict:
+        """The compiled YARA ruleset (each rule with its file; the compile errors come with the first page) and the C2
+        family rule sets (CAPE / ditekSHen). ``duplicates_only``: the rule names that are in more than one file, with
+        those files. Paged (next_offset)."""
+        return call(ai_tools.list_yara_rules, contains, offset, duplicates_only)
 
     @server.tool()
     def query_registry(case_id: str, sql: Optional[str] = None, q: Optional[str] = None, key: Optional[str] = None,

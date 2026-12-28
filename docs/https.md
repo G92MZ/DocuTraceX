@@ -233,12 +233,22 @@ a proxy: whoever connects from that address can claim any other.
 
 ## MCP over HTTP
 
-`docutracex.mcp_server --http --host 0.0.0.0` serves the same certificate (`https://<IP>:8001/mcp`). The MCP
-client must trust the CA too: installing it in the system is usually enough; for clients made
-with Node (Claude Code and others), set `NODE_EXTRA_CA_CERTS` to the path of `ca.crt`.
+Three ways to serve it. **The client's URL has to start the same way as the server's**: on start, the console says
+`Uvicorn running on https://…` or `http://…`.
 
-On the same machine no certificate is needed: start it with `--host 127.0.0.1` and use
-`http://127.0.0.1:8001/mcp`.
+| | Start the server with | URL in the client | To set up on the client's computer |
+|---|---|---|---|
+| Client on the same machine | `--host 127.0.0.1` | `http://127.0.0.1:8001/mcp` | nothing |
+| Another machine, encrypted (default) | `--host 0.0.0.0` | `https://<IP>:8001/mcp` | trust the CA |
+| Another machine, not encrypted | `DOCUTRACEX_TLS=off` and `--host 0.0.0.0` | `http://<IP>:8001/mcp` | nothing: [how, and what you give up](#mcp-without-encryption) |
+
+`--http` in the command only means that it is served over the network: it does not turn HTTPS off.
+
+### Trust the CA
+
+With HTTPS it serves the same certificate as the web app, and the MCP client must trust its CA too: there is no warning
+to accept, as in a browser. Installing it in the system is usually enough; for clients made with Node (Claude Code and
+others), set `NODE_EXTRA_CA_CERTS` to the path of `ca.crt`.
 
 ### Clients made with Python
 
@@ -273,9 +283,9 @@ download it again then. On a network whose proxy inspects HTTPS, those programs 
 
 ### MCP without encryption
 
-When the client cannot be made to trust the CA, `DOCUTRACEX_TLS=off` serves the MCP over plain `http://`. The **AI → MCP** tab
-has the command with your paths, under *The client answers CERTIFICATE_VERIFY_FAILED*. `--http` in the
-command only means that it is served over the network: it does not turn HTTPS off.
+When the client cannot be made to trust the CA, or you do not want to set up anything on its computer, `DOCUTRACEX_TLS=off`
+serves the MCP over plain `http://`. The **AI → MCP** tab has the command with your paths, under *The client answers
+CERTIFICATE_VERIFY_FAILED*. Stop the server first if it is running (`Ctrl+C`).
 
 === "Windows (PowerShell)"
 
@@ -292,13 +302,22 @@ command only means that it is served over the network: it does not turn HTTPS of
       <DocuTraceX>/tools/python/bin/python3 -m docutracex.mcp_server --http --host 0.0.0.0 --port 8001
     ```
 
-The client's URL is then `http://<IP>:8001/mcp`, with the same `Authorization` header. The variable lasts as long as that
-console: the web app, started in another one, stays on HTTPS.
+The console then says `Uvicorn running on http://0.0.0.0:8001`, and the client's URL is `http://<IP>:8001/mcp`, with the
+same `Authorization` header.
+
+**Use that console only for the MCP.** The variable lasts as long as the console: the web app stays on HTTPS when it is
+started in another one, and would go without it from this one.
 
 !!! warning "Only on a network you fully trust"
     The token and what the client reads of your cases cross the network unencrypted: whoever sees that traffic can copy
-    the token and read every case. Limit the port to the client's address in the firewall (`remoteip=<client's IP>`), and
-    make a new token when you go back to HTTPS.
+    the token and read every case (read only: the MCP changes and deletes nothing). Make a new token when you go back to
+    HTTPS, and limit the port to the client's address. On Windows, in a console as administrator:
+
+    ```bat
+    netsh advfirewall firewall add rule name="DocuTraceX MCP" dir=in action=allow protocol=TCP localport=8001 remoteip=<client's IP>
+    ```
+
+    It only limits if no other rule already opens that port, or that `python.exe`, to everybody.
 
 ## Problems
 
@@ -307,6 +326,7 @@ console: the web app, started in another one, stays on HTTPS.
 | `ERR_CERT_AUTHORITY_INVALID` | the CA is not trusted on this computer, or the browser was not restarted |
 | `ERR_CERT_COMMON_NAME_INVALID` | the address typed is not in the certificate (a new IP or name): restart DocuTraceX |
 | `ERR_EMPTY_RESPONSE`, `ERR_CONNECTION_RESET` | the address says `http://`: use `https://` |
-| `CERTIFICATE_VERIFY_FAILED` in an MCP client | it does not trust the CA: [MCP over HTTP](#mcp-over-http) |
+| An MCP client does not connect, with no certificate error | its URL says `http://` and the server `https://`, or the other way round: [they must match](#mcp-over-http). If it sent the token over `http://`, make a new one |
+| `CERTIFICATE_VERIFY_FAILED` in an MCP client | it does not trust the CA: [how to do it](#trust-the-ca), or [without encryption](#mcp-without-encryption) |
 | It does not answer from another computer | the [firewall](#4-open-the-firewall), or it started on `127.0.0.1` (the console says so) |
 | *no HTTPS certificate … listening on this computer only* | the portable Python is missing: run `python install.py` |

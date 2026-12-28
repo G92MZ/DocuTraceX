@@ -60,7 +60,8 @@ def _structural(data: bytes) -> list[dict[str, str]]:
         e8 = unpack.ent8(pe)
         if e8:                                  # the whole program is encrypted: nothing else to look at
             return [{"name": e8["label"], "kind": "protector",
-                     "evidence": e8["evidence"] + "; part of its functions run in its own virtual machine"}]
+                     "evidence": e8["evidence"] + "; the program is opened and looked at in Nested, except the "
+                     "functions that run in its own virtual machine"}]
         found = [x for x in unpack.code_protection(pe) if x["kind"] == "virtualiser"]
         if not found:
             found = [{"label": t["label"], "evidence": t["detail"], "functions": t["functions"], "whole": False}

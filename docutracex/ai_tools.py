@@ -949,16 +949,22 @@ def get_yara(case_id: str, rule: str | None = None, object: str | None = None, o
             "errors": y.get("errors") if _FULL.get() else len(y.get("errors") or []), **meta, "hits": page}
 
 
-def list_yara_rules(contains: str | None = None, offset: int = 0) -> dict[str, Any]:
-    """The YARA rules DocuTraceX has: the analyst's compiled ruleset (rules, source files,
-    compile errors) and the C2 view's family rule sets (CAPE / ditekSHen)."""
+def list_yara_rules(contains: str | None = None, offset: int = 0, duplicates_only: bool = False) -> dict[str, Any]:
+    """The YARA rules DocuTraceX has: the analyst's compiled ruleset (each rule with its file; the compile errors, with the
+    first page) and the C2 view's family rule sets (CAPE / ditekSHen). ``duplicates_only``: instead of the rules, the names
+    that are in more than one file, with those files."""
     from . import yara_engine
     lr = yara_engine.list_rules()
-    rules = lr.get("rules") or []
+    files, twice = yara_engine.rule_files(lr), yara_engine.same_name(lr)
+    rules: list[dict[str, Any]] = twice if duplicates_only else [
+        {**r, "rule_file": files.get(r.get("namespace") or "", "")} for r in lr.get("rules") or []]
     if contains:
         q = contains.lower()
         rules = [r for r in rules if q in json.dumps(r, ensure_ascii=False).lower()]
-    page, meta = _page(rules, offset, 200)
+    errors = lr.get("errors") or []
+    first = {} if int(offset or 0) > 0 or duplicates_only else {"compile_errors": errors}
+    room = max(PAGE_CHARS // 4, PAGE_CHARS - len(json.dumps(first, ensure_ascii=False))) if _PAGED.get() else None
+    page, meta = _page(rules, offset, 200, room)
     try:
         from .c2 import familyrules
         fam = familyrules.status()
@@ -966,8 +972,9 @@ def list_yara_rules(contains: str | None = None, offset: int = 0) -> dict[str, A
         fam = {"error": str(exc)}
     return {"compiled": lr.get("compiled"), "stale": lr.get("stale"), "compiled_utc": lr.get("compiled_utc"),
             "rule_count": lr.get("rule_count"), "file_count": lr.get("file_count"),
-            "sources": lr.get("sources_config"), "compile_errors": lr.get("errors"),
-            **meta, "rules": page, "c2_family_rules": fam}
+            "sources": lr.get("sources_config"), "compile_error_count": len(errors), **first,
+            "repeated_files_not_loaded": len(lr.get("repeated_files") or []), "names_in_several_files": len(twice),
+            **meta, "duplicates" if duplicates_only else "rules": page, "c2_family_rules": fam}
 
 
 # The parts of a trace in the order they matter: those that fit go with the first answer, the rest on request.
@@ -1381,9 +1388,10 @@ SCHEMAS = [
                                           **_CASE, "rule": {"type": "string"}, "object": {"type": "string"},
                                           "offset": {"type": "integer"}}, "required": ["case_id"]}}},
     {"type": "function", "function": {"name": "list_yara_rules",
-                                      "description": "The compiled YARA ruleset (rules, sources, compile errors) and the C2 family rule sets.",
+                                      "description": "The compiled YARA ruleset (each rule with its file, compile errors) and the C2 family rule sets. duplicates_only: the rule names that are in more than one file, with the files.",
                                       "parameters": {"type": "object", "properties": {
-                                          "contains": {"type": "string"}, "offset": {"type": "integer"}}}}},
+                                          "contains": {"type": "string"}, "offset": {"type": "integer"},
+                                          "duplicates_only": {"type": "boolean"}}}}},
     {"type": "function", "function": {"name": "query_registry",
                                       "description": "Registry hives / .reg files of the case, loaded in a database. No other argument: sources and schema. "
                                                      "sql: one read-only SELECT over sources(id, label, kind, hive_type, mount…), keys(src, path, parent, name, last_write…), "

@@ -1,3 +1,34 @@
+## 1.498.0 — 2026-12-28 (#632)
+
+**Programs protected with ent8 are opened without running them**
+
+- The code, the strings and the hidden Windows functions of the program come out in clear, in 64 and 32 bits. The result is analysed in Nested, with its own strings, imports, capa, FLOSS and Code.
+- The *Packer / unpack* tab lists the strings and the functions that were hidden.
+- The functions that ent8 runs in its own virtual machine stay closed: Dynamic is still the way to see them. When a file cannot be opened, it says why and is reported as before.
+
+## 1.497.0 — 2026-12-28 (#631)
+
+**YARA: a rule that is in several files is loaded, and matches, once**
+
+- With the root of a big collection registered, the index, the copies and the cloned repositories were all loaded, and each rule matched three or four times. Files whose rules are all in others are now left out, and the card says how many.
+- Rules in a folder called `quarantine` or `_quarantine` are not read.
+- MCP: `list_yara_rules` gives the file of each rule, the compile errors only with the first page and, with `duplicates_only`, the names that are in more than one file.
+- The rules are compiled again on start; cases already scanned keep their matches until YARA is run on them again.
+
+## 1.496.3 — 2026-12-28 (#630)
+
+**MCP: the case overview counts YARA objects right and names the right tool**
+
+- A YARA rule loaded from several rule files was counted once for each: `objects` could be more than the files scanned. It now counts different objects, and `rule_files` says in how many rule files the rule is.
+- For the verdict, the overview pointed to `list_findings`, which does not exist: it is `get_findings`.
+
+## 1.496.2 — 2026-12-28 (#629)
+
+**Documentation: how to connect an MCP client, with or without a certificate**
+
+- A table with the three ways to serve the MCP: what to start, the URL of the client and what has to be set up on its computer.
+- The way without encryption, that needs nothing on the client's computer, says what you give up and how to limit it in the firewall.
+
 ## 1.496.1 — 2026-12-28 (#628)
 
 **PowerShell sandbox: the addresses and paths are shown, not the names of their lists**
