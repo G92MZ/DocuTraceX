@@ -239,17 +239,25 @@ def _c2(cid: str, paths: CasePaths) -> dict[str, Any]:
 
 
 def _yara(cid: str, paths: CasePaths) -> dict[str, Any]:
+    """Rules by name. The same rule loaded from several files matches once for each: ``objects`` are the different
+    objects it is in, and ``rule_files`` says how many files have it, when it is more than one."""
     y = read_json(paths.subresult("yara")) or {}
     if not y:
         return {}
     marks = ai_tools._marks(paths)
     rules: dict[str, dict[str, Any]] = {}
+    seen: dict[str, tuple[set[str], set[str]]] = {}               # rule → its objects, the files it was loaded from
     for sc in y.get("scanned") or []:
         for m in sc.get("matches") or []:
             meta = m.get("meta") or {}
+            objects, loaded_from = seen.setdefault(str(m.get("rule")), (set(), set()))
+            objects.add(str(sc.get("stored_path") or sc.get("file")))
+            loaded_from.add(str(m.get("namespace") or ""))
             r = rules.setdefault(str(m.get("rule")), {"rule": m.get("rule"), "objects": 0, "first_object": _short(sc.get("file"), 100),
                                                       "description": _short(meta.get("description") or meta.get("desc"), 120)})
-            r["objects"] += 1
+            r["objects"] = len(objects)
+            if len(loaded_from) > 1:
+                r["rule_files"] = len(loaded_from)
             state = (marks.get(m.get("finding_id") or "") or {}).get("state")
             if state:
                 r["mark"] = state
@@ -325,7 +333,7 @@ def _rmm(cid: str, paths: CasePaths) -> dict[str, Any]:
 # name → (what builds it, the tool that gives it whole)
 PARTS: dict[str, tuple[Callable[[str, CasePaths], dict[str, Any]], str]] = {
     "case": (_case, "case_summary"),
-    "verdict": (_case_verdict, "list_findings"),
+    "verdict": (_case_verdict, "get_findings"),
     "findings": (_findings, "get_findings(severity=, source=, contains=)"),
     "email": (_email, "get_module(module='email')"),
     "c2": (_c2, "get_c2, get_c2_raw"),

@@ -129,3 +129,24 @@ def test_whole_reads_inside_an_mcp_page_are_whole() -> None:
             page, meta = ai_tools._page(["x" * 30000] * 5)
             assert len(page) == 5 and meta["next_offset"] is None
         assert ai_tools._page(["x" * 30000] * 5)[1]["next_offset"] == 1
+
+
+def test_the_tools_it_points_at_exist() -> None:
+    import re
+    tools = set(ai_tools.TOOLS)
+    for part, (_fn, said) in ai_overview.PARTS.items():
+        named = re.findall(r"\b(?:get|list|query|search|read|case)_\w+", said)
+        assert named and set(named) <= tools, (part, said)
+
+
+def test_a_yara_rule_loaded_from_several_files_counts_its_objects_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cid, paths = _case(tmp_path, monkeypatch, SCRIPT, "factura.ps1")
+    def hit(rule: str, ns: str) -> dict:
+        return {"rule": rule, "namespace": ns, "meta": {}}
+    write_json(paths.subresult("yara"), {"rule_count": 5, "files_scanned": 2, "scanned": [
+        {"file": "factura.exe", "stored_path": "original/factura.exe", "matches": [
+            hit("PE_File", "a"), hit("PE_File", "b"), hit("PE_File", "c"), hit("Solo_Una", "a")]},
+        {"file": "etapa.bin", "stored_path": "extracted/etapa.bin", "matches": [hit("PE_File", "a"), hit("PE_File", "b")]}]})
+    y = ai_tools.get_case_overview(cid)["yara"]
+    assert y["files_scanned"] == 2 and y["rules_hit"] == 2
+    assert [(h["rule"], h["objects"], h.get("rule_files")) for h in y["hits"]] == [("PE_File", 2, 3), ("Solo_Una", 1, None)]

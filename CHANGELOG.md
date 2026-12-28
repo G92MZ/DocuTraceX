@@ -1,3 +1,10 @@
+## 1.496.3 — 2026-12-28 (#630)
+
+**MCP: the case overview counts YARA objects right and names the right tool**
+
+- A YARA rule loaded from several rule files was counted once for each: `objects` could be more than the files scanned. It now counts different objects, and `rule_files` says in how many rule files the rule is.
+- For the verdict, the overview pointed to `list_findings`, which does not exist: it is `get_findings`.
+
 ## 1.496.2 — 2026-12-28 (#629)
 
 **Documentation: how to connect an MCP client, with or without a certificate**
