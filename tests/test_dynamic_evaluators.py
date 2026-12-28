@@ -467,3 +467,10 @@ def test_an_iso_opens_with_7zip_when_its_reader_fails(env, monkeypatch) -> None:
     monkeypatch.setattr(runs, "sevenzip_entries", lambda *_a: [])
     out = runs._run_container(iso, "factura.iso", image=None, exe="wsl.exe")
     assert out["state"] == "not_supported" and "pycdlib not installed" in out["error"], out["error"]
+
+
+def test_a_udf_only_image_without_extension_runs_its_shortcut(env, sevenzip) -> None:  # noqa: F811
+    img = _sample("noext/sample_udf_image")
+    r, t = _run(env, img, "factura")
+    assert r["kind"] == "lnk" and r["container"]["ran"] == "Factura_0187.lnk"
+    assert any("factlib.dll" in str(p["command_line"]) for p in t["processes"])

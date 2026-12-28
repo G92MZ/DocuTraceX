@@ -19,7 +19,7 @@ from test_dynamic_queue import _fake
 
 from docutracex.app import create_app
 from docutracex.config import settings
-from docutracex.dynamic import queue, runs, trace
+from docutracex.dynamic import queue, runs, setnames, trace
 from docutracex.tasks import manager
 
 OK = b"\xb8\x01\x00\x00\x00\xc2\x0c\x00"                     # DllMain: return TRUE
@@ -53,7 +53,7 @@ def test_write_set_finds_the_dlls(tmp_path) -> None:
     g: dict = {}
     exec(compile(block, "inside-set", "exec"), g)  # noqa: S102  (the runner's own block, as shipped)
     main, dlls = g["write_set"]("app.exe", EXE, [("Version.DLL", DLL), ("../factura.dat", b"x")], str(tmp_path))
-    assert Path(main).read_bytes() == EXE and set(dlls) == {"version.dll"[:-4]} and (tmp_path / "_factura.dat").exists()
+    assert Path(main).read_bytes() == EXE and set(dlls) == {"version.dll"[:-4]} and (tmp_path / "factura.dat").exists()
 
 
 def test_trace_marks_loaded_companions(tmp_path) -> None:
@@ -150,3 +150,94 @@ def test_case_files_with_traversal_refused(client) -> None:
     r = client.post("/api/cases", files={"file": ("factura.exe", EXE)}).json()
     bad = client.post("/api/dynamic/runs", json={"analysis_id": r["analysis_id"], "with_files": ["../../x"]})
     assert bad.status_code == 400
+
+
+# --- the sub-folders of a container ---------------------------------------------------------------------------
+
+def _set_block() -> dict:
+    src = runs.INSIDE.read_text(encoding="utf-8")
+    g: dict = {}
+    exec(compile("import re as _re\n" + src[src.index("# ---- set of files (begin)"):src.index("# ---- set of files (end)")],  # noqa: S102
+                 "inside-set", "exec"), g)
+    return g
+
+
+def test_rel_name() -> None:
+    assert runs.rel_name("datos\\factura.cfg") == "datos/factura.cfg"
+    assert runs.rel_name("C:\\Users\\..\\x.dll") == "Users/x.dll" and runs.rel_name("../../x") == "x"
+    assert runs.rel_name("..") == "file"
+    # seen from the folder of the file that runs: a disk's partition, an archive inside, a sub-folder
+    assert runs.rel_name("0.ntfs/datos/a.cfg", "0.ntfs") == "datos/a.cfg"
+    assert runs.rel_name("0.ntfs/a.dll", "0.ntfs/docs") == "a.dll" and runs.rel_name("a.dll", "docs") == "a.dll"
+
+
+def test_write_set_keeps_the_folders_inside_its_own(tmp_path) -> None:
+    g, base = _set_block(), tmp_path / "set"
+    _main, dlls = g["write_set"]("app.exe", EXE, [("lib/helper.dll", DLL), ("helper.dll", DLL + b"root"), ("x64/only.dll", DLL),
+                                                  ("..\\..\\out.dat", b"x"), ("a/../../b.dat", b"y"), ("app.exe", b"other"),
+                                                  ("app.exe/c.dat", b"z")], str(base))
+    assert (base / "lib" / "helper.dll").read_bytes() == DLL and (base / "app.exe").read_bytes() == EXE
+    assert dlls["helper"] == DLL + b"root"                          # the one next to the program first
+    assert g["SET_FOLDERS"] == {"only": "x64"}
+    assert (base / "c.dat").read_bytes() == b"z"                    # a folder called like a file: next to it
+    assert [p.name for p in tmp_path.iterdir()] == ["set"]          # nothing out of its folder
+    paths = {f["emu_path"] for f in g["subfolder_files"](str(base))}
+    assert "C:\\Users\\Public\\Downloads\\x64\\only.dll" in paths and not any(p.endswith("app.exe") for p in paths)
+
+
+def test_set_names_keep_the_folder() -> None:
+    fixed, _notes, _missing = setnames.fix(EXE, [("datos/factura.cfg", b"x"), ("a.dat", b"y")])
+    assert [n for n, _b in fixed] == ["datos/factura.cfg", "a.dat"]
+
+
+def test_trace_marks_a_file_read_in_a_subfolder(tmp_path) -> None:
+    own = "C:\\Users\\Public\\Downloads\\"
+    t = trace.build({"tool": "speakeasy", "companions": [{"name": "datos/factura.cfg", "size": 75}, {"name": "factura.cfg", "size": 3}],
+                     "report": {"processes": [{"pid": 1, "path": own + "app.exe"}],
+                                "runs": [{"type": "module_entry", "events": [
+                                    {"event": "file_read", "path": own + "datos\\factura.cfg", "size": 75, "pos": {}}]}]}}, tmp_path)
+    assert [c["read"] for c in t["companions"]] == [True, False]
+
+
+def test_a_container_places_the_rest_around_the_file_it_runs(monkeypatch) -> None:
+    seen = {}
+    monkeypatch.setattr(runs, "open_container", lambda _d, _n: [
+        ("lib/x.dll", b"1"), ("app/x.dll", b"2"), ("app/run.bat", b"@echo off"), ("app/datos/a.cfg", b"3")])
+    monkeypatch.setattr(runs, "_execute", lambda data, name, **kw: seen.update(name=name, **kw) or {"warnings": []})
+    runs._run_container(b"", "factura.zip")
+    assert seen["name"] == "run.bat"
+    assert seen["companions"] == [("x.dll", b"2"), ("datos/a.cfg", b"3"), ("lib/x.dll", b"1")]
+
+
+def test_udf_only_image_is_a_container_whatever_its_name() -> None:
+    import make_samples as ms
+    img = ms.udf_only_iso()
+    assert runs.kind_of(img, "factura") == runs.kind_of(img, "factura.bin") == "container"
+    assert runs.kind_of(img[:0x8801] + b"XXXX" + img[0x8805:], "factura.bin") != "container"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the runner prefix installs seccomp (Linux)")
+def test_iso_program_reads_its_file_in_a_subfolder(tmp_path, monkeypatch) -> None:
+    """End to end on the real emulator: the program of the ISO opens datos\\factura.cfg and decodes it."""
+    import base64
+
+    import make_samples as ms
+    from test_dynamic_crt import _real
+    from test_dynamic_runs import Wsl
+    r_ = _real(tmp_path, monkeypatch)
+    w = Wsl()
+    r = r_.execute(ms.iso_subfolder_iso(), "factura.iso", run=w.run, popen=w.popen(tmp_path / "stub"), exe="wsl.exe", memdump=True)
+    assert r["state"] == "done", (r["error"], r["stderr"][-1500:])
+    assert r["container"]["ran"] == "Factura_0187.exe"
+    t = trace.build(r["result"], tmp_path / "t", b"", base64.b64decode(r["result"]["memdump_zip_b64"]), static=[])
+    assert any(i["value"] == "factura-sync.example.net" for i in t["iocs"])
+
+
+def test_an_iso_entry_says_its_folder(tmp_path) -> None:
+    import make_samples as ms
+
+    from docutracex import unlock
+    p = tmp_path / "factura.iso"
+    p.write_bytes(ms.iso_subfolder_iso())
+    rec = unlock.extract_archive(p, tmp_path / "out", [])
+    assert sorted(e["name"] for e in rec["entries"]) == ["Factura_0187.exe", "datos/factura.cfg", "leeme.txt"]

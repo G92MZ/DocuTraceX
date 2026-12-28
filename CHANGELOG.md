@@ -1,3 +1,11 @@
+## 1.496.0 — 2026-12-28 (#627)
+
+**Dynamic: an ISO keeps its folders, and a UDF image is opened whatever its name**
+
+- The files of an ISO, ZIP or disk image are placed in their own sub-folders, so a program that opens `datos\factura.cfg` finds it.
+- An ISO shows each file with its folder, and Dynamic runs the file at the top before one hidden in a sub-folder.
+- A UDF-only disk image without the `.iso` or `.img` extension is opened too, instead of being run as shellcode.
+
 ## 1.495.0 — 2026-12-28 (#626)
 
 **Admins can delete a case from the Cases tab**
