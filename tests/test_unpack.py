@@ -333,6 +333,59 @@ def test_code_protectors_are_named_from_their_layout() -> None:
     assert unpack.code_protection(pefile.PE(data=pe.write(), fast_load=True)) == []
 
 
+def test_ent8_by_name_signature_and_layout() -> None:
+    """ent8 is named from its sections, from its signature in the DOS stub when they are renamed, and from its
+    layout when both are gone; one trait missing in the layout and it is nobody's."""
+    import sys as _s
+    from pathlib import Path as _P
+
+    import pefile
+    _s.path.insert(0, str(_P(__file__).resolve().parents[1] / "scripts"))
+    import make_samples as ms
+
+    def look(data: bytes) -> dict:
+        return unpack.process(_P("x.exe"), data, pefile.PE(data=data, fast_load=True), None, use_die=False)
+
+    def changed(data: bytes, edit) -> bytes:  # noqa: ANN001
+        pe = pefile.PE(data=data, fast_load=True)
+        edit(pe)
+        return bytes(pe.write())
+
+    def rename(pe) -> None:  # noqa: ANN001
+        for i, s in enumerate(pe.sections[-3:]):
+            s.Name = f".s{i}".encode().ljust(8, b"\0")
+
+    for bits in (64, 32):
+        full, bare = ms.ent8_layout_exe(bits=bits), ms.ent8_layout_exe(named=False, bits=bits)
+        for data, by, label in ((full, "name", "ent8"), (changed(full, rename), "signature", "ent8"),
+                                (bare, "layout", "ent8 (by its layout)")):
+            hit = unpack.ent8(pefile.PE(data=data, fast_load=True))
+            assert hit and hit["by"] == by and hit["label"] == label, (bits, by, hit)
+            rec = look(data)
+            assert rec["status"] == "no_static" and rec["no_static"] == [label], rec
+            (f,) = [x for x in rec["findings"] if x["rule"] == "pe_protector"]
+            assert f["severity"] == "high" and "virtual machine" in f["detail"] and f["evidence"] == hit["evidence"]
+
+        table = 3 if bits == 64 else 5
+        edits = {
+            "entry point in .text": lambda pe: setattr(pe.OPTIONAL_HEADER, "AddressOfEntryPoint", 0x1000),
+            "table where the linker puts it": lambda pe: setattr(pe.OPTIONAL_HEADER.DATA_DIRECTORY[table], "VirtualAddress", 0x5000),
+            "keys not writable": lambda pe: setattr(pe.sections[-3], "Characteristics", 0x40000040),
+            "loader writable": lambda pe: setattr(pe.sections[-2], "Characteristics", 0xE0000020),
+            ".text in clear": lambda pe: pe.set_bytes_at_offset(0x1000, b"\x90" * 0x3000),
+            "packed code empty": lambda pe: pe.set_bytes_at_offset(0xE000, bytes(0x6000)),
+            "not written as in memory": lambda pe: setattr(pe.sections[1], "PointerToRawData", 0x3E00),
+        }
+        for why, edit in edits.items():
+            assert unpack.ent8(pefile.PE(data=changed(bare, edit), fast_load=True)) is None, (bits, why)
+    # a section that only starts like its own, and the other protectors, are not it
+    other = changed(bare, lambda pe: (setattr(pe.sections[-1], "Name", b".ent8abc"),
+                                      setattr(pe.OPTIONAL_HEADER, "AddressOfEntryPoint", 0x1000)))
+    assert unpack.ent8(pefile.PE(data=other, fast_load=True)) is None and unpack.ent8(None) is None
+    for name, data in ms.protector_layout_exes().items():
+        assert unpack.ent8(pefile.PE(data=data, fast_load=True)) is None, name
+
+
 def test_compiler_level_obfuscation_from_the_code_shape() -> None:
     """No section of their own: flattening + opaque predicates (OLLVM), a bytecode interpreter in the program
     (xVMP) and a binary rewritten after linking (binprotect) are told by the code; clean code shows nothing."""

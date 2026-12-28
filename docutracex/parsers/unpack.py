@@ -341,7 +341,7 @@ def _is_dotnet(pe: Any | None) -> bool:
 
 
 def no_static_hits(pe: Any | None, blob: bytes = b"") -> list[str]:
-    """Protector/packer labels with no static unpacker (by section names; Enigma Protector also by its layout)."""
+    """Protector/packer labels with no static unpacker (by section names; Enigma Protector and ent8 also by their layout)."""
     if pe is None:
         return []
     out: list[str] = []
@@ -352,7 +352,71 @@ def no_static_hits(pe: Any | None, blob: bytes = b"") -> list[str]:
                 out.append(label)
     if "Enigma Protector" not in out and _enigma_protector(pe, blob):
         out.append("Enigma Protector")
+    e8 = ent8(pe)
+    if e8:
+        out.append(e8["label"])
     return out
+
+
+_ENT8_SECTION = re.compile(rb"\.ent8\d{0,3}")
+_ENT8_SIGNATURE = b"Protected by ent8"       # in the DOS stub, part of the key: without it the program does not run
+
+
+def ent8(pe: Any | None) -> dict[str, Any] | None:
+    """ent8 (github.com/x86byte/ent8): {label, by (name | signature | layout), evidence} or None.
+
+    It adds three sections, .ent80 to .ent89, which anyone can rename afterwards, and signs the DOS stub. When both
+    are gone its layout still tells, the same in its three profiles (light, balanced, max)."""
+    if pe is None:
+        return None
+    try:
+        named = [s.Name.rstrip(b"\0").decode("latin-1") for s in pe.sections if _ENT8_SECTION.fullmatch(s.Name.rstrip(b"\0"))]
+        if named:
+            return {"label": "ent8", "by": "name", "evidence": "sections " + ", ".join(named)}
+        if _ENT8_SIGNATURE in bytes(pe.__data__[0x40:min(pe.DOS_HEADER.e_lfanew, 0x1000)]):
+            return {"label": "ent8", "by": "signature",
+                    "evidence": f"'{_ENT8_SIGNATURE.decode()}' in the DOS stub (its sections are renamed)"}
+        found = _ent8_layout(pe)
+    except Exception:  # noqa: BLE001  (a damaged header)
+        return None
+    return {"label": "ent8 (by its layout)", "by": "layout", "evidence": found} if found else None
+
+
+def _ent8_layout(pe: Any) -> str:
+    """What the sections of an ent8 program look like, whatever their names ('' when it is not one): the last three are
+    its keys (data), its loader (code, with the entry point) and the packed code; the original code section is still
+    there, encrypted; the file is written as it is in memory; and the table of functions (x64) or of relocations (x86)
+    is inside the loader, where no linker puts it. All of it is asked for."""
+    secs = list(pe.sections)
+    if len(secs) < 5:
+        return ""
+    keys, loader, code = secs[-3:]
+    ep = pe.OPTIONAL_HEADER.AddressOfEntryPoint
+    end = loader.VirtualAddress + max(loader.Misc_VirtualSize, loader.SizeOfRawData)
+
+    def kind(s: Any) -> tuple[bool, bool]:
+        return bool(s.Characteristics & 0x20000000), bool(s.Characteristics & 0x80000000)       # runs, can be written
+
+    if (kind(keys), kind(loader), kind(code)) != ((False, True), (True, False), (True, False)):
+        return ""
+    if not loader.VirtualAddress <= ep < end:
+        return ""
+    if any(s.PointerToRawData != s.VirtualAddress for s in secs if s.SizeOfRawData):
+        return ""
+    x64 = pe.OPTIONAL_HEADER.Magic == 0x20B
+    table = pe.OPTIONAL_HEADER.DATA_DIRECTORY[3 if x64 else 5]
+    if not (table.Size and loader.VirtualAddress <= table.VirtualAddress < end):
+        return ""
+    old = next((s for s in secs[:-3] if kind(s) == (True, False)), None)
+    if old is None:
+        return ""
+    from .pe_rules import entropy
+    # (a section of a few hundred bytes cannot reach 7.8 even when it is all random)
+    if entropy(old.get_data()[:1 << 20]) < 7.3 or any(entropy(s.get_data()[:1 << 20]) < 7.3 for s in (keys, code)):
+        return ""
+    n = [repr(s.Name.rstrip(b"\0").decode("latin-1", "replace")) for s in (old, keys, loader, code)]
+    return (f"code section {n[0]} encrypted; three sections added at the end: keys {n[1]}, loader with the entry point {n[2]} and "
+            f"packed code {n[3]}; the {'function' if x64 else 'relocation'} table is inside the loader")
 
 
 def _enigma_protector(pe: Any, blob: bytes) -> bool:
@@ -1237,11 +1301,14 @@ def process(path: Path, blob: bytes, pe: Any | None, out_dir: Path | None,
             rec["status"] = "no_static"
             rec["detail"] = (f"packed/protected with {', '.join(rec['no_static'])} — "
                              f"static unpacking not possible")
+            e8 = ent8(pe)
+            how = ("; the code of the whole program and most of its strings are encrypted, and part of its functions run in "
+                   "ent8's virtual machine: what it does is seen in Dynamic") if e8 else ""
             rec["findings"].append({
-                "tool": "unpack", "rule": "pe_protector", "severity": "medium",
-                "detail": rec["detail"] + " (FLOSS/capa skipped: they would only see the stub)"
+                "tool": "unpack", "rule": "pe_protector", "severity": "high" if e8 else "medium",
+                "detail": rec["detail"] + how + " (FLOSS/capa skipped: they would only see the stub)"
                           " · T1027.002",
-                "location": "unpack", "evidence": ", ".join(rec["no_static"])})
+                "location": "unpack", "evidence": e8["evidence"] if e8 else ", ".join(rec["no_static"])})
             if out_dir is not None and "Enigma Protector" in rec["no_static"]:
                 _emulate_enigma(path, pe, out_dir, rec)
         return rec

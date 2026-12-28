@@ -1,3 +1,11 @@
+## 1.493.0 — 2026-12-28 (#624)
+
+**Programs protected with ent8 are recognised, also when its sections are renamed**
+
+- The program is named as protected with ent8, with high severity. It is told by its section names, by the signature it leaves in the header or, when both are gone, by how the file is laid out ("by its layout").
+- The C2 tab says that the program is encrypted and that this is why no configuration can be read; what it does is seen in Dynamic.
+- Programs already analysed show the change after a Re-run.
+
 ## 1.492.1 — 2026-12-26 (#623)
 
 **ViperMonkey works again on Windows for the .xlsm and .pptm macros it used to lose**
