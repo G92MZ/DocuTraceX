@@ -1,3 +1,10 @@
+## 1.496.2 — 2026-12-28 (#629)
+
+**Documentation: how to connect an MCP client, with or without a certificate**
+
+- A table with the three ways to serve the MCP: what to start, the URL of the client and what has to be set up on its computer.
+- The way without encryption, that needs nothing on the client's computer, says what you give up and how to limit it in the firewall.
+
 ## 1.496.1 — 2026-12-28 (#628)
 
 **PowerShell sandbox: the addresses and paths are shown, not the names of their lists**
