@@ -1,4 +1,5 @@
-"""Old cases, deleted by themselves when the admin asks for it (Settings → Data; off by default).
+"""Deleting cases: one, from the Cases tab (admin only), or the old ones, by themselves, when the admin asks for
+it (Settings → Data; off by default).
 
 A case is old when nothing in it has changed for the days set: an analysis, a mark or a comment
 starts the count again. One with a task waiting or running is never touched. Each
@@ -22,6 +23,11 @@ log = get_logger(__name__)
 MAX_DAYS = 3650
 EVERY = 6 * 3600
 _lock = threading.Lock()
+_GONE = ".deleted-"          # a case on its way out: no longer listed, and removed later if something kept it
+
+
+class Busy(RuntimeError):
+    """The case cannot be deleted now."""
 
 
 def days() -> int:
@@ -64,7 +70,7 @@ def old_cases(n: int, now: float | None = None) -> list[Path]:
         return []
     for e in entries:
         p = Path(e.path)
-        if (p / "case.json").is_file() and 0 < _last_change(p) < limit:       # only what is a case
+        if not e.name.startswith(".") and (p / "case.json").is_file() and 0 < _last_change(p) < limit:       # only what is a case
             out.append(p)
     return sorted(out)
 
@@ -80,16 +86,61 @@ def _writable(func: Any, path: str, _exc: Any) -> None:
     func(path)
 
 
+def _remove(folder: Path) -> None:
+    try:
+        shutil.rmtree(folder, onexc=_writable)
+    except TypeError:                                 # Python < 3.12
+        shutil.rmtree(folder, onerror=_writable)
+
+
 def delete_case(root: Path) -> None:
+    """The case's folder, with everything in it. It is renamed first: when another program has one of its files open
+    Windows refuses that, and then nothing is lost; a case is never left half deleted."""
     from .config import settings
     base = settings.cases_dir.resolve()
     root = root.resolve()
     if root.parent != base or not (root / "case.json").is_file():
         raise ValueError(f"not a case: {root}")
+    gone = base / f"{_GONE}{root.name}"
+    os.rename(root, gone)
     try:
-        shutil.rmtree(root, onexc=_writable)
-    except TypeError:                                 # Python < 3.12
-        shutil.rmtree(root, onerror=_writable)
+        _remove(gone)
+    except OSError as exc:
+        log.warning("%s: part of the deleted case is still there, it is tried again later: %s", gone.name, exc)
+
+
+def clean() -> None:
+    """What was left of deleted cases."""
+    from .config import settings
+    try:
+        left = [Path(e.path) for e in os.scandir(settings.cases_dir) if e.name.startswith(_GONE) and e.is_dir(follow_symlinks=False)]
+    except OSError:
+        return
+    for p in left:
+        try:
+            _remove(p)
+        except OSError as exc:
+            log.warning("%s not removed yet: %s", p.name, exc)
+
+
+def delete_now(analysis_id: str) -> str:
+    """Delete one case, asked for by an admin; the name of its file. CaseError: there is no such case.
+    Busy: a task of the case is waiting or running, or another program has one of its files open."""
+    from .cases import get_case
+    from .storage import CasePaths
+    from .tasks import manager
+    with _lock:
+        name = str((get_case(analysis_id).get("original") or {}).get("filename") or "")
+        if analysis_id in _busy():
+            raise Busy("This case has a task waiting or running: cancel it in Tasks, or wait for it to end.")
+        try:
+            delete_case(CasePaths(analysis_id).root)
+        except OSError as exc:
+            log.warning("case %s not deleted: %s", analysis_id, exc)
+            raise Busy("Nothing was deleted: another program has a file or the folder of this case open. Close it and try again.") from exc
+        manager.forget(analysis_id)
+    log.info("case %s deleted", analysis_id)
+    return name
 
 
 def run_once(now: float | None = None) -> list[str]:
@@ -119,6 +170,7 @@ def start() -> None:
         time.sleep(60)
         while True:
             try:
+                clean()
                 run_once()
             except Exception:
                 log.exception("old cases not looked at")

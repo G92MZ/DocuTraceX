@@ -225,7 +225,7 @@ def list_cases(cases_dir: Path | None = None) -> list[dict[str, Any]]:
         return []
     out: list[dict[str, Any]] = []
     for entry in base.iterdir():
-        if not entry.is_dir():
+        if entry.name.startswith(".") or not entry.is_dir():      # (.deleted-…: retention.py)
             continue
         try:
             paths = CasePaths(entry.name, cases_dir=base)

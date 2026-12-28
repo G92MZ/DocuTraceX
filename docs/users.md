@@ -37,6 +37,7 @@ list and the audit trail.
 | Upload, analyse, run any module, mark findings and IOCs, comment, report | ✓ | ✓ |
 | Read the settings, the YARA rules and Diagnostics | ✓ | ✓ |
 | Change them: Settings, API keys, YARA rules, Diagnostics reinstalls, the Dynamic switch and its images, updates | ✓ | |
+| Delete cases | ✓ | |
 | Change their own password | ✓ | ✓ |
 | Create users, set their password, change their role, disable or delete them | ✓ | |
 | Read and export the audit trail | ✓ | |

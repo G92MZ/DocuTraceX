@@ -1,3 +1,11 @@
+## 1.495.0 — 2026-12-28 (#626)
+
+**Admins can delete a case from the Cases tab**
+
+- Each row has a Delete button that removes the case and its folder from the disk, after asking. It cannot be undone.
+- Only users with the admin role see it and can use it. The audit trail keeps who deleted what.
+- A case being analysed cannot be deleted, nor one with a file open in another program: nothing is lost then.
+
 ## 1.494.0 — 2026-12-28 (#625)
 
 **Programs installed on your computer are never used: Java comes with DocuTraceX too**

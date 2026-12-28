@@ -149,3 +149,70 @@ def test_old_cases(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     assert any(e["action"] == "deleted an old case" for e in audit.read())
     with pytest.raises(ValueError):
         retention.delete_case(base)
+
+
+def _real_case(c: TestClient, name: str) -> str:
+    from docutracex import cases
+    from docutracex.config import settings
+    return cases.create_case(io.BytesIO(b"Factura 2026-0187"), name, cases_dir=settings.cases_dir)["analysis_id"]
+
+
+def test_an_admin_deletes_a_case(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    from docutracex.config import settings
+    a, b = _real_case(client, "uno.txt"), _real_case(client, "dos.txt")
+    base = settings.cases_dir
+    monkeypatch.setattr(retention, "_busy", lambda: {b})
+    r = client.delete(f"/api/cases/{b}", headers=H)
+    assert r.status_code == 409 and "Tasks" in r.json()["detail"] and (base / b).is_dir()
+    assert client.delete(f"/api/cases/{a}").status_code == 403                             # not from the page
+    assert client.delete(f"/api/cases/{a}", headers=H).json() == {"deleted": a}
+    assert [p.name for p in base.iterdir()] == [b]
+    assert [x["analysis_id"] for x in client.get("/api/cases").json()] == [b]
+    done = next(e for e in audit.read() if e["action"] == "deleted the case" and e["status"] == 200)
+    assert done["case"] == a and done["user"] == "admin" and done["detail"] == "uno.txt"
+    outside = base.parent / "config"
+    for bad in (a, "nope-000000", "..", "%2e%2e", "..%2fconfig", "%5c..%5cconfig"):
+        assert client.delete(f"/api/cases/{bad}", headers=H).status_code in (404, 405), bad
+    assert outside.is_dir() and (base / b).is_dir()
+
+
+def test_only_admins_delete_cases(client: TestClient) -> None:
+    from docutracex.config import settings
+    a = _real_case(client, "uno.txt")
+    for name, role in (("ana", "user"), ("eva", "admin")):
+        assert client.post("/api/users", json={"username": name, "password": PW, "role": role}, headers=H).status_code < 300
+    client.post("/api/auth/logout", headers=H)
+    assert client.delete(f"/api/cases/{a}", headers=H).status_code == 401
+    assert client.post("/api/auth/login", json={"username": "ana", "password": PW}, headers=H).status_code == 200
+    for path in (a, a + "/", a + "//"):
+        r = client.delete(f"/api/cases/{path}", headers=H)
+        assert r.status_code == 403 and "admin" in r.json()["detail"], path
+    assert (settings.cases_dir / a).is_dir()
+    assert any(e["user"] == "ana" and e["status"] == 403 and "deleted the case" in e["action"] for e in audit.read())
+    client.post("/api/auth/logout", headers=H)
+    assert client.post("/api/auth/login", json={"username": "eva", "password": PW}, headers=H).status_code == 200
+    assert client.delete(f"/api/cases/{a}", headers=H).status_code == 200 and not (settings.cases_dir / a).exists()
+
+
+def test_a_case_in_use_is_left_whole(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows does not rename a folder with a file open; and what cannot be removed after the rename goes later."""
+    from docutracex.config import settings
+    a = _real_case(client, "uno.txt")
+    base = settings.cases_dir
+    before = sorted(p.name for p in (base / a).rglob("*"))
+    if os.name == "nt":
+        with next((base / a / "original").iterdir()).open("rb"):
+            r = client.delete(f"/api/cases/{a}", headers=H)
+    else:
+        with monkeypatch.context() as m:
+            m.setattr(retention.os, "rename", lambda *_a: (_ for _ in ()).throw(PermissionError("in use")))
+            r = client.delete(f"/api/cases/{a}", headers=H)
+    assert r.status_code == 409 and "Nothing was deleted" in r.json()["detail"]
+    assert sorted(p.name for p in (base / a).rglob("*")) == before
+    with monkeypatch.context() as m:
+        m.setattr(retention, "_remove", lambda _p: (_ for _ in ()).throw(PermissionError("in use")))
+        assert client.delete(f"/api/cases/{a}", headers=H).status_code == 200
+        assert client.get("/api/cases").json() == [] and [p.name for p in base.iterdir()] == [f".deleted-{a}"]
+        assert retention.old_cases(1, time.time() + 9e6) == []
+    retention.clean()
+    assert list(base.iterdir()) == []

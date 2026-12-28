@@ -158,7 +158,8 @@ def test_every_shared_setting_is_covered(client: TestClient) -> None:
     for m, path in changing:
         shared = path.startswith(("/api/settings/", "/api/yara/", "/api/diagnostics/"))
         assert admin_only(m, path) or not shared, path
-        assert not (admin_only(m, path) and path.startswith("/api/cases")), path
+        deletes = (m, path) == ("DELETE", "/api/cases/{analysis_id}")      # the one thing of a case that is the admin's
+        assert admin_only(m, path) == deletes or not path.startswith("/api/cases"), path
 
 
 def test_guessing_elsewhere_does_not_lock_a_known_browser(client: TestClient) -> None:

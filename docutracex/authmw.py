@@ -8,7 +8,7 @@
   carry the ``X-DTX: 1`` header the app's own pages add: another site cannot
   forge them with the user's cookie (CSRF), on top of the SameSite cookie.
 - What every user shares (settings, keys, detection rules, the tools, the sandbox images) is
-  changed by the admin role only (:data:`_ADMIN_ONLY`); reading it, analysing, marking and
+  changed by the admin role only (:data:`_ADMIN_ONLY`), which is also the only one that deletes cases; reading it, analysing, marking and
   reporting are for everyone.
 - Every such request is written to the audit trail (``audit.py``) with the user,
   the action in words, the case, a short detail taken from the request (the
@@ -37,9 +37,10 @@ _SECRET_BODIES = ("/api/auth/", "/api/users", "/api/settings/network", "/api/set
                   "/api/settings/reputation", "/api/settings/backup", "/api/settings/restore", "/api/ai/")
 
 
-# changes only the admin makes: they affect every user and every analysis
+# changes only the admin makes: they affect every user and every analysis, or cannot be undone
 _ADMIN_ONLY = re.compile(
-    r"^(PUT|POST|PATCH|DELETE) /api/(settings/|yara/|diagnostics/retry|version/(update|check)|dynamic/(enabled|images))")
+    r"^(PUT|POST|PATCH|DELETE) /api/(settings/|yara/|diagnostics/retry|version/(update|check)|dynamic/(enabled|images))"
+    r"|^DELETE /api/cases/[^/]+/*$")
 
 
 def admin_only(method: str, path: str) -> bool:
@@ -135,7 +136,8 @@ class AuthAudit:
             client = scope.get("client") or ("", 0)
             audit.record(user, "refused (admin only): " + audit.describe(method, path), addr=client[0] or "",
                          request=f"{method} {path}", status=403)
-            msg = "Only the admin can change this: it affects every user."
+            msg = "Only an admin can delete cases." if path.startswith("/api/cases/") else \
+                "Only the admin can change this: it affects every user."
             await _json(send, 403, {"error": msg, "detail": msg})
             return
 
@@ -168,7 +170,7 @@ class AuthAudit:
             client = scope.get("client") or ("", 0)
             try:
                 audit.record(user, audit.describe(method, path), case=audit.case_of(path), addr=client[0] or "",
-                             request=f"{method} {path}", status=status["code"], detail=_detail(path, bytes(body)))
+                             request=f"{method} {path}", status=status["code"], detail=_detail(path, bytes(body)) or str(scope["state"].get("audit_detail") or ""))
             except OSError:
                 pass
 

@@ -240,6 +240,7 @@ function renderCases() {
     const st = CASE_STATUS[c._status] || { label: c._status, cls: "muted", tip: "" };
     const rerun = c._status === "stuck" || c._status === "error"
       ? `<button class="btn btn-ghost btn-sm" type="button" data-rerun="${escapeHtml(c.analysis_id)}" title="Queue the full analysis again (marks are kept)">Re-run</button>` : "";
+    const live = c._status === "running" || c._status === "queued" || (c._bg || []).length > 0;
     return `
       <tr class="case-row" data-id="${escapeHtml(c.analysis_id)}" title="Open components">
         <td>${escapeHtml(c.created_utc || "")}</td>
@@ -252,11 +253,16 @@ function renderCases() {
         <td class="mono" title="${escapeHtml(c.sha256 || "")}">${shortHash(c.sha256)}</td>
         <td><span class="badge badge-${st.cls}" title="${escapeHtml(st.tip)}${c.state && c.state !== st.label ? ` (case state: ${escapeHtml(c.state)})` : ""}">${escapeHtml(st.label)}</span>${(c._bg || []).length && c._status !== "running" && c._status !== "queued"
           ? ` <span class="badge badge-warn" data-case-bg title="${escapeHtml(`Still running in the background: ${c._bg.map((b) => `${b.id} · ${b.target}`).join(", ")} — its results are added to the case when it ends`)}">+ ${c._bg.length} in background</span>` : ""}</td>
-        <td class="case-actions">${rerun}</td>
+        <td class="case-actions">${rerun} <button class="btn btn-ghost btn-sm btn-del" type="button" data-case-del="${escapeHtml(c.analysis_id)}"
+          ${live ? 'disabled title="A task of this case is waiting or running"' : 'title="Delete the case and its folder, for good (admin only)"'}>Delete</button></td>
       </tr>`;
   }).join("");
   body.querySelectorAll(".case-row").forEach((row) => {
     row.addEventListener("click", () => openComponents(row.getAttribute("data-id")));
+  });
+  body.querySelectorAll(".case-actions").forEach((td) => td.addEventListener("click", (e) => e.stopPropagation()));
+  body.querySelectorAll("[data-case-del]").forEach((btn) => {
+    btn.addEventListener("click", () => deleteCase(page.find((c) => c.analysis_id === btn.dataset.caseDel), btn));
   });
   body.querySelectorAll("[data-rerun]").forEach((btn) => {
     btn.addEventListener("click", async (e) => {
@@ -277,6 +283,30 @@ function renderCases() {
       startTaskPoller();
     });
   });
+}
+
+// Admin only: the button is hidden for the rest (app.css) and the server refuses it (authmw.py).
+async function deleteCase(c, btn) {
+  if (!c || !confirm(`Delete the case of "${c.filename || ""}" (${c.created_utc || ""})?\n\n`
+    + "Its folder is deleted from the disk: the file, the results, the marks and comments, the reports. It cannot be recovered.")) return;
+  const msg = document.getElementById("cases-msg");
+  btn.disabled = true;
+  try {
+    await jsonOrError(await fetch(`/api/cases/${encodeURIComponent(c.analysis_id)}`, { method: "DELETE" }));
+  } catch (err) {
+    btn.disabled = false;
+    msg.textContent = `${c.filename || ""}: ${err.message}`;
+    return;
+  }
+  msg.textContent = `${c.filename || ""} deleted.`;
+  if (_openCaseId === c.analysis_id) {           // it was the one open in Components
+    _openCaseId = null;
+    _openViewId = null;
+    document.getElementById("comp-case").textContent = "The case that was open here has been deleted. Open another one in Cases.";
+    document.getElementById("comp-summary").textContent = "";
+    document.getElementById("comp-body").innerHTML = "";
+  }
+  loadCases();
 }
 
 function setupCases() {
