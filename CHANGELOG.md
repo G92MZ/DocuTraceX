@@ -1,4 +1,4 @@
-## 1.495.1 — 2026-12-28 (#627)
+## 1.495.1 — 2026-12-28 (#628)
 
 **PowerShell sandbox: the addresses and paths are shown, not the names of their lists**
 
