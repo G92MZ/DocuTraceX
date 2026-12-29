@@ -842,6 +842,45 @@ def test_winupack_is_unpacked_without_running_it(tmp_path) -> None:  # noqa: ANN
     assert not got["imports"] and b"InternetReadFile" in got["data"]
 
 
+def test_packers_only_named(tmp_path, monkeypatch) -> None:  # noqa: ANN001
+    import sys as _s
+    from pathlib import Path as _P
+
+    import pefile
+
+    from docutracex.parsers import packer_names
+    _s.path.insert(0, str(_P(__file__).resolve().parents[1] / "scripts"))
+    import make_samples as ms
+    assert set(ms.PACKER_STARTS) == {n for n, _rx in packer_names._STARTS}
+    for name in ms.PACKER_STARTS:
+        blob = ms.packer_start_exe(name)
+        pe = pefile.PE(data=blob, fast_load=True)
+        assert unpack.no_static_hits(pe, blob) == [name] and not unpack.heuristics(blob, pe), name   # (nor UPX, whose shape it has)
+        src = tmp_path / "factura.exe"
+        src.write_bytes(blob)
+        rec = unpack.process(src, blob, pe, tmp_path / "o", use_die=False)
+        assert rec["status"] == "no_static" and name in rec["findings"][0]["detail"], rec
+    monkeypatch.setattr(unpack, "run_die", lambda _p: {"status": "ok"})
+    monkeypatch.setattr(unpack, "die_families", lambda _d: ([], ["BeRo(1.00)[LZMA]"]))      # (Detect It Easy's name for it)
+    blob = ms.packer_start_exe()
+    pe = pefile.PE(data=blob, fast_load=True)
+    assert unpack.process(src, blob, pe, tmp_path / "o", use_die=True)["no_static"] == ["BeRoEXEPacker"]
+    other = blob[:0x200] + b"\x90" * 64 + blob[0x240:]                 # the same file with another start: it is UPX's shape
+    pe = pefile.PE(data=other, fast_load=True)
+    assert packer_names.named(pe) is None and [h["family"] for h in unpack.heuristics(other, pe)] == ["upx"]
+
+
+def test_enigma_virtual_box_is_not_enigma_protector() -> None:
+    from pathlib import Path as _P
+
+    import pefile
+    blob = (_P(__file__).resolve().parents[1] / "samples" / "windows-pe" / "sample_evb_packed.exe").read_bytes()
+    pe = pefile.PE(data=blob, fast_load=True)
+    assert [h["family"] for h in unpack.heuristics(blob, pe)] == ["evb"] and unpack.no_static_hits(pe, blob) == []
+    alone = blob.replace(b"EVB\0", b"EVX\0")
+    assert unpack.no_static_hits(pefile.PE(data=alone, fast_load=True), alone) == ["Enigma Protector"]
+
+
 def test_ent8_is_opened_without_running_it(tmp_path) -> None:  # noqa: ANN001
     """The program inside comes out with its strings, its real imports and its code, in every variant of the format;
     the result is no longer taken for a protected file, and a damaged one gives a reason, never an exception."""
