@@ -222,8 +222,10 @@ def _unpack_1(blob: bytes, pe: Any) -> dict[str, Any]:
     return _result(pe, m, entry, dlls, sum(n for _, n in blocks), "version 1.0")
 
 
-def _rebuild(pe: Any, m: bytearray, entry: int, dlls: list[tuple[int, bytes, list[bytes | int]]]) -> bytes:
-    """A PE with the sections as in memory and one more, at the end, with the import table."""
+def _rebuild(pe: Any, m: bytearray, entry: int, dlls: list[tuple[int, bytes, list[bytes | int]]],
+             own: tuple[int, int] | None = None) -> bytes:
+    """A PE with the sections as in memory and one more, at the end, with the import table (``own``: the place and size of
+    the program's, when it is still there)."""
     page = 0x1000
     new = (len(m) + page - 1) & ~(page - 1)
     desc = bytearray(20 * (len(dlls) + 1))
@@ -251,7 +253,10 @@ def _rebuild(pe: Any, m: bytearray, entry: int, dlls: list[tuple[int, bytes, lis
     rows = [(n, va, end - va, ch) for (n, va, ch), end in zip(secs, ends, strict=True) if end > va]
     # (a name of the packer would have the program inside taken for a packed one again)
     rows = [(f".sect{i}".encode() if not n.strip(b"\0") or packer_of(n.strip(b"\0").decode("latin-1")) else n, va, size, ch) for i, (n, va, size, ch) in enumerate(rows)]
-    rows.append((b".imports", new, len(extra), 0xC0000040))
+    if own:
+        extra = b""
+    else:
+        rows.append((b".imports", new, len(extra), 0xC0000040))
     nt, dirs = 0x80, 16
     head = bytearray(b"MZ".ljust(0x3C, b"\0") + struct.pack("<I", nt)).ljust(nt, b"\0")
     fh = pe.FILE_HEADER
@@ -261,7 +266,7 @@ def _rebuild(pe: Any, m: bytearray, entry: int, dlls: list[tuple[int, bytes, lis
     head += struct.pack("<6I", 0x100000, 0x1000, 0x100000, 0x1000, 0, dirs)
     table = [(d.VirtualAddress, d.Size) for d in o.DATA_DIRECTORY[:dirs]]
     table += [(0, 0)] * (dirs - len(table))
-    table[1] = (new, len(desc))
+    table[1] = own or (new, len(desc))
     for i in (4, 5, 11, 12):                              # signature, relocations, bound imports and slots: gone or changed
         table[i] = (0, 0)
     for va, size in table:

@@ -1,3 +1,10 @@
+## 1.504.0 — 2026-12-29 (#640)
+
+**Programs packed with ASPack are opened without running them**
+
+- The program inside, its imports and its original entry point go to *Nested*. They were only named before.
+- When a program was packed twice, both layers are opened.
+
 ## 1.503.0 — 2026-12-29 (#639)
 
 **Programs packed with MPRESS are opened without running them**

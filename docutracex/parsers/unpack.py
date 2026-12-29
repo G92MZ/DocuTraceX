@@ -64,6 +64,7 @@ FAMILIES: dict[str, str] = {
     "ent8": "ent8",
     "fsg": "FSG",
     "mpress": "MPRESS",
+    "aspack": "ASPack",
     "autoit": "AutoIt (compiled script)",
     "ahk": "AutoHotkey (compiled script, Ahk2Exe)",
     "inno": "Inno Setup",
@@ -265,6 +266,10 @@ def heuristics(blob: bytes, pe: Any | None) -> list[dict[str, str]]:
     from . import mpress
     if ev := mpress.detect(pe):
         add("mpress", "entry point", ev)
+    # ASPack 2.12 to 2.42, by its loader
+    from . import aspack
+    if ev := aspack.detect(pe):
+        add("aspack", "entry point", ev)
     # AutoIt: script resource / overlay markers.
     if b"AU3!EA06" in blob or b"AU3!EA05" in blob:
         add("autoit", "marker", "AU3!EA0x script marker")
@@ -324,9 +329,9 @@ def no_static_hits(pe: Any | None, blob: bytes = b"") -> list[str]:
     """Protector/packer labels with no static unpacker (by section names; Enigma Protector and ent8 also by their layout)."""
     if pe is None:
         return []
-    from . import mpress
+    from . import aspack, mpress
     out: list[str] = []
-    readable = "MPRESS" if mpress.detect(pe) else ""
+    readable = "MPRESS" if mpress.detect(pe) else "ASPack" if aspack.detect(pe) else ""
     for s in pe.sections:
         n = s.Name.rstrip(b"\x00").decode("latin-1", "replace").lower()
         for key, label in _NO_STATIC:
@@ -1166,11 +1171,11 @@ def _unpack_enigma(path: Path, out: Path) -> dict[str, Any]:
 
 
 def _unpack_own(path: Path, sub: Path, family: str) -> dict[str, Any]:
-    """FSG and MPRESS, with the readers of parsers/fsg.py and parsers/mpress.py."""
+    """FSG, MPRESS and ASPack, with their readers (parsers/fsg.py, mpress.py, aspack.py)."""
     import pefile
 
-    from . import fsg, mpress
-    reader = {"fsg": fsg, "mpress": mpress}[family]
+    from . import aspack, fsg, mpress
+    reader = {"fsg": fsg, "mpress": mpress, "aspack": aspack}[family]
     t0 = time.perf_counter()
     res: dict[str, Any] = {"tool": f"DocuTraceX {FAMILIES[family]} reader"}
     blob = path.read_bytes()
@@ -1188,6 +1193,7 @@ _UNPACKERS = {
     "upx": _unpack_upx,
     "fsg": lambda p, o: _unpack_own(p, o, "fsg"),
     "mpress": lambda p, o: _unpack_own(p, o, "mpress"),
+    "aspack": lambda p, o: _unpack_own(p, o, "aspack"),
     "nuitka": _unpack_nuitka,
     "evb": _unpack_evb,
     "autoit": _unpack_autoit,
