@@ -39,11 +39,12 @@ class APLibError(ValueError):
 
 # --- aPLib -------------------------------------------------------------------------------
 
-def aplib_depack(src: bytes, max_size: int = MAX_FILE, used: list[int] | None = None) -> bytes:
+def aplib_depack(src: bytes, max_size: int = MAX_FILE, used: list[int] | None = None, *, nspack: bool = False) -> bytes:
     """Raw aPLib stream → data. The first byte is a literal; then tag bits (MSB first,
     refilled one byte at a time) choose: 0 literal · 10 match with a gamma-coded offset
     high part (2 = reuse the last offset) · 110 short match (7-bit offset, length 2-3;
-    offset 0 ends the stream) · 111 one byte 1-15 back (0 writes a zero). ``used`` gets the number of bytes read."""
+    offset 0 ends the stream) · 111 one byte 1-15 back (0 writes a zero). ``used`` gets the number of bytes read.
+    ``nspack``: the variant of NSPack, where a match may reuse the last offset also right after another match."""
     if not src:
         return b""
     out = bytearray(src[:1])
@@ -93,11 +94,11 @@ def aplib_depack(src: bytes, max_size: int = MAX_FILE, used: list[int] | None = 
             after_match = False
         elif not bit():
             hi = gamma()
-            if not after_match and hi == 2:
+            if hi == 2 and (nspack or not after_match):
                 offset = last_offset
                 length = gamma()
             else:
-                hi -= 2 if after_match else 3
+                hi -= 2 if after_match and not nspack else 3
                 offset = (hi << 8) | byte()
                 length = gamma()
                 if offset >= 32000:

@@ -75,7 +75,8 @@ def _image(blob: bytes, pe: Any) -> bytearray:
     m[:n] = blob[:n]
     for s in pe.sections:
         va, raw = s.VirtualAddress, s.PointerToRawData & ~0x1FF
-        data = blob[raw:raw + min(s.SizeOfRawData, max(0, size - va))]
+        n = s.SizeOfRawData if raw == s.PointerToRawData else (s.SizeOfRawData + 0x1FF) & ~0x1FF     # (as Windows does)
+        data = blob[raw:raw + min(n, max(0, size - va))]
         m[va:va + len(data)] = data
     return m
 

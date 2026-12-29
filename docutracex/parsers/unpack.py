@@ -68,6 +68,7 @@ FAMILIES: dict[str, str] = {
     "mew": "MEW",
     "pecompact": "PECompact",
     "rlpack": "RLPack",
+    "nspack": "NSPack",
     "autoit": "AutoIt (compiled script)",
     "ahk": "AutoHotkey (compiled script, Ahk2Exe)",
     "inno": "Inno Setup",
@@ -285,6 +286,10 @@ def heuristics(blob: bytes, pe: Any | None) -> list[dict[str, str]]:
     from . import rlpack
     if ev := rlpack.detect(pe):
         add("rlpack", "entry point", ev)
+    # NSPack, by its loader
+    from . import nspack
+    if ev := nspack.detect(pe):
+        add("nspack", "entry point", ev)
     # AutoIt: script resource / overlay markers.
     if b"AU3!EA06" in blob or b"AU3!EA05" in blob:
         add("autoit", "marker", "AU3!EA0x script marker")
@@ -344,9 +349,9 @@ def no_static_hits(pe: Any | None, blob: bytes = b"") -> list[str]:
     """Protector/packer labels with no static unpacker (by section names; Enigma Protector and ent8 also by their layout)."""
     if pe is None:
         return []
-    from . import aspack, mew, mpress, pecompact
+    from . import aspack, mew, mpress, nspack, pecompact
     out: list[str] = []
-    readable = next((n for n, m in (("MPRESS", mpress), ("ASPack", aspack), ("MEW", mew), ("PECompact", pecompact)) if m.detect(pe)), "")
+    readable = next((n for n, m in (("MPRESS", mpress), ("ASPack", aspack), ("MEW", mew), ("PECompact", pecompact), ("NsPack", nspack)) if m.detect(pe)), "")
     for s in pe.sections:
         n = s.Name.rstrip(b"\x00").decode("latin-1", "replace").lower()
         for key, label in _NO_STATIC:
@@ -1186,11 +1191,11 @@ def _unpack_enigma(path: Path, out: Path) -> dict[str, Any]:
 
 
 def _unpack_own(path: Path, sub: Path, family: str) -> dict[str, Any]:
-    """FSG, MPRESS, ASPack, MEW, PECompact and RLPack, with the reader of each in parsers/."""
+    """FSG, MPRESS, ASPack, MEW, PECompact, RLPack and NSPack, with the reader of each in parsers/."""
     import pefile
 
-    from . import aspack, fsg, mew, mpress, pecompact, rlpack
-    reader = {"fsg": fsg, "mpress": mpress, "aspack": aspack, "mew": mew, "pecompact": pecompact, "rlpack": rlpack}[family]
+    from . import aspack, fsg, mew, mpress, nspack, pecompact, rlpack
+    reader = {"fsg": fsg, "mpress": mpress, "aspack": aspack, "mew": mew, "pecompact": pecompact, "rlpack": rlpack, "nspack": nspack}[family]
     t0 = time.perf_counter()
     res: dict[str, Any] = {"tool": f"DocuTraceX {FAMILIES[family]} reader"}
     blob = path.read_bytes()
@@ -1213,6 +1218,7 @@ _UNPACKERS = {
     "mew": lambda p, o: _unpack_own(p, o, "mew"),
     "pecompact": lambda p, o: _unpack_own(p, o, "pecompact"),
     "rlpack": lambda p, o: _unpack_own(p, o, "rlpack"),
+    "nspack": lambda p, o: _unpack_own(p, o, "nspack"),
     "nuitka": _unpack_nuitka,
     "evb": _unpack_evb,
     "autoit": _unpack_autoit,

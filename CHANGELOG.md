@@ -1,3 +1,9 @@
+## 1.508.0 — 2026-12-29 (#644)
+
+**Programs packed with NSPack are recognised and opened without running them**
+
+- For 32-bit programs: the program inside, its imports and its original entry point go to *Nested*.
+
 ## 1.507.0 — 2026-12-29 (#643)
 
 **Programs packed with RLPack are recognised and opened without running them**
