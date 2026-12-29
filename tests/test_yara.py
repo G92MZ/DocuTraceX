@@ -376,3 +376,68 @@ def test_the_mcp_lists_the_file_of_each_rule_and_the_repeated_names(client: Test
         d = ai_tools.list_yara_rules(duplicates_only=True)
     assert d["names_in_several_files"] == d["total"] == 1 and "rules" not in d
     assert d["duplicates"][0]["name"] == "PE_File" and len(d["duplicates"][0]["files"]) == 2
+
+
+def test_a_scan_of_some_files_keeps_the_others_apart(client: TestClient, env: Path) -> None:
+    """Each file has its own entry, the ones without matches are named, and scanning one again replaces only its own."""
+    rules = 'rule Url { strings: $a="factura.example" condition: $a } rule Ps { strings: $a="WindowStyle" condition: $a }'
+    client.post("/api/yara/upload", files={"file": ("t.yar", rules.encode())})
+    _compile(client)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("a.txt", "http://factura.example/a -WindowStyle hidden")
+        z.writestr("b.txt", "http://factura.example/b")
+        z.writestr("c.txt", "nada")
+    cid = client.post("/api/cases", files={"file": ("cuatro.zip", buf.getvalue())}).json()["analysis_id"]
+    _wait_case(client, cid)
+    _run_yara(client, cid)
+
+    def result() -> dict:
+        return read_json(CasePaths(cid).subresult("yara"))
+    y = result()
+    hits = {s["file"].split("/")[-1]: sorted(m["rule"] for m in s["matches"]) for s in y["scanned"]}
+    assert hits["a.txt"] == ["Ps", "Url"] and hits["b.txt"] == ["Url"]
+    assert "c.txt" in {c["file"].split("/")[-1] for c in y["clean"]}
+    assert y["files_scanned"] == len(y["scanned"]) + len(y["clean"])
+
+    b = next(s["file"] for s in y["scanned"] if s["file"].endswith("b.txt"))
+    for only in (b, "original"):
+        r = client.post(f"/api/cases/{cid}/rerun", json={"module": "yara", "objects": [only]})
+        assert r.status_code < 300, r.text
+        for _ in range(200):
+            t = next((x for x in client.get("/api/tasks").json()["tasks"] if x["id"] == r.json()["task"]["id"]), {})
+            if t.get("state") in ("completed", "failed"):
+                break
+            time.sleep(0.05)
+        new = result()
+        assert new["selection"] == [only]
+        assert sorted(s["file"] for s in new["scanned"]) == sorted(s["file"] for s in y["scanned"])
+        assert sorted(c["file"] for c in new["clean"]) == sorted(c["file"] for c in y["clean"])
+        assert (new["files_scanned"], new["match_count"]) == (y["files_scanned"], y["match_count"])
+        assert set(new["rules_info"]) == set(y["rules_info"])
+
+    # the page groups them by the files of the case: what came out of one (the copy of its script) is a part of it
+    groups = client.get(f"/api/cases/{cid}/components").json()["modules"]["yara"]["groups"]
+    assert {g["name"] for g in groups.values()} == {"", "a.txt", "b.txt", "c.txt"}
+    assert groups["original"]["id"] == "original" and groups[b]["id"] == b
+
+
+def test_every_object_is_grouped_under_its_file() -> None:
+    from docutracex.objects import file_groups
+    sha = "6ce79bc758fe" + "0" * 52
+    tree = [{"filename": "a.ps1", "stored_path": "extracted/archive/a.ps1", "sha256": sha,
+             "code": {"powershell": {"items": [{"code_file": "extracted/code/powershell/nested/x.ps1"}]}},
+             "children": [{"filename": "stage.ps1", "stored_path": "extracted/nested/stages/6ce79bc758fe/stage.ps1", "children": [
+                 {"filename": "deep.exe", "stored_path": "extracted/nested/deep.exe"}]}]},
+            {"filename": "b.exe", "stored_path": "extracted/archive/b.exe"}]
+    mods = {"nested": {"tree": tree}, "powershell": {"scripts": [
+        {"location": "nested:a.ps1 › stage.ps1", "code_file": "extracted/code/powershell/02.ps1"},
+        {"location": "file:mail body", "code_file": "extracted/code/powershell/03.ps1"}]}}
+    g = file_groups(mods, ["original", "extracted/archive/a.ps1", "extracted/code/powershell/nested/x.ps1", "extracted/nested/deep.exe",
+                           "extracted/code/powershell/02.ps1", "extracted/code/powershell/03.ps1", "extracted/archive/b.exe",
+                           "extracted/unpacked/6ce79bc758fe/upx/a.exe"])
+    a = "extracted/archive/a.ps1"
+    assert [(x["id"], x["part"]) for x in g.values()] == [
+        ("original", ""), (a, ""), (a, ""), (a, "stage.ps1 › deep.exe"), (a, "stage.ps1"), ("original", ""),
+        ("extracted/archive/b.exe", ""), (a, "")]
+    assert file_groups({}, ["original", "extracted/x"])["extracted/x"]["id"] == "original"

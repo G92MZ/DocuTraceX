@@ -238,6 +238,10 @@ async def get_components(analysis_id: str) -> JSONResponse:
         modules["ml"] = family_info.enrich(modules["ml"])
     from ..dynamic.queue import with_dynamic_iocs
     iocs = with_dynamic_iocs(paths, read_json(paths.subresult("iocs")))
+    if modules.get("yara"):                          # the file of the case each scanned object belongs to
+        from ..objects import file_groups
+        y = modules["yara"]
+        modules["yara"] = {**y, "groups": file_groups(modules, [e.get("file") or "original" for k in ("scanned", "clean") for e in y.get(k) or []])}
     marked = _load_findings_with_marks(analysis_id)
     # every YARA hit with its mark, for the YARA tab (unmarked ones are not findings)
     triage = marks_service.apply(
@@ -352,7 +356,7 @@ def _yara_for_file(analysis_id: str, paths, stored_path: str) -> tuple[dict | No
     hits = [s for s in yara.get("scanned") or []
             if _norm_rel(s.get("stored_path") or s.get("file") or "") == want]
     ids = {m.get("finding_id") for s in hits for m in s.get("matches") or [] if m.get("finding_id")}
-    sub = {k: v for k, v in yara.items() if k not in ("scanned", "findings", "counts", "match_count")}
+    sub = {k: v for k, v in yara.items() if k not in ("scanned", "clean", "findings", "counts", "match_count")}
     keys = {f"{m.get('namespace', '')}:{m.get('rule')}" for s in hits for m in s.get("matches") or []}
     sub["rules_info"] = {k: v for k, v in (yara.get("rules_info") or {}).items() if k in keys}
     sub.update(scanned=hits, match_count=sum(len(s.get("matches") or []) for s in hits),

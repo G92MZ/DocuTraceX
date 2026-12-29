@@ -2135,9 +2135,16 @@ def _run_module(case_root: Path, module: str) -> dict[str, Any]:
         from .objects import merge_partial, take_selection
         from .parsers import yara_scan
         only = take_selection(paths, "yara")
-        res = merge_partial(read_json(paths.subresult("yara")), yara_scan.analyze(original, ed, only), only,
-                            {"scanned": lambda e: e.get("stored_path") or "original",
+        prev = read_json(paths.subresult("yara"))
+        res = merge_partial(prev, yara_scan.analyze(original, ed, only), only,
+                            {"scanned": lambda e: e.get("file") or "original",
+                             "clean": lambda e: e.get("file") or "original",
                              "findings": lambda f: _yara_oid(f, original)})
+        if only and prev:                                 # the files not scanned now are still in the result
+            res["rules_info"] = {**(prev.get("rules_info") or {}), **(res.get("rules_info") or {})}
+            res["match_count"] = sum(len(s.get("matches") or []) for s in res["scanned"])
+            if "clean" in prev:
+                res["files_scanned"] = len(res["scanned"]) + len(res["clean"])
         _recount(res, "findings")
     elif module == "ml":
         from .ml import ember_ml

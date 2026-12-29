@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any, Callable
 
@@ -133,4 +134,76 @@ def merge_partial(prev: dict[str, Any] | None, new: dict[str, Any], only: set[st
         old = [e for e in prev.get(key) or [] if oid(e) not in only]
         out[key] = old + list(new.get(key) or [])
     out["selection"] = sorted(only)
+    return out
+
+
+_SHA12 = re.compile(r"(?<![0-9a-f])[0-9a-f]{12}(?![0-9a-f])")
+
+
+def file_groups(modules: dict[str, Any], files: list[str]) -> dict[str, dict[str, str]]:
+    """{object id: {id, name, part}}: which file of the case each object belongs to. The files of a case are the
+    original and what it directly carries (the attachments of a mail, the members of an archive…); everything taken
+    out of one of them (deeper files, decoded stages, the copy of its scripts under extracted/code) is a part of it.
+    What nobody claims came out of the original."""
+    owner: dict[str, tuple[str, str, str]] = {}           # path → (id of the file, its name, chain inside it)
+    chains: dict[str, tuple[str, str, str]] = {}
+    shas: dict[str, tuple[str, str, str]] = {}
+
+    def claim(o: Any, who: tuple[str, str, str], depth: int = 0) -> None:
+        if depth > 12:
+            return
+        if isinstance(o, dict):
+            for k, v in o.items():
+                if k == "children":
+                    continue
+                if isinstance(v, str):
+                    if v.startswith("extracted/"):
+                        owner.setdefault(v, who)
+                else:
+                    claim(v, who, depth + 1)
+        elif isinstance(o, list):
+            for v in o:
+                claim(v, who, depth + 1)
+    todo = [(n, None, "") for n in reversed((modules.get("nested") or {}).get("tree") or [])]
+    while todo:
+        n, top, chain = todo.pop()
+        name = str(n.get("filename") or "")
+        full = f"{chain} › {name}" if chain else name
+        if top is None:
+            top = (str(n.get("stored_path") or n.get("sha256") or name), name)
+        who = (*top, full.partition(" › ")[2])
+        if n.get("stored_path"):
+            owner[n["stored_path"]] = who
+        chains.setdefault(full, who)
+        if n.get("sha256"):
+            shas.setdefault(str(n["sha256"])[:12], who)
+        claim(n, who)
+        todo += [(c, top, full) for c in reversed(n.get("children") or [])]
+
+    def located(o: Any, depth: int = 0) -> None:          # the code tabs: "location": "nested:<chain>"
+        if depth > 6:
+            return
+        if isinstance(o, dict):
+            loc = str(o.get("location") or "")
+            if loc.startswith("nested:"):
+                at = loc[7:]
+                while at and at not in chains:
+                    at = at.rpartition(" › ")[0]
+                if at:
+                    claim(o, chains[at])
+            for v in o.values():
+                if isinstance(v, (dict, list)):
+                    located(v, depth + 1)
+        elif isinstance(o, list):
+            for v in o:
+                located(v, depth + 1)
+    for name, res in modules.items():
+        if name not in ("nested", "yara", "ml", "iocs"):
+            located(res)
+    out = {}
+    for f in files:
+        who = owner.get(f)
+        if who is None and f != "original":
+            who = next((shas[x] for x in reversed(_SHA12.findall(f)) if x in shas), None)
+        out[f] = {"id": who[0], "name": who[1], "part": who[2]} if who else {"id": "original", "name": "", "part": ""}
     return out

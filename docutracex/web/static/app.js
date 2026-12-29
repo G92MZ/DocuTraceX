@@ -4510,7 +4510,7 @@ function renderSubtabs() {
   // Wire the mark controls present in the active pane (Findings / YARA) and
   // keep the in-memory findings in sync so other panes show the new mark.
   wireMarks(bodyEl, _openCaseId, (fid, mark, verdict) => {
-    (_compState.findings || []).forEach((f) => { if (f.id === fid) f.mark = mark; });
+    [...(_compState.findings || []), ...(_compState.triage || [])].forEach((f) => { if (f.id === fid) f.mark = mark; });
     refreshVerdict(verdict);
   });
   wireFileActions(bodyEl, _openCaseId);
@@ -4867,7 +4867,7 @@ async function openComponents(analysisId, keepTab, viewId) {
     }
     const yara = mods.yara;
     if (yara && yara.rule_count) {
-      sections.push({ id: "yara", label: `YARA (${yara.match_count || 0})`, render: () => paneYara(yara, d.yara_findings || findings, analysisId) });
+      sections.push({ id: "yara", label: `YARA (${yara.match_count || 0})`, render: () => paneYara(yara, d.yara_findings || findings, analysisId, d.filename) });
     }
     const nRes = RES_LANG.reduce((a, k) => a + ((mods[k] || {}).scripts || []).filter((sc) => resolutionCount(sc.resolution)).length, 0);
     if (nRes) {
@@ -4989,7 +4989,7 @@ async function openComponents(analysisId, keepTab, viewId) {
     _ftreeChains = collectChains(fctx.tree);
     if (fIdx >= 0) sections[fIdx].render = () => paneFindings(findings, ids, fctx);
     const active = keepTab && sections.some((x) => x.id === keepTab) ? keepTab : sections[0].id;
-    _compState = { sections, active, header: headerHtml, findings };
+    _compState = { sections, active, header: headerHtml, findings, triage: [...(d.yara_findings || []), ...(d.ml_findings || [])] };
     renderSubtabs();
     if (viewId) {
       // re-runs act on the whole case: offered from the case view only
@@ -5644,12 +5644,13 @@ async function loadYaraCases() {
 
 async function showYaraResults(analysisId) {
   const out = document.getElementById("yara-results");
+  out.dataset.cid = analysisId;
   const d = await fetch(`/api/cases/${encodeURIComponent(analysisId)}/components`).then((r) => r.json());
   const yara = (d.modules || {}).yara;
   const findings = d.yara_findings || d.findings || [];
   out.innerHTML = `<h3 class="formats-title">Results · ${escapeHtml(d.filename || "")}
       <button class="btn btn-ghost btn-sm" type="button" id="yara-open-case">Open case</button></h3>`
-    + paneYara(yara, findings, analysisId);
+    + paneYara(yara, findings, analysisId, d.filename);
   document.getElementById("yara-open-case").addEventListener("click", () => {
     openComponents(analysisId).then(() => {
       if ((_compState.sections || []).some((x) => x.id === "yara")) { _compState.active = "yara"; renderSubtabs(); }
@@ -5902,7 +5903,11 @@ function hexContext(x) {
   return `<pre class="hexdump">${lines.join("\n")}</pre>`;
 }
 
-function paneYara(yara, findings, analysisId) {
+// How the YARA hits are grouped: by the file they are in (a case with several files) or by rule. The
+// choice lasts until the page reloads.
+let _yaraView = "file";
+
+function paneYara(yara, findings, analysisId, filename) {
   if (!yara) return `<p class="hint-line">YARA runs on demand: add and compile your rules in Settings → YARA rules, then press <b>Scan case</b> in the YARA tab.</p>`;
   if (!yara.rule_count) return `<p class="hint-line">${escapeHtml(yara.error || "No compiled YARA rules.")} Compile rules in Settings → YARA rules, then scan the case from the YARA tab.</p>`;
   const scanned = yara.scanned || [];
@@ -5911,28 +5916,37 @@ function paneYara(yara, findings, analysisId) {
   const byId = {};
   (findings || []).forEach((f) => { byId[f.id] = f; });
   const info = yara.rules_info || {};
-  const byRule = {};
-  scanned.forEach((s) => (s.matches || []).forEach((m) => {
-    const key = `${m.namespace || ""}:${m.rule}`;
-    const g = (byRule[key] ||= { rule: m.rule, namespace: m.namespace, tags: m.tags || [],
-      meta: m.meta || {}, info: info[key] || {}, hits: [] });
-    g.hits.push({ file: s.file, path: s.path || "", stored: s.stored_path || "",
-      strings: m.strings || [], finding: byId[m.finding_id] });
-  }));
+  const several = yara.scope !== "file" && (scanned.length > 1 || yara.files_scanned > 1);
+  const byFile = several && _yaraView === "file";
+  const groupOf = (file) => (yara.groups || {})[file] || { id: file, name: "", part: "" };
   // Expand/Collapse act on the pane they live in (case view or YARA tab).
   const exportBtn = analysisId
     ? ` <a class="btn btn-ghost btn-sm" href="/api/cases/${encodeURIComponent(analysisId)}/yara.csv">Export CSV</a>`
     : "";
-  html += '<div class="row" style="margin:4px 0 10px"><button class="btn btn-ghost btn-sm" type="button" data-details-open="details" data-within=".yara-pane">Expand all</button> <button class="btn btn-ghost btn-sm" type="button" data-details-close="details.yara-card" data-within=".yara-pane">Collapse all</button>' + exportBtn + '</div>';
-  Object.values(byRule).forEach((g) => {
+  const view = (id, label) => `<button type="button" class="btn btn-ghost btn-sm${_yaraView === id ? " is-on" : ""}" data-yara-view="${id}">${label}</button>`;
+  html += '<div class="row" style="margin:4px 0 10px">' + (several ? `<span class="seg">${view("file", "By file")}${view("rule", "By rule")}</span> ` : "")
+    + '<button class="btn btn-ghost btn-sm" type="button" data-details-open="details" data-within=".yara-pane">Expand all</button> <button class="btn btn-ghost btn-sm" type="button" data-details-close="details.yara-card" data-within=".yara-pane">Collapse all</button>' + exportBtn + '</div>';
+
+  // the hits of some files, one card per rule
+  const rules = (files) => {
+    const byRule = {};
+    files.forEach((s) => (s.matches || []).forEach((m) => {
+      const key = `${m.namespace || ""}:${m.rule}`;
+      const g = (byRule[key] ||= { rule: m.rule, namespace: m.namespace, tags: m.tags || [],
+        meta: m.meta || {}, info: info[key] || {}, hits: [] });
+      g.hits.push({ file: s.file, path: s.path || "", stored: s.stored_path || "",
+        strings: m.strings || [], finding: byId[m.finding_id] });
+    }));
+    return Object.values(byRule);
+  };
+  const markedIn = (hits) => hits.filter((h) => ((h.finding && h.finding.mark && h.finding.mark.state) || "unreviewed") !== "unreviewed").length;
+  const card = (g) => {
     const tags = g.tags.length ? ` · ${escapeHtml(g.tags.join(" "))}` : "";
-    const states = g.hits.map((h) => (h.finding && h.finding.mark && h.finding.mark.state) || "unreviewed");
-    const marked = states.filter((x) => x !== "unreviewed").length;
     const desc = g.meta.description || g.meta.desc || "";
     const src = g.info.source
       ? `<details class="disclose"><summary>Rule source · <span class="mono">${escapeHtml(g.info.file || "")}</span></summary><pre class="text-sample">${escapeHtml(g.info.source)}</pre></details>`
       : `<p class="hint-line">Rule file: <span class="mono">${escapeHtml(g.info.file || "unknown")}</span> (source not available)</p>`;
-    const hits = g.hits.map((h) => {
+    const hit = (h) => {
       const rows = h.strings.map((x) => `<tr>
         <td class="mono">${escapeHtml(x.id || "")}</td>
         <td class="mono">${x.offset != null ? "0x" + Number(x.offset).toString(16) + " (" + x.offset + ")" : ""}</td>
@@ -5943,27 +5957,79 @@ function paneYara(yara, findings, analysisId) {
         <td>${h.stored && x.offset != null ? hexJump(h.stored, x.offset, x.length) : ""}</td>
       </tr>`).join("");
       const mark = h.finding ? markControlsHtml(h.finding) : '<span class="hint-line">re-run YARA to mark</span>';
-      return `<div class="yara-hit">
-        <div class="yara-hit-head">
-          <span><strong>${escapeHtml(h.file)}</strong> · <span class="mono">${escapeHtml(h.path)}</span></span>
+      const part = byFile ? groupOf(h.file).part : "";
+      const head = `<div class="yara-hit-head">
+          <span>${part ? `<strong>${escapeHtml(part)}</strong><br>` : ""}${byFile ? "" : `<strong>${escapeHtml(h.file)}</strong> · `}<span class="mono">${escapeHtml(byFile ? h.file : h.path)}</span></span>
           ${fileActions(h.stored)}
-        </div>
+        </div>`;
+      return `<div class="yara-hit">
+        ${head}
         ${mark}
         ${rows ? table(["String", "Offset", "Length", "Matched (text)", "Matched (hex)", "Context", ""], rows)
                : '<p class="hint-line">Condition-only match (no strings).</p>'}
       </div>`;
-    }).join("");
-    html += `<details class="disclose yara-card">
+    };
+    // by file: the working copies of a script repeat the matches of the file itself: once, the rest folded
+    let hits;
+    if (byFile) {
+      const same = new Map();
+      g.hits.forEach((h) => {
+        const k = JSON.stringify([groupOf(h.file).part, h.strings.map((x) => [x.id, x.data])]);
+        if (same.has(k)) same.get(k).push(h); else same.set(k, [h]);
+      });
+      hits = [...same.values()].map(([h, ...copies]) => hit(h) + (copies.length
+        ? `<details class="disclose"><summary>The same in ${copies.length} working cop${copies.length > 1 ? "ies" : "y"} of this file</summary><div style="padding:0 10px 8px">${copies.map(hit).join("")}</div></details>` : "")).join("");
+    } else hits = g.hits.map(hit).join("");
+    return `<details class="disclose yara-card">
       <summary>
         <span class="mono">${escapeHtml(g.rule)}</span>
-        <span class="badge badge-muted">${marked}/${g.hits.length} marked</span>
+        <span class="badge badge-muted">${markedIn(g.hits)}/${g.hits.length} marked</span>
         <span class="hint-line">${escapeHtml(g.namespace || "")} · ×${g.hits.length}${tags}${desc ? " · " + escapeHtml(desc) : ""}</span>
       </summary>
       <div style="padding:8px 10px">${src}${hits}</div>
     </details>`;
-  });
+  };
+
+  if (!byFile) return `<div class="yara-pane">${html}${rules(scanned).map(card).join("")}</div>`;
+  // one block per file of the case: the original and what it carries, each with everything taken out of it
+  const files = new Map();
+  const put = (s, clean) => {
+    const g = groupOf(s.file);
+    if (!files.has(g.id)) files.set(g.id, { id: g.id, name: g.id === "original" ? filename || "original" : g.name || String(s.file).split("/").pop(), scanned: [], clean: [] });
+    files.get(g.id)[clean ? "clean" : "scanned"].push(s);
+  };
+  scanned.forEach((s) => put(s, false));
+  (yara.clean || []).forEach((s) => put(s, true));
+  const all = [...files.values()].sort((a, b) => (b.id === "original") - (a.id === "original"));
+  html += all.filter((f) => f.scanned.length).map((f) => {
+    const groups = rules(f.scanned);
+    const n = groups.reduce((a, g) => a + g.hits.length, 0);
+    return `<details class="disclose yara-file" open>
+      <summary>
+        <strong>${escapeHtml(f.name)}</strong>
+        <span class="badge">${groups.length} rule(s)</span>
+        <span class="badge badge-muted">${groups.reduce((a, g) => a + markedIn(g.hits), 0)}/${n} marked</span>
+        <span class="hint-line mono">${escapeHtml(f.id === "original" ? "original file" : f.id)}</span>
+      </summary>
+      <div style="padding:8px 10px">${groups.map(card).join("")}</div>
+    </details>`;
+  }).join("");
+  const none = all.filter((f) => !f.scanned.length);
+  if (none.length) {
+    html += `<details class="disclose yara-none" open><summary>No matches in ${none.length} file(s)</summary>
+      <ul class="mono yara-clean">${none.slice(0, 500).map((f) => `<li>${escapeHtml(f.name)}${f.id === "original" ? " (original file)" : ""}</li>`).join("")}</ul>
+      ${none.length > 500 ? `<p class="hint-line">The first 500 of ${none.length}.</p>` : ""}</details>`;
+  } else if (!yara.clean && yara.files_scanned > scanned.length) html += `<p class="hint-line">Scan the case again to see the files with no matches.</p>`;
   return `<div class="yara-pane">${html}</div>`;
 }
+
+document.addEventListener("click", (ev) => {
+  const b = ev.target.closest && ev.target.closest("[data-yara-view]");
+  if (!b || b.dataset.yaraView === _yaraView) return;
+  _yaraView = b.dataset.yaraView;
+  const tab = b.closest("#yara-results");
+  if (tab) showYaraResults(tab.dataset.cid); else renderSubtabs();
+});
 
 // --- Machine Learning (EMBER2024) ---------------------------------------------------
 // One row per classified object (original + nested PE / PDF / ELF); each row opens

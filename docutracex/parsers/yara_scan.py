@@ -56,7 +56,7 @@ def analyze(original_path: Path, extracted_dir: Path, only: set[str] | None = No
 
     result: dict[str, Any] = {
         "module": "yara", "available": False, "rule_count": 0,
-        "scanned": [], "findings": [], "errors": [],
+        "scanned": [], "clean": [], "findings": [], "errors": [],        # clean: the files nothing matched in
         "files_scanned": 0, "match_count": 0, "status": "ok",
     }
     compiled, report = yara_engine.compile_rules()
@@ -96,6 +96,7 @@ def analyze(original_path: Path, extracted_dir: Path, only: set[str] | None = No
     for rel, path, matches in scanned:
         result["files_scanned"] += 1
         if not matches:
+            result["clean"].append({"file": rel})
             continue
         total_matches += len(matches)
         try:
