@@ -1,3 +1,10 @@
+## 1.505.0 — 2026-12-29 (#641)
+
+**Programs packed with MEW are recognised and opened without running them**
+
+- The program inside, its imports and its original entry point go to *Nested*.
+- They are recognised by their stub. Without Detect It Easy most of them were not even named.
+
 ## 1.504.0 — 2026-12-29 (#640)
 
 **Programs packed with ASPack are opened without running them**
