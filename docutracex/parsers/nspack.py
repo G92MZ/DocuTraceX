@@ -55,7 +55,7 @@ def detect(pe: Any | None) -> str:
     return "the loader of NSPack, where the entry point jumps" if _loader(pe) else ""
 
 
-def _relative(o: bytearray, count: int, mark: int | None) -> None:
+def _relative(o: bytearray, count: int, mark: int | None, back: int = 0) -> None:
     """Targets of the first ``count`` calls and jumps, from an address with its high byte first to a distance again."""
     at, end = 0, len(o)
     while count:
@@ -65,7 +65,7 @@ def _relative(o: bytearray, count: int, mark: int | None) -> None:
             return
         if mark is not None and o[at] != mark:
             continue
-        v = int.from_bytes(o[at:at + 4] if mark is None else o[at + 1:at + 4], "big") - at
+        v = int.from_bytes(o[at:at + 4] if mark is None else o[at + 1:at + 4], "big") - at - back
         o[at:at + 4] = (v & 0xFFFFFFFF).to_bytes(4, "little")
         at += 4
         count -= 1

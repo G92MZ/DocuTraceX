@@ -798,6 +798,50 @@ def test_packman_is_unpacked_without_running_it(tmp_path) -> None:  # noqa: ANN0
             pass
 
 
+def test_winupack_is_unpacked_without_running_it(tmp_path) -> None:  # noqa: ANN001
+    import random
+    import sys as _s
+    from pathlib import Path as _P
+
+    import pefile
+
+    from docutracex.parsers import winupack
+    _s.path.insert(0, str(_P(__file__).resolve().parents[1] / "scripts"))
+    import make_samples as ms
+    rnd = random.Random(31)
+    for moved in (False, True):
+        good = ms.winupack_exe(moved=moved)
+        src = tmp_path / f"factura{moved}.exe"
+        src.write_bytes(good)
+        rec = unpack.process(src, good, pefile.PE(data=good, fast_load=True), tmp_path / f"o{moved}", use_die=False)
+        assert (rec["status"], rec["family"], rec["no_static"]) == ("unpacked", "winupack", []), rec
+        ((path, _name),) = rec["_files"]
+        new = _P(path).read_bytes()
+        pe = pefile.PE(data=new)
+        assert [(e.dll, [i.name or i.ordinal for i in e.imports]) for e in pe.DIRECTORY_ENTRY_IMPORT] == [
+            (b"kernel32.dll", [b"CreateFileA", b"WriteFile", b"WinExec"]), (b"wininet.dll", [b"InternetOpenA", b"InternetReadFile", 17])]
+        assert pe.OPTIONAL_HEADER.AddressOfEntryPoint == 0x1230 and pe.get_data(0x1230, 3) == b"\x55\x8b\xec"
+        assert pe.get_data(0x1300, 5) == b"\xe8" + (0x2B).to_bytes(4, "little")
+        assert b"http://cdn-update.example.net/factura-2026-0197.bin" in new and not winupack.detect(pe)
+        assert not unpack.heuristics(new, pe) and not unpack.no_static_hits(pe, new)
+        for i in range(150):                               # damaged: a reason, never another exception
+            bad = bytearray(good)
+            for _ in range(1 + i % 4):
+                bad[rnd.randrange(0x90, len(bad))] ^= 1 << rnd.randrange(8)
+            if i % 10 == 0:
+                del bad[rnd.randrange(0x90, len(bad)):]
+            try:
+                winupack.unpack(bytes(bad), pefile.PE(data=bytes(bad), fast_load=True))
+            except (winupack.Unreadable, pefile.PEFormatError):
+                pass
+    # an import list that the packer itself broke: the names are left where they are
+    good = ms.winupack_exe(moved=True)
+    table = good.index((0x403BFF).to_bytes(4, "little"))
+    odd = good[:table] + (0x402BFF).to_bytes(4, "little") + good[table + 4:]
+    got = winupack.unpack(odd, pefile.PE(data=odd, fast_load=True))
+    assert not got["imports"] and b"InternetReadFile" in got["data"]
+
+
 def test_ent8_is_opened_without_running_it(tmp_path) -> None:  # noqa: ANN001
     """The program inside comes out with its strings, its real imports and its code, in every variant of the format;
     the result is no longer taken for a protected file, and a damaged one gives a reason, never an exception."""

@@ -1,3 +1,11 @@
+## 1.511.0 — 2026-12-29 (#647)
+
+**Programs packed with WinUpack are opened without running them**
+
+- 32-bit programs packed with WinUpack 0.39 (Upack) are unpacked by reading them: the program inside, with its imports and its entry point, goes to **Nested** and is analysed like any other file.
+- Also those with the headers one over another, which many tools do not read.
+- Sample: `sample_winupack.exe`.
+
 ## 1.510.0 — 2026-12-29 (#646)
 
 **Programs packed with Packman are opened without running them**
