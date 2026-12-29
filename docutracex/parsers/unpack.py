@@ -67,6 +67,7 @@ FAMILIES: dict[str, str] = {
     "aspack": "ASPack",
     "mew": "MEW",
     "pecompact": "PECompact",
+    "rlpack": "RLPack",
     "autoit": "AutoIt (compiled script)",
     "ahk": "AutoHotkey (compiled script, Ahk2Exe)",
     "inno": "Inno Setup",
@@ -280,6 +281,10 @@ def heuristics(blob: bytes, pe: Any | None) -> list[dict[str, str]]:
     from . import pecompact
     if ev := pecompact.detect(pe):
         add("pecompact", "entry point", ev)
+    # RLPack, by its loader
+    from . import rlpack
+    if ev := rlpack.detect(pe):
+        add("rlpack", "entry point", ev)
     # AutoIt: script resource / overlay markers.
     if b"AU3!EA06" in blob or b"AU3!EA05" in blob:
         add("autoit", "marker", "AU3!EA0x script marker")
@@ -1181,11 +1186,11 @@ def _unpack_enigma(path: Path, out: Path) -> dict[str, Any]:
 
 
 def _unpack_own(path: Path, sub: Path, family: str) -> dict[str, Any]:
-    """FSG, MPRESS, ASPack, MEW and PECompact, with their readers (parsers/fsg.py, mpress.py, aspack.py, mew.py, pecompact.py)."""
+    """FSG, MPRESS, ASPack, MEW, PECompact and RLPack, with the reader of each in parsers/."""
     import pefile
 
-    from . import aspack, fsg, mew, mpress, pecompact
-    reader = {"fsg": fsg, "mpress": mpress, "aspack": aspack, "mew": mew, "pecompact": pecompact}[family]
+    from . import aspack, fsg, mew, mpress, pecompact, rlpack
+    reader = {"fsg": fsg, "mpress": mpress, "aspack": aspack, "mew": mew, "pecompact": pecompact, "rlpack": rlpack}[family]
     t0 = time.perf_counter()
     res: dict[str, Any] = {"tool": f"DocuTraceX {FAMILIES[family]} reader"}
     blob = path.read_bytes()
@@ -1195,8 +1200,9 @@ def _unpack_own(path: Path, sub: Path, family: str) -> dict[str, Any]:
         return {**res, "status": "error", "detail": f"its reader could not open it: {exc}", "duration_s": round(time.perf_counter() - t0, 3)}
     sub.mkdir(parents=True, exist_ok=True)
     (sub / (path.stem + ".unpacked" + (path.suffix or ".exe"))).write_bytes(got["data"])
+    unnamed = f" ({n} of unknown name)" if (n := got.get("unnamed")) else ""
     return {**res, "status": "ok", "duration_s": round(time.perf_counter() - t0, 3),
-            "detail": f"{got['version']}: {got['size']:,} bytes unpacked, {len(got['imports'])} import(s) put back, original entry point {got['entry']:#x}"}
+            "detail": f"{got['version']}: {got['size']:,} bytes unpacked, {len(got['imports'])}{unnamed} import(s) put back, original entry point {got['entry']:#x}"}
 
 
 _UNPACKERS = {
@@ -1206,6 +1212,7 @@ _UNPACKERS = {
     "aspack": lambda p, o: _unpack_own(p, o, "aspack"),
     "mew": lambda p, o: _unpack_own(p, o, "mew"),
     "pecompact": lambda p, o: _unpack_own(p, o, "pecompact"),
+    "rlpack": lambda p, o: _unpack_own(p, o, "rlpack"),
     "nuitka": _unpack_nuitka,
     "evb": _unpack_evb,
     "autoit": _unpack_autoit,

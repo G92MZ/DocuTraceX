@@ -23,4 +23,8 @@ free of charge, to any person obtaining a copy of this software, to deal in it
 without restriction, provided the copyright notice and this permission notice
 are included in all copies or substantial portions of the Software.
 
+docutracex/parsers/winapi_more.txt has names of functions exported by the DLLs of
+Windows, taken from the .def files of mingw-w64 (https://www.mingw-w64.org),
+which are in the public domain.
+
 ref: gmzpt-iOA1JtNL0m

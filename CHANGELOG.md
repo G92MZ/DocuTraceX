@@ -1,3 +1,10 @@
+## 1.507.0 — 2026-12-29 (#643)
+
+**Programs packed with RLPack are recognised and opened without running them**
+
+- For 32-bit programs: the program inside and its original entry point go to *Nested*.
+- RLPack hides the names of the functions a program uses behind hashes: they are put back from the lists of what Windows exports.
+
 ## 1.506.0 — 2026-12-29 (#642)
 
 **Programs packed with PECompact are recognised and opened without running them**
