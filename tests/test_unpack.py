@@ -761,6 +761,43 @@ def test_petite_is_unpacked_without_running_it(tmp_path) -> None:  # noqa: ANN00
         assert petite._small(ms._petite_small(data), len(data)) == data
 
 
+def test_packman_is_unpacked_without_running_it(tmp_path) -> None:  # noqa: ANN001
+    import random
+    import sys as _s
+    from pathlib import Path as _P
+
+    import pefile
+
+    from docutracex.parsers import packman
+    _s.path.insert(0, str(_P(__file__).resolve().parents[1] / "scripts"))
+    import make_samples as ms
+    good = ms.packman_exe()
+    src = tmp_path / "factura.exe"
+    src.write_bytes(good)
+    rec = unpack.process(src, good, pefile.PE(data=good, fast_load=True), tmp_path / "o", use_die=False)
+    assert (rec["status"], rec["family"], rec["no_static"]) == ("unpacked", "packman", []), rec
+    ((path, _name),) = rec["_files"]
+    new = _P(path).read_bytes()
+    pe = pefile.PE(data=new)
+    assert [(e.dll, [i.name or i.ordinal for i in e.imports]) for e in pe.DIRECTORY_ENTRY_IMPORT] == [
+        (b"kernel32.dll", [b"CreateFileA", b"WriteFile", b"WinExec"]), (b"wininet.dll", [b"InternetOpenA", b"InternetReadFile", 17])]
+    assert pe.OPTIONAL_HEADER.AddressOfEntryPoint == 0x1230 and pe.get_data(0x1230, 3) == b"\x55\x8b\xec"
+    assert pe.get_data(0x1300, 5) == b"\xe8" + (0x2B).to_bytes(4, "little")
+    assert b"http://cdn-update.example.net/factura-2026-0196.bin" in new and not packman.detect(pe)
+    assert not unpack.heuristics(new, pe) and not unpack.no_static_hits(pe, new)
+    rnd = random.Random(30)
+    for i in range(200):                                   # damaged: a reason, never another exception
+        bad = bytearray(good)
+        for _ in range(1 + i % 4):
+            bad[rnd.randrange(0x200, len(bad))] ^= 1 << rnd.randrange(8)
+        if i % 10 == 0:
+            del bad[rnd.randrange(0x200, len(bad)):]
+        try:
+            packman.unpack(bytes(bad), pefile.PE(data=bytes(bad), fast_load=True))
+        except (packman.Unreadable, pefile.PEFormatError):
+            pass
+
+
 def test_ent8_is_opened_without_running_it(tmp_path) -> None:  # noqa: ANN001
     """The program inside comes out with its strings, its real imports and its code, in every variant of the format;
     the result is no longer taken for a protected file, and a damaged one gives a reason, never an exception."""
