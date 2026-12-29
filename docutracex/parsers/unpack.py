@@ -62,6 +62,7 @@ FAMILIES: dict[str, str] = {
     "evb": "Enigma Virtual Box",
     "enigma": "Enigma Protector",
     "ent8": "ent8",
+    "fsg": "FSG 2.0",
     "autoit": "AutoIt (compiled script)",
     "ahk": "AutoHotkey (compiled script, Ahk2Exe)",
     "inno": "Inno Setup",
@@ -255,6 +256,10 @@ def heuristics(blob: bytes, pe: Any | None) -> list[dict[str, str]]:
     elif _upx_layout(pe):
         add("upx", "layout", "UPX section layout (an empty first section the stub unpacks into, a packed "
                              "second one holding the entry point) with the names and UPX! header wiped")
+    # FSG 2.0: its stub at the entry point (its sections have no name)
+    from . import fsg
+    if ev := fsg.detect(pe):
+        add("fsg", "entry point", ev)
     # AutoIt: script resource / overlay markers.
     if b"AU3!EA06" in blob or b"AU3!EA05" in blob:
         add("autoit", "marker", "AU3!EA0x script marker")
@@ -1152,8 +1157,27 @@ def _unpack_enigma(path: Path, out: Path) -> dict[str, Any]:
     return {**rec, "status": "error", "detail": info.get("detail") or "the emulation produced no result"}
 
 
+def _unpack_fsg(path: Path, sub: Path) -> dict[str, Any]:
+    """FSG 2.0, with the reader of parsers/fsg.py."""
+    import pefile
+
+    from . import fsg
+    t0 = time.perf_counter()
+    res: dict[str, Any] = {"tool": "DocuTraceX FSG reader"}
+    blob = path.read_bytes()
+    try:
+        got = fsg.unpack(blob, pefile.PE(data=blob, fast_load=True))
+    except (fsg.Unreadable, pefile.PEFormatError, struct.error) as exc:
+        return {**res, "status": "error", "detail": f"its reader could not open it: {exc}", "duration_s": round(time.perf_counter() - t0, 3)}
+    sub.mkdir(parents=True, exist_ok=True)
+    (sub / (path.stem + ".unpacked" + (path.suffix or ".exe"))).write_bytes(got["data"])
+    return {**res, "status": "ok", "duration_s": round(time.perf_counter() - t0, 3),
+            "detail": f"{got['size']:,} bytes unpacked, {len(got['imports'])} import(s) put back, original entry point {got['entry']:#x}"}
+
+
 _UNPACKERS = {
     "upx": _unpack_upx,
+    "fsg": _unpack_fsg,
     "nuitka": _unpack_nuitka,
     "evb": _unpack_evb,
     "autoit": _unpack_autoit,
@@ -1329,7 +1353,7 @@ def process(path: Path, blob: bytes, pe: Any | None, out_dir: Path | None,
         if rec["no_static"]:
             rec["status"] = "no_static"
             rec["detail"] = (f"packed/protected with {', '.join(rec['no_static'])} — "
-                             f"static unpacking not possible")
+                             "DocuTraceX has no static unpacker for it")
             e8 = ent8(pe)
             e8 = e8 if e8 and not e8.get("clear") else None
             how = ("; the code of the whole program and most of its strings are encrypted, and part of its functions run in "

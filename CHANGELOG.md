@@ -1,3 +1,10 @@
+## 1.499.0 — 2026-12-29 (#635)
+
+**Programs packed with FSG 2.0 are unpacked without running them**
+
+- The program comes out with its code, strings, imports and original entry point, and is analysed in Nested. No extra tool is needed.
+- For packers DocuTraceX cannot open, it now says that it has no unpacker for them, not that unpacking is impossible.
+
 ## 1.498.2 — 2026-12-28 (#634)
 
 **Kuna 1.1025 for new installs**

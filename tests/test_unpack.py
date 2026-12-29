@@ -386,6 +386,44 @@ def test_ent8_by_name_signature_and_layout() -> None:
         assert unpack.ent8(pefile.PE(data=data, fast_load=True)) is None, name
 
 
+def test_fsg2_is_unpacked_without_running_it(tmp_path) -> None:  # noqa: ANN001
+    import random
+    import sys as _s
+    from pathlib import Path as _P
+
+    import pefile
+
+    from docutracex.parsers import fsg
+    _s.path.insert(0, str(_P(__file__).resolve().parents[1] / "scripts"))
+    import make_samples as ms
+    good = ms.fsg2_exe()
+    src = tmp_path / "factura.exe"
+    src.write_bytes(good)
+    rec = unpack.process(src, good, pefile.PE(data=good, fast_load=True), tmp_path / "o", use_die=False)
+    assert (rec["status"], rec["family"], rec["no_static"]) == ("unpacked", "fsg", []), rec
+    assert [f["rule"] for f in rec["findings"]] == ["pe_unpacked"]
+    ((path, name),) = rec["_files"]
+    assert name == "factura.unpacked.exe"
+    new = _P(path).read_bytes()
+    pe = pefile.PE(data=new)
+    assert [(e.dll, [i.name or i.ordinal for i in e.imports]) for e in pe.DIRECTORY_ENTRY_IMPORT] == [
+        (b"kernel32.dll", [b"CreateFileA", b"WriteFile", b"WinExec"]), (b"wininet.dll", [b"InternetOpenA", b"InternetReadFile", 17])]
+    assert pe.OPTIONAL_HEADER.AddressOfEntryPoint == 0x1230 and pe.get_data(0x1230, 3) == b"\x55\x8b\xec"
+    assert b"http://cdn-update.example.net/factura-2026-0187.bin" in new and not fsg.detect(pe)
+
+    rnd = random.Random(5)
+    for i in range(150):                                   # damaged: a reason, never another exception
+        bad = bytearray(good)
+        for _ in range(1 + i % 4):
+            bad[rnd.choice((rnd.randrange(0x18A, 0x290), rnd.randrange(0x400, len(bad))))] ^= 1 << rnd.randrange(8)
+        if i % 10 == 0:
+            del bad[rnd.randrange(0x400, len(bad)):]
+        try:
+            fsg.unpack(bytes(bad), pefile.PE(data=bytes(bad), fast_load=True))
+        except (fsg.Unreadable, pefile.PEFormatError):
+            pass
+
+
 def test_ent8_is_opened_without_running_it(tmp_path) -> None:  # noqa: ANN001
     """The program inside comes out with its strings, its real imports and its code, in every variant of the format;
     the result is no longer taken for a protected file, and a damaged one gives a reason, never an exception."""
