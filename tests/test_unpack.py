@@ -842,6 +842,44 @@ def test_winupack_is_unpacked_without_running_it(tmp_path) -> None:  # noqa: ANN
     assert not got["imports"] and b"InternetReadFile" in got["data"]
 
 
+def test_bero_is_unpacked_without_running_it(tmp_path) -> None:  # noqa: ANN001
+    import random
+    import sys as _s
+    from pathlib import Path as _P
+
+    import pefile
+
+    from docutracex.parsers import bero
+    _s.path.insert(0, str(_P(__file__).resolve().parents[1] / "scripts"))
+    import make_samples as ms
+    good = ms.bero_exe()
+    src = tmp_path / "factura.exe"
+    src.write_bytes(good)
+    rec = unpack.process(src, good, pefile.PE(data=good, fast_load=True), tmp_path / "o", use_die=False)
+    assert (rec["status"], rec["family"], rec["no_static"]) == ("unpacked", "bero", []), rec
+    ((path, _name),) = rec["_files"]
+    new = _P(path).read_bytes()
+    pe = pefile.PE(data=new)
+    assert [(e.dll, [i.name or i.ordinal for i in e.imports]) for e in pe.DIRECTORY_ENTRY_IMPORT] == [
+        (b"kernel32.dll", [b"CreateFileA", b"WriteFile", b"WinExec"]), (b"wininet.dll", [b"InternetOpenA", b"InternetReadFile", 17])]
+    assert pe.OPTIONAL_HEADER.AddressOfEntryPoint == 0x1230 and pe.get_data(0x1230, 3) == b"\x55\x8b\xec"
+    assert pe.get_data(0x1300, 5) == b"\xe8" + (0x2B).to_bytes(4, "little")
+    assert pe.get_data(0x1320, 6) == b"\x0f\x84" + (0x10).to_bytes(4, "little")
+    assert b"http://cdn-update.example.net/factura-2026-0198.bin" in new and not bero.detect(pe)
+    assert not unpack.heuristics(new, pe) and not unpack.no_static_hits(pe, new)
+    rnd = random.Random(32)
+    for i in range(200):                                   # damaged: a reason, never another exception
+        bad = bytearray(good)
+        for _ in range(1 + i % 4):
+            bad[rnd.randrange(0x200, len(bad))] ^= 1 << rnd.randrange(8)
+        if i % 10 == 0:
+            del bad[rnd.randrange(0x200, len(bad)):]
+        try:
+            bero.unpack(bytes(bad), pefile.PE(data=bytes(bad), fast_load=True))
+        except (bero.Unreadable, pefile.PEFormatError):
+            pass
+
+
 def test_packers_only_named(tmp_path, monkeypatch) -> None:  # noqa: ANN001
     import sys as _s
     from pathlib import Path as _P
@@ -861,10 +899,10 @@ def test_packers_only_named(tmp_path, monkeypatch) -> None:  # noqa: ANN001
         rec = unpack.process(src, blob, pe, tmp_path / "o", use_die=False)
         assert rec["status"] == "no_static" and name in rec["findings"][0]["detail"], rec
     monkeypatch.setattr(unpack, "run_die", lambda _p: {"status": "ok"})
-    monkeypatch.setattr(unpack, "die_families", lambda _d: ([], ["BeRo(1.00)[LZMA]"]))      # (Detect It Easy's name for it)
+    monkeypatch.setattr(unpack, "die_families", lambda _d: ([], ["Yoda(1.3)"]))      # (another name for it)
     blob = ms.packer_start_exe()
     pe = pefile.PE(data=blob, fast_load=True)
-    assert unpack.process(src, blob, pe, tmp_path / "o", use_die=True)["no_static"] == ["BeRoEXEPacker"]
+    assert unpack.process(src, blob, pe, tmp_path / "o", use_die=True)["no_static"] == ["Yoda's Crypter"]
     other = blob[:0x200] + b"\x90" * 64 + blob[0x240:]                 # the same file with another start: it is UPX's shape
     pe = pefile.PE(data=other, fast_load=True)
     assert packer_names.named(pe) is None and [h["family"] for h in unpack.heuristics(other, pe)] == ["upx"]
