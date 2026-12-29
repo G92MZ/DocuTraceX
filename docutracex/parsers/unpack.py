@@ -1211,9 +1211,13 @@ def _unpack_own(path: Path, sub: Path, family: str) -> dict[str, Any]:
     except (fsg.Unreadable, pefile.PEFormatError, struct.error) as exc:
         return {**res, "status": "error", "detail": f"its reader could not open it: {exc}", "duration_s": round(time.perf_counter() - t0, 3)}
     # what was after the program (the files of an installer, a script…) goes with it; its signature, no longer good, does not
+    # (told by its own header, as the packer may take it out of the directory: length · 0200h · 2, PKCS #7)
     end, dirs = _overlay_offset(pe), pe.OPTIONAL_HEADER.DATA_DIRECTORY
-    sign, size = (dirs[4].VirtualAddress, dirs[4].Size) if len(dirs) > 4 else (0, 0)
-    rest = b"" if not end else blob[end:sign] + blob[sign + size:] if size and end <= sign < len(blob) else blob[end:]
+    rest = blob[end:] if end else b""
+    for at in {0, (dirs[4].VirtualAddress if len(dirs) > 4 else 0) - (end or 0)}:
+        if 0 <= at <= len(rest) - 8 and rest[at + 4:at + 8] == b"\0\2\2\0" and 8 < (size := int.from_bytes(rest[at:at + 4], "little")) <= len(rest) - at:
+            rest = rest[:at] + rest[at + size:]
+            break
     if len(rest.strip(b"\0")) < 16:
         rest = b""
     sub.mkdir(parents=True, exist_ok=True)

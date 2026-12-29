@@ -751,6 +751,10 @@ def test_petite_is_unpacked_without_running_it(tmp_path) -> None:  # noqa: ANN00
     src.write_bytes(good + b"\x5a" * 40)
     rec = unpack.process(src, good + b"\x5a" * 40, pefile.PE(data=good, fast_load=True), tmp_path / "after", use_die=False)
     assert _P(rec["_files"][0][0]).read_bytes() == new + b"\x5a" * 40
+    # … but not its signature, though the packer took it out of the directory
+    src.write_bytes(good + (48).to_bytes(4, "little") + b"\0\2\2\0" + b"\x30" * 40)
+    rec = unpack.process(src, src.read_bytes(), pefile.PE(data=good, fast_load=True), tmp_path / "signed", use_die=False)
+    assert _P(rec["_files"][0][0]).read_bytes() == new
     for n in (300, 3000, 20000):
         data = bytes(rnd.randrange(4) for _ in range(n)) + bytes(n) + bytes(rnd.randrange(60) for _ in range(200)) * 3
         assert petite._inflate(ms._petite_deflate(data), len(data)) == data
