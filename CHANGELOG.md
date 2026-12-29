@@ -1,3 +1,11 @@
+## 1.509.0 — 2026-12-29 (#645)
+
+**Programs packed with PEtite are opened without running them**
+
+- For 32-bit programs, versions 2.x and 2.4: the program inside, its imports and its original entry point go to *Nested*. They were only named before.
+- What follows a packed program (the files of an installer, for one) is kept with the program recovered, for all the packers opened this way.
+- PEtite programs whose sections have no name are no longer also called Enigma Protector.
+
 ## 1.508.0 — 2026-12-29 (#644)
 
 **Programs packed with NSPack are recognised and opened without running them**
