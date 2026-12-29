@@ -16,6 +16,7 @@ import struct
 from typing import Any
 
 from .evb_read import APLibError, aplib_depack
+from .pe_rules import packer_of
 
 MAX_IMAGE = 256 * 1024 * 1024
 MAX_IMPORTS = 65536
@@ -248,7 +249,8 @@ def _rebuild(pe: Any, m: bytearray, entry: int, dlls: list[tuple[int, bytes, lis
     first = secs[0][1] if secs else page
     ends = [va for _, va, _ in secs[1:]] + [new]
     rows = [(n, va, end - va, ch) for (n, va, ch), end in zip(secs, ends, strict=True) if end > va]
-    rows = [(n if n.strip(b"\0") else f".fsg{i}".encode(), va, size, ch) for i, (n, va, size, ch) in enumerate(rows)]
+    # (a name of the packer would have the program inside taken for a packed one again)
+    rows = [(f".sect{i}".encode() if not n.strip(b"\0") or packer_of(n.strip(b"\0").decode("latin-1")) else n, va, size, ch) for i, (n, va, size, ch) in enumerate(rows)]
     rows.append((b".imports", new, len(extra), 0xC0000040))
     nt, dirs = 0x80, 16
     head = bytearray(b"MZ".ljust(0x3C, b"\0") + struct.pack("<I", nt)).ljust(nt, b"\0")

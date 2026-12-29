@@ -410,6 +410,7 @@ def test_fsg2_is_unpacked_without_running_it(tmp_path) -> None:  # noqa: ANN001
         (b"kernel32.dll", [b"CreateFileA", b"WriteFile", b"WinExec"]), (b"wininet.dll", [b"InternetOpenA", b"InternetReadFile", 17])]
     assert pe.OPTIONAL_HEADER.AddressOfEntryPoint == 0x1230 and pe.get_data(0x1230, 3) == b"\x55\x8b\xec"
     assert b"http://cdn-update.example.net/factura-2026-0187.bin" in new and not fsg.detect(pe)
+    assert not unpack.heuristics(new, pe) and not unpack.no_static_hits(pe, new)
 
     rnd = random.Random(5)
     for i in range(150):                                   # damaged: a reason, never another exception
@@ -446,6 +447,7 @@ def test_fsg1_is_unpacked_without_running_it(tmp_path) -> None:  # noqa: ANN001
         (b"kernel32.dll", [b"CreateFileA", b"WriteFile", b"WinExec"]), (b"wininet.dll", [b"InternetOpenA", b"InternetReadFile", 17])]
     assert pe.OPTIONAL_HEADER.AddressOfEntryPoint == 0x1230 and pe.get_data(0x1230, 3) == b"\x55\x8b\xec"
     assert b"http://cdn-update.example.net/factura-2026-0188.bin" in new and not fsg.detect(pe)
+    assert not unpack.heuristics(new, pe) and not unpack.no_static_hits(pe, new)
 
     rnd = random.Random(7)
     for i in range(200):                                   # damaged: a reason, never another exception

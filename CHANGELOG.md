@@ -4,6 +4,7 @@
 
 - The program inside, its imports and its original entry point are recovered without running it, as with FSG 2.0, and go to *Nested*.
 - A program packed with FSG whose sections have no name is no longer also called Enigma Protector.
+- The program recovered from FSG is no longer named as packed with FSG again.
 
 ## 1.501.0 — 2026-12-29 (#637)
 
