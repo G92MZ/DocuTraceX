@@ -1,3 +1,10 @@
+## 1.502.0 — 2026-12-29 (#638)
+
+**Programs packed with FSG 1.0 are opened too**
+
+- The program inside, its imports and its original entry point are recovered without running it, as with FSG 2.0, and go to *Nested*.
+- A program packed with FSG whose sections have no name is no longer also called Enigma Protector.
+
 ## 1.501.0 — 2026-12-29 (#637)
 
 **Java classes are decompiled by Kuna; CFR and the Java runtime are no longer needed**

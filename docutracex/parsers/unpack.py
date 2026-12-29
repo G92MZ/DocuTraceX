@@ -62,7 +62,7 @@ FAMILIES: dict[str, str] = {
     "evb": "Enigma Virtual Box",
     "enigma": "Enigma Protector",
     "ent8": "ent8",
-    "fsg": "FSG 2.0",
+    "fsg": "FSG",
     "autoit": "AutoIt (compiled script)",
     "ahk": "AutoHotkey (compiled script, Ahk2Exe)",
     "inno": "Inno Setup",
@@ -256,7 +256,7 @@ def heuristics(blob: bytes, pe: Any | None) -> list[dict[str, str]]:
     elif _upx_layout(pe):
         add("upx", "layout", "UPX section layout (an empty first section the stub unpacks into, a packed "
                              "second one holding the entry point) with the names and UPX! header wiped")
-    # FSG 2.0: its stub at the entry point (its sections have no name)
+    # FSG 2.0 and 1.0: the stub at the entry point (its sections have no name)
     from . import fsg
     if ev := fsg.detect(pe):
         add("fsg", "entry point", ev)
@@ -403,12 +403,13 @@ def _ent8_layout(pe: Any) -> str:
 def _enigma_protector(pe: Any, blob: bytes) -> bool:
     """Enigma Protector 6–8: every section but .rsrc without a name, the packed ones writable and executable,
     and its taggant (a certificate chain of 'Enigma Protector CA') in the file."""
+    from . import fsg
     try:
         secs = pe.sections
         unnamed = [s for s in secs if not s.Name.rstrip(b"\x00")]
         rwx = [s for s in unnamed if s.Characteristics & 0xE0000000 == 0xE0000000]
         return len(unnamed) >= 3 and len(unnamed) >= len(secs) - 2 and bool(rwx) and (
-            b"Enigma Protector" in blob or len(rwx) >= 3)
+            b"Enigma Protector" in blob or (len(rwx) >= 3 and not fsg.detect(pe)))   # (FSG leaves its sections so too)
     except Exception:  # noqa: BLE001
         return False
 
@@ -1158,7 +1159,7 @@ def _unpack_enigma(path: Path, out: Path) -> dict[str, Any]:
 
 
 def _unpack_fsg(path: Path, sub: Path) -> dict[str, Any]:
-    """FSG 2.0, with the reader of parsers/fsg.py."""
+    """FSG 2.0 and 1.0, with the reader of parsers/fsg.py."""
     import pefile
 
     from . import fsg
@@ -1172,7 +1173,7 @@ def _unpack_fsg(path: Path, sub: Path) -> dict[str, Any]:
     sub.mkdir(parents=True, exist_ok=True)
     (sub / (path.stem + ".unpacked" + (path.suffix or ".exe"))).write_bytes(got["data"])
     return {**res, "status": "ok", "duration_s": round(time.perf_counter() - t0, 3),
-            "detail": f"{got['size']:,} bytes unpacked, {len(got['imports'])} import(s) put back, original entry point {got['entry']:#x}"}
+            "detail": f"version {got['version']}: {got['size']:,} bytes unpacked, {len(got['imports'])} import(s) put back, original entry point {got['entry']:#x}"}
 
 
 _UNPACKERS = {
