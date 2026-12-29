@@ -39,11 +39,11 @@ class APLibError(ValueError):
 
 # --- aPLib -------------------------------------------------------------------------------
 
-def aplib_depack(src: bytes, max_size: int = MAX_FILE) -> bytes:
+def aplib_depack(src: bytes, max_size: int = MAX_FILE, used: list[int] | None = None) -> bytes:
     """Raw aPLib stream → data. The first byte is a literal; then tag bits (MSB first,
     refilled one byte at a time) choose: 0 literal · 10 match with a gamma-coded offset
     high part (2 = reuse the last offset) · 110 short match (7-bit offset, length 2-3;
-    offset 0 ends the stream) · 111 one byte 1-15 back (0 writes a zero)."""
+    offset 0 ends the stream) · 111 one byte 1-15 back (0 writes a zero). ``used`` gets the number of bytes read."""
     if not src:
         return b""
     out = bytearray(src[:1])
@@ -123,6 +123,8 @@ def aplib_depack(src: bytes, max_size: int = MAX_FILE) -> bytes:
             after_match = False
         if len(out) > max_size:
             raise APLibError("output larger than the limit")
+    if used is not None:
+        used.append(pos)
     return bytes(out)
 
 
