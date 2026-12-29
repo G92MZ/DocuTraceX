@@ -252,8 +252,11 @@ def _rebuild(pe: Any, m: bytearray, entry: int, dlls: list[tuple[int, bytes, lis
     first = secs[0][1] if secs else page
     ends = [va for _, va, _ in secs[1:]] + [new]
     rows = [(n, va, end - va, ch) for (n, va, ch), end in zip(secs, ends, strict=True) if end > va]
-    # (a name of the packer would have the program inside taken for a packed one again)
-    rows = [(f".sect{i}".encode() if not n.strip(b"\0") or packer_of(n.strip(b"\0").decode("latin-1")) else n, va, size, ch) for i, (n, va, size, ch) in enumerate(rows)]
+    # (a name of the packer would have the program inside taken for a packed one again; and WinUpack puts code in them)
+    def named(n: bytes) -> bool:
+        n = n.rstrip(b"\0")
+        return bool(n) and all(0x20 <= c < 0x7F for c in n) and not packer_of(n.decode("ascii"))
+    rows = [(n if named(n) else f".sect{i}".encode(), va, size, ch) for i, (n, va, size, ch) in enumerate(rows)]
     if own:
         extra = b""
     else:
