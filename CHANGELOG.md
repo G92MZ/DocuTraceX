@@ -1,3 +1,10 @@
+## 1.503.0 — 2026-12-29 (#639)
+
+**Programs packed with MPRESS are opened without running them**
+
+- For 32-bit programs: the program inside, its imports and its original entry point go to *Nested*. They were only named before.
+- 64-bit and .NET programs packed with MPRESS are still only named.
+
 ## 1.502.0 — 2026-12-29 (#638)
 
 **Programs packed with FSG 1.0 are opened too**

@@ -460,6 +460,56 @@ def test_fsg1_is_unpacked_without_running_it(tmp_path) -> None:  # noqa: ANN001
             pass
 
 
+def test_mpress_is_unpacked_without_running_it(tmp_path) -> None:  # noqa: ANN001
+    import lzma
+    import random
+    import sys as _s
+    from pathlib import Path as _P
+
+    import pefile
+
+    from docutracex.parsers import mpress
+    _s.path.insert(0, str(_P(__file__).resolve().parents[1] / "scripts"))
+    import make_samples as ms
+    rnd = random.Random(9)
+    for lzmat in (False, True):
+        good = ms.mpress_exe(lzmat=lzmat)
+        src = tmp_path / f"factura{lzmat}.exe"
+        src.write_bytes(good)
+        rec = unpack.process(src, good, pefile.PE(data=good, fast_load=True), tmp_path / f"o{lzmat}", use_die=False)
+        assert (rec["status"], rec["family"], rec["no_static"]) == ("unpacked", "mpress", []), rec
+        ((path, _name),) = rec["_files"]
+        new = _P(path).read_bytes()
+        pe = pefile.PE(data=new)
+        assert [(e.dll, [i.name or i.ordinal for i in e.imports]) for e in pe.DIRECTORY_ENTRY_IMPORT] == [
+            (b"kernel32.dll", [b"CreateFileA", b"WriteFile", b"WinExec"]), (b"wininet.dll", [b"InternetOpenA", b"InternetReadFile", 17])]
+        assert pe.OPTIONAL_HEADER.AddressOfEntryPoint == 0x1230 and pe.get_data(0x1230, 3) == b"\x55\x8b\xec"
+        assert pe.get_data(0x1300, 5) == b"\xe8" + (0x1230 - 0x1305).to_bytes(4, "little", signed=True)
+        assert b"http://cdn-update.example.net/factura-2026-0189.bin" in new and not mpress.detect(pe)
+        for i in range(150):                               # damaged: a reason, never another exception
+            bad = bytearray(good)
+            for _ in range(1 + i % 4):
+                bad[rnd.randrange(0x200, len(bad))] ^= 1 << rnd.randrange(8)
+            if i % 10 == 0:
+                del bad[rnd.randrange(0x400, len(bad)):]
+            try:
+                mpress.unpack(bytes(bad), pefile.PE(data=bytes(bad), fast_load=True))
+            except (mpress.Unreadable, pefile.PEFormatError):
+                pass
+    # a match in LZMAT, and LZMA with the settings the standard library refuses
+    assert mpress._lzmat(b"A\x80\x00\x02", 100) == b"AAAAAA"
+    data = good[:4000] * 2
+    raw = lzma.compress(data, format=lzma.FORMAT_RAW, filters=[{"id": lzma.FILTER_LZMA1, "lc": 1, "lp": 2, "pb": 3}])
+    assert mpress._lzma1(raw, len(data), 1, 2, 3) == data
+    for _ in range(150):
+        bad = bytearray(raw)
+        bad[rnd.randrange(len(bad))] ^= 1 << rnd.randrange(8)
+        try:
+            mpress._lzma1(bytes(bad), len(data), 5, 0, 2)
+        except mpress.Unreadable:
+            pass
+
+
 def test_ent8_is_opened_without_running_it(tmp_path) -> None:  # noqa: ANN001
     """The program inside comes out with its strings, its real imports and its code, in every variant of the format;
     the result is no longer taken for a protected file, and a damaged one gives a reason, never an exception."""
