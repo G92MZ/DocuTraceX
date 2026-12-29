@@ -1,3 +1,10 @@
+## 1.513.0 — 2026-12-30 (#650)
+
+**Enigma Virtual Box: only our own reader**
+
+- evbunpack is no longer installed: our reader gives the same files and restores the programs at least as well, so there is one tool less to download and keep up to date.
+- A copy already installed is not used any more.
+
 ## 1.512.0 — 2026-12-30 (#649)
 
 **More packers named, and two no longer mistaken**

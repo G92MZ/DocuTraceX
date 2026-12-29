@@ -1,4 +1,4 @@
-"""Own Enigma Virtual Box reader (parsers/evb_read.py), evbunpack's replacement."""
+"""Own Enigma Virtual Box reader (parsers/evb_read.py)."""
 
 from __future__ import annotations
 
@@ -60,33 +60,12 @@ def test_damaged_packages_never_raise(tmp_path: Path) -> None:
     assert not (tmp_path / "evil.txt").exists()
 
 
-def test_unpacker_uses_the_own_reader_and_compares(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setattr(unpack, "_has_module", lambda _m: False)
+def test_unpacker_uses_the_own_reader(tmp_path: Path) -> None:
     res = unpack._unpack_evb(SAMPLE, tmp_path / "evb")
     assert res["status"] == "ok" and res["tool"] == "DocuTraceX EVB reader"
-    assert (tmp_path / "evb" / "plugins" / "visor.ini").is_file() and "compare" not in res
-
-    def fake_tool(cmd, _timeout):
-        out = Path(cmd[-1])
-        (out / "plugins").mkdir(parents=True)
-        (out / "plugins" / "visor.ini").write_bytes(evb.parse(SAMPLE.read_bytes())["files"][1]["data"])
-        (out / "sample_evb_packed.exe").write_bytes(b"MZ restored")
-        return {"duration_s": 0.1}
-    monkeypatch.setattr(unpack, "_has_module", lambda _m: True)
-    monkeypatch.setattr(unpack, "_run", fake_tool)
-    res = unpack._unpack_evb(SAMPLE, tmp_path / "evb2")
-    c = res["compare"]
-    assert any(x.startswith("plugins/visor.ini ") for x in c["both"])
-    # the restored program now comes from the own reader; evbunpack's (here a fake) differs
-    assert [x.split()[0] for x in c["only_evbunpack"]] == ["sample_evb_packed.exe"]
-    assert (tmp_path / "evb2" / "sample_evb_packed.exe").read_bytes()[:2] == b"MZ"
-    assert "packed program restored" in res["detail"] and "evbunpack added" not in res["detail"]
-    (tmp_path / "evb2").joinpath("plugins", "leeme.txt").unlink()
-    tool = tmp_path / "tool"
-    (tool / "plugins").mkdir(parents=True)
-    (tool / "sample_evb_packed.exe").write_bytes((tmp_path / "evb2" / "sample_evb_packed.exe").read_bytes())
-    own = evb.extract(SAMPLE.read_bytes(), tmp_path / "evb3", restored_name=SAMPLE.name)
-    assert any("(restored program)" in x for x in evb.compare(own, tool)["both"])
+    assert (tmp_path / "evb" / "plugins" / "visor.ini").is_file() and "packed program restored" in res["detail"]
+    assert (tmp_path / "evb" / "sample_evb_packed.exe").read_bytes()[:2] == b"MZ"
+    assert "evbunpack" not in unpack.tool_status()
 
 
 def test_restores_the_packed_program() -> None:

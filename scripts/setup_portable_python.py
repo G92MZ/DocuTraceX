@@ -1665,23 +1665,6 @@ def install_autoit_ripper() -> bool:
     return _install_portable_pip_package("autoit-ripper", "autoit_ripper")
 
 
-# evbunpack (mos9527, Apache-2.0) is no longer on PyPI (the project page returns 404 since
-# late 2025): when the index has nothing, the pinned source of its repository (0.2.6) is
-# installed instead — a plain HTTPS download, no git needed; its dependencies (pefile,
-# aplib) still come from PyPI.
-EVBUNPACK_SRC = ("evbunpack @ https://github.com/mos9527/evbunpack/archive/"
-                 "ee7b647acf2a46617b0c448dfa83d63132ea917b.zip")
-
-
-def install_evbunpack() -> bool:
-    if _portable_import_ok("evbunpack"):
-        return True
-    if _install_portable_pip_package("evbunpack", "evbunpack"):
-        return True
-    print("[>] evbunpack is not on PyPI any more: installing its pinned source from GitHub...")
-    return _install_portable_pip_package(EVBUNPACK_SRC, "evbunpack")
-
-
 EMBER_DIR = ROOT / "tools" / "ember"
 EMBER_URL = "https://huggingface.co/joyce8/EMBER2024-benchmark-models/resolve/main/EMBER2024_{}.model"
 # patched oscrypto: PyPI's 1.3.0 cannot parse OpenSSL 3.0.1x version strings
@@ -1880,14 +1863,13 @@ def provision(version: str = DEFAULT_VERSION, force: bool = False) -> None:
     install_de4dot()     # de4dot-cex, --strtyp none only (Windows / Mono)
     # PE packer / installer unpackers. Each is optional and independently guarded.
     for _name in ("upx", "7zip", "die", "innoextract",
-                  "autoit-ripper", "evbunpack"):
+                  "autoit-ripper"):
         _clear_mark(_name)
     install_upx()
     install_7zip()
     install_die()
     install_innoextract()
     install_autoit_ripper()
-    install_evbunpack()
     _clear_mark("ember")
     install_ember()      # EMBER2024 LightGBM models (Machine Learning tab)
     verify()
@@ -2346,7 +2328,6 @@ def _ensure_optional() -> None:
                               ("die", _die_ok, install_die),
                               ("innoextract", _innoextract_ok, install_innoextract),
                               ("autoit-ripper", lambda: _portable_import_ok("autoit_ripper"), install_autoit_ripper),
-                              ("evbunpack", lambda: _portable_import_ok("evbunpack"), install_evbunpack),
                               ("ember", _ember_ok, install_ember),
                               ("ilspy", _ilspy_ok, install_ilspy),
                               ("de4dot", _de4dot_ok, install_de4dot)):
@@ -2471,7 +2452,6 @@ COMPONENTS: dict = {
     "tools-update": _retry_pinned,
     "innoextract": lambda: bool(install_innoextract()) and _innoextract_ok(),
     "autoit-ripper": lambda: bool(install_autoit_ripper()) and _portable_import_ok("autoit_ripper"),
-    "evbunpack": lambda: bool(install_evbunpack()) and _portable_import_ok("evbunpack"),
     "ember": lambda: bool(install_ember()) and _ember_ok(),
     "ilspy": lambda: bool(install_ilspy()) and _ilspy_ok(),
     "de4dot": lambda: bool(install_de4dot()) and _de4dot_ok(),

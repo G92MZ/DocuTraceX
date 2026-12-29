@@ -1,6 +1,6 @@
 """Own reader for Enigma Virtual Box packages (the files an EVB-packed EXE carries).
 
-DocuTraceX's replacement for evbunpack. Enigma Virtual Box appends a virtual
+Enigma Virtual Box appends a virtual
 file system to the executable (in its ``.enigma1`` section, or in an external
 package): ``EVB\\0`` and a 64-byte pack header, a main node, then one node per
 folder / file in pre-order — each a 16-byte header (size, 8 bytes, number of
@@ -485,29 +485,6 @@ def pe_signature(b: bytes) -> str:
                     for s in lay["secs"])
     dirs = ",".join("{:x}/{:x}".format(*struct.unpack_from("<II", b, lay["dirs"] + 8 * i)) for i in (1, 3, 5, 9))
     return f"{secs}|{dirs}"
-
-
-def compare(own: dict[str, Any], tool_out: Path) -> dict[str, Any]:
-    """The own reader's files against what evbunpack wrote in ``tool_out`` (path + SHA-256)."""
-    theirs = set()
-    if tool_out.is_dir():
-        for p in tool_out.rglob("*"):
-            if p.is_file():
-                try:
-                    theirs.add(f"{p.relative_to(tool_out).as_posix()} {hashlib.sha256(p.read_bytes()).hexdigest()[:16]}")
-                except OSError:
-                    continue
-    mine = {f"{f['path']} {f['sha256'][:16]}" for f in own.get("files") or [] if f.get("sha256")}
-    rest = own.get("restored") or {}
-    if rest and tool_out.is_dir():
-        # the restored program: compared by what it is (sections + directories), not byte for byte
-        mine.add(f"{rest['name']} (restored program) {rest['signature']}")
-        theirs.discard(next((t for t in theirs if t.startswith(rest["name"] + " ")), ""))
-        theirs_pe = tool_out / rest["name"]
-        if theirs_pe.is_file():
-            theirs.add(f"{rest['name']} (restored program) {pe_signature(theirs_pe.read_bytes())}")
-    return {"both": sorted(mine & theirs)[:500], "only_evbunpack": sorted(theirs - mine)[:500],
-            "only_docutracex": sorted(mine - theirs)[:500]}
 
 
 # --- restoring the packed program -------------------------------------------------------------
