@@ -1,3 +1,10 @@
+## 1.506.0 — 2026-12-29 (#642)
+
+**Programs packed with PECompact are recognised and opened without running them**
+
+- For 32-bit programs: the program inside, its imports and its original entry point go to *Nested*.
+- They are recognised by their loader. Without Detect It Easy most of them were not even named.
+
 ## 1.505.0 — 2026-12-29 (#641)
 
 **Programs packed with MEW are recognised and opened without running them**
