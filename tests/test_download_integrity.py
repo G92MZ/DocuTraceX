@@ -22,7 +22,7 @@ def test_every_platform_has_its_pin(monkeypatch: pytest.MonkeyPatch) -> None:
         for machine in ("AMD64", "arm64"):
             monkeypatch.setattr(S.sys, "platform", plat)
             monkeypatch.setattr(S.platform, "machine", lambda m=machine: m)
-            for name in (S._pypy_asset(), S._node_asset()[0], S._pwsh_asset(), f"cfr-{S.CFR_VERSION}.jar"):
+            for name in (S._pypy_asset(), S._node_asset()[0], S._pwsh_asset()):
                 if name != "pypy2.7-v8.1.1-aarch64.tar.gz" or plat == "linux":
                     assert len(S.PINNED_SHA256[name]) == 64, name
     assert set(S.DIDIER_FILES) == set(S.DIDIER_SHA256)
@@ -32,7 +32,7 @@ def test_every_platform_has_its_pin(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_a_changed_download_is_refused() -> None:
     S = _setup()
     with pytest.raises(ValueError, match="mismatch"):
-        S._checked("cfr-0.152.jar", b"something else")
+        S._checked(S._pypy_asset(), b"something else")
     with pytest.raises(ValueError, match="no known SHA-256"):
         S._checked("new.zip", b"")
     buf = io.BytesIO()

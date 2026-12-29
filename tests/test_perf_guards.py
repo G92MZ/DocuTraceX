@@ -1,4 +1,4 @@
-"""Performance guards (JS unpacker regex, CFR budget) and the javascriptobfuscator.com string decoder."""
+"""Performance guards (JS unpacker regex, Java decompilation budget) and the javascriptobfuscator.com string decoder."""
 
 from __future__ import annotations
 
@@ -38,8 +38,8 @@ def test_jsobfuscator_shuffle_strings_inlined() -> None:
     assert '"cdn-update.example.net/factura-2026-0187.js"' in r["code"] and "_$_f0c1[" not in r["code"].split("(async", 1)[1]
 
 
-def test_nested_java_classes_share_one_cfr_budget(tmp_path, monkeypatch) -> None:  # noqa: ANN001
-    """Classes the nested scan opens one by one share the case's CFR budget."""
+def test_nested_java_classes_share_one_budget(tmp_path, monkeypatch) -> None:  # noqa: ANN001
+    """Classes the nested scan opens one by one share the case's decompilation budget."""
     from docutracex.parsers import java
     calls = []
     monkeypatch.setattr(java, "_decompile", lambda p: calls.append(p) or "class X {}")

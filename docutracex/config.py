@@ -127,33 +127,6 @@ class Settings:
                 return c
         return None
 
-    def java_executable(self) -> Path | None:
-        """The JVM that runs CFR: the portable one under ``tools/jre/``, downloaded
-        with it. A Java installed on the computer (``JAVA_HOME``, PATH) is never used;
-        ``DOCUTRACEX_JAVA`` overrides. Used only by the optional Java decompiler."""
-        env = os.environ.get("DOCUTRACEX_JAVA")
-        if env and Path(env).is_file():
-            return Path(env)
-        for c in (self.tools_dir / "jre" / "bin" / "java.exe",
-                  self.tools_dir / "jre" / "bin" / "java"):
-            if c.is_file():
-                return c
-        return None
-
-    def cfr_jar(self) -> Path | None:
-        """CFR decompiler jar under ``tools/cfr/`` (MIT, downloaded at setup).
-        ``DOCUTRACEX_CFR`` overrides. Absent (or no JVM) → the Java engine falls
-        back to constant-pool mining."""
-        env = os.environ.get("DOCUTRACEX_CFR")
-        if env and Path(env).is_file():
-            return Path(env)
-        base = self.tools_dir / "cfr"
-        if base.is_dir():
-            for p in sorted(base.glob("cfr*.jar")):
-                if p.is_file():
-                    return p
-        return None
-
     # FLOSS and capa run as Python libraries on the portable Python (``vivtools.py``: one
     # vivisect analysis per binary, shared by both); these are the versions installed there.
     FLOSS_LIB = "flare-floss==3.2.0"

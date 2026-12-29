@@ -88,6 +88,7 @@ PAIRS: list[Pair] = [
     Pair("pdf-parser", "pdf-parser", "PDF object parser (parsers/pdf_objects.py)"),
     Pair("pycdc", "pycdc", ".pyc reader (parsers/pyc_disasm.py)"),
     Pair("cfr", "CFR", "class reader (parsers/class_disasm.py)"),
+    Pair("kuna", "Kuna (Java)", "class reader (parsers/class_disasm.py)"),
     Pair("evbunpack", "evbunpack", "Enigma Virtual Box reader (parsers/evb_read.py)"),
     Pair("nuitka-extractor", "nuitka-extractor", "Nuitka onefile reader (parsers/nuitka_read.py)",
          aliases=("nuitka_extractor",)),
@@ -193,7 +194,7 @@ def walk(obj: Any, path: tuple[str, ...] = ()) -> Iterable[tuple[tuple[str, ...]
 # What the stored comparisons hold, by the key they are stored under.
 CATEGORY = {"peepdf": "CVEs", "vipermonkey": "URLs", "webcrack_compare": "URLs / ProgIDs in the unpacked code",
             "boxjs_compare": "commands / URLs / written files", "pycdc_compare": "calls",
-            "cfr_compare": "calls / strings", "decode_vbe_compare": "decoded lines",
+            "cfr_compare": "calls / strings", "kuna_compare": "calls / strings", "decode_vbe_compare": "decoded lines",
             "evb_compare": "virtual files (path + SHA-256)",
             "nuitka_compare": "payload files (path + SHA-256)",
             "rtfscan_compare": "shellcode patterns / API names / embedded files (key)",

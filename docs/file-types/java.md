@@ -5,7 +5,7 @@ included — analysed. Every class is read by DocuTraceX's own class-file reader
 pseudo-code from the bytecode without a JVM: each call with its arguments
 (`Runtime.getRuntime().exec(new String[]{"cmd.exe", "/c", …})`), strings concatenated in pieces
 folded back into one URL or command line, lambdas, field values. Suspicious classes are also
-decompiled with CFR when a JVM is available; the two run side by side and the *Code* view says
+decompiled with Kuna (no Java needed); the two run side by side and the *Code* view says
 what only one of them found.
 
 The **Java** tab shows the **manifest** (`Main-Class`, and `Premain-Class` / `Agent-Class`: a

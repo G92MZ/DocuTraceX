@@ -79,13 +79,12 @@ def test_a_tool_that_was_there_is_not_noted_as_new(tool) -> None:
 
 def test_the_table_and_the_dynamic_image_agree_with_the_pins() -> None:
     tools = {t["name"]: t for t in sp.pinned_tools()}
-    assert len(tools) == 13 and all(t["version"] and t["before"] and t["dir"].parent == sp.TOOLS for t in tools.values())
+    assert len(tools) == 11 and all(t["version"] and t["before"] and t["dir"].parent == sp.TOOLS for t in tools.values())
     sh = (ROOT / "docutracex" / "dynamic" / "prepare_dtx.sh").read_text(encoding="utf-8")
     pin = dict(re.findall(r"^([A-Z0-9_]+)=([\w.]+)", sh, re.M))
     assert pin["PWSH"] == sp.PWSH_VERSION and pin["BOXJS"] == sp.BOXJS_VERSION
     assert pin["PWSH_SHA256_X64"] == sp.PINNED_SHA256[f"powershell-{sp.PWSH_VERSION}-linux-x64.tar.gz"]
     assert pin["PWSH_SHA256_ARM64"] == sp.PINNED_SHA256[f"powershell-{sp.PWSH_VERSION}-linux-arm64.tar.gz"]
-    assert sp.JRE_VER.replace("_", "+") == sp.JRE_TAG.removeprefix("jdk-")
     assert sp.CAPA_RULES_URL.endswith(f"/v{tools['capa']['version']}.zip")          # the rules of that capa
     assert sp.SEVENZIP_VERSION.replace(".", "") in sp.SEVENZIP_URL and sp.SEVENZIP_VERSION in sp.SEVENZIP_URL
 
@@ -145,10 +144,3 @@ def test_the_image_checks_expect_what_the_script_installs() -> None:
     assert (h.PINNED["speakeasy-emulator"], h.PINNED["qiling"]) == (img["SPEAKEASY"], img["QILING"])
     got = {k: h.XPINNED[k][1] for k in ("box-js", "pwsh", "box-ps", "lupa", "stpyv8")}
     assert got == {"box-js": img["BOXJS"], "pwsh": img["PWSH"], "box-ps": img["BOXPS_COMMIT"], "lupa": img["LUPA"], "stpyv8": img["STPYV8"]}
-
-
-def test_a_platform_without_the_new_java_keeps_the_older_one(monkeypatch) -> None:
-    monkeypatch.setattr(sp, "_jre_platform", lambda: ("windows", "aarch64"))
-    assert sp._jre_pin()[1] == "21.0.12_8" == next(t for t in sp.pinned_tools() if t["name"] == "jre")["version"]
-    monkeypatch.setattr(sp, "_jre_platform", lambda: ("windows", "x86_64"))
-    assert sp._jre_pin() == (sp.JRE_TAG, sp.JRE_VER)

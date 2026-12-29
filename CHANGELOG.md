@@ -1,3 +1,10 @@
+## 1.501.0 — 2026-12-29 (#637)
+
+**Java classes are decompiled by Kuna; CFR and the Java runtime are no longer needed**
+
+- Clearer Java source, and up to 120 suspicious classes per case instead of 40.
+- About 45 MB less to download, and no Java version to keep up to date. The folders `tools/cfr` and `tools/jre` are no longer used: you can delete them.
+
 ## 1.500.0 — 2026-12-29 (#636)
 
 **YARA: the matches of each file, apart**

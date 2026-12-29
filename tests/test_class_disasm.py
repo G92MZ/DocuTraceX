@@ -1,4 +1,4 @@
-"""Own Java class-file reader (parsers/class_disasm.py), CFR's replacement, and its use by the Java engine."""
+"""Own Java class-file reader (parsers/class_disasm.py), next to the decompiler (Kuna), and its use by the Java engine."""
 
 from __future__ import annotations
 
@@ -66,46 +66,63 @@ def test_hostile_and_truncated_classes_never_raise() -> None:
     assert cd.analyze(b"not a class")["ok"] is False
 
 
-def test_compare_with_cfr_source() -> None:
+def test_compare_with_decompiled_source() -> None:
     res = cd.analyze(_classes()["Visor.class"])
     src = ('Runtime.getRuntime().exec(new String[]{"cmd.exe", "/c"});\n'
-           'Object o = new Hidden("only-in-cfr.example");\n')
+           'Object o = new Hidden("only-in-the-source.example");\n')
     c = cd.compare(src, res)
     assert "call exec" in c["both"] and "string cmd.exe" in c["both"]
-    assert {"new Hidden", "string only-in-cfr.example"} <= set(c["only_cfr"])
+    assert {"new Hidden", "string only-in-the-source.example"} <= set(c["only_kuna"])
     assert "call defineClass" in c["only_docutracex"]
 
 
-def test_java_engine_uses_the_own_reader_without_cfr(tmp_path: Path, monkeypatch) -> None:
+def test_java_engine_uses_the_own_reader_without_kuna(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(java, "_decompile", lambda _p: "")
     p = tmp_path / "Visor.class"
     p.write_bytes(_classes()["Visor.class"])
     findings, script = java.scan_class(p, p.read_bytes(), "Visor.class")
     assert script["source"] == "own class reader" and "Runtime.getRuntime().exec" in script["code"]
-    assert "cfr_compare" not in script
+    assert "kuna_compare" not in script
     rules = {f["rule"] for f in findings}
     assert {"java_resolved_exec", "java_exec", "java_defineclass", "java_download"} <= rules
     ev = next(f for f in findings if f["rule"] == "java_resolved_exec")["evidence"]
     assert "cmd.exe" in ev and "powershell" in ev
 
 
-def test_java_engine_compares_with_cfr(tmp_path: Path, monkeypatch) -> None:
+def test_java_engine_compares_with_kuna(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(java, "_decompile", lambda _p: 'class Visor { void m() { Runtime.getRuntime().exec("x"); } }')
     p = tmp_path / "Visor.class"
     p.write_bytes(_classes()["Visor.class"])
     _f, script = java.scan_class(p, p.read_bytes(), "Visor.class")
     assert script["source"] == "decompiled" and "own_code" in script
-    assert script["cfr_compare"]["only_cfr"] == ["string x"] and "only in CFR" in script["note"]
+    assert script["kuna_compare"]["only_kuna"] == ["string x"] and "only in Kuna" in script["note"]
 
 
-def test_real_cfr_finds_nothing_the_own_reader_misses(tmp_path: Path) -> None:
-    from docutracex.config import settings
-    if not settings.cfr_jar() or not settings.java_executable():
-        pytest.skip("CFR / JVM not provisioned")
+def test_real_kuna_finds_nothing_the_own_reader_misses(tmp_path: Path) -> None:
+    from docutracex.codeanalysis import kuna
+    if not kuna.executable():
+        pytest.skip("Kuna not provisioned")
     for name, blob in _classes().items():
         p = tmp_path / name
         p.write_bytes(blob)
         src = java._decompile(p)
         if src:
             c = cd.compare(src, cd.analyze(blob))
-            assert not c["only_cfr"], (name, c["only_cfr"])
+            assert not c["only_kuna"], (name, c["only_kuna"])
+
+
+def test_kuna_source_is_only_taken_when_it_is_java(tmp_path: Path, monkeypatch) -> None:
+    import subprocess
+
+    from docutracex.codeanalysis import kuna
+    said = {"rc": 0, "out": "// Class: X\npublic class X {\n}\n"}
+    asked = []
+    monkeypatch.setattr(kuna, "_run", lambda args, t: asked.append(args) or subprocess.CompletedProcess(args, said["rc"], said["out"], ""))
+    p = tmp_path / "X.class"
+    assert kuna.java_source(p).startswith("// Class: X") and asked == [["decompile-all", str(p)]]
+    assert kuna._valid(["decompile-all"])                              # what an isolated analysis asks for outside
+    for bad in ({"rc": 1}, {"rc": 0, "out": "error: not a JVM file"}, {"rc": 0, "out": ""}):
+        said.update(bad)
+        assert kuna.java_source(p) == ""
+    monkeypatch.setattr(kuna, "_run", lambda args, t: None)
+    assert kuna.java_source(p) == ""
