@@ -1,3 +1,10 @@
+## 1.510.0 — 2026-12-29 (#646)
+
+**Programs packed with Packman are opened without running them**
+
+- 32-bit programs packed with Packman 1.0 are unpacked by reading them: the program inside, with its imports and its entry point, goes to **Nested** and is analysed like any other file.
+- Sample: `sample_packman.exe`.
+
 ## 1.509.0 — 2026-12-29 (#645)
 
 **Programs packed with PEtite are opened without running them**
