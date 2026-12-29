@@ -39,7 +39,7 @@ def test_only_the_newer_ones_are_listed_and_failures_are_told() -> None:
 
 def test_every_watched_tool_has_a_pin_its_own_pattern_reads() -> None:
     rows = tu.watched()
-    assert len({r["name"] for r in rows}) == len(rows) >= 18
+    assert len({r["name"] for r in rows}) == len(rows) >= 16
     assert {"7-Zip", "Node.js", "speakeasy", "Kuna", "capa"} <= {r["name"] for r in rows}
     assert all(tu.key(r["pin"])[0] for r in rows)
 

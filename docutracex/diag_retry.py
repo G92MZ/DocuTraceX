@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SETUP = ROOT / "scripts" / "setup_portable_python.py"
 # Must match COMPONENTS in scripts/setup_portable_python.py.
 COMPONENTS = ("portable", "tool-deps", "didier", "ipdb", "chromium",
-              "vipermonkey", "boxjs", "boxps", "cfr", "floss", "capa",
+              "vipermonkey", "boxjs", "boxps", "floss", "capa",
               "upx", "7zip", "die", "innoextract",
               "autoit-ripper", "evbunpack", "ember", "goresym", "rizin", "kuna", "kuna-latest", "ilspy", "de4dot",
               "upx-latest", "die-latest", "tools-update")

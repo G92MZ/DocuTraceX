@@ -1,11 +1,11 @@
-"""CFR ↔ own class reader comparison: what is a real gap and what is only how CFR writes source."""
+"""Decompiler ↔ own class reader comparison: what is a real gap and what is only how the decompiler writes source."""
 
 from __future__ import annotations
 
 from docutracex.parsers import class_disasm
 
 
-def test_cfr_source_items_without_writing_artefacts() -> None:
+def test_source_items_without_writing_artefacts() -> None:
     src = ('@Structure.FieldOrder({"a"})\nclass X { void f() { WinDef.DWORDByReference r = new WinDef.DWORDByReference();'
            ' Object o = new java.util.HashMap<String, String>(); String s = new StringBuilder().append("q").toString();'
            ' Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() { }); o.getClass(); } }')

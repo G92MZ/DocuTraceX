@@ -121,9 +121,6 @@ def app_folders() -> list[Path]:
     py = settings.portable_python()
     if py and settings.tools_dir not in py.parents:
         out.append(py.parent)                       # DOCUTRACEX_PYTHON: another folder
-    java = settings.java_executable()
-    if java and not any(java.is_relative_to(d) for d in _open_already() + [settings.tools_dir]):
-        out.append(java.parent.parent)              # DOCUTRACEX_JAVA: another folder
     return [p for p in out if p.exists()]
 
 

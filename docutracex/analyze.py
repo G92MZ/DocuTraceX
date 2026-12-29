@@ -1035,7 +1035,7 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
                     ran.append("nested")
                     findings_total += nested_res.get("counts", {}).get("findings", 0)
 
-        jres = run("java: manifest · web.xml · signing · .class constant-pool / CFR · JSP rules",
+        jres = run("java: manifest · web.xml · signing · .class constant-pool / Kuna · JSP rules",
                    lambda: java.analyze(original, paths.extracted_dir))
         write_subresult(paths, "java", jres)
         ran.append("java")

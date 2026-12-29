@@ -116,7 +116,7 @@ def _run(args: list[str], timeout: float) -> subprocess.CompletedProcess | None:
         cache = Path(os.environ["DOCUTRACEX_ISOLATED_TMP"], "kuna") if isolation.inside() else _dir() / "cache"
         env = dict(os.environ, XDG_CACHE_HOME=str(cache), LOCALAPPDATA=str(cache))
         return subprocess.run([str(exe), *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
-                              timeout=timeout, stdin=subprocess.DEVNULL, env=env, cwd=str(_dir()), check=False)
+                              timeout=timeout, stdin=subprocess.DEVNULL, env=env, cwd=str(_dir() if _dir().is_dir() else exe.parent), check=False)
     except (OSError, subprocess.SubprocessError) as exc:
         log.warning("kuna %s failed: %s", args[:1], exc)
         return None
@@ -232,6 +232,14 @@ def decompile(path: Path, addrs: list[int], *, per_fn_s: int, deadline: float,
                 out[a] = {"status": "failed", "detail": str((f or {}).get("error") or data.get("error")
                                                              or (r.stderr or "")[-300:] or "no output")[:300]}
     return out
+
+
+def java_source(path: Path, timeout: float = 60) -> str:
+    """A ``.class`` as Java source, written by Kuna's own JVM engine (it needs no Java); "" when it cannot. The classes
+    inside it (``Outer$Inner.class`` next to it) come within."""
+    r = _run(["decompile-all", str(path)], timeout)
+    out = (r.stdout or "").strip() if r is not None and r.returncode == 0 else ""
+    return out if re.search(r"\b(?:class|interface|enum|record)\b", out) else ""
 
 
 def project(path: Path, out_dir: Path, *, per_fn_s: int = 30, timeout: float = 1800) -> Path | None:

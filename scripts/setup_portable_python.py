@@ -114,7 +114,7 @@ def _asset_suffix() -> str:
 
 
 # SHA-256 of what is downloaded and run, as each project publishes it for that version
-# (python.org / pypy.org, nodejs.org release notes, PowerShell's hashes.sha256; CFR: of the released jar).
+# (python.org / pypy.org, nodejs.org release notes, PowerShell's hashes.sha256).
 PINNED_SHA256 = {
     "pypy2.7-v8.1.1-win64.zip": "59bb8a0ec7d42bb0fbf45eee84a405d518a30d6e210fd0e8746f390788a85f84",
     "pypy2.7-v8.1.1-linux64.tar.gz": "7f5b4e888da76bdf4c0e4d13a6bb978650b2d47bd715c89c72e7492808ba5812",
@@ -133,7 +133,6 @@ PINNED_SHA256 = {
     "powershell-7.4.22-osx-arm64.tar.gz": "afd9b5dc4aa1934f4a2bab906efc443f7e576e4ba501f3d355b121e3f6ec3c1a",
     "powershell-7.4.22-linux-x64.tar.gz": "9de443bef974f219c98a33b0f4096aace7f30b42188f37a1b14c5da7e82c8a6a",
     "powershell-7.4.22-linux-arm64.tar.gz": "ef95973facf60cf735f6d8caef3383394b9e8200cbd078d6068f7e14ca6b9078",
-    "cfr-0.152.jar": "f686e8f3ded377d7bc87d216a90e9e9512df4156e75b06c655a16648ae8765b2",
 }
 # Source archives GitHub builds on the fly: the ZIP's bytes may change, its files may not.
 PINNED_TREES = {
@@ -781,126 +780,6 @@ def install_boxps() -> bool:
         return True
     print("[!] box-ps extracted but its entry script was not found.")
     return False
-
-
-CFR_DIR = TOOLS / "cfr"
-CFR_VERSION = "0.152"                           # MIT
-CFR_URL = f"https://github.com/leibnitz27/cfr/releases/download/{CFR_VERSION}/cfr-{CFR_VERSION}.jar"
-
-
-def _cfr_jar_ok() -> bool:
-    return CFR_DIR.is_dir() and any(CFR_DIR.glob("cfr*.jar"))
-
-
-def _cfr_ok() -> bool:
-    return _cfr_jar_ok() and _java() is not None
-
-
-# Portable JRE (Eclipse Temurin 21, GPLv2 + Classpath Exception) for CFR, whether
-# the computer has a Java of its own or not: that one is never used. Pinned
-# release; each archive verified by SHA-256.
-JRE_DIR = TOOLS / "jre"
-JRE_TAG, JRE_VER = "jdk-21.0.13.1+2", "21.0.13.1_2"
-JRE_OLDER = {("windows", "aarch64"): ("jdk-21.0.12+8", "21.0.12_8")}     # Temurin has not published the new one there
-JRE_BASE = "https://github.com/adoptium/temurin21-binaries/releases/download/"
-JRE_SHA256 = {
-    ("windows", "x86_64"): "e15ee1e54a5a3b38027a09cedfa87bc3348d7dd3ce50866dd3d9671d7fffc6c1",
-    ("windows", "aarch64"): "a50ed83b6a88d3127d406713f5057d78f845c3412d59e201dac6db37714af85c",
-    ("linux", "x86_64"): "18f44fab9065217f3ba61d0eef8a7b5f3c3713aa7293001b0d4ac10ede3850f0",
-    ("linux", "aarch64"): "52bc58323d9266538a6361a3cf8365fc1186dd9510d7f33f623681c4aabb7e72",
-    ("mac", "x86_64"): "10cee6ba4cd83fd4613a3f0bb3ef9dddd68c68d5f3ccfcc7e456707c9e1eafe0",
-    ("mac", "aarch64"): "848feb1906c7de79de4f8391636042193fbd46eff86e26299506c4656f62c260",
-}
-
-
-def _java() -> Path | None:
-    """The JVM of tools/jre/, or None (like the app: one installed on the computer is not used)."""
-    for c in (JRE_DIR / "bin" / "java.exe", JRE_DIR / "bin" / "java"):
-        if c.is_file():
-            return c
-    return None
-
-
-def _jre_platform() -> tuple[str, str]:
-    return "windows" if sys.platform.startswith("win") else ("mac" if sys.platform == "darwin" else "linux"), _arch()
-
-
-def _jre_pin() -> tuple[str, str]:
-    """(tag, version) of the Java runtime of this platform."""
-    return JRE_OLDER.get(_jre_platform(), (JRE_TAG, JRE_VER))
-
-
-def install_jre() -> bool:
-    """Download the pinned Temurin JRE into tools/jre/ (bin/java directly under it)."""
-    import hashlib
-    import io
-
-    osname, arch = _jre_platform()
-    tag, ver = _jre_pin()
-    sha = JRE_SHA256.get((osname, arch))
-    if not sha:
-        print(f"[!] No portable JRE for {osname}/{arch}: .class files are read without CFR.")
-        return False
-    ext = "zip" if osname == "windows" else "tar.gz"
-    name = f"OpenJDK21U-jre_{'x64' if arch == 'x86_64' else 'aarch64'}_{osname}_hotspot_{ver}.{ext}"
-    print(f"[>] Downloading a portable Java runtime (Temurin 21 JRE, ~45 MB) into tools/jre/: {name}")
-    try:
-        data = _get(JRE_BASE + tag.replace("+", "%2B") + "/" + name)
-    except Exception as exc:  # noqa: BLE001
-        print(f"[!] Could not download the JRE ({exc}); .class decompilation stays disabled.")
-        return False
-    if hashlib.sha256(data).hexdigest() != sha:
-        print("[!] JRE SHA-256 mismatch — NOT installed.")
-        return False
-    tmp = TOOLS / ".jre_extract"
-    shutil.rmtree(tmp, ignore_errors=True)
-    tmp.mkdir(parents=True)
-    if ext == "zip":
-        with zipfile.ZipFile(io.BytesIO(data)) as z:
-            z.extractall(tmp)
-    else:
-        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t:
-            try:
-                t.extractall(tmp, filter="tar")   # keeps the executable bits
-            except TypeError:
-                t.extractall(tmp)
-    home = next((p.parent.parent for p in tmp.rglob("java*") if p.parent.name == "bin"
-                 and p.name in ("java", "java.exe")), None)
-    if home is None:
-        print("[!] The JRE archive had no bin/java.")
-        shutil.rmtree(tmp, ignore_errors=True)
-        return False
-    shutil.rmtree(JRE_DIR, ignore_errors=True)
-    shutil.move(str(home), str(JRE_DIR))
-    shutil.rmtree(tmp, ignore_errors=True)
-    java = _java()
-    ok = java is not None and JRE_DIR in java.parents
-    print(f"[+] Java runtime at {JRE_DIR}" if ok else "[!] JRE extracted but java was not found.")
-    return ok
-
-
-def install_cfr() -> bool:
-    """CFR (MIT) Java decompiler jar into tools/cfr/ — optional. Just a download
-    (no build), and the portable JRE that runs it. Absent (or no JRE) → the Java
-    engine falls back to .class constant-pool mining."""
-    if _cfr_ok():
-        return True
-    if not _cfr_jar_ok():
-        print("[>] Downloading the CFR Java decompiler into tools/cfr/")
-        try:
-            data = _checked(f"cfr-{CFR_VERSION}.jar", _get(CFR_URL))
-        except Exception as exc:  # noqa: BLE001
-            print(f"[!] Could not download CFR ({exc}); .class decompilation stays disabled.")
-            return False
-        CFR_DIR.mkdir(parents=True, exist_ok=True)
-        (CFR_DIR / f"cfr-{CFR_VERSION}.jar").write_bytes(data)
-        if not _cfr_jar_ok():
-            print("[!] CFR download did not produce a jar.")
-            return False
-        print(f"[+] CFR at {CFR_DIR}")
-    if _java() is None and not install_jre():
-        return False
-    return _cfr_ok()
 
 
 # --- Mandiant FLOSS + capa (Python libraries on the portable Python) ---------------
@@ -1984,7 +1863,6 @@ def provision(version: str = DEFAULT_VERSION, force: bool = False) -> None:
     install_chromium()
     _clear_mark("boxps")      # an explicit full setup always retries these
     _clear_mark("boxjs")
-    _clear_mark("cfr")
     _clear_mark("floss")
     _clear_mark("capa")
     _clear_mark("goresym")
@@ -1993,7 +1871,6 @@ def provision(version: str = DEFAULT_VERSION, force: bool = False) -> None:
     _clear_mark("de4dot")
     install_boxps()      # PowerShell Core + box-ps (PowerShell sandbox)
     install_boxjs()      # box-js on the portable Node (JScript / WSH emulator)
-    install_cfr()        # CFR (.class decompiler jar; run with the JRE in tools/jre/)
     install_floss()      # Mandiant FLOSS, Python library (PE obfuscated strings)
     install_capa()       # Mandiant capa, Python library + rules (PE capabilities / ATT&CK)
     install_goresym()    # Mandiant GoReSym (Go metadata recovery; Go Malware Intelligence)
@@ -2275,8 +2152,6 @@ def pinned_tools() -> list[dict]:
          "ok": lambda: pwsh_executable() is not None, "install": install_pwsh},
         {"name": "7zip", "dir": SEVENZIP_DIR, "version": SEVENZIP_VERSION, "before": "26.02",
          "ok": _sevenzip_ok, "install": install_7zip},
-        {"name": "cfr", "dir": CFR_DIR, "version": CFR_VERSION, "before": "0.152",
-         "ok": _cfr_jar_ok, "install": install_cfr},
         {"name": "goresym", "dir": GORESYM_DIR, "version": GORESYM_VERSION, "before": "v3.4.1",
          "ok": _goresym_ok, "install": install_goresym},
         {"name": "rizin", "dir": RIZIN_DIR, "version": CUTTER_VERSION, "before": "v2.5.0",
@@ -2285,8 +2160,6 @@ def pinned_tools() -> list[dict]:
          "ok": lambda: _ilspy_dll() is not None, "install": install_ilspy},
         {"name": "de4dot", "dir": DE4DOT_DIR, "version": DE4DOT_TAG, "before": "v4.0.0",
          "ok": _de4dot_ok, "install": install_de4dot},
-        {"name": "jre", "dir": JRE_DIR, "version": _jre_pin()[1], "before": "21.0.12_8",
-         "ok": lambda: any((JRE_DIR / "bin" / n).is_file() for n in ("java.exe", "java")), "install": install_jre},
         # ViperMonkey lives inside it: it is only updated if both can be installed again
         {"name": "pypy", "dir": PYPY_DIR, "version": PYPY_VERSION, "before": "7.3.17",
          "ok": lambda: pypy_executable() is not None, "install": install_vipermonkey},
@@ -2464,7 +2337,6 @@ def _ensure_optional() -> None:
     hammering a failing download or build on every start."""
     for name, ok, install in (("boxps", _boxps_ok, install_boxps),
                               ("boxjs", _boxjs_ok, install_boxjs),
-                              ("cfr", _cfr_ok, install_cfr),
                               ("floss", _floss_ok, install_floss),
                               ("capa", _capa_ok, install_capa),
                               ("goresym", _goresym_ok, install_goresym),
@@ -2585,7 +2457,6 @@ COMPONENTS: dict = {
     "vipermonkey": lambda: bool(install_vipermonkey()) and _vipermonkey_ok(),
     "boxps": lambda: bool(install_boxps()) and _boxps_ok(),
     "boxjs": lambda: bool(install_boxjs()) and _boxjs_ok(),
-    "cfr": lambda: bool(install_cfr()) and _cfr_ok(),
     "floss": lambda: bool(install_floss()) and _floss_ok(),
     "capa": lambda: bool(install_capa()) and _capa_ok(),
     "goresym": lambda: bool(install_goresym()) and _goresym_ok(),

@@ -27,7 +27,7 @@ nothing the own code misses.
 | Ret-hidden calls (Perses) | own (`codeanalysis/demutate.py`; the emulation in `demutate_emu.py`, a separate resource-limited process, so Unicorn — GPL-2 — is never imported by DocuTraceX): calls, import calls and jumps a code obfuscator hides behind `ret` (target built from constants plus the PEB's image base) are emulated stub by stub and rewritten as plain `call` / `call [slot]` / `jmp` in a copy with the same addresses, which Rizin and Kuna analyse instead of the original |
 | Instruction mutation (Alcatraz) | own (`codeanalysis/peephole.py`, byte arithmetic only): in the section an obfuscator added, `lea r,[rip+X+K]; pushf; sub r,K; popf`, `mov r32,A` + `pushf; not/neg/add/sub/xor/rol/ror; popf` chains and `jmp $-1` overlapping a `call / jmp [import slot]` are folded back into the plain instruction in the same copy Rizin and Kuna analyse; then its control-flow flattening (blocks ending `push rax; pushf; mov eax, state` into a `cmp eax, state; jne; popf; pop rax; jmp block` dispatcher) is undone by jumping straight to each state's block |
 | Binaries | pefile, LIEF, debloat, FLOSS, capa, UPX, AutoIt-Ripper, own Inno Setup reader and extractor (`inno_read`, `inno_extract`), innoextract (only for setups before 5.4.2), 7-Zip, own Nuitka onefile reader (`nuitka_read`), own ent8 reader (`ent8`), own FSG 2.0 reader (`fsg`), own Enigma Virtual Box reader (`evb_read`, with an aPLib decompressor), evbunpack, Detect It Easy |
-| Python / Java | own bytecode reader (`pyc_disasm`, CPython 2.7, 3.0 and 3.2–3.14), own class-file reader (`class_disasm`, JVM bytecode → pseudo-code), CFR |
+| Python / Java | own bytecode reader (`pyc_disasm`, CPython 2.7, 3.0 and 3.2–3.14), own class-file reader (`class_disasm`, JVM bytecode → pseudo-code), Kuna (Java source; it needs no Java runtime) |
 | Scripts | own Script Encoder decoder (`script_encoder`, `.vbe` / `.jse`), STPyV8 (JavaScript sandbox), own obfuscator.io unpacker (`js_obfio`), box-js (on a portable Node), box-ps (on portable PowerShell Core) |
 | Containers | py7zr, pyzipper, pycdlib |
 | Machine Learning | LightGBM, the EMBER2024 models and feature extractor (Apache-2.0) |
@@ -49,9 +49,8 @@ DocuTraceX is Apache-2.0 and ships no GPL code. GPL/LGPL tools (pcodedmp,
 peepdf-3, py7zr, box-ps and de4dot-cex — GPL-3.0 —, UPX, 7-Zip, Rizin / rz-ghidra, Unicorn) are installed into
 the portable at provisioning time or picked up from `tools/`, and invoked as
 separate processes, never shipped in this repository. PowerShell Core and Node
-are MIT. CFR runs on a portable Eclipse
-Temurin 21 JRE (GPL-2.0 with the Classpath Exception) downloaded into `tools/jre/`.
-**Programs installed on the computer are never used** as analysis tools (its Java, Node, 7-Zip, UPX…): only
+are MIT.
+**Programs installed on the computer are never used** as analysis tools (its Node, 7-Zip, UPX…): only
 what is in `tools/`, or, for the tools that accept one, what you point to yourself with a `DOCUTRACEX_*` variable. What belongs to Windows itself is
 another matter: PowerShell to check signatures, WSL for Dynamic. `python run.py` provisions
 the optional runtimes on start when they are missing; a failed attempt is not
@@ -80,7 +79,7 @@ installed into the portable Python, with capa's rules downloaded from their pinn
 binary** is saved (`.tools_cache/viv/`, the last 6) and shared by FLOSS, capa, FLOSS tight
 and Deep FLOSS instead of each tool analysing the binary again.
 
-FLOSS, capa, CFR, ILSpy, de4dot, box-ps, the PE unpackers and
+FLOSS, capa, ILSpy, de4dot, box-ps, the PE unpackers and
 the Machine Learning family model (459 MB, `DOCUTRACEX_EMBER_FAMILY=1` at
 install or the button in the Machine Learning tab) are optional: provisioned
 when possible, skipped cleanly when absent.
@@ -95,8 +94,8 @@ when possible, skipped cleanly when absent.
 | `DOCUTRACEX_TIMEOUT_FACTOR` | multiplier for every analysis time limit (default 5) |
 | `DOCUTRACEX_LOG_LEVEL` | log level (default `INFO`) |
 | `DOCUTRACEX_SKIP_SETUP` | `1` skips the start-up provisioning checks |
-| `DOCUTRACEX_PYTHON`, `DOCUTRACEX_PYPY`, `DOCUTRACEX_NODE`, `DOCUTRACEX_PWSH`, `DOCUTRACEX_JAVA`, `DOCUTRACEX_CHROMIUM` | explicit interpreters / runtimes |
-| `DOCUTRACEX_FLOSS`, `DOCUTRACEX_CAPA` (a standalone floss.exe / capa.exe instead of the libraries), `DOCUTRACEX_CAPA_RULES`, `DOCUTRACEX_CFR`, `DOCUTRACEX_BOXPS` | existing binaries / installs of those tools |
+| `DOCUTRACEX_PYTHON`, `DOCUTRACEX_PYPY`, `DOCUTRACEX_NODE`, `DOCUTRACEX_PWSH`, `DOCUTRACEX_CHROMIUM` | explicit interpreters / runtimes |
+| `DOCUTRACEX_FLOSS`, `DOCUTRACEX_CAPA` (a standalone floss.exe / capa.exe instead of the libraries), `DOCUTRACEX_CAPA_RULES`, `DOCUTRACEX_BOXPS` | existing binaries / installs of those tools |
 | `DOCUTRACEX_UPX`, `DOCUTRACEX_INNOEXTRACT`, `DOCUTRACEX_7Z`, `DOCUTRACEX_DIEC` | the PE unpackers |
 | `DOCUTRACEX_FLOSS_TIMEOUT`, `DOCUTRACEX_CAPA_TIMEOUT`, `DOCUTRACEX_UNPACK_TIMEOUT` | per-tool time limits (before the factor) |
 | `DOCUTRACEX_CA_BUNDLE` | extra CA bundle for network checks behind a TLS-inspecting proxy |

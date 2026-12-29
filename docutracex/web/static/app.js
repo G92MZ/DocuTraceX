@@ -44,7 +44,7 @@ const FORMATS = [
     title: "Windows shortcuts: target, arguments and metadata parsed; the launched command runs through the scripting engine (LOLBins, hidden windows, UNC icon NTLM leaks, remote-file URLs). Also the small files that act like one: Remote Desktop, Explorer libraries and searches, themes, app installers, Excel web queries" },
   { name: "Java", color: "#e76f51", glyph: "JAR",
     exts: [".jar", ".war", ".ear", ".class", ".jsp"],
-    title: "Java archives and classes: MANIFEST, web.xml, signing, nested jars, and .class/JSP scanned for malicious behaviour (constant pool, or decompiled with CFR); JSP webshells, JNDI/Log4Shell, deserialization" },
+    title: "Java archives and classes: MANIFEST, web.xml, signing, nested jars, and .class/JSP scanned for malicious behaviour (constant pool, or decompiled with Kuna); JSP webshells, JNDI/Log4Shell, deserialization" },
   { name: "Binaries / PE", color: "#b58900", glyph: "MSI",
     exts: [".msi", ".exe", ".dll", ".scr", ".sys", ".ocx", ".cpl"],
     title: "MSI installers get real analysis (CustomAction/sequence/Binary tables, string mining, embedded CABs); PyInstaller EXEs are unpacked and their Python recovered; other PE images get static triage (sections/entropy, imports, resources, signing, packer detection) with pefile" },
@@ -3425,7 +3425,7 @@ function paneJava(jvm) {
     ["JSP scanned", jvm.jsp != null ? String(jvm.jsp) : ""],
   ]);
   const head = `<p class="hint-line">Java analysis — MANIFEST, web.xml, signing and the flagged
-    <code>.class</code>/JSP (constant pool, or decompiled with CFR when a JVM is present).</p>${meta}`;
+    <code>.class</code>/JSP (constant pool, or decompiled with Kuna).</p>${meta}`;
   const code = (jvm.scripts || []).length
     ? paneCodeLanguage(jvm, { label: "Java", noun: "class/JSP", src: "java", markKind: "java_hit" })
     : `<p class="hint-line">No flagged classes or JSP to display.</p>${netFindingsList(jvm.findings || [])}`;

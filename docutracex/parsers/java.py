@@ -12,16 +12,16 @@ archive/nested machinery; this module adds the Java-specific understanding:
   ``URL``/``Socket``, reflection/``defineClass``, ``ScriptEngine``, JNDI
   (Log4Shell), deserialization gadgets, ``Base64``/crypto. The own class-file
   reader (``class_disasm``) rebuilds pseudo-code from the bytecode (calls with
-  their arguments, concatenated strings folded) without a JVM; with **CFR**
-  provisioned (and a JVM), interesting classes are also decompiled to real
-  source and the two are compared (``cfr_compare``).
+  their arguments, concatenated strings folded); with **Kuna** provisioned,
+  interesting classes are also decompiled to real source and the two are
+  compared (``kuna_compare``). Neither needs a Java runtime.
 - **JSP** — scriptlet text is scanned for webshell patterns
   (``request.getParameter`` → ``Runtime.exec``).
 - **web.xml** — servlet/filter mappings. **Signing** — the presence and signer
   of ``META-INF/*.SF`` + ``*.RSA``. **Serialized objects** — the ``AC ED 00 05``
   stream magic (deserialization payloads).
 
-Nothing is executed; CFR only decompiles, in a separate process.
+Nothing is executed; Kuna only decompiles, in a separate process.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ from . import javascript, script_rules
 from ..config import tmo
 
 _MAX_CLASSES = 600
-_MAX_DECOMPILE = 40
+_MAX_DECOMPILE = 120
 _MAX_ITEMS = 5000              # scripts analysed per file (every one, in practice)
 _MAX_FILE_BYTES = 8 * 1024 * 1024
 _KEEP_CODE = 80_000
@@ -118,27 +118,16 @@ def class_text(parsed: dict[str, Any]) -> str:
 
 
 def _decompile(path: Path) -> str:
-    """Decompile a .class with CFR (needs a JVM + the CFR jar). Best effort."""
-    import subprocess
-
-    from ..config import settings
-
-    jar = getattr(settings, "cfr_jar", lambda: None)()
-    java = getattr(settings, "java_executable", lambda: None)()
-    if not jar or not java:
-        return ""
+    """The Java source of a .class, by Kuna (no Java needed). Best effort."""
+    from ..codeanalysis import kuna
     try:
-        proc = subprocess.run([str(java), "-jar", str(jar), str(path), "--silent", "true"],
-                              capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=tmo(60))
-    except Exception:  # noqa: BLE001
+        return kuna.java_source(path, tmo(60))
+    except Exception:  # noqa: BLE001  (never let the decompiler break the Java analysis)
         return ""
-    out = (proc.stdout or "").strip()
-    return out if out and "class" in out else ""
 
 
 def _own_reader(blob: bytes, loc: str) -> dict[str, Any] | None:
-    """The own class-file reader (class_disasm): pseudo-code without a JVM."""
+    """The own class-file reader (class_disasm): pseudo-code."""
     from . import class_disasm
     try:
         res = class_disasm.analyze(blob, loc)
@@ -154,9 +143,9 @@ def scan_class(path: Path, blob: bytes, loc: str, budget: list[int] | None = Non
     own = _own_reader(blob, loc)
     own_code = (own or {}).get("code") or ""
     cp_hits = script_rules.scan(cp_text + "\n" + own_code, script_rules.JAVA)
-    # Decompile with CFR only classes that already look suspicious (and within a
-    # budget), so a fat jar does not fire hundreds of JVM subprocesses. CFR and the
-    # own reader live side by side (compared) until the own one is validated.
+    # Decompile only classes that already look suspicious (and within a budget), so a
+    # fat jar does not start hundreds of processes. Kuna's source and the own reader's
+    # pseudo-code live side by side (compared).
     deco = ""
     if cp_hits and (budget is None or budget[0] > 0):
         deco = _decompile(path)
@@ -195,9 +184,9 @@ def scan_class(path: Path, blob: bytes, loc: str, budget: list[int] | None = Non
         script["own_reader"] = {"summary": class_disasm.summary_line(own), "java": own.get("java"),
                                 "behaviours": own.get("behaviours", [])[:60], "strings": own.get("strings", [])[:200]}
         if deco:
-            # CFR's source stays the main view; the own pseudo-code is kept next to it
+            # Kuna's source stays the main view; the own pseudo-code is kept next to it
             script["own_code"] = own_code[:_KEEP_CODE]
-            # CFR also decompiles the class's inner classes (Outer$Inner.class next to it): their
+            # Kuna also writes the class's inner classes (Outer$Inner.class next to it): their
             # calls count on the own side too, or they would read as gaps of the own reader
             inner = dict(own)
             for sib in sorted(path.parent.glob(f"{path.stem}$*.class"))[:50]:
@@ -208,9 +197,9 @@ def scan_class(path: Path, blob: bytes, loc: str, budget: list[int] | None = Non
                 if r.get("ok"):
                     inner = {**inner, "calls": list(inner.get("calls") or []) + list(r.get("calls") or []),
                              "strings": list(inner.get("strings") or []) + list(r.get("strings") or [])}
-            c = script["cfr_compare"] = class_disasm.compare(deco, inner)
-            script["note"] = (f"compared with CFR: {len(c['both'])} call(s) / string(s) in both, "
-                              f"{len(c['only_cfr'])} only in CFR, {len(c['only_docutracex'])} only here")
+            c = script["kuna_compare"] = class_disasm.compare(deco, inner)
+            script["note"] = (f"compared with Kuna: {len(c['both'])} call(s) / string(s) in both, "
+                              f"{len(c['only_kuna'])} only in Kuna, {len(c['only_docutracex'])} only here")
     return findings, script
 
 
@@ -393,8 +382,8 @@ _NESTED_BUDGETS: dict[str, list[int]] = {}
 
 
 def _case_budget(path: Path) -> list[int]:
-    """One CFR budget per case for the classes the nested scan opens one by one (a jar's
-    classes arrive here separately: without it each suspicious class started its own JVM)."""
+    """One decompilation budget per case for the classes the nested scan opens one by one (a jar's
+    classes arrive here separately: without it each suspicious class started its own process)."""
     key = next((str(p.parent) for p in path.parents if p.name == "extracted"), str(path.parent))
     if len(_NESTED_BUDGETS) > 256:
         _NESTED_BUDGETS.clear()
