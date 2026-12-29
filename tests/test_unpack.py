@@ -488,6 +488,7 @@ def test_mpress_is_unpacked_without_running_it(tmp_path) -> None:  # noqa: ANN00
         assert pe.OPTIONAL_HEADER.AddressOfEntryPoint == 0x1230 and pe.get_data(0x1230, 3) == b"\x55\x8b\xec"
         assert pe.get_data(0x1300, 5) == b"\xe8" + (0x1230 - 0x1305).to_bytes(4, "little", signed=True)
         assert b"http://cdn-update.example.net/factura-2026-0189.bin" in new and not mpress.detect(pe)
+        assert not unpack.heuristics(new, pe) and not unpack.no_static_hits(pe, new)
         for i in range(150):                               # damaged: a reason, never another exception
             bad = bytearray(good)
             for _ in range(1 + i % 4):
