@@ -159,6 +159,34 @@ def _relative(o: bytearray, key: int | None) -> None:
         at += 5
 
 
+def own_imports(m: bytes | bytearray, table: int) -> tuple[list[dict[str, str]], int]:
+    """The import table of a program still in its place: [{dll, name}] and its size."""
+    def value(rva: int) -> int:
+        if not 0 <= rva <= len(m) - 4:
+            raise Unreadable("a pointer outside the program")
+        return struct.unpack_from("<I", m, rva)[0]
+
+    def text(p: int) -> str:
+        end = m.find(b"\0", p, p + 1024)
+        t = bytes(m[p:end]) if 0 < p < end else b""
+        if not t or not all(0x20 <= c < 0x7F for c in t):
+            raise Unreadable("a name of the import list is not text")
+        return t.decode()
+    imports: list[dict[str, str]] = []
+    n = 0
+    while table and value(table + 20 * n + 12):
+        look, dll = value(table + 20 * n) or value(table + 20 * n + 16), text(value(table + 20 * n + 12))
+        while v := value(look):
+            imports.append({"dll": dll, "name": f"ordinal {v & 0xFFFF}" if v >> 31 else text(v + 2)})
+            look += 4
+            if len(imports) > 65536:
+                raise Unreadable("the import list has no end")
+        n += 1
+        if n > 2048:
+            raise Unreadable("the import list has no end")
+    return imports, 20 * (n + 1)
+
+
 def unpack(blob: bytes, pe: Any) -> dict[str, Any]:
     """{data, entry, size, version, imports [{dll, name}]}, as parsers/fsg.py."""
     if not detect(pe):
@@ -206,23 +234,6 @@ def unpack(blob: bytes, pe: Any) -> dict[str, Any]:
     if not 0 < entry < len(m):
         raise Unreadable("the original entry point is outside the program")
 
-    def text(p: int) -> str:
-        end = m.find(b"\0", p, p + 1024)
-        t = bytes(m[p:end]) if 0 < p < end else b""
-        if not t or not all(0x20 <= c < 0x7F for c in t):
-            raise Unreadable("a name of the import list is not text")
-        return t.decode()
-    imports: list[dict[str, str]] = []
-    n = 0
-    while table and value(table + 20 * n + 12):
-        look, dll = value(table + 20 * n) or value(table + 20 * n + 16), text(value(table + 20 * n + 12))
-        while v := value(look):
-            imports.append({"dll": dll, "name": f"ordinal {v & 0xFFFF}" if v >> 31 else text(v + 2)})
-            look += 4
-            if len(imports) > 65536:
-                raise Unreadable("the import list has no end")
-        n += 1
-        if n > 2048:
-            raise Unreadable("the import list has no end")
-    return {"data": _rebuild(pe, m, entry, [], (table, 20 * (n + 1))), "entry": entry, "size": total, "version": "version 2.12 to 2.42",
+    imports, length = own_imports(m, table)
+    return {"data": _rebuild(pe, m, entry, [], (table, length)), "entry": entry, "size": total, "version": "version 2.12 to 2.42",
             "imports": imports}
