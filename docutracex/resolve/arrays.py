@@ -52,8 +52,11 @@ def multiples(raw: bytes) -> list[tuple[int, bytes]]:
             i += _WINDOW // 4
             continue
         start, end = i, i + _WINDOW
-        while start and a[start - 1] and a[start - 1] % g == 0:
-            start -= 1
+        while start:                                       # a zero is a value too, if there are more of them before it
+            j = next((j for j in range(start - 1, max(start - 5, -1), -1) if a[j]), -1)
+            if j < 0 or a[j] % g:
+                break
+            start = j
         while end < len(a):                                 # in blocks: arrays have hundreds of thousands
             block = a[end:end + 4096] % g != 0
             n = int(block.argmax()) if block.any() else len(block)

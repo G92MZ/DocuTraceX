@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import os
+import random
 import struct
 import sys
 from pathlib import Path
@@ -27,12 +27,17 @@ def test_settings():
 
 
 def test_the_constant_of_an_array_is_its_divisor():
-    values = os.urandom(3000)
+    values = random.Random(237).randbytes(3000)
     raw = b"\1\2\3\4" * 40 + b"".join(struct.pack("<I", v * 237) for v in values) + b"\xff\xff\xff\x7f" * 30
     (k, got), = arrays.multiples(raw)
     assert k == 237 and values in got
+    for at in (1, 5, 14, 15):                              # with zeros near its start, it is still whole
+        for n in (1, 2, 3):
+            odd = b"\x07" + bytes(b or 1 for b in values[1:at]) + bytes(n) + values[at + n:]
+            (k, got), = arrays.multiples(b"\1\2\3\4" * 40 + b"".join(struct.pack("<I", v * 237) for v in odd))
+            assert k == 237 and got == odd
     assert arrays.multiples(b"".join(struct.pack("<I", i * 8) for i in range(5000))) == []          # a table of offsets
-    assert arrays.multiples(os.urandom(40_000)) == []
+    assert arrays.multiples(random.Random(40).randbytes(40_000)) == []
 
 
 def test_the_pieces_go_where_their_key_says():
