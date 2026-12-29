@@ -63,6 +63,7 @@ FAMILIES: dict[str, str] = {
     "enigma": "Enigma Protector",
     "ent8": "ent8",
     "fsg": "FSG",
+    "mpress": "MPRESS",
     "autoit": "AutoIt (compiled script)",
     "ahk": "AutoHotkey (compiled script, Ahk2Exe)",
     "inno": "Inno Setup",
@@ -260,6 +261,10 @@ def heuristics(blob: bytes, pe: Any | None) -> list[dict[str, str]]:
     from . import fsg
     if ev := fsg.detect(pe):
         add("fsg", "entry point", ev)
+    # MPRESS for 32-bit programs, by its loader (the 64-bit and .NET ones are only named, by their sections)
+    from . import mpress
+    if ev := mpress.detect(pe):
+        add("mpress", "entry point", ev)
     # AutoIt: script resource / overlay markers.
     if b"AU3!EA06" in blob or b"AU3!EA05" in blob:
         add("autoit", "marker", "AU3!EA0x script marker")
@@ -319,11 +324,13 @@ def no_static_hits(pe: Any | None, blob: bytes = b"") -> list[str]:
     """Protector/packer labels with no static unpacker (by section names; Enigma Protector and ent8 also by their layout)."""
     if pe is None:
         return []
+    from . import mpress
     out: list[str] = []
+    readable = "MPRESS" if mpress.detect(pe) else ""
     for s in pe.sections:
         n = s.Name.rstrip(b"\x00").decode("latin-1", "replace").lower()
         for key, label in _NO_STATIC:
-            if key in n and label not in out:
+            if key in n and label not in out and label != readable:
                 out.append(label)
     if "Enigma Protector" not in out and _enigma_protector(pe, blob):
         out.append("Enigma Protector")
@@ -1158,27 +1165,29 @@ def _unpack_enigma(path: Path, out: Path) -> dict[str, Any]:
     return {**rec, "status": "error", "detail": info.get("detail") or "the emulation produced no result"}
 
 
-def _unpack_fsg(path: Path, sub: Path) -> dict[str, Any]:
-    """FSG 2.0 and 1.0, with the reader of parsers/fsg.py."""
+def _unpack_own(path: Path, sub: Path, family: str) -> dict[str, Any]:
+    """FSG and MPRESS, with the readers of parsers/fsg.py and parsers/mpress.py."""
     import pefile
 
-    from . import fsg
+    from . import fsg, mpress
+    reader = {"fsg": fsg, "mpress": mpress}[family]
     t0 = time.perf_counter()
-    res: dict[str, Any] = {"tool": "DocuTraceX FSG reader"}
+    res: dict[str, Any] = {"tool": f"DocuTraceX {FAMILIES[family]} reader"}
     blob = path.read_bytes()
     try:
-        got = fsg.unpack(blob, pefile.PE(data=blob, fast_load=True))
+        got = reader.unpack(blob, pefile.PE(data=blob, fast_load=True))
     except (fsg.Unreadable, pefile.PEFormatError, struct.error) as exc:
         return {**res, "status": "error", "detail": f"its reader could not open it: {exc}", "duration_s": round(time.perf_counter() - t0, 3)}
     sub.mkdir(parents=True, exist_ok=True)
     (sub / (path.stem + ".unpacked" + (path.suffix or ".exe"))).write_bytes(got["data"])
     return {**res, "status": "ok", "duration_s": round(time.perf_counter() - t0, 3),
-            "detail": f"version {got['version']}: {got['size']:,} bytes unpacked, {len(got['imports'])} import(s) put back, original entry point {got['entry']:#x}"}
+            "detail": f"{got['version']}: {got['size']:,} bytes unpacked, {len(got['imports'])} import(s) put back, original entry point {got['entry']:#x}"}
 
 
 _UNPACKERS = {
     "upx": _unpack_upx,
-    "fsg": _unpack_fsg,
+    "fsg": lambda p, o: _unpack_own(p, o, "fsg"),
+    "mpress": lambda p, o: _unpack_own(p, o, "mpress"),
     "nuitka": _unpack_nuitka,
     "evb": _unpack_evb,
     "autoit": _unpack_autoit,
