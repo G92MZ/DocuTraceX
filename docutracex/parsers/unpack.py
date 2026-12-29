@@ -69,6 +69,7 @@ FAMILIES: dict[str, str] = {
     "pecompact": "PECompact",
     "rlpack": "RLPack",
     "nspack": "NSPack",
+    "petite": "PEtite",
     "autoit": "AutoIt (compiled script)",
     "ahk": "AutoHotkey (compiled script, Ahk2Exe)",
     "inno": "Inno Setup",
@@ -290,6 +291,10 @@ def heuristics(blob: bytes, pe: Any | None) -> list[dict[str, str]]:
     from . import nspack
     if ev := nspack.detect(pe):
         add("nspack", "entry point", ev)
+    # PEtite 2, by its loader
+    from . import petite
+    if ev := petite.detect(pe):
+        add("petite", "entry point", ev)
     # AutoIt: script resource / overlay markers.
     if b"AU3!EA06" in blob or b"AU3!EA05" in blob:
         add("autoit", "marker", "AU3!EA0x script marker")
@@ -349,15 +354,16 @@ def no_static_hits(pe: Any | None, blob: bytes = b"") -> list[str]:
     """Protector/packer labels with no static unpacker (by section names; Enigma Protector and ent8 also by their layout)."""
     if pe is None:
         return []
-    from . import aspack, mew, mpress, nspack, pecompact
+    from . import aspack, mew, mpress, nspack, pecompact, petite
     out: list[str] = []
-    readable = next((n for n, m in (("MPRESS", mpress), ("ASPack", aspack), ("MEW", mew), ("PECompact", pecompact), ("NsPack", nspack)) if m.detect(pe)), "")
+    readable = next((n for n, m in (("MPRESS", mpress), ("ASPack", aspack), ("MEW", mew), ("PECompact", pecompact), ("NsPack", nspack),
+                                         ("PEtite", petite)) if m.detect(pe)), "")
     for s in pe.sections:
         n = s.Name.rstrip(b"\x00").decode("latin-1", "replace").lower()
         for key, label in _NO_STATIC:
             if key in n and label not in out and label != readable:
                 out.append(label)
-    if "Enigma Protector" not in out and _enigma_protector(pe, blob):
+    if "Enigma Protector" not in out and not readable and _enigma_protector(pe, blob):      # (PEtite leaves them unnamed too)
         out.append("Enigma Protector")
     e8 = ent8(pe)
     if e8 and not e8.get("clear"):
@@ -1191,23 +1197,35 @@ def _unpack_enigma(path: Path, out: Path) -> dict[str, Any]:
 
 
 def _unpack_own(path: Path, sub: Path, family: str) -> dict[str, Any]:
-    """FSG, MPRESS, ASPack, MEW, PECompact, RLPack and NSPack, with the reader of each in parsers/."""
+    """FSG, MPRESS, ASPack, MEW, PECompact, RLPack, NSPack and PEtite, with the reader of each in parsers/."""
     import pefile
 
-    from . import aspack, fsg, mew, mpress, nspack, pecompact, rlpack
-    reader = {"fsg": fsg, "mpress": mpress, "aspack": aspack, "mew": mew, "pecompact": pecompact, "rlpack": rlpack, "nspack": nspack}[family]
+    from . import aspack, fsg, mew, mpress, nspack, pecompact, petite, rlpack
+    reader = {"fsg": fsg, "mpress": mpress, "aspack": aspack, "mew": mew, "pecompact": pecompact, "rlpack": rlpack, "nspack": nspack, "petite": petite}[family]
     t0 = time.perf_counter()
     res: dict[str, Any] = {"tool": f"DocuTraceX {FAMILIES[family]} reader"}
     blob = path.read_bytes()
     try:
-        got = reader.unpack(blob, pefile.PE(data=blob, fast_load=True))
+        pe = pefile.PE(data=blob, fast_load=True)
+        got = reader.unpack(blob, pe)
     except (fsg.Unreadable, pefile.PEFormatError, struct.error) as exc:
         return {**res, "status": "error", "detail": f"its reader could not open it: {exc}", "duration_s": round(time.perf_counter() - t0, 3)}
+    # what was after the program (the files of an installer, a script…) goes with it; its signature, no longer good, does not
+    # (told by its own header, as the packer may take it out of the directory: length · 0200h · 2, PKCS #7)
+    end, dirs = _overlay_offset(pe), pe.OPTIONAL_HEADER.DATA_DIRECTORY
+    rest = blob[end:] if end else b""
+    for at in {0, (dirs[4].VirtualAddress if len(dirs) > 4 else 0) - (end or 0)}:
+        if 0 <= at <= len(rest) - 8 and rest[at + 4:at + 8] == b"\0\2\2\0" and 8 < (size := int.from_bytes(rest[at:at + 4], "little")) <= len(rest) - at:
+            rest = rest[:at] + rest[at + size:]
+            break
+    if len(rest.strip(b"\0")) < 16:
+        rest = b""
     sub.mkdir(parents=True, exist_ok=True)
-    (sub / (path.stem + ".unpacked" + (path.suffix or ".exe"))).write_bytes(got["data"])
+    (sub / (path.stem + ".unpacked" + (path.suffix or ".exe"))).write_bytes(got["data"] + rest)
+    after = f", and the {len(rest):,} bytes after it" if rest else ""
     unnamed = f" ({n} of unknown name)" if (n := got.get("unnamed")) else ""
     return {**res, "status": "ok", "duration_s": round(time.perf_counter() - t0, 3),
-            "detail": f"{got['version']}: {got['size']:,} bytes unpacked, {len(got['imports'])}{unnamed} import(s) put back, original entry point {got['entry']:#x}"}
+            "detail": f"{got['version']}: {got['size']:,} bytes unpacked, {len(got['imports'])}{unnamed} import(s) put back, original entry point {got['entry']:#x}{after}"}
 
 
 _UNPACKERS = {
@@ -1219,6 +1237,7 @@ _UNPACKERS = {
     "pecompact": lambda p, o: _unpack_own(p, o, "pecompact"),
     "rlpack": lambda p, o: _unpack_own(p, o, "rlpack"),
     "nspack": lambda p, o: _unpack_own(p, o, "nspack"),
+    "petite": lambda p, o: _unpack_own(p, o, "petite"),
     "nuitka": _unpack_nuitka,
     "evb": _unpack_evb,
     "autoit": _unpack_autoit,
