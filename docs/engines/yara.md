@@ -3,7 +3,8 @@
 Your rules — folders on this machine and / or uploaded `.yar`, `.zip` or `.tar.gz`, managed in
 [Settings → Detection rules → YARA rules](../configuration.md#yara-rules) — compiled once and run
 **on demand** on every object of the case — or on the objects you tick. A hit is not a finding until you mark it; matches export to
-CSV.
+CSV. When the case has several files, the hits are shown **by file** (the original and what it
+carries, each with its rules and everything taken out of it, and the files nothing matched in at the end); *By rule* puts together the files each rule matched in.
 
 ![YARA results](../assets/shots/yara/yara.webp){ .shot }
 

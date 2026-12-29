@@ -1,3 +1,12 @@
+## 1.500.0 — 2026-12-29 (#636)
+
+**YARA: the matches of each file, apart**
+
+- When a case has several files, the YARA tab shows each file with the rules that matched in it, and at the end the files with no matches. What was taken out of a file (decoded stages, copies of its scripts) is inside it. *By rule* goes back to the previous view.
+- Marks set in the YARA tab are kept when changing the view.
+- Scanning only some files of a case keeps the count and the source of the rules of the others, and no longer repeats the original file.
+- To see the names of the files with no matches in a case already scanned, scan it again.
+
 ## 1.499.0 — 2026-12-29 (#635)
 
 **Programs packed with FSG 2.0 are unpacked without running them**

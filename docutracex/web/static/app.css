@@ -426,7 +426,10 @@ table.cases td.mono { word-break: break-all; }
 .hexdump mark { background: #b8860b; color: #000; border-radius: 2px; }
 .yara-hit { margin: 10px 0; padding: 8px 10px; border: 1px solid var(--panel-border); border-radius: 6px; }
 .yara-hit-head { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: 6px; word-break: break-all; }
-.yara-card > summary { gap: 10px; }
+.yara-card > summary, .yara-file > summary { gap: 10px; }
+.yara-file { margin: 0 0 12px; }
+.yara-file > summary { word-break: break-word; }
+.yara-clean { margin: 6px 0; padding: 0 10px 0 28px; word-break: break-all; }
 .evidence {
   margin-top: 5px; padding: 5px 8px; font-size: 12px;
   background: #0b0e12; border: 1px solid var(--panel-border); border-radius: 6px;
