@@ -141,7 +141,7 @@ def unpack(blob: bytes, pe: Any) -> dict[str, Any]:
         dlls.append((thunk, dll, fns))
         if len(dlls) > 2048:
             raise Unreadable("the import list has no end")
-    return _result(pe, m, entry, dlls, len(data), "2.0")
+    return _result(pe, m, entry, dlls, len(data), "version 2.0")
 
 
 def _result(pe: Any, m: bytearray, entry: int, dlls: list[tuple[int, bytes, list[bytes | int]]], size: int, version: str) -> dict[str, Any]:
@@ -219,7 +219,7 @@ def _unpack_1(blob: bytes, pe: Any) -> dict[str, Any]:
         if at >= len(m) - 6 or thunk + 4 * len(fns) + 4 > len(m):
             raise Unreadable("the import list has no end")
         dlls.append((thunk, dll, fns))
-    return _result(pe, m, entry, dlls, sum(n for _, n in blocks), "1.0")
+    return _result(pe, m, entry, dlls, sum(n for _, n in blocks), "version 1.0")
 
 
 def _rebuild(pe: Any, m: bytearray, entry: int, dlls: list[tuple[int, bytes, list[bytes | int]]]) -> bytes:
