@@ -1,4 +1,4 @@
-## 1.524.0 — 2026-12-30 (#662)
+## 1.526.0 — 2026-12-30 (#664)
 
 **AutoIt loaders opened to the end, and DarkGate 6 read**
 
@@ -6,7 +6,7 @@
 - The program that **DarkGate** hides after its script is opened (Nested), and its settings are read: servers, port, campaign and key.
 - An **Inno Setup** installer that carries an AutoIt script is opened as the installer it is, with all its files, and not only as the script.
 
-## 1.523.0 — 2026-12-30 (#661)
+## 1.525.0 — 2026-12-30 (#661)
 
 **A script that hides what it runs no longer looks clean**
 
