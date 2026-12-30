@@ -1,3 +1,11 @@
+## 1.525.0 — 2026-12-30 (#661)
+
+**A script that hides what it runs no longer looks clean**
+
+- When a script runs code that DocuTraceX could not work out, a finding says so with **the line** and what stopped the reading. If much of the script is packed text, the verdict is **Inconclusive** and no longer clean.
+- The scripts of an **SVG** are read however they are written: in a CDATA section, with entities, in a `data:` address or in `onload`. Before, most of them were not followed.
+- Modules of JavaScript (`.mjs` and `.cjs`) are analysed like any other script.
+
 ## 1.522.1 — 2026-12-30 (#660)
 
 **The IP of every hop in the Received chain**
