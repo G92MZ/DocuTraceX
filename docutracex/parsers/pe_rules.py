@@ -113,7 +113,7 @@ def by_imports(names: set[str]) -> list[tuple[str, str, str, str, list[str]]]:
 
 
 # --- structure ------------------------------------------------------------------------------------------------------------
-_PACKERS = {"upx": "UPX", ".aspack": "ASPack", ".adata": "ASPack", "aspack": "ASPack", "petite": "Petite", ".petite": "Petite", ".packman": "Packman", ".upack": "WinUpack",
+_PACKERS = {"upx": "UPX", ".aspack": "ASPack", ".adata": "ASPack", "aspack": "ASPack", "petite": "Petite", ".petite": "Petite", ".packman": "Packman", ".upack": "WinUpack", "packerby": "BeRoEXEPacker", "bero^fr ": "BeRoEXEPacker", "bero^fr": "BeRoEXEPacker",
             "nsp0": "NsPack", "nsp1": "NsPack", ".nsp": "NsPack", "nspack": "NsPack", "mpress": "MPRESS", ".mpress": "MPRESS",
             ".themida": "Themida", "themida": "Themida", ".winlice": "WinLicense", ".vmp": "VMProtect", "vmp": "VMProtect",
             ".enigma": "Enigma Protector", ".pebundle": "PEBundle", "pebundle": "PEBundle", "pec1": "PECompact", "pec2": "PECompact",

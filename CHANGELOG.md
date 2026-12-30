@@ -1,3 +1,10 @@
+## 1.514.0 — 2026-12-30 (#651)
+
+**Programs packed with BeRoEXEPacker are opened without running them**
+
+- 32-bit programs packed with BeRoEXEPacker 1.00 are unpacked by reading them: the program inside, with its imports and its entry point, goes to **Nested** and is analysed like any other file.
+- Samples: `sample_beroexepacker.exe` (now a packed program) and `sample_packer_named.exe`.
+
 ## 1.513.0 — 2026-12-30 (#650)
 
 **Enigma Virtual Box: only our own reader**

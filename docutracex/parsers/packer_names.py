@@ -10,8 +10,6 @@ from .fsg import _entry
 
 # (32-bit) name, how the loader begins; a dot is a byte that changes from one program to another
 _STARTS: tuple[tuple[str, re.Pattern[bytes]], ...] = tuple((name, re.compile(rx, re.S)) for name, rx in (
-    # pushal · three pushes · call · cld · mov esi · mov ecx · the calls and jumps put back
-    ("BeRoEXEPacker", rb"\x60\x68....\x68....\x68....\xe8....\xfc\xbe....\xb9....\x2b\xce\x81\xfe....\x77\x1e\xac\x04\x18\x2c\x02\x72"),
     # the modules of the process through fs:[30h], with the locals where its compiler leaves them
     ("Alienyze", rb"\x55\x8b\xec\x81\xec\x60\x01\0\0\x53\x56\x64\xa1\x30\0\0\0\x89\x85\x70\xff\xff\xff\x8b\x8d\x70\xff\xff\xff\x8b\x51\x0c"
                  rb"\x89\x55\xac\x8b\x45\xac\x8b\x48\x0c\x8b\x51\x28"),
