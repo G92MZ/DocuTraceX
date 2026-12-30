@@ -1,6 +1,6 @@
 # Scripts
 
-JavaScript / JScript (`.js` `.jse`), VBScript (`.vbs` `.vbe` `.wsf` `.wsc` `.sct`), HTA,
+JavaScript / JScript (`.js` `.jse` `.mjs` `.cjs`), VBScript (`.vbs` `.vbe` `.wsf` `.wsc` `.sct`), HTA,
 PowerShell (`.ps1` `.psm1`), batch (`.bat` `.cmd`) and Python (`.py` `.pyc`). The same engines
 run on a script **wherever it hides**: a loose file, an email attachment, a macro, the command
 of a shortcut, a PDF, an archive entry — and on the stages those scripts decode.
@@ -63,6 +63,10 @@ Code it runs is evaluated too, so a second layer's binaries come out under it.
   something that only exists on the victim's machine (a file, the registry, the computer or user
   name, the date) or the C2, it cannot be worked out from the script. A finding shows the
   expression, what it depends on and why; the rest of the script is still resolved.
+- **Code that could not be worked out** (`<lang>_code_not_followed`): a script can hand to `eval`, `iex`, `exec`,
+  `ExecuteGlobal`… a text that the evaluator did not get, because of a construction it does not know. The finding gives the
+  line and what stopped the reading. When much of the script is packed text it is medium: the verdict is then
+  *Inconclusive* instead of clean, and the line is also in *What could not be seen*.
 - Bounded: steps, time and loop rounds (a `while ($true)` watch loop runs a few rounds).
 - The **Resolution** tab (and a block in each script card) shows it: what the script runs, loads
   or writes, each stage's recipe step by step, the downloads, the calls not resolved and the trace.

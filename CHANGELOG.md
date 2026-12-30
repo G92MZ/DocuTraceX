@@ -1,8 +1,16 @@
-## 1.523.0 — 2026-12-30 (#662)
+## 1.527.0 — 2026-12-30 (#662)
 
 **A fixed set of emails to measure the email rules**
 
 - 65 invented emails, deceptive and ordinary, say with every change of the rules what it gains and what it breaks. Nothing changes in the analysis yet: it is the base for the next versions.
+
+## 1.525.0 — 2026-12-30 (#661)
+
+**A script that hides what it runs no longer looks clean**
+
+- When a script runs code that DocuTraceX could not work out, a finding says so with **the line** and what stopped the reading. If much of the script is packed text, the verdict is **Inconclusive** and no longer clean.
+- The scripts of an **SVG** are read however they are written: in a CDATA section, with entities, in a `data:` address or in `onload`. Before, most of them were not followed.
+- Modules of JavaScript (`.mjs` and `.cjs`) are analysed like any other script.
 
 ## 1.522.1 — 2026-12-30 (#660)
 
