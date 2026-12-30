@@ -66,7 +66,7 @@ def test_a_layer_of_the_file_is_the_file_and_the_worst_goes_first() -> None:
 
 def test_it_does_not_say_more_than_it_knows() -> None:
     js = {"javascript": {}}
-    assert not story.build([F("ps_hollow_host", detail="process hollowing · T1055.012")], {"pe": {}}, None, "a.exe")["steps"]                      # a program: the steps of the verdict
+    assert not story.build([F("ps_hollow_host", detail="process hollowing · T1055.012")], {"registry": {}}, None, "NTUSER.DAT")["steps"]          # a hive: the steps of the verdict
     assert not any(s.get("deduced") for s in story.build([F("ps_hollow_host", detail="process hollowing · T1055.012")], js, None, "a.js", "suspicious")["steps"])
     assert any(s.get("deduced") for s in story.build([F("ps_hollow_host", detail="process hollowing · T1055.012")], js, None, "a.js", "malicious")["steps"])
     assert not story.build([F("pe_section_wx", "medium")], js, None, "a.js")["steps"]                      # how it is built is not what it does
@@ -129,3 +129,70 @@ def test_on_the_page(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
             browser.close()
     finally:
         server.should_exit = True
+
+
+# --- programs ------------------------------------------------------------------------------------
+
+def _config(family: str, kind: str, servers: list[str], **summary: object) -> dict:
+    return {"c2": {"configs": [{"family": family, "kind": kind, "finding_id": "c2:x@", "c2": servers, "summary": {"C2": servers, **summary}}]}}
+
+
+EXE = F("pe_image", "info", detail="PE EXE (x64, 9 bytes)")
+
+
+def test_a_program_says_what_it_is_and_what_it_can_do() -> None:
+    r = story.build([EXE, F("pe_packed"), F("pe_inject_imports"), F("pe_download_run"), F("cmd_recovery_off", detail="carries a command: destroys backups or recovery options (ransomware) · T1490")], {"file": {}}, None, "visor.exe")
+    assert _plain(r["steps"]) == ["`visor.exe` is a Windows program that hides its code, can download a program and run it and can put code in other programs. It carries an order that destroys backups or recovery options.",
+                                  "It seems to be after control of the computer."]
+    r = story.build([EXE, F("dotnet:identified", "info"), F("dotnet:assembly_load", "medium")], {"dotnet": {}}, None, "visor.exe")
+    assert _plain(r["steps"])[0] == "`visor.exe` is a .NET program that loads code in memory."
+    r = story.build([F("npm_install_code")], {"devpkg": {"label": "npm package"}, "archive": {}}, None, "visor.tgz")
+    assert _plain(r["steps"])[0] == "`visor.tgz` is an npm package that runs code by itself."
+    assert not story.build([EXE, F("pe_section_wx", "medium")], {"file": {}}, None, "visor.exe")["steps"]          # how it is built is not what it does
+
+
+def test_a_family_says_what_its_settings_say() -> None:
+    mods = _config("Acme", "stealer", ["visor.example:587"], Steals=["browser passwords", "FileZilla"], Persistence="Run key", **{"Install path": r"%AppData%\visor.exe", "Exfiltration": "Telegram bot token: 700:AAsecret", "SMTP password": "Clave0"})
+    r = story.build([EXE, {**F("c2:x"), "id": "c2:x@"}], mods, None, "visor.exe")
+    assert _plain(r["steps"]) == ["`visor.exe` is recognised as `Acme`, a stealer: it takes passwords and data. It talks to `visor.example:587`.",
+                                  r"Its own settings say that it copies itself to `%AppData%\visor.exe`, it stays on the computer with `Run key`, it takes `browser passwords` and `FileZilla` and it sends what it takes by Telegram.",
+                                  "It seems to be after passwords."]
+    assert "secret" not in str(r) and "Clave0" not in str(r)
+    hook = story.build([EXE, {**F("c2:x"), "id": "c2:x@"}], _config("Acme", "RAT", ["https://discord.com/api/webhooks/100/Inert-token"]), None, "visor.exe")
+    assert "`https://discord.com/api/webhooks/100/…`" in _plain(hook["steps"])[0]
+    only = story.build([EXE, {**F("c2:x"), "id": "c2:x@"}], {"c2": {"configs": [{"family": "Acme", "kind": "indicators", "finding_id": "c2:x@", "summary": {}}]}}, None, "visor.exe", "suspicious")
+    assert _plain(only["steps"]) == ["`visor.exe` has signs of `Acme`, but its settings were not read."]
+    dropped = story.build([EXE, {**F("c2:x", state="false_positive"), "id": "c2:x@"}], mods, None, "visor.exe")
+    assert not dropped["steps"]
+
+
+def test_what_a_program_hides_is_said_once() -> None:
+    found = [EXE, F("pe_packed"), F("pe_no_imports", "medium"), F("pe_protector")]
+    assert _plain(story.build(found, {"file": {}}, None, "visor.exe")["missing"]) == ["`visor.exe` hides its code, so what it does could only be read in part."]
+    assert not story.build([*found, F("pe_unpacked", "medium")], {"file": {}}, None, "visor.exe")["missing"]       # it was opened
+    final = "Probable final payload without a readable configuration"
+    r = story.build([EXE, *[F("c2:dynamic_analysis", "low", f"nested:{x}.exe", final) for x in "abc"]], {"archive": {}}, None, "lote.zip")
+    assert _plain(r["missing"]) == ["`a.exe`, `b.exe` and 1 more look like final programs, but their settings could not be read."]
+
+
+def test_every_order_a_program_can_carry_reads_well() -> None:
+    from docutracex.parsers import command_rules
+    for r in [*command_rules.RULES, *command_rules.UNIX_RULES]:
+        [s] = story.build([EXE, F(r[0], "medium", detail=f"carries a command: {r[4]} · {r[2]}")], {"file": {}}, None, "visor.exe", "suspicious")["steps"]
+        verb = _plain([s])[0].split("an order that ")[1].split()[0]
+        assert verb == "is" or verb.endswith("s") and verb not in ("process", "access"), (r[0], s["text"])
+
+
+@pytest.mark.parametrize("name", ["c2/sample_remcos.exe", "windows-pe/sample_win32_downloader.exe"])
+def test_the_program_samples(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    from fastapi.testclient import TestClient
+
+    from docutracex.app import create_app
+    from docutracex.config import settings
+    monkeypatch.setattr(settings, "cases_dir", tmp_path)
+    path = next(SAMPLES.rglob(name.split("/")[1]))
+    client = TestClient(create_app())
+    cid, _ = _analyze(client, path.name, path.read_bytes())
+    s = client.get(f"/api/cases/{cid}/components").json()["verdict"]["story"]
+    assert s["steps"] and path.name in s["steps"][0]["text"] and s["steps"][0]["ids"]
+    assert path.name in client.get(f"/api/cases/{cid}/onepage/copy").json()["markdown"]

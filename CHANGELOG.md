@@ -1,3 +1,11 @@
+## 1.521.0 — 2026-12-30 (#658)
+
+**What happened here, also for programs**
+
+- A program, an installer, a package or an extension now has its story too: what it is, what it hides or carries, what it can do and the commands inside it.
+- When its C2 configuration was read, the story says which family it is, where it talks to and what its own settings say: where it copies itself, how it stays, what it takes and by which way it sends it. Passwords and tokens are never in it.
+- **What could not be seen** says once, for each program, that its code is hidden.
+
 ## 1.520.0 — 2026-12-30 (#657)
 
 **From a sample to a rule: Sigma, CrowdStrike and YARA drafts**
