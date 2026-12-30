@@ -825,7 +825,7 @@ def _tenant(email: dict[str, Any], res: dict[str, Any]) -> None:
 
 
 def _engine(email: dict[str, Any], res: dict[str, Any], case_root: Path | None) -> None:
-    from .. import mailengine
+    from .. import mailengine, mailtriage
     _tenant(email, res)
     try:
         f = mailengine.facts(email, res, case_root)
@@ -841,7 +841,7 @@ def _engine(email: dict[str, Any], res: dict[str, Any], case_root: Path | None) 
     legit = bool(f["esp"]["known"] and (f["auth"]["dkim_aligned_pass"] or f["auth"]["dmarc"] == "pass"))
     facts_view = {k: ({kk: vv for kk, vv in v.items() if kk != "all"} if isinstance(v, dict) else v)
                   for k, v in f.items()}
-    points = mailengine.doubts(f, legit)
+    points = mailengine.doubts(f, legit) + mailtriage.carried(email)
     res["engine"] = {"facts": facts_view, "matched": matched, "legit_bulk": legit, "doubts": points}
     res["verdict"] = mailengine.verdict(_signals(email, res, matched, legit), points)
 
