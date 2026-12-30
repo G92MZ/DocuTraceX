@@ -1,3 +1,9 @@
+## 1.523.0 — 2026-12-30 (#662)
+
+**A fixed set of emails to measure the email rules**
+
+- 65 invented emails, deceptive and ordinary, say with every change of the rules what it gains and what it breaks. Nothing changes in the analysis yet: it is the base for the next versions.
+
 ## 1.522.1 — 2026-12-30 (#660)
 
 **The IP of every hop in the Received chain**
