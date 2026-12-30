@@ -1,3 +1,11 @@
+## 1.512.0 — 2026-12-30 (#649)
+
+**More packers named, and two no longer mistaken**
+
+- Eleven packers more are recognised in 32-bit programs, also with their sections renamed: Alienyze, Amber, BeRoEXEPacker, Eronana Packer, EXE32Pack, EXPressor, JDPack, MoleBox, NeoLite, tElock and Yoda's Crypter.
+- BeRoEXEPacker is no longer called UPX, and Enigma Virtual Box is no longer called Enigma Protector too.
+- Sample: `sample_beroexepacker.exe`.
+
 ## 1.511.1 — 2026-12-29 (#648)
 
 **Bumblebee: arrays with a zero near their start are read whole**

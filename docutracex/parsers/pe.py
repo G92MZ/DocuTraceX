@@ -274,6 +274,8 @@ def analyze(path: Path, rel: str, run_tools: bool = True, unpack_dir: Path | Non
                 f"section '{name}' is writable AND executable (self-modifying / unpacking)",
                 loc, name, "T1027"))
         packer = pe_rules.packer_of(name)
+        if packer == "Enigma Protector" and b"EVB\0" in blob:
+            packer = "Enigma Virtual Box"
         if packer and not any(x["rule"] == "pe_packer_section" for x in f):
             f.append(_finding("pe_packer_section", "medium",
                 f"section '{name}' is named the way {packer} does (packed or protected program)", loc, name, "T1027.002"))

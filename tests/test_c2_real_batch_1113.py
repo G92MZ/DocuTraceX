@@ -289,7 +289,7 @@ def test_upx_recognised_by_layout_when_names_and_header_are_wiped():
         return NS(Name=b"\x84\x9e\xeb0", VirtualAddress=va, Misc_VirtualSize=vsize, SizeOfRawData=raw,
                   PointerToRawData=0x400, get_entropy=lambda: ent)
     pe = NS(sections=[sec(0x1000, 0xD2000, 0, 0.0), sec(0xD3000, 0x417000, 0x416200, 7.82), sec(0x4EA000, 0x1000, 0x200, 1.9)],
-            OPTIONAL_HEADER=NS(AddressOfEntryPoint=0x4E8D60))
+            OPTIONAL_HEADER=NS(AddressOfEntryPoint=0x4E8D60, Magic=0x20B))
     hits = unpack.heuristics(b"MZ" + b"\0" * 64, pe)
     assert hits and hits[0]["family"] == "upx" and hits[0]["by"] == "layout"
     # an ordinary binary: a first section with data

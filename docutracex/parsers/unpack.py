@@ -233,12 +233,20 @@ def _upx_layout(pe: Any | None) -> bool:
     try:
         if pe is None or len(pe.sections) < 3:
             return False
+        from . import packer_names
+        if packer_names.named(pe):                              # (BeRoEXEPacker has the same shape)
+            return False
         s0, s1 = pe.sections[0], pe.sections[1]
         ep = pe.OPTIONAL_HEADER.AddressOfEntryPoint
         return (s0.SizeOfRawData == 0 and s0.Misc_VirtualSize >= 0x10000 and s1.SizeOfRawData >= 0x1000
                 and s1.get_entropy() > 7.5 and s1.VirtualAddress <= ep < s1.VirtualAddress + s1.Misc_VirtualSize)
     except Exception:  # noqa: BLE001
         return False
+
+
+def _evb(pe: Any | None, blob: bytes) -> bool:
+    """Enigma Virtual Box: the sections it shares with Enigma Protector, and its own mark."""
+    return pe is not None and b"EVB\x00" in blob and any(s.Name.lower().startswith(b".enigma") for s in pe.sections)
 
 
 def heuristics(blob: bytes, pe: Any | None) -> list[dict[str, str]]:
@@ -334,7 +342,7 @@ def heuristics(blob: bytes, pe: Any | None) -> list[dict[str, str]]:
         if has_payload:
             add("nuitka", "marker", "Nuitka strings + onefile payload")
     # Enigma Virtual Box
-    if any(n.startswith(".enigma") for n in lnames) and b"EVB\x00" in blob:
+    if _evb(pe, blob):
         add("evb", "marker", "EVB\\0 header + .enigma sections")
     # Archive SFX (overlay)
     if ovl is not None:
@@ -364,17 +372,20 @@ def no_static_hits(pe: Any | None, blob: bytes = b"") -> list[str]:
     """Protector/packer labels with no static unpacker (by section names; Enigma Protector and ent8 also by their layout)."""
     if pe is None:
         return []
-    from . import aspack, mew, mpress, nspack, packman, pecompact, petite, winupack
+    from . import aspack, mew, mpress, nspack, packer_names, packman, pecompact, petite, winupack
     out: list[str] = []
+    boxed = _evb(pe, blob)                                     # (its sections are called as those of Enigma Protector)
     readable = next((n for n, m in (("MPRESS", mpress), ("ASPack", aspack), ("MEW", mew), ("PECompact", pecompact), ("NsPack", nspack),
                                          ("PEtite", petite), ("Packman", packman), ("WinUpack", winupack)) if m.detect(pe)), "")
     for s in pe.sections:
         n = s.Name.rstrip(b"\x00").decode("latin-1", "replace").lower()
         for key, label in _NO_STATIC:
-            if key in n and label not in out and label != readable:
+            if key in n and label not in out and label != readable and not (boxed and key == ".enigma"):
                 out.append(label)
     if "Enigma Protector" not in out and not readable and _enigma_protector(pe, blob):      # (PEtite leaves them unnamed too)
         out.append("Enigma Protector")
+    if (known := packer_names.named(pe)) and known[0] not in out:
+        out.append(known[0])
     e8 = ent8(pe)
     if e8 and not e8.get("clear"):
         out.append(e8["label"])
@@ -1405,8 +1416,9 @@ def process(path: Path, blob: bytes, pe: Any | None, out_dir: Path | None,
                             x["label"] = h["label"] or x["label"]
                             x["by"] = x["by"] + "+die"
             for o in other:
-                # the same protector named twice ("Enigma 5.X" by DIE, "Enigma Protector" here): once
-                if not any(o.lower().startswith(f.lower().split()[0]) for f in
+                # the same protector named twice ("Enigma 5.X" by DIE, "Enigma Protector" here; "BeRo(1.00)", "BeRoEXEPacker"): once
+                short = re.split(r"[\s(\[]", o.lower())[0]
+                if not any(o.lower().startswith(f.lower().split()[0]) or len(short) >= 4 and f.lower().startswith(short) for f in
                            [x["label"] for x in rec["detected"]] + rec["no_static"]
                            + [x["label"] for x in rec.get("code_protection") or []]):
                     rec["no_static"].append(o)
