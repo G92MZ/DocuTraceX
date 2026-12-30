@@ -235,6 +235,22 @@ takes about half a second more. Where there is no container they still are proce
 
 Outside it stay the network checks, that need the network, your keys and a browser.
 
+## Decryption by emulation
+
+Some programs carry their code or their strings encrypted, with a routine of their own that no reader knows. **Settings →
+Isolation → Decryption by emulation** (off by default) runs that routine, and nothing else, on an emulated CPU (Unicorn):
+
+- the stretch that prepares a call to a routine with the shape of a decryption loop, and the routine; or a loader that
+  writes over itself, up to the first byte it decrypted;
+- the memory holds the program and an empty stack. There is no Windows in it: the first call to an API, an interrupt or a
+  system call stops it, and so does a jump into what was decrypted, which is never run;
+- it is a process of its own, with limits of time (4 s for each stretch, 40 s for each program), memory and writes, and on
+  Windows it **only runs inside the container**: with the isolation off, or not working, nothing is emulated and the case
+  says so.
+
+What was decrypted (a program, code or text) goes to **Nested** and is analysed like any other file. It is not a sandbox:
+what needs an API to decrypt, or a key that comes from outside, does not come out this way.
+
 ## Memory-heavy tools
 
 - FLOSS and capa build an analysis of the whole binary in memory (several GB on a large

@@ -47,9 +47,11 @@ def tls_bundle() -> Response:
 @router.get("/analysis")
 async def get_analysis() -> dict:
     from .. import isolation
+    from ..emulation import decrypt
     return {"concurrency": appsettings.analysis_concurrency(),
             "min": appsettings.MIN_CONCURRENCY, "max": appsettings.MAX_CONCURRENCY,
-            "sandbox": appsettings.sandbox_mode(), "sandbox_modes": list(appsettings.SANDBOX_MODES), **isolation.public()}
+            "sandbox": appsettings.sandbox_mode(), "sandbox_modes": list(appsettings.SANDBOX_MODES),
+            "emulate_decryption": appsettings.emulate_decryption(), "emulator_installed": decrypt.available(), **isolation.public()}
 
 
 @router.put("/analysis")
@@ -64,6 +66,13 @@ async def put_analysis(payload: dict = Body(...)) -> dict:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if m != "off":
             await asyncio.to_thread(isolation.check)
+        if not {"sandbox", "concurrency", "emulate_decryption"} & set(payload):
+            return await get_analysis()
+    if "emulate_decryption" in payload:
+        try:
+            appsettings.set_emulate_decryption(payload["emulate_decryption"])
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         if not {"sandbox", "concurrency"} & set(payload):
             return await get_analysis()
     if "sandbox" in payload:

@@ -4,7 +4,7 @@ name: isolation
 
 on:
   pull_request:
-    paths: ["docutracex/isolat*.py", "docutracex/aside.py", "scripts/isolation_compare.py", ".github/workflows/isolation.yml"]
+    paths: ["docutracex/isolat*.py", "docutracex/emulation/**", "docutracex/aside.py", "scripts/isolation_compare.py", ".github/workflows/isolation.yml"]
   schedule:
     - cron: "41 3 2 * *"
   workflow_dispatch:
@@ -53,6 +53,7 @@ jobs:
           python-version: "3.13"
       - run: python install.py
       - run: python scripts/isolation_compare.py --page
+      - run: python scripts/isolation_compare.py --emulation
       # ViperMonkey is only installed here
       - if: always()
         run: |

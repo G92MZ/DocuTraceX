@@ -43,6 +43,8 @@ DEFAULTS: dict[str, Any] = {
         # box-ps for PowerShell, ViperMonkey for VBA / VBScript): "always", "fallback" (only
         # when the static evaluation reached no stage) or "off" (static analysis only).
         "sandbox": os.environ.get("DOCUTRACEX_SANDBOX", "always"),
+        # Decryption routines of a program run on an emulated CPU (emulation/): only if the owner turns it on
+        "emulate_decryption": False,
     },
     # Email rules: the organisation's own domains (spoofing / look-alikes of
     # them weigh most) and extra brands to protect, besides the built-in ones.
@@ -86,6 +88,19 @@ def set_sandbox_mode(mode: str) -> str:
     data.setdefault("analysis", {})["sandbox"] = m
     save(data)
     return m
+
+
+def emulate_decryption() -> bool:
+    return load().get("analysis", {}).get("emulate_decryption") is True
+
+
+def set_emulate_decryption(on: bool) -> bool:
+    if not isinstance(on, bool):
+        raise ValueError("emulate_decryption must be true or false")
+    data = load()
+    data.setdefault("analysis", {})["emulate_decryption"] = on
+    save(data)
+    return on
 
 
 def sandbox_wanted(resolution: dict | None, obfuscated: bool = True) -> bool:

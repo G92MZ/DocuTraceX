@@ -138,7 +138,7 @@ TOOL_DEPS: list[Dependency] = [
         install_hint="run scripts/setup_portable_python.py (installed into the portable)",
     ),
     Dependency(
-        "unicorn", "unicorn", "Go: Garble string recovery (emulates only the decoding routines, in a separate process)",
+        "unicorn", "unicorn", "decryption routines run alone on an emulated CPU (Go: Garble strings; programs, if it is turned on in Settings), in a separate process",
         required=False,
         install_hint="run scripts/setup_portable_python.py (installed into the portable)",
     ),

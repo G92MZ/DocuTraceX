@@ -478,6 +478,8 @@ def analyze(path: Path, rel: str, run_tools: bool = True, unpack_dir: Path | Non
         item["unpack"] = {k: v for k, v in up.items() if k != "findings"}
         if up.get("status") == "unpacked" and up.get("family") in unpack.INSTALLERS:
             _installer_context(f, up, item)
+        if dest is not None and pe is not None and up.get("status") not in ("unpacked", "compiled") and not unpack._is_dotnet(pe):
+            _emulated(blob, pe, dest / "emulated", item, f, children, loc, Path(rel).name, clock)
 
     # --- optional external static tools: FLOSS (strings) + capa (capabilities) ---
     if run_tools:
@@ -688,6 +690,32 @@ def _version_string(pe: Any, key: str) -> str:
     except Exception:  # noqa: BLE001
         pass
     return ""
+
+
+def _emulated(blob: bytes, pe: Any, out: Path, item: dict[str, Any], f: list[dict[str, Any]], children: list[dict[str, Any]],
+              loc: str, name: str, clock: Any) -> None:
+    """What the program decrypts by itself, with its decryption routines on an emulated CPU: only if it is turned on."""
+    from .. import appsettings
+    if not appsettings.emulate_decryption():
+        return
+    from ..emulation import decrypt
+    if why := decrypt.allowed():
+        item["emulation"] = {"status": "skipped", "detail": why}
+        return
+    try:
+        rec = clock.run("decryption routines, emulated", lambda: decrypt.recover(pe, blob, out),
+                        lambda r: {"status": r["status"], "detail": r["detail"]})
+    except Exception as exc:  # noqa: BLE001  (never break the PE triage)
+        log.warning("emulating the decryption of %s failed: %s", name, exc)
+        item["emulation"] = {"status": "error", "detail": str(exc)}
+        return
+    for path, fn in rec.pop("_files"):
+        children.append({"path": path, "filename": fn, "source": "unpack", "origin": f"decrypted from {name} (emulated routine)",
+                         "recipe": ["unpack", "emulation"]})
+    for x in rec["findings"]:
+        x["location"] = loc
+        f.append(x)
+    item["emulation"] = {k: v for k, v in rec.items() if k != "findings"}
 
 
 def _is_pyinstaller(path: Path) -> bool:
