@@ -486,6 +486,18 @@ def _one_page(analysis_id: str, defang: bool) -> dict:
     return onepage.build(analysis_id, manifest, defang)
 
 
+@router.get("/{analysis_id}/triage")
+def triage(analysis_id: str) -> dict:
+    """An email case in one small answer, for a script: verdict, why, indicators and whether it can be closed (``mailtriage``)."""
+    from .. import mailtriage
+    from ..storage import CasePaths
+    try:
+        case_service.get_case(analysis_id)
+    except CaseError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return mailtriage.build(CasePaths(analysis_id))
+
+
 @router.get("/{analysis_id}/onepage")
 def one_page(analysis_id: str, defang: bool = True):
     """The case on one page, to print or read."""
