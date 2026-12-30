@@ -560,11 +560,30 @@ def icexloader(data: bytes) -> dict[str, Any] | None:
             "fields": {**{f"url {i}": u for i, u in enumerate(urls, 1)}, "version": version, "mutex": mutex}}
 
 
+# --- Formbook / XLoader ---------------------------------------------------------------------------
+# its DOS header is code: it finds its own beginning and jumps to the entry point, so it also starts as a shellcode
+_FORMBOOK = bytes.fromhex("4d5a4552e8000000005883e8098bc883c03c8b0003c183c0280308ffe190")
+
+
+def formbook(data: bytes) -> dict[str, Any] | None:
+    """The program itself, out of its loaders: recognised by its shape. Its servers are only decrypted while it runs."""
+    if not data.startswith(_FORMBOOK) or len(data) < 0x400:
+        return None
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    if data[pe:pe + 4] != b"PE\0\0" or struct.unpack_from("<H", data, pe + 6)[0] != 1:
+        return None
+    return {"family": "Formbook / XLoader", "kind": "indicators", "method": "the shape of the program: one section, no imports, code in its DOS header",
+            "confidence": "high", "summary": {
+                "Recognised by": "a DOS header that is code and jumps to the entry point, one encrypted section, no imports",
+                "Servers": "not in clear: it decrypts them while it runs, the real one among dozens of decoys"},
+            "c2": [], "fields": {}}
+
+
 def extract_all(data: bytes) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     from .guloader import guloader
     from .native_loaders import bumblebee, latrodectus, plugx
-    for fn in (havoc, kharon, brute_ratel, lumma, pure, icexloader, latrodectus, bumblebee, guloader, plugx):
+    for fn in (havoc, kharon, brute_ratel, lumma, pure, icexloader, latrodectus, bumblebee, guloader, plugx, formbook):
         try:
             r = fn(data)
         except Exception:  # noqa: BLE001  (one family never breaks the others)

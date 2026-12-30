@@ -51,6 +51,13 @@ point, is a loader and is high. Programs put in one file with ILMerge, ILRepack 
       interpreted from their CIL, including the virtual machine it runs them on: every string, the
       hidden assembly, the stage they open (3DES / AES with a key kept among the strings) and the
       method bodies it took out of the program, as a Nested child with them back in place.
+      With **NecroBit** the methods are empty and their bodies are only handed to the .NET compiler while the program
+      runs (a memory dump does not have them either): they are read from the table it opens at the start and put back,
+      so the program in Nested can be decompiled.
+    - **Crypters that cut the program in pictures** (2025-26, in front of Formbook, DarkCloud, Agent Tesla or Remcos):
+      a resource disguised as `.json` or `.png` under a key made of a *number*, a sealed resource whose own HMAC
+      confirms the password, and the final program in dozens of numbered pictures. All of it is opened, and the
+      finding **dotnet:crypter** says how the crypter was set up: Run key, file name, virtual machine check, delay.
     - **Babel .NET**: its encrypted resources (strings, hidden assemblies, methods that are built when
       they are needed) are opened by its own routines, interpreted in the same way.
     - **Packers with the payload compiled in**: a large static array that reads as encrypted

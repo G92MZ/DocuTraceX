@@ -751,11 +751,12 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | `replyto_mismatch` | low | — | Reply-To domain (…) != From domain (…) |
 | `tracking_pixel` | low | — | … remote 1x1 tracking image(s) — … (opening the email tells the sender) |
 
-### .NET programs (16)
+### .NET programs (17)
 
 | Rule | Severity | ATT&CK | What it says |
 |---|---|---|---|
 | `dotnet:bitmap_payload` | high | T1027.003 | … hidden in the pixels of the Bitmap … › … (… bytes) — steganographic loader |
+| `dotnet:crypter` | high | T1027.009 | The program this loader runs is cut in … pictures of its own resources; put together and decrypted (Nested). How it was set up: … |
 | `dotnet:decrypts_and_runs` | high | T1620 | loader: it decrypts data, loads an assembly and starts it inside itself (EntryPoint.Invoke) |
 | `dotnet:downloads_and_runs` | high / medium | T1105 | it connects, loads an assembly and starts it inside itself (EntryPoint.Invoke): a program that can bring another |
 | `dotnet:packed_payload` | high / medium | T1027.002 | packer: an encrypted resource / packer: a …-byte encrypted static array, decrypted with the key the assembly keeps beside it into / , decrypted by the assembly's own code (CIL emulation) into … PE payload(s) — Nested chi |

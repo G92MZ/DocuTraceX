@@ -721,8 +721,11 @@ def analyze_case(root: Path, original: Path, nested_tree: list[dict[str, Any]]) 
         res["warnings"].append("dnfile is not installed in the portable Python (Diagnostics → Retry tool-deps)")
         return res
     from . import reactor
+    from . import crypter
     reactor.new_case(str(root))
     seen: set[str] = set()
+    pieces: list[tuple[str, str, str, int, bytes]] = []      # files cut in pictures, and the keys of the case: in different programs
+    keys16: list[bytes] = []
     for t in golang.targets(root, original, nested_tree):
         p: Path = t["path"]
         try:
@@ -751,6 +754,8 @@ def analyze_case(root: Path, original: Path, nested_tree: list[dict[str, Any]]) 
         meths = r.pop("_cil_methods", None) or []
         r.pop("_decoder_inputs", None)
         rx = r.pop("_reactor", None) or {}
+        keys16 += [bytes(a) for m in meths for a in m.get("_arrays") or [] if len(a) in (16, 24, 32)] + (rx.get("arrays") or [])
+        pictures: list[tuple[str, bytes]] = []
         for name, what, recipe, blobs in (
                 ("reactor_assembly", "assembly with the resources .NET Reactor hides in", ["the ResourceResolve handler (CIL emulation)"],
                  [(b, []) for b in rx.get("assemblies") or []]),
@@ -810,6 +815,8 @@ def analyze_case(root: Path, original: Path, nested_tree: list[dict[str, Any]]) 
                         blob = e.pop("_data", None)
                         if e.get("type") == "string" and e.get("value"):
                             res_strings.append((f"{x['name']} › {e['name']}", e["value"]))
+                        if blob and "Bitmap" in str(e.get("type")) and len(pictures) < 2000:
+                            pictures.append((str(e.get("name")), blob))
                         if blob and (e.get("carved") == "png" or "Bitmap" in str(e.get("type"))):
                             from .stego import extract as stego_extract
                             keys = [k for k in (r.get("strings") or []) if 4 <= len(k) <= 64]
@@ -854,6 +861,7 @@ def analyze_case(root: Path, original: Path, nested_tree: list[dict[str, Any]]) 
             child = _resource_child(root, sha, t["label"], x, raw)
             if child:
                 res.setdefault("_children", []).append(child)
+        pieces += [(sha, t["label"], *g) for g in crypter.gather(pictures)]
         item["result"] = r
         cil_strings = r.pop("_cil_strings", None) or []
         located = {s for _, s in cil_strings}
@@ -866,6 +874,25 @@ def analyze_case(root: Path, original: Path, nested_tree: list[dict[str, Any]]) 
         res["objects"].append(item)
         if not r.get("error"):
             res["findings"].extend(_findings(item))
+    for sha, label, name, count, data in pieces:
+        got = crypter.open_pictures(data, keys16)
+        if not got:
+            continue
+        values = crypter.settings(got[0])
+        how = [f"{count} pictures ({name}…) joined", "AES-ECB, key kept in the DLL it loads"]
+        kids = [_resource_child(root, sha, label, {"name": f"pictures_{k.strip('%')}.{'exe' if v[:2] == b'MZ' else 'bin'}"}, v)
+                for k, v in values.items() if isinstance(v, bytes)]
+        for kid in [k for k in kids if k]:
+            kid["origin"] = f"file cut in {count} pictures inside {label}"
+            kid["recipe"] = how
+            res["_children"] = [kid, *(res.get("_children") or [])]
+        set_up = crypter.told(values)
+        next(o for o in res["objects"] if o["sha256"] == sha)["crypter"] = {"pictures": count, "how": how, "settings": set_up}
+        res["findings"].append({
+            "rule": "dotnet:crypter", "severity": "high", "tool": "dotnet", "location": label, "attack": "T1027.009",
+            "detail": f"The program this loader runs is cut in {count} pictures of its own resources; put together and decrypted (Nested)"
+                      + (f". How it was set up: {'; '.join(set_up)}" if set_up else ""),
+            "evidence": " → ".join(how)})
     res["_children"] = (res.get("_children") or [])[:MAX_CHILDREN]
     res["counts"] = {"objects": len(res["objects"]), "findings": len(res["findings"])}
     return res

@@ -375,6 +375,18 @@ FAMILIES: list[dict[str, Any]] = [
         "limits": "The program has to be out of its loaders: it is recognised by its messages, which are plain text in it.",
     },
     {
+        "id": "formbook",
+        "name": "Formbook / XLoader",
+        "match": ("Formbook", "XLoader"),
+        "what": "Stealer sold as a service since 2016 (XLoader since 2020, also for macOS): passwords, cookies, what is typed and "
+                "screenshots; it can also download and start other programs.",
+        "arrives": "Phishing with an \"order\" or an \"invoice\", behind a .NET or NSIS loader that starts it inside a program of Windows.",
+        "reads": ["that it is Formbook, once it is out of its loaders"],
+        "next": "Look in the proxy and the DNS for a computer that asks for dozens of unrelated domains with the same short path: the real "
+                "server is one of them. Change the passwords kept in the browsers of that computer.",
+        "limits": "Its servers are not read: it decrypts them in several layers while it runs, mixed with decoys.",
+    },
+    {
         "id": "plugx",
         "name": "PlugX (Korplug)",
         "match": ("PlugX",),
@@ -442,6 +454,18 @@ FAMILIES: list[dict[str, Any]] = [
                 "password of the keychain and the browsers, and move the wallets' funds from another computer.",
         "limits": "The sending address of a script can be in the one that launched it, which is another file. Of the Mach-O "
                   "builds, the C++ ones of Atomic with x86-64 code are read; a later one that hides its script otherwise is not.",
+    },
+    {
+        "id": "umbral",
+        "name": "Umbral Stealer",
+        "match": ("Umbral Stealer",),
+        "what": "Open-source .NET stealer with a builder: browser passwords and cookies, Discord tokens, wallets, Minecraft and Roblox "
+                "sessions, a picture of the webcam. It blocks the sites of antivirus makers in the hosts file.",
+        "arrives": "Cheats, cracks and mods shared in Discord and YouTube; also renamed in feeds as other families.",
+        "reads": ["the Discord webhook, the version and the mutex"],
+        "next": "Report the webhook to Discord so that it is deleted; close the sessions and change the passwords of that computer; check "
+                "its hosts file and the Defender exclusions.",
+        "limits": "A build whose settings are encrypted another way is not read.",
     },
     {
         "id": "discord",

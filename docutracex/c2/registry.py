@@ -84,8 +84,8 @@ EXTRACTORS: dict[str, dict[str, Any]] = {
         "limits": "a bare literal is never taken as the C2 on its own; endpoints built at run time are not seen",
     },
     "modern": {
-        "name": "Lumma / Brute Ratel / Havoc / Kharon / Pure family / IceXLoader / Latrodectus / Bumblebee / GuLoader / PlugX", "version": "1.6",
-        "families": ["Lumma Stealer", "Brute Ratel C4 (badger)", "Havoc (Demon)", "Kharon (AdaptixC2)", "Pure family", "IceXLoader", "Latrodectus", "Bumblebee", "GuLoader", "PlugX"],
+        "name": "Lumma / Brute Ratel / Havoc / Kharon / Pure family / IceXLoader / Latrodectus / Bumblebee / GuLoader / PlugX / Formbook", "version": "1.7",
+        "families": ["Lumma Stealer", "Brute Ratel C4 (badger)", "Havoc (Demon)", "Kharon (AdaptixC2)", "Pure family", "IceXLoader", "Latrodectus", "Bumblebee", "GuLoader", "PlugX", "Formbook / XLoader"],
         "formats": ["PE", "shellcode / raw badger", ".NET assembly"],
         "engines": ["base64 + 32-byte XOR (Lumma)", "base64 + RC4 (Brute Ratel)", "Demon configuration buffer (Havoc)", "web profile (Kharon)",
                     "base64 + (GZip) + protobuf (Pure)", "string constants of a Nim program (IceXLoader)",
@@ -99,8 +99,8 @@ EXTRACTORS: dict[str, dict[str, Any]] = {
     },
     "stealers": {
         "name": "AgentTesla-style stealers, Raccoon / StealC / Vidar, macOS stealers", "families": ["AgentTesla",
-                     "Discord-webhook grabbers", "Raccoon Stealer v2", "StealC", "Vidar", "Atomic Stealer (AMOS)", "MacSync Stealer"],
-        "version": "1.3", "formats": [".NET assembly", "PE", "AppleScript", "Mach-O", "memory dump"], "engines": ["strings"], "dependencies": [],
+                     "Umbral Stealer", "Discord-webhook grabbers", "Raccoon Stealer v2", "StealC", "Vidar", "Atomic Stealer (AMOS)", "MacSync Stealer"],
+        "version": "1.4", "formats": [".NET assembly", "PE", "AppleScript", "Mach-O", "memory dump"], "engines": ["strings"], "dependencies": [],
         "fields": ["SMTP / FTP / Telegram / Discord webhook exfiltration", "accounts"], "output": "exfiltration channel",
         "limits": "builds that encrypt their strings need the .NET string decryption or a memory dump",
     },

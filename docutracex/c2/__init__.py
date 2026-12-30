@@ -38,8 +38,8 @@ MAX_SIZE = 64 * 1024 * 1024
 FAMILIES = ("Cobalt Strike", "Metasploit / Meterpreter", "Remcos", "AsyncRAT", "DcRAT", "QuasarRAT",
             "njRAT", "XWorm", "AgentTesla", "NanoCore", "RedLine / META", "Snake Keylogger",
             "Raccoon Stealer v2", "StealC", "Vidar", "Lumma Stealer", "Warzone / AveMaria", "DarkGate", "DarkCloud", "Houdini / WSH RAT",
-            "Brute Ratel C4", "Havoc (Demon)", "Kharon (AdaptixC2)", "Bumblebee", "Pure family", "IceXLoader", "Latrodectus", "GuLoader", "PlugX", "Sliver", "Merlin", "Mythic (Go agent)",
-            "STRRAT", "jRAT / Adwind", "Go implant", "macOS stealers (Atomic / MacSync)", "Discord-webhook grabbers", "RMM / remote access")
+            "Brute Ratel C4", "Havoc (Demon)", "Kharon (AdaptixC2)", "Bumblebee", "Pure family", "IceXLoader", "Latrodectus", "GuLoader", "PlugX", "Formbook / XLoader", "Sliver", "Merlin", "Mythic (Go agent)",
+            "STRRAT", "jRAT / Adwind", "Go implant", "macOS stealers (Atomic / MacSync)", "Umbral Stealer", "Discord-webhook grabbers", "RMM / remote access")
 
 
 # Files other analyses derived from the sample (managed resources, pixels,
