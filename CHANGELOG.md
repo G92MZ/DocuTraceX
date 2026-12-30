@@ -1,4 +1,4 @@
-## 1.526.0 — 2026-12-30 (#664)
+## 1.526.0 — 2026-12-30 (#665)
 
 **AutoIt loaders opened to the end, and DarkGate 6 read**
 
