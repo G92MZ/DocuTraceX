@@ -113,6 +113,11 @@ TOOL_DEPS: list[Dependency] = [
         install_hint="run scripts/setup_portable_python.py (installed into the portable)",
     ),
     Dependency(
+        "pySigma-backend-crowdstrike", "sigma.backends.crowdstrike", "Reports → Rule drafts: the CrowdStrike query of a Sigma rule",
+        required=False,
+        install_hint="run scripts/setup_portable_python.py (installed into the portable)",
+    ),
+    Dependency(
         "esprima", "esprima", "JavaScript / JScript evaluated statically (Resolution: stages, downloads)",
         required=False,
         install_hint="run scripts/setup_portable_python.py (installed into the portable)",

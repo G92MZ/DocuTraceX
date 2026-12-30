@@ -85,6 +85,9 @@ tools = [
     # PDF static analysis: structure/embedded files (pypdf) and text (pdfminer).
     "pypdf>=5.0",
     "pdfminer.six>=20231228",
+    # Drafts of Sigma rules converted to CrowdStrike (docutracex/rulecheck.py). LGPL-2.1, used as libraries.
+    "pySigma>=2.5",
+    "pysigma-backend-crowdstrike>=4.0",
     # YARA rule matching engine (opt-in findings).
     "yara-python>=4.3",
     # VBA p-code disassembly / decompilation (VBA stomping). GPL-3.0.

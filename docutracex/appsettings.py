@@ -18,6 +18,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import threading
 from pathlib import Path
 from typing import Any
@@ -49,6 +50,8 @@ DEFAULTS: dict[str, Any] = {
     # Email rules: the organisation's own domains (spoofing / look-alikes of
     # them weigh most) and extra brands to protect, besides the built-in ones.
     "email": {"own_domains": [], "brands": []},
+    # What the drafts of rules carry (ruledraft.py): the start of the title and the level
+    "rules": {"prefix": "", "level": "high"},
     # Findings the analyst does not want to count (exceptions.py)
     "exceptions": [],
 }
@@ -88,6 +91,26 @@ def set_sandbox_mode(mode: str) -> str:
     data.setdefault("analysis", {})["sandbox"] = m
     save(data)
     return m
+
+
+def rule_settings() -> dict[str, str]:
+    from .ruledraft import LEVELS
+    r = load().get("rules") or {}
+    level = str(r.get("level") or "high")
+    return {"prefix": str(r.get("prefix") or "")[:40], "level": level if level in LEVELS else "high"}
+
+
+def set_rule_settings(prefix: Any, level: Any) -> dict[str, str]:
+    from .ruledraft import LEVELS
+    prefix = str(prefix or "").strip()
+    if not re.fullmatch(r"[\w .-]{0,40}", prefix):
+        raise ValueError("the prefix can have letters, digits, spaces, dots, dashes and underscores, up to 40")
+    if level not in LEVELS:
+        raise ValueError(f"level must be one of {', '.join(LEVELS)}")
+    data = load()
+    data["rules"] = {"prefix": prefix, "level": level}
+    save(data)
+    return rule_settings()
 
 
 def emulate_decryption() -> bool:

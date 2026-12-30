@@ -503,6 +503,17 @@ def one_page_copy(analysis_id: str, defang: bool = True) -> dict:
     return {"html": onepage.fragment(d), "markdown": onepage.markdown(d)}
 
 
+@router.post("/{analysis_id}/ruledrafts")
+def rule_drafts(analysis_id: str, request: Request) -> dict:
+    """Drafts of Sigma (with its CrowdStrike query) and YARA rules from the case, tried. Nothing is kept."""
+    from .. import appsettings, ruledraft
+    try:
+        manifest = case_service.get_case(analysis_id)
+    except CaseError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return ruledraft.build(analysis_id, manifest, _user(request), appsettings.rule_settings())
+
+
 @router.get("/{analysis_id}/report")
 async def case_report(analysis_id: str, iocs: str = "marked"):
     """Render a self-contained HTML report for the case (printable to PDF)."""
