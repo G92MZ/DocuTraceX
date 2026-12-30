@@ -1,4 +1,4 @@
-## 1.533.0 — 2026-12-30 (#672)
+## 1.536.0 — 2026-12-30 (#672)
 
 **.NET loaders opened to the program they carry**
 
@@ -24,13 +24,43 @@
 - The settings of **STRRAT** and of **jRAT / Adwind / QRat** are read: servers, ports, campaign and names.
 - A JAR with a serialized Java object inside no longer breaks its analysis.
 
-## 1.526.0 — 2026-12-30 (#665)
+## 1.530.1 — 2026-12-30 (#665)
 
 **AutoIt loaders opened to the end, and DarkGate 6 read**
 
 - Compiled **AutoIt** scripts that were not opened now are: the ones with a lot of filler before them, with made-up dates, or bigger than 10 MB.
 - The program that **DarkGate** hides after its script is opened (Nested), and its settings are read: servers, port, campaign and key.
 - An **Inno Setup** installer that carries an AutoIt script is opened as the installer it is, with all its files, and not only as the script.
+
+## 1.530.0 — 2026-12-30 (#666)
+
+**An email is clean only when there is proof of it**
+
+- An email with nothing against it is **clean** only when its sender is verified and it asks for nothing that has to be checked. Otherwise it is **inconclusive**, and the verdict says why.
+- If you close messages automatically, close only the clean ones. The verdict can now be `inconclusive`, with its reasons in `doubts`.
+- Cases already analysed keep their verdict until you analyse them again.
+
+## 1.529.0 — 2026-12-30 (#664)
+
+**Fraud with words only: payroll, bank details, false executives, WhatsApp**
+
+- Emails with no link and no attachment that ask to change where a salary or an invoice is paid, that ask if you are there and not to be called, that ask for your phone number, or that promise prizes, inheritances or crypto coins now raise the score, in several languages.
+- An IBAN in the footer of an ordinary invoice is no longer taken for a change of bank details.
+- Mail from your own domain that passes authentication does not set off these rules.
+
+## 1.528.0 — 2026-12-30 (#663)
+
+**Emails that pretend to be a brand or a public body**
+
+- A sender called like a bank, a courier, a shop or a tax agency that writes from somebody else's domain is reported, also when it passes SPF, DKIM and DMARC, and also when the name has invisible marks or letters of other alphabets.
+- New list in **Settings → Email reputation lists**: some 2,500 brands with their domains, from 2FA Directory.
+- Senders on free hosting names (`*.onmicrosoft.com`, `*.firebaseapp.com`) and senders with no valid domain raise the score.
+
+## 1.527.0 — 2026-12-30 (#662)
+
+**A fixed set of emails to measure the email rules**
+
+- 65 invented emails, deceptive and ordinary, say with every change of the rules what it gains and what it breaks. Nothing changes in the analysis yet: it is the base for the next versions.
 
 ## 1.525.0 — 2026-12-30 (#661)
 
@@ -472,6 +502,7 @@
 - AutoIt loaders: the program they carry as encrypted text is opened with the key that the script has, and scripts that hide their strings behind `Call` and negative numbers are read.
 - Files named as Office documents are analysed as what they are: a script, a piece of a program.
 - Self-extracting 7-Zip and RAR files with a signature or other data at the end are opened too, and what they run is said.
+
 ## 1.475.0 — 2026-12-24 (#602)
 
 **Loaders that looked like ordinary programs are recognised**

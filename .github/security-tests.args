@@ -17,3 +17,7 @@ tests/test_isolation.py
 tests/test_aside.py
 tests/test_tool_timeouts.py
 tests/test_boxps.py
+tests/test_mail_battery.py
+tests/test_mail_brands.py
+tests/test_mail_word_fraud.py
+tests/test_mail_clean.py
