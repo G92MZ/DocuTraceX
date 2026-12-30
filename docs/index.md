@@ -76,6 +76,7 @@ really is, what it would do, what it carries inside, and where it would connect.
 
 | | |
 |---|---|
+| **What happened here** | the case told in a few lines (who it says it comes from, where its links lead, what each file downloads and runs), each with the findings behind it, and what could not be seen with what to do about it |
 | **Findings** | every analyser's findings with their evidence, one line for each thing the file does (or by source, by file or as a list), with your marks (TP / FP / Suspicious / Informational) and comments, preserved across re-analysis |
 | **IOCs** | URLs, domains, IPs, emails, paths, registry keys, commands and hashes, filtered for noise, each with where it came from |
 | **Nested** | everything inside the file — attachments, archive entries, embedded objects, unpacked binaries, decrypted stages — analysed in turn, many levels deep |
