@@ -14,6 +14,7 @@ from collections.abc import Callable
 from typing import Any
 
 from . import decoy as decoy_mod
+from . import lost as lost_mod
 from . import transforms
 
 # a file that runs, by the name it is written with
@@ -60,11 +61,14 @@ def run(resolve: Callable[..., Any], code: str, loc: str, prefix: str, alt: str 
         decoy = _decoy(getattr(sinks, "lang", prefix) or prefix, u)
     if decoy:
         findings.append(decoy)
+    # a call that runs code nobody could work out: the script is not one that does nothing
+    if hidden := lost_mod.finding(code, prefix, sinks):
+        findings.append(hidden)
     summary = {"stages": rows, "downloads": sinks.downloads, "unresolved": sinks.unresolved,
                "steps": sinks.steps[:600], "errors": getattr(sinks, "errors", [])[:40],
                "stats": getattr(sinks, "stats", {})}
     if not rows and not sinks.downloads and not sinks.unresolved:
-        return {"stages": [], "findings": [decoy] if decoy else [], "summary": summary}
+        return {"stages": [], "findings": [x for x in (decoy, hidden) if x], "summary": summary}
     return {"stages": stages, "findings": findings, "summary": summary}
 
 

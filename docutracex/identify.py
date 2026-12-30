@@ -57,7 +57,7 @@ _EXT_FAMILY: dict[str, str] = {
     )},
     # Scripting files: analysed by the scripting engine (deobfuscation + rules)
     **{e: "scripting" for e in (
-        ".js", ".jse", ".mjs",            # JScript / JavaScript
+        ".js", ".jse", ".mjs", ".cjs",            # JScript / JavaScript
         ".vbs", ".vbe",                   # VBScript (plain / Script-Encoder)
         ".wsf", ".wsc", ".sct",           # Windows Script / COM scriptlets
         ".hta",                           # HTML Application
