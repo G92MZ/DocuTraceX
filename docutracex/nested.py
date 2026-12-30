@@ -266,7 +266,7 @@ def _kind(path: Path, name: str) -> str:
         if head24.lstrip(b"\xef\xbb\xbf")[:4] == b"{\\rt":
             return "rtf"  # Word opens RTF whatever the extension (.doc that is RTF)
         from .parsers import autoit
-        if autoit.is_a3x(head64k):
+        if autoit.is_a3x(autoit.head(path)):
             return "autoit"  # a compiled AutoIt script (.a3x) under any name
     except OSError:
         pass
@@ -486,6 +486,14 @@ def _scan_node(abs_path: Path, name: str, paths: CasePaths, depth: int, chain: s
                     kids.append((Path(e["file"]), Path(e["name"]).name))
                     if "/" in e["name"].replace("\\", "/").strip("/"):
                         members[str(Path(e["file"]))] = e["name"]
+            if any(e["name"].rstrip("/").lower().endswith(".class") for e in rec["entries"]):
+                from .parsers import java_crypt
+                with timed("java: what the JAR hides (strings, payload)"):
+                    jc = java_crypt.unpack(abs_path, work / "java_payloads" / node["sha256"][:12], f"nested:{this_chain}")
+                add_findings(jc["findings"], "java")
+                for fp, fn, org in jc["files"]:
+                    kids.append((Path(fp), fn))
+                    origins[fp] = org
             from . import interpreters, sideload
             ents = [(e["name"], e.get("file")) for e in rec["entries"]]
             add_findings(interpreters.findings(ents, f"nested:{this_chain}"), "archive")

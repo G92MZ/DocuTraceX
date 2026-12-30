@@ -1426,6 +1426,9 @@ def process(path: Path, blob: bytes, pe: Any | None, out_dir: Path | None,
     # Order by unpacking priority (outer layer first).
     order = list(FAMILIES)
     rec["detected"].sort(key=lambda h: order.index(h["family"]) if h["family"] in order else 99)
+    # an installer can carry a compiled AutoIt script as it is (not compressed): it is one of its files, so the installer goes first
+    if any(h["family"] in ("inno", "nsis", "evb", "nuitka", "pyinstaller") for h in rec["detected"]):
+        rec["detected"].sort(key=lambda h: h["family"] == "autoit")
     labels = ", ".join(h["label"] for h in rec["detected"])
 
     if not rec["detected"]:

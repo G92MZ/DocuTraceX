@@ -96,13 +96,11 @@ def _has_export(path: str, name: str) -> bool:
 def _a3x(path: str | None) -> bool:
     if not path:
         return False
+    from .parsers.autoit import head, is_a3x
     try:
-        with open(path, "rb") as fh:
-            head = fh.read(64 * 1024)
+        return is_a3x(head(path))
     except OSError:
         return False
-    from .parsers.autoit import is_a3x
-    return is_a3x(head)
 
 
 def bundle(entries: list[tuple[str, str | None]]) -> list[dict[str, Any]]:

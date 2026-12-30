@@ -15,9 +15,12 @@ class AutoItVersion(Enum):
     JB01 = 3
 
 
-def filetime_to_dt(timestamp: int) -> datetime:
+def filetime_to_dt(timestamp: int) -> datetime | None:
     # timestamp it FileTime (number of 100-nanosecond intervals since January 1, 1601)
-    return datetime(1601, 1, 1) + timedelta(microseconds=timestamp // 10)
+    try:
+        return datetime(1601, 1, 1) + timedelta(microseconds=timestamp // 10)
+    except OverflowError:                          # DocuTraceX: a made-up date does not stop the reading
+        return None
 
 
 def bytes_to_bitstring(data: bytes) -> str:
@@ -26,13 +29,15 @@ def bytes_to_bitstring(data: bytes) -> str:
 
 class BitStream:
     def __init__(self, data: bytes) -> None:
-        self._data = bytes_to_bitstring(data)
+        self._data = data
         self._offset = 0
 
-    def get_bits(self, num: int) -> int:
-        data = self._data[self._offset: self._offset + num]
-        self._offset += num
-        return int(data, 2)
+    def get_bits(self, num: int) -> int:           # DocuTraceX: on the bytes, not on a text of zeros and ones
+        first = self._offset
+        self._offset = end = first + num
+        if end > 8 * len(self._data):
+            raise ValueError("the data are cut short")
+        return int.from_bytes(self._data[first >> 3:(end + 7) >> 3], "big") >> (-end & 7) & ((1 << num) - 1)
 
 
 class ByteStream:
