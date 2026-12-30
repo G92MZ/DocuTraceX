@@ -13,18 +13,20 @@ The **verdict** adds the scores of the rules that matched and of the findings
 the built-in checks raised (``weights``), minus the legitimacy signals
 (negative scores: an authenticated newsletter from a known ESP is not
 "suspicious"), and maps it to clean / suspicious / phishing / malicious —
-listing which signals weighed and how much.
+listing which signals weighed and how much. A message with nothing against it
+is *clean* only when somebody vouches for the sender and it asks for nothing
+that has to be checked; otherwise it is *inconclusive*, and says why.
 
 Facts (dotted paths): sender.{address, domain, display, freemail, disposable,
 tld_abused, reputation, exec_title, brand_in_display, brand_link_elsewhere,
-brand_in_subject, throwaway_host, no_domain, same_org, it_desk, recipient_org, own_domain, own_lookalike,
+brand_in_subject, throwaway_host, no_domain, same_org, known (a company of the lists, verified), it_desk, recipient_org, own_domain, own_lookalike,
 external_with_own_configured}, reply_to.{address, domain, differs, freemail,
 disposable, reputation, own_lookalike}, auth.{spf, dkim, dmarc, dmarc_fail,
 dmarc_policy, dkim_domain, dkim_aligned_pass, arc_pass, arc_summary,
 untrusted_pass}, esp.{known, name, list_unsubscribe}, thread.{subject,
 reply_prefix, has_in_reply_to, has_references}, recipients.{to_count,
 undisclosed, in_subject}, text.{length}, body.{phones, ibans, password_hint,
-mailto_freemail}, links.{count, domains, abused_tld, reputation, hosting, forms,
+mailto_freemail}, links.{count, domains, abused_tld, reputation, hosting, forms, foreign,
 download, ip, redirects, own_lookalike}, attachments.{count, names, encrypted,
 archives, svg_script, ics_links, images}, invisible.{subject, display},
 content.{image_only}."""
@@ -45,6 +47,7 @@ log = get_logger(__name__)
 
 RULES_DIR = Path(__file__).parent / "rules" / "email"
 SEVERITIES = ("info", "low", "medium", "high")
+WEAK_SIGNALS = 8          # points raised, whatever was lowered, from which a message is not called clean
 _INVISIBLE = re.compile("[\u034f\u115f\u3164\ufe00-\ufe0e\U000e0100-\U000e01ef​‌‍‎‏‪-‮⁦-⁩﻿­]")
 _PHONE = re.compile(r"(?<![\w/.$€£-])(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?)?\d{2,4}(?:[\s.-]\d{2,4}){1,4}(?![\w/.-])")
 _IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){3,7}(?:[ ]?[A-Z0-9]{1,4})?\b")
@@ -486,6 +489,9 @@ def _brand_in_subject(subject: str, sender: str, hosts: list[str]) -> str:
 _IT_DESK = re.compile(r"\b(it|ti|its|help ?desk|service desk|soporte( tecnico| ti| it)?|informatica|administrador|admin|administrator|webmaster|postmaster|mail ?(admin\w*|delivery|server|system|team|box|support|"
                       r"daemon|service)|email (admin\w*|support|team|service)|webmail|security( team| alert| center| department)?|seguridad|account (team|support|notice|security)|support team|technical support|"
                       r"cloud( storage| support| team| service| infrastructure team)?|storage|system administrator|pbx|voice ?mail|voip|billing alert|payment (failed|declined)|notification center|recursos humanos|rrhh|human resources|hr( department| team)?|personalabteilung|ressources humaines|risorse umane)\b")
+# what the templates of ordinary mailings link to besides their own site: fonts, images, social networks, app shops
+_COMMON_LINKS = {"googleapis.com", "gstatic.com", "w3.org", "facebook.com", "instagram.com", "linkedin.com", "twitter.com", "x.com", "youtube.com", "youtu.be", "pinterest.com", "tiktok.com",
+                 "whatsapp.com", "apple.com", "google.com", "microsoft.com", "cloudfront.net", "typekit.net", "vimeo.com", "spotify.com", "threads.net", "bsky.app", "mcusercontent.com"}
 _FORM_SERVICES = {"forms.gle", "forms.office.com", "forms.microsoft.com", "typeform.com", "jotform.com", "formstack.com", "wufoo.com", "cognitoforms.com", "sites.google.com", "canva.com", "notion.site",
                   "gamma.app", "padlet.com", "123formbuilder.com", "zohopublic.com", "airtable.com", "forms.zohopublic.com", "tally.so", "surveymonkey.com"}
 
@@ -689,7 +695,7 @@ def facts(email: dict[str, Any], mailrules: dict[str, Any], case_root: Path | No
                    "brand_in_display": brand,
                    "brand_link_elsewhere": next((h for h in hosts if brand_known and not mailintel.tracker(h) and not brandlist.belongs(h, *brand_known)), ""),
                    "brand_in_subject": "" if brand else _brand_in_subject(subject, sdom, hosts),
-                   "same_org": same_org, "it_desk": bool(not brand and _IT_DESK.search(brandlist.plain(display))),
+                   "same_org": same_org, "known": (auth["dmarc"] == "pass" or auth["dkim_aligned_pass"]) and brandlist.known_domain(sdom), "it_desk": bool(not brand and _IT_DESK.search(brandlist.plain(display))),
                    "recipient_org": "" if same_org else _recipient_org(display, sdom, rcpt_domains),
                    "throwaway_host": next((p for p in _THROWAWAY_SENDERS if sdom.endswith("." + p)), ""),
                    "no_domain": bool(display or sender) and not re.fullmatch(r"(?:[\w-]+\.)+[^\W\d_][\w-]+", sdom),
@@ -723,6 +729,8 @@ def facts(email: dict[str, Any], mailrules: dict[str, Any], case_root: Path | No
                   "reputation": reputation[:10],
                   "hosting": [f"{h} ({mailintel.hosting_service(h)})" for h in hosts
                               if mailintel.hosting_service(h) and _registrable(h) != _registrable(sdom)][:10],
+                  "foreign": [h for h in hosts if _registrable(h) != _registrable(sdom) and not mailintel.tracker(h) and not urlwrap.is_gateway_host(h)
+                              and _registrable(h) not in _COMMON_LINKS][:5],
                   "forms": [h for h in hosts if h in _FORM_SERVICES or _registrable(h) in _FORM_SERVICES][:5],
                   "download": [u for u in links if urlparse(u).path.lower().endswith(_DOWNLOAD_EXT)][:10],
                   "ip": [h for h in hosts if is_ip(h)][:10], "redirects": redirects[:10],
@@ -830,8 +838,48 @@ def weight(rule: str, severity: str) -> int:
     return int(w["default"].get(severity, 0))
 
 
-def verdict(signals: list[dict[str, Any]]) -> dict[str, Any]:
-    """signals = [{id, score, why, kind}] → {score, verdict, raised, lowered}."""
+def doubts(f: dict[str, Any], legit_bulk: bool) -> list[str]:
+    """Why a message with nothing against it cannot be called clean: nobody vouches for who sends it, or it asks for something that
+    has to be checked with whoever is said to ask for it. Not signals: they add nothing to the score."""
+    lex = rules()["_lex"]
+
+    def asks(name: str) -> bool:
+        rx = lex.get(name)
+        return bool(rx and rx.search(_get(f, "text.all") or ""))
+    out = []
+    s, auth, links = f["sender"], f["auth"], f["links"]
+    vouched = auth["dmarc"] == "pass" or auth["dkim_aligned_pass"]
+    inside = s["same_org"] or s["own_domain"] and not auth["dmarc_fail"] and auth["spf"] not in ("fail", "softfail")
+    if inside:
+        if not vouched and auth["spf"] != "pass":
+            out.append("it uses a domain of the recipient's, and no server says that it was verified (SPF, DKIM, DMARC)")
+        return out
+    if not vouched:
+        out.append("nobody vouches for the sender: DMARC did not pass and no aligned DKIM signature was verified")
+    if s["freemail"] or s["disposable"]:
+        out.append("it comes from a free webmail address, which anybody can open")
+    known = s["known"]
+    money, data = asks("asks_money"), asks("asks_data")
+    if money and not known:
+        out.append("it is about money (a payment, an account, an invoice), from outside")
+    if known and money and (f["body"]["phones"] or re.search(r"\+?\(?\d[\d\s().-]{7,16}\d", _get(f, "text.all") or "")):
+        out.append("it is about money and gives a phone number to call: services of well-known companies are used to send these")
+    if data and not known:
+        out.append("it asks to sign in, to confirm or to give data, from outside")
+    if links["count"] and not known and not (legit_bulk and f["esp"]["list_unsubscribe"]):
+        out.append("it has links, from a sender that is not known")
+    elif links["foreign"] and not known:
+        out.append(f"it is a mailing whose links go to another site ({links['foreign'][0]})")
+    if asks("asks_reply") and not known and not legit_bulk and f["text"]["length"] <= 1500 and not links["count"]:
+        out.append("it asks for an answer: many frauds start with nothing else")
+    if f["attachments"]["encrypted"]:
+        out.append("an attachment is encrypted and could not be read")
+    return out
+
+
+def verdict(signals: list[dict[str, Any]], open_points: list[str] | None = None) -> dict[str, Any]:
+    """signals = [{id, score, why, kind}] → {score, verdict, raised, lowered, doubts}. With a low score, ``open_points`` (:func:`doubts`)
+    make it *inconclusive*: nothing was found, which is not the same as *clean*."""
     th = rules()["verdict"]
     score = sum(s["score"] for s in signals)
     v = "malicious"
@@ -843,7 +891,13 @@ def verdict(signals: list[dict[str, Any]]) -> dict[str, Any]:
     if v == "malicious" and needs and not any(s["id"] in needs and s["score"] > 0 for s in signals):
         v = "phishing"                  # a lot of phishing signals, but no payload / known-bad infrastructure
     raised = sorted((s for s in signals if s["score"] > 0), key=lambda s: -s["score"])
+    points = list(open_points or [])
+    if v == "clean" and sum(s["score"] for s in raised) >= WEAK_SIGNALS:
+        points.append(f"{len(raised)} weak signal{'s' if len(raised) > 1 else ''} against it")
+    if v == "clean" and points:
+        v = "inconclusive"
     lowered = sorted((s for s in signals if s["score"] < 0), key=lambda s: s["score"])
     return {"score": score, "verdict": v, "raised": raised, "lowered": lowered,
+            "doubts": points if v == "inconclusive" else [],
             "thresholds": {k: th.get(k) for k in ("clean", "suspicious", "phishing")},
             "malicious_requires": sorted(needs)}

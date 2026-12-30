@@ -841,8 +841,9 @@ def _engine(email: dict[str, Any], res: dict[str, Any], case_root: Path | None) 
     legit = bool(f["esp"]["known"] and (f["auth"]["dkim_aligned_pass"] or f["auth"]["dmarc"] == "pass"))
     facts_view = {k: ({kk: vv for kk, vv in v.items() if kk != "all"} if isinstance(v, dict) else v)
                   for k, v in f.items()}
-    res["engine"] = {"facts": facts_view, "matched": matched, "legit_bulk": legit}
-    res["verdict"] = mailengine.verdict(_signals(email, res, matched, legit))
+    points = mailengine.doubts(f, legit)
+    res["engine"] = {"facts": facts_view, "matched": matched, "legit_bulk": legit, "doubts": points}
+    res["verdict"] = mailengine.verdict(_signals(email, res, matched, legit), points)
 
 
 def case_stage(case_root: Path) -> dict[str, Any] | None:
@@ -880,12 +881,14 @@ def case_stage(case_root: Path) -> dict[str, Any] | None:
     res["engine"]["case_matched"] = matched
     res["verdict"] = v = mailengine.verdict(_signals(email, {"findings": [x for x in res["findings"]
                                                                         if x.get("location") != "rules"]},
-                                                     all_matched, bool(res["engine"].get("legit_bulk"))))
-    sev = {"malicious": "high", "phishing": "high", "suspicious": "medium", "clean": "info"}[v["verdict"]]
+                                                     all_matched, bool(res["engine"].get("legit_bulk"))),
+                                           res["engine"].get("doubts"))
+    sev = {"malicious": "high", "phishing": "high", "suspicious": "medium", "inconclusive": "info", "clean": "info"}[v["verdict"]]
     top = "; ".join(f"{s['id']} (+{s['score']})" for s in v["raised"][:5])
     low = "; ".join(f"{s['id']} ({s['score']})" for s in v["lowered"][:3])
     res["findings"].append(_finding("email_verdict", sev, f"Email verdict: {v['verdict']} (score {v['score']})",
-                                    "verdict", f"raised by: {top or '—'}" + (f" · lowered by: {low}" if low else "")))
+                                    "verdict", f"raised by: {top or '—'}" + (f" · lowered by: {low}" if low else "")
+                                    + (f" · not clean because {'; '.join(v['doubts'])}" if v["doubts"] else "")))
     res["counts"] = {"findings": len(res["findings"])}
     res["status"] = "ok_with_findings" if res["findings"] else "ok"
     write_subresult(paths, "mailrules", res)
