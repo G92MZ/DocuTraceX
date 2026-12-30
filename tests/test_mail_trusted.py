@@ -87,6 +87,14 @@ def test_what_cannot_be_trusted_whole() -> None:
     assert [b["entry"] for b in bad] == ["gmail.com", "co.uk", "com", "onmicrosoft.com", "foo bar"] and all(b["why"] for b in bad)
 
 
+@pytest.mark.parametrize("entry", ["-a.example", "a-.example", "a..example", ".example", "a.1", "a" * 64 + ".example", "0." * 50_000, "a." * 130 + "example", "x@a..example"])
+def test_what_is_no_domain(entry: str) -> None:
+    import time
+    t = time.time()
+    good, bad = mailtrust.parse([entry])
+    assert good == [] and "not a domain" in bad[0]["why"] and time.time() - t < 1
+
+
 def test_settings_keep_the_list_when_it_is_not_sent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     store: dict = {}
     monkeypatch.setattr(appsettings, "load", lambda: dict(store))
