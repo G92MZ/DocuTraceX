@@ -84,6 +84,10 @@ lexicons:
   asks_if_changed: '\b(si|if|in case|when|wenn|falls|caso|se|quando|cuando|alguien|algun\w*|any|anyone|whether)\b[^.!?\n]{0,40}(ha |han |has |have |hat |haben )?(cambiad|chang|gewechselt|cambiat|mud(ou|aram))'
   delivery_or_fine: '((paquete|envio|pedido|parcel|package|shipment|delivery|colis|livraison|paket|sendung|pacco|spedizione|encomenda|pakket)[^.!?\n]{0,60}(no (se )?ha podido|could ?n.t|could not|failed|unable|retenid\w*|held|on hold|pendiente|pending|customs|aduana\w*|confirm\w*|direccion|address|zoll|retenu|douane|giacenza|dogana|taxad\w*|alfandega)|(multa|sancion|expediente sancionador|traffic fine|parking fine|toll (fee|payment|balance)|unpaid toll|amende|bussgeld)[^.!?\n]{0,80}(pendiente|pago|pagar|pay\w*|unpaid|due|overdue|descuento|impay\w*|offen))'
   pay_document: '(revision salarial|retribucion|salary (review|increase|adjustment)|pay (rise|raise|review)|bonus (plan|statement)|benefits (update|enrol\w+)|nomina|payroll|payslip|employee handbook|politica (de|laboral)|gehaltsanpassung|augmentation)'
+  not_your_purchase: '((did ?n.t|did not|have not|haven.t|if you never) (you )?(authori[sz]e|make|place|order|request|approve|recogni[sz]e)|(do not|don.t) recogni[sz]e|(cancel|dispute|stop|refund)[^.!?\n]{0,60}(call|contact|phone|dial|charge|payment|order|renewal)|(call|contact|phone|dial)[^.!?\n]{0,60}(cancel|dispute|refund)|no (reconoce|ha autorizado|autorizo|ha realizado|realizo)|(cancelar|anular|devolucion|reembolso)[^.!?\n]{0,60}(llam|contact|telefono)|(llam\w+|contact\w+)[^.!?\n]{0,60}(cancelar|anular|reembolso)|stornier\w*|kundigen|(annuler|contester)[^.!?\n]{0,60}(appel|contact)|non riconosc\w*|nao reconhec\w*)'
+  charged_already: '((has|have|had|was|were|been|will be|is being) (successfully )?(been )?(charged|debited|renewed|deducted|billed|processed|auto-?renewed)|(charged|debited|deducted)[^.!?\n]{0,30}(today|from your|to your)|renews today|(total|amount) (paid|charged)|(plan|subscription|membership) is (now )?active|order (summary|confirmation)|total pagado|importe cobrado|(renewal|order|payment|purchase|subscription) (is |was |has been )?(confirmed|completed?|successful)|auto(matic)?[- ]?debit|(your|the) (purchase|order) (of|for)|receipt|se (ha|han) (renovado|cobrado|cargado|realizado|procesado)|(ha sido|sera|fue) (renovad|cobrad|cargad)[oa]|le hemos (cobrado|cargado)|(wurde|wird)[^.!?\n]{0,60}(verlangert|abgebucht|belastet)|(a ete|sera) (renouvele|debite|preleve)|(foi|sera) (renovad|debitad|cobrad)[oa]|e stat[oa] (rinnovat|addebitat)[oa])'
+  often_faked: '(norton|mcafee|geek ?squad|best ?buy|life ?lock|total ?av|avast|bit ?defender|antivirus|(protection|security|support) (plan|subscription)|bitcoin|\bbtc\b|\beth\b|crypto|coinbase|windows defender|microsoft defender|paypal)'
+  often_faked_note: '(norton|mcafee|geek ?squad|best ?buy|life ?lock|total ?av|avast|bit ?defender|antivirus|(protection|security|support) (plan|subscription)|bitcoin|\bbtc\b|\beth\b|crypto|windows defender)'
   something_shared: '\b(documentacion|document\w*|file|archivo|fichero|factura|invoice|propuesta|proposal|contrato|contract|dokument|fichier)\b'
   bank_change: '(\b(cambi(o|ado|amos|amo|ate|ati|ata|ar|aron)|hemos cambiado|ha cambiado|actualiza(r|do|cion)|modificad[oa]s?|change[ds]?|changing|switched|updated?|changement|change de|modifie[es]*|geandert|gewechselt|alterac(ao|oes)|alterad[oa]s?|mudamos|mudou|cambiate)\b(?![^.!?\n]{0,12}\b(no|not)\b)[^.!?\n]{0,40}(?<!\btu )(?<!\byour )(?<!\btua )(?<!\bthe client )\b(cuenta|iban|banco|datos bancarios|domiciliacion|banca|bank|account|banking|conto|coordinate bancarie|compte|rib|coordonnees bancaires|bankverbindung|konto|kontodaten|conta|dados bancarios|direct deposit)\b|\b(nuev[oa]s?|new|nouveau|nouvelles?|nuov[oaie]|neue[sn]?|nov[oa]s?) ([a-z]+ ){0,2}(cuenta|iban|banco|datos bancarios|domiciliacion|banca|bank|account|banking|conto|coordinate bancarie|compte|rib|coordonnees bancaires|bankverbindung|konto|kontodaten|conta|dados bancarios|direct deposit)\b|\b(datos bancarios|dados bancarios|bank(ing)? details|coordinate bancarie|coordonnees bancaires|bankverbindung)\b[^.!?\n]{0,40}\b(han cambiado|foram alterados|have changed|sono cambiate|ont change|geandert)\b|\b(no longer (use|using|bank with)|stopped using|ya no (usamos|utilizamos|trabajamos con)|n.utilisons plus)[^.!?\n]{0,40}\b(bank|account|cuenta|banco|banque|compte)|(paid|pay|payments?|invoices?|remit\w*|transfer\w*|pagos?|pagar\w*|abon\w+|ingres\w+|salary|paiements?|pagamenti)\b[^.!?\n]{0,80}\b(to|into|en|a|sur|su|auf|na) (another|a different|the following|this other|the (below|new|updated)|otra|la siguiente|esta otra|un autre|un altro|ein anderes|outra) (\w+ )?(account|bank|cuenta|compte|conto|konto|conta)|\b(account|payment instructions?|remittance) (listed |shown |provided )?below\b|(bank|account|cuenta)[^.!?\n]{0,40}(closed|cerrada|cerrar|auditoria|audit|bloqueada|frozen)[^\n]{0,120}(pagos?|payments?|paid|salary|nomina|cuenta|account))'
   payroll: '\b(nomina|nominas|payroll|pay cycle|wages|direct deposit|salary|paycheck|salario|sueldo|ingreso de (la|mi) nomina|gehalt|lohn|salaire|paie|stipendio|busta paga|salario|folha de pagamento)\b'
@@ -378,12 +382,25 @@ rules:
     when: {all: [{text: gift_cards}, {not: {fact: sender.same_org}}, {any: [{text: urgency}, {text: confidential}, {text: gift_card_codes}, {fact: sender.exec_title}]}]}
 
   - id: callback_phishing
-    title: "Callback phishing (TOAD): fake charge / subscription with a phone number to call"
+    title: "Callback phishing (TOAD): a charge you did not make and a phone number to call"
     severity: high
     score: 35
     attack: [T1566.004]
-    when: {all: [{fact: body.phones}, {text: subscription}, {fact: links.count, lte: 2}]}
+    # an ordinary renewal notice gives a phone too: here the charge is already made and the call is the way to stop it, or the product is
+    # one these frauds always use, or nobody would send an invoice from there
+    when: {all: [{fact: body.phones}, {fact: links.count, lte: 2}, {not: {fact: sender.same_org}}, {not: {fact: sender.known}}, {fact: text.length, lte: 4000},
+                 {any: [{all: [{text: charged_already}, {text: not_your_purchase}]},
+                        {all: [{text: often_faked}, {any: [{text: charged_already}, {text: not_your_purchase}]}]},
+                        {all: [{text: subscription}, {any: [{text: not_your_purchase}, {fact: sender.freemail}, {fact: sender.brand_in_display}, {fact: sender.throwaway_host}]}]}]}]}
     evidence: "phone(s): {body.phones}"
+
+  - id: callback_in_service_note
+    title: A real payment or signature service carries a note with a false charge and a phone number to call
+    severity: high
+    score: 35
+    attack: [T1566.004, T1566.003]
+    when: {all: [{fact: sender.carries_notes}, {fact: body.phones}, {text: often_faked_note}, {any: [{text: not_your_purchase}, {text: charged_already}]}, {fact: text.length, lte: 6000}]}
+    evidence: "sent by {sender.domain}; phone(s): {body.phones}"
 
   - id: credential_lure
     title: Credential / account lure with a link

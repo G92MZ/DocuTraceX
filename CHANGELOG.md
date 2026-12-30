@@ -1,3 +1,11 @@
+## 1.534.0 — 2026-12-30 (#668)
+
+**Phone scams: a false charge and a number to call**
+
+- A phone number at the end of a sentence ("call 900 000 000.") is now read, so these scams no longer slip through.
+- An ordinary renewal or invoice that gives a help line is no longer taken for one: the charge has to be already made and the call be the way to stop it, or the message be about a product these scams always use.
+- A real payment or signature service (PayPal, DocuSign…) that carries a note with a false charge and a phone number is flagged too.
+
 ## 1.531.0 — 2026-12-30 (#667)
 
 **Java malware opened layer by layer**
