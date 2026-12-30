@@ -832,16 +832,22 @@ Each needs the call and something else beside it: a second call, a text or a dec
 | `raw_socket` | low | T1095 | Raw TCP / UDP connection |
 | `websocket` | low | T1071.001 | WebSocket channel |
 
-### E-mail engine: `rules/email/core.yml` (73)
+### E-mail engine: `rules/email/core.yml` (89)
 
 Their score adds to the verdict of the message.
 
 | Rule | Severity | Score | ATT&CK | What it says |
 |---|---|---|---|---|
-| `bec_bank_details_change` | high | 35 | T1566, T1657 | Payment request announcing new bank details (invoice / BEC fraud) |
+| `advance_fee_fraud` | high | 30 | T1566, T1657 | An inheritance, a donation or millions for somebody it does not know (advance-fee fraud) |
+| `bec_availability_probe` | high | 35 | T1566, T1656 | Asks if you are there for a task and not to be called (how a false executive starts) |
+| `bec_bank_details_change` | high | 35 | T1566, T1657 | It announces new bank details for the payments (invoice / BEC fraud) |
+| `bec_payroll_change` | high | 35 | T1566, T1657 | Asks to pay somebody's salary into another account (payroll diversion) |
+| `brand_impersonation_link` | high | 22 | T1566.002, T1684.001 | It says it is a brand or public body, and neither its domain nor its links are the brand's |
 | `callback_phishing` | high | 35 | T1566.004 | Callback phishing (TOAD): fake charge / subscription with a phone number to call |
+| `extortion_demand` | high | 45 | T1566, T1657 | Threatens to publish something or says it hacked the computer, and asks for cryptocurrency (extortion) |
 | `freemail_business_request` | high | 25 | T1566, T1585.002 | Business / payment request from a free webmail address |
 | `gift_card_request` | high | 30 | T1657 | Gift-card purchase request |
+| `it_desk_impersonation` | high | 28 | T1566.002, T1684.001 | It calls itself IT, security or human resources, writes from outside, and brings an account problem or a pay document with a link |
 | `link_bad_reputation` | high | 60 | T1566.002 | Link to a domain / IP listed in a phishing / malware reputation feed |
 | `link_credential_harvest_pattern` | high | 20 | T1566.002, T1598.003 | Credential-harvesting link (personalised with the recipient and kit-shaped, or with a login lure) |
 | `ms_classified_malware` | high | 30 | T1566.001 | Microsoft 365 classified the message as malware |
@@ -864,11 +870,14 @@ Their score adds to the verdict of the message.
 | `thread_hijack_newcomer` | high | 25 | T1566, T1534, T1684.001 | A sender who was not in the conversation replies inside the thread (possible thread hijack / injection) |
 | `thread_self_reference` | high | 25 | T1566, T1684.001 | The message references its own Message-ID (forged thread identifiers) |
 | `authentication_results_untrusted` | medium | 20 | T1036 | An Authentication-Results header below the receiving server claims a pass |
+| `bec_channel_move` | medium | 25 | T1566, T1656 | Asks for your phone number or to go on in WhatsApp / Telegram (out of the company's sight) |
 | `bec_urgent_payment` | medium | 20 | T1657 | Urgent, confidential payment request |
-| `brand_display_name_mismatch` | medium | 20 | T1684.001 | Display name shows a brand the sending domain does not belong to |
+| `brand_display_name_mismatch` | medium | 20 | T1684.001 | The sender's name is a brand or public body its domain does not belong to |
+| `brand_in_subject_mismatch` | medium | 18 | T1566.002, T1684.001 | The subject speaks for a brand or public body, and neither the sender nor the links are the brand's |
 | `calendar_invite_links` | medium | 15 | T1566.002 | Calendar invitation (.ics) carrying links |
 | `executive_display_name_external` | medium | 15 | T1684.001 | Executive title in the display name of an external / webmail sender |
 | `fake_reply_thread` | medium | 12 | T1566 | Subject says RE: / FW: but the message belongs to no thread |
+| `gambling_crypto_lure` | medium | 18 | T1566.002 | Casino bonus, free spins, airdrop or wallet lure |
 | `image_only_lure` | medium | 15 | T1566, T1027 | Almost no text — an image (or QR code) carries the message and the link |
 | `invisible_characters` | medium | 15 | T1036 | Invisible / direction-override characters in the subject or sender name |
 | `link_deep_subdomain` | medium | 15 | T1566.002, T1036 | Link whose host buries a trusted-looking name in a long subdomain chain |
@@ -884,12 +893,19 @@ Their score adds to the verdict of the message.
 | `ms_compauth_fail` | medium | 10 | T1566, T1684.001 | Microsoft composite authentication failed (compauth=fail) |
 | `ms_date_vs_arrival` | medium | 8 | T1566, T1070.006 | The Date header disagrees with when Exchange received the message (forged or replayed date) |
 | `password_with_archive` | medium | 12 | T1027.013 | Password given in the body next to an archive / document attachment |
+| `prize_lure` | medium | 18 | T1566.002 | You have won or been chosen for something, with a link to claim it |
+| `recipient_company_in_name` | medium | 22 | T1684.001 | The sender's name carries the recipient's company, but it writes from outside |
 | `sender_disposable` | medium | 15 | T1585.002 | Sender on a disposable (throw-away) email domain |
+| `sender_throwaway_host` | medium | 15 | T1583.006 | Sender on a free hosting name (no company writes from it) |
+| `sender_without_domain` | medium | 12 | T1684.001 | The From has no valid domain (it cannot be answered) |
+| `shared_on_public_service` | medium | 16 | T1566.002, T1583.006 | Something shared by a stranger that opens in a public form or file service |
 | `tenant_domain_sprawl` | medium | 10 | T1583.001 | The sender's Microsoft 365 tenant rotates many domains unrelated to its name |
 | `thread_chronology_inverted` | medium | 10 | T1566, T1070.006 | Messages of the thread are dated out of order (anomalous sequence) |
 | `thread_index_after_date` | medium | 8 | T1566, T1070.006 | Outlook's Thread-Index says the conversation started after this message was written |
 | `thread_irt_not_in_references` | medium | 10 | T1566 | In-Reply-To is not among References (headers that contradict each other) |
+| `account_problem_lure` | low | 8 | T1566.002 | An account, a password or a payment is about to be blocked, with a link to solve it |
 | `credential_lure` | low | 6 | T1566.002 | Credential / account lure with a link |
+| `delivery_or_fine_lure` | low | 8 | T1566.002 | A parcel that could not be delivered or an unpaid fine, with a link |
 | `dmarc_fail_policy_none` | low | 6 | — | DMARC fails and the domain's policy is none (nothing stops spoofing it) |
 | `link_abused_tld` | low | 8 | — | Link under a TLD frequently abused for phishing |
 | `link_ftp` | low | 6 | T1566.002, T1105 | FTP link (rare in legitimate mail; files served outside the web filters) |

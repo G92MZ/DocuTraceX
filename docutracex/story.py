@@ -69,7 +69,10 @@ _LATER: tuple[tuple[str, str], ...] = (           # by behaviour, after what it 
     ("evade", "avoids the antivirus, the logs or whoever analyses it"), ("steal", "takes passwords or data"), ("damage", "damages or abuses the computer"),
     ("remote", "lets another computer in"))
 _LURES: tuple[tuple[str, str], ...] = (
-    ("bec_bank_details_change", "announces new bank details"), ("bec_urgent_payment", "asks for an urgent payment"), ("callback_phishing", "asks to call a phone number"),
+    ("bec_bank_details_change", "announces new bank details"), ("bec_urgent_payment", "asks for an urgent payment"), ("bec_payroll_change", "asks to pay a salary into another account"),
+    ("bec_availability_probe", "asks if the reader is there for a task, and not to be called"), ("bec_channel_move", "asks for a phone number or to go on in WhatsApp"),
+    ("advance_fee_fraud", "promises an inheritance or a donation"), ("extortion_demand", "threatens the reader and asks for cryptocurrency"),
+    ("prize_lure", "says the reader has won something"), ("gambling_crypto_lure", "offers a casino bonus or crypto coins"), ("callback_phishing", "asks to call a phone number"),
     ("device_code_phishing", "asks to type a code on a real sign-in page"), ("html_clickfix", "tells the reader to paste a command and run it"),
     ("password_protected_attachment", "gives the password of its attachment, so that filters cannot open it"), ("calendar_invite_links", "brings a calendar invitation with links"),
     ("rmm:mention", "offers a remote-access tool"), ("mailto_freemail_in_body", "asks to answer to a free e-mail account"))
@@ -167,7 +170,7 @@ def _sender(found: list[dict[str, Any]], email: dict[str, Any], mail: dict[str, 
     rules = {f["rule"] for f in proof}
     facts = (mail.get("engine") or {}).get("facts") or {}
     name = str(a.get("from_display") or "")
-    out = f"An e-mail says it comes from {q(a['from'])}" + (f", as {q(name, 60)}" if name and rules & {"executive_display_name_external", "brand_display_name_mismatch"} else "")
+    out = f"An e-mail says it comes from {q(a['from'])}" + (f", as {q(name, 60)}" if name and rules & {"executive_display_name_external", "brand_display_name_mismatch", "brand_impersonation_link"} else "")
     fails = [n for n, r in (("SPF", r"spf_(?:soft)?fail"), ("DKIM", r"dkim_(?:fail|body_hash_mismatch)"), ("DMARC", r"dmarc_fail")) if any(re.fullmatch(r, x) for x in rules)]
     also = [f"{_and(fails)} {'fail' if len(fails) > 1 else 'fails'}"] if fails else []
     if (facts.get("reply_to") or {}).get("differs"):

@@ -76,8 +76,30 @@ weights:
     brand_in_subdomain: 6
 
 lexicons:
+  # what keeps a message with nothing against it from being called clean (mailengine.doubts): wide on purpose, they accuse nobody
+  asks_money: '\b(pay|paid|payments?|payable|invoices?|wire|transfer\w*|bank\w*|account(?!ing)s?|iban|swift|beneficiary|salary|payroll|paycheck|refund\w*|charged?|billing|gift ?cards?|steam cards?|bitcoin|btc|crypto\w*|wallet|toll|fine|donation|loan|pag(o|os|a|ar|ue|uen|amento|amenti)|factura\w*|abon(o|e|en|ar)|cobro\w*|cuenta|cuentas|banco|bancari[oa]s?|transferencia\w*|nomina|sueldo|multa|sancion|infraccion|reembolso|tarjeta|donacion|herencia|prestamo|premio|sorteo|bonifico|conto|stipendio|fattura|facture|compte|virement|reglements?|coordonnees|salaire|rechnung|konto|uberweis\w*|gehalt|zahl\w+|fatura|conta|boleto|[€$£] ?\d|\d ?[€$£])\b|[€$£] ?\d|\d ?€'
+  asks_data: '\b(passwords?|passcode|credentials?|log ?in|sign ?in|verify|verification|confirm (your|the|that|this|it|receipt)|authenticat\w+|mailbox|storage|quota|account|identity|passport|(phone|mobile|cell|telephone) number|whats ?app|telegram|sign (it|the|here)|signature|contrasena\w*|clave|credencial\w*|iniciar sesion|verifi(que|ca|car|caci[oó]n)|confirm(e|a|ar|en) (que|su|sus|tu|tus|la|el|los|las)|identidad|dni|pasaporte|movil|telefono|buzon|almacenamiento|datos (personales|bancarios)|firm(a|ar|e)|passwort|kennwort|anmeld\w+|bestatigen sie|mot de passe|identifiant\w*|confirmer (votre|vos)|senha|codice|parola)\b'
+  asks_reply: '\?|\b(reply|respond|answer|let me know|get back|contact me|call me|email me|need you|do not (mention|tell|share)|between us|responde\w*|contesta\w*|avisa(me|nos)|escribeme|llamame|necesito|te necesito|no (comentes|digas)|rispond\w+|repond\w+|antwort\w*|respond\w+)\b'
   payment: '\b(factura|facturas|invoice|invoices|pago|pagos|payment|transferencia|wire transfer|remittance|remesa|abono|cobro|vencimiento|overdue|outstanding|proforma|albar[aá]n|purchase order|orden de compra|rechnung|zahlung|facture|paiement|fattura|pagamento)\b'
-  bank_change: '(cambi(o|ar|ado|amos) (de |la |nuestra |su |el )*(cuenta|iban|banco|datos bancarios)|nuev(a|o)s? (cuenta|iban|datos bancarios)|new (bank|banking|account) (details|information|account)|updated? (our |the )?(bank|banking|account) (details|information)|change (of|in|to) (our )?(bank|account|banking)|\biban\b|swift|bic code|bankverbindung|nouveau rib|nuove coordinate bancarie)'
+  asks_if_changed: '\b(si|if|in case|when|wenn|falls|caso|se|quando|cuando|alguien|algun\w*|any|anyone|whether)\b[^.!?\n]{0,40}(ha |han |has |have |hat |haben )?(cambiad|chang|gewechselt|cambiat|mud(ou|aram))'
+  delivery_or_fine: '((paquete|envio|pedido|parcel|package|shipment|delivery|colis|livraison|paket|sendung|pacco|spedizione|encomenda|pakket)[^.!?\n]{0,60}(no (se )?ha podido|could ?n.t|could not|failed|unable|retenid\w*|held|on hold|pendiente|pending|customs|aduana\w*|confirm\w*|direccion|address|zoll|retenu|douane|giacenza|dogana|taxad\w*|alfandega)|(multa|sancion|expediente sancionador|traffic fine|parking fine|toll (fee|payment|balance)|unpaid toll|amende|bussgeld)[^.!?\n]{0,80}(pendiente|pago|pagar|pay\w*|unpaid|due|overdue|descuento|impay\w*|offen))'
+  pay_document: '(revision salarial|retribucion|salary (review|increase|adjustment)|pay (rise|raise|review)|bonus (plan|statement)|benefits (update|enrol\w+)|nomina|payroll|payslip|employee handbook|politica (de|laboral)|gehaltsanpassung|augmentation)'
+  something_shared: '\b(documentacion|document\w*|file|archivo|fichero|factura|invoice|propuesta|proposal|contrato|contract|dokument|fichier)\b'
+  bank_change: '(\b(cambi(o|ado|amos|amo|ate|ati|ata|ar|aron)|hemos cambiado|ha cambiado|actualiza(r|do|cion)|modificad[oa]s?|change[ds]?|changing|switched|updated?|changement|change de|modifie[es]*|geandert|gewechselt|alterac(ao|oes)|alterad[oa]s?|mudamos|mudou|cambiate)\b(?![^.!?\n]{0,12}\b(no|not)\b)[^.!?\n]{0,40}(?<!\btu )(?<!\byour )(?<!\btua )(?<!\bthe client )\b(cuenta|iban|banco|datos bancarios|domiciliacion|banca|bank|account|banking|conto|coordinate bancarie|compte|rib|coordonnees bancaires|bankverbindung|konto|kontodaten|conta|dados bancarios|direct deposit)\b|\b(nuev[oa]s?|new|nouveau|nouvelles?|nuov[oaie]|neue[sn]?|nov[oa]s?) ([a-z]+ ){0,2}(cuenta|iban|banco|datos bancarios|domiciliacion|banca|bank|account|banking|conto|coordinate bancarie|compte|rib|coordonnees bancaires|bankverbindung|konto|kontodaten|conta|dados bancarios|direct deposit)\b|\b(datos bancarios|dados bancarios|bank(ing)? details|coordinate bancarie|coordonnees bancaires|bankverbindung)\b[^.!?\n]{0,40}\b(han cambiado|foram alterados|have changed|sono cambiate|ont change|geandert)\b|\b(no longer (use|using|bank with)|stopped using|ya no (usamos|utilizamos|trabajamos con)|n.utilisons plus)[^.!?\n]{0,40}\b(bank|account|cuenta|banco|banque|compte)|(paid|pay|payments?|invoices?|remit\w*|transfer\w*|pagos?|pagar\w*|abon\w+|ingres\w+|salary|paiements?|pagamenti)\b[^.!?\n]{0,80}\b(to|into|en|a|sur|su|auf|na) (another|a different|the following|this other|the (below|new|updated)|otra|la siguiente|esta otra|un autre|un altro|ein anderes|outra) (\w+ )?(account|bank|cuenta|compte|conto|konto|conta)|\b(account|payment instructions?|remittance) (listed |shown |provided )?below\b|(bank|account|cuenta)[^.!?\n]{0,40}(closed|cerrada|cerrar|auditoria|audit|bloqueada|frozen)[^\n]{0,120}(pagos?|payments?|paid|salary|nomina|cuenta|account))'
+  payroll: '\b(nomina|nominas|payroll|pay cycle|wages|direct deposit|salary|paycheck|salario|sueldo|ingreso de (la|mi) nomina|gehalt|lohn|salaire|paie|stipendio|busta paga|salario|folha de pagamento)\b'
+  my_details: '\b((actualizar|cambiar|modificar|update|change|changing|aggiornare|modificare|cambiare|mettre a jour|modifier|andern|aktualisieren|atualizar|alterar)\b[^.!?\n]{0,25}\b(mis?|my|miei|mio|mia|mes|mon|meine?[nr]?|meus?|minha)\b[^.!?\n]{0,30}\b(datos|cuenta|banco|details|account|bank|deposit|payroll|information|dati|conto|iban|coordonnees|compte|rib|daten|konto|bankverbindung|dados|conta)|(he cambiado|i (have |recently |just )*(changed|switched)|ho cambiato|j.ai change|habe[^.!?\n]{0,20}gewechselt|mudei)\b[^.!?\n]{0,20}\b(banco|bancos|banks?|banca|banque|bank|cuenta|account|conto|compte|konto|conta)|(que me (cambies|cambieis|actualices|modifiques|ingreses|ingreseis)|donde me (ingresais|pagais)|(my|mi) (new|old|nuev[oa]|antigu[oa]|other|otra) (bank )?(account|cuenta|bank|banco)|my (pay|salary|wages|deposit)[^.!?\n]{0,40}(different|another|new|other) (bank |account)|la cuenta (antigua|actual)[^.!?\n]{0,20}(voy a|cierro|cerrar)|(modificar|cambiar) (el|la) (iban|cuenta)[^.!?\n]{0,20}nomina))'
+  availability: '(are you (available|around|free|at your desk|in the office|at the office|busy)|(do you have|have you got) (a )?(minute|moment|second)|let me know (if|when) you.?re (available|free)|quick (task|favou?r|request|question)|need (a|you to) (favou?r|(run|handle|carry out|do) (a|an|some)|help me)|\best[aá]s? (disponible|libre|ocupad[oa]|en la oficina|en tu (mesa|sitio|puesto))|tienes un (momento|minuto)|necesito (que me (hagas|ayudes|gestiones)|un favor|tu ayuda)|(sei|sarai) (disponibile|in ufficio)|es[- ]tu (disponible|au bureau)|etes[- ]vous (disponible|au bureau)|bist du (im buro|verfugbar)|sind sie (im buro|verfugbar)|esta (disponivel|no escritorio)|(process|make|send|arrange|handle|initiate|complete) (a|an|the|this) (\w+ )?(wire|transfer|payment)|(hacer|realizar|tramitar|gestionar|autorizar) (un|una|el|la|este|esta) (\w+ )?(pago|transferencia)|hay (un|una) (pago|transferencia)|(tengo|necesito) (un encargo|una tarea|que te encargues|que gestiones)|avisame (cuando|si)|(something|a task|an assignment) (i need|for you)|take care of (something|a)|effectuer un (virement|paiement)|traitiez un)'
+  no_calls: '((can.?t|cannot|unable to|not able to|won.?t be able to) (talk|take calls|call|speak|answer|be reached)|do(n.?t| not) call|in (a|an|back to back|several) (\w+ )?(meeting|conference|call)s?|(reply|respond|write|email) (me )?(here|only|back by email|by email)|by e-?mail only|no me llames?|no puedo (hablar|atender|coger)|estoy (reunid[oa]|en una? (reunion|conferencia|llamada))|(contestame|respondeme|escribeme) (por aqui|por correo|solo)|discre(et|etly|tion|cion|tamente|zione|tion)|confidential\w*|confidencial\w*|sono in riunione|en reunion|in einer besprechung|em reuniao|(keep (this|it)|esto queda) (between us|entre nosotros|confidential|quiet)|solo puedo (ver|leer|usar) el correo|(only|just) (have|check\w*|access to) (my )?e-?mail|e-?mail is (best|fine|better)|tied up)'
+  channel_move: '((send|give|share|text|forward|drop|provide)( me)? (with )?your (personal |direct |current )?(cell|mobile|phone|whats ?app|number|telephone)|your (cell|mobile|whats ?app)( phone)? number|(pasame|enviame|mandame|dame|facilitame|dime|indicame)[^.!?\n]{0,15}\b(tu|su) (numero|movil|telefono|celular|whats ?app)|(escribo|contacto|hablamos|seguimos|escribeme|contactame) (por|al|en) (el )?(whats ?app|telegram|signal|movil)|(text|message|reach|contact|write to) (you|me) (on|via|through|over) (whats ?app|telegram|signal)|(inviami|mandami|dammi) il tuo (numero|cellulare)|(envoie|envoyez|donne|donnez)[- ]moi (ton|votre) (numero|portable)|(schick|gib|senden sie) mir (deine|ihre) (handy)?nummer|(me envie|me passe) (o )?seu (numero|celular|whats ?app))'
+  gift_card_codes: '(gift ?cards?|tarjetas? (de )?regalo|cartes? cadeaux?|geschenkkarten?|carte regalo)[^\n]{0,250}(scratch|codes?|photos?|pictures?|pins?|raspa\w*|codigos?|fotos?|codici|freirubbeln)'
+  advance_fee: '(next of kin|inheritance|(late|deceased) (client|husband|father|customer)|beneficiary|unclaimed (fund|sum|estate)|compensation fund|(million|billion|mio\.?) (us |united states )?(dollars?|euros?|usd|eur|pounds?)|(dollars?|euros?|usd|eur|\$|€) ?[\d.,]+ ?(m|million|millones|millionen)\b|herencia|heredero|millones de (dolares|euros)|donation of|charity donation|donaci[oó]n de|eredita|heritage de|erbschaft|heran[cç]a)'
+  private_details: '(full names?|your (bank|banking|personal|contact) (details|information)|telephone number|age|occupation|copy of your (id|passport)|nombre completo|datos (personales|bancarios)|numero de telefono|reply (for|to get) more|contact me (for|back)|get back to me|more details)'
+  extortion: '(bitcoin|\bbtc\b|\bltc\b|litecoin|monero|crypto ?wallet|cartera|criptomoneda)'
+  extortion_threat: '((recorded|filmed|grabado|registrato|enregistre|aufgenommen|gravei|gravado)[^.!?\n]{0,60}(cam|video|you|screen|pantalla|masturbat)|(webcam|camera|camara)[^.!?\n]{0,80}(record|video|grab|masturbat)|(your|tus|todos tus) (contacts|contactos|friends|family|familia|amigos)|(hacked|infected|hackeado|infectado|access to) (your|tu|all your) (device|computer|account|operating system|dispositivo|ordenador|cuenta))'
+  gambling_crypto: '((free|gratis|gratuit[eis]*|kostenlose?) ?(spins|tiradas|drehungen|giri|tours)|\bfreispiele|\bfree ?spins?\b|casino|no deposit|sin deposito|ohne einzahlung|deposit bonus|(welcome|willkommens|welkomst)[- ]?bonus|jackpot|\bair ?drops?\b|claim (your|my) (tokens?|share|\$?[a-z]{2,6} (tokens?|rewards?))|connect your wallet|staking (reward|summary)|(verify|sync|synchroni[sz]e|validate|restore) (your )?wallet)'
+  prize: '(you.?(ve| have) (been (selected|chosen|picked)|won\b)|(been|was|were) selected (to|for)|congratulations[^\n]{0,60}(won|win|selected|winner|reward|gift)|claim (your|my|the) (\w+ ){0,3}(reward|prize|gift|bonus|voucher|cash)|(gift|reward|prize) (is )?(waiting|ready|pending|inside)|ha(s|n)? sido (seleccionad|elegid|escogid)[oa]s?|has ganado|ha ganado|(recibe|recoge|reclama|recoger|reclamar) (tu|su) (premio|regalo|bono)|sie (haben|wurden)[^.!?\n]{0,40}(gewonnen|ausgewahlt)|herzlichen gluckwunsch|(einkaufs)?gutschein[^.!?\n]{0,60}(ausgewahlt|gewonnen|wartet|sichern|euro|eur|€)|(pramie|gewinn) (abholen|sichern|einlosen)|vous avez (ete (selectionne|choisi)|gagne)|felicitations|hai vinto|sei stato (selezionato|scelto)|complimenti[^\n]{0,40}(vinto|premio)|voce (foi (selecionad|contemplad|escolhid)[oa]|ganhou)|je (bent|hebt)[^.!?\n]{0,30}(geselecteerd|gewonnen)|gefeliciteerd|(one|una?) (of|de) (the|las|los|our|nuestr[oa]s) (\d+ )?(lucky|chosen|winners?|personas elegidas|afortunad\w+|ganador\w+|elegid\w+))'
+  held_mail: '((messages?|e-?mails?|mails?) [^.!?\n]{0,30}(held|pending|undelivered|quarantin\w+|blocked|on hold|not delivered)|(undelivered|pending|quarantined|held|blocked|incoming) (messages?|e-?mails?|mails?)|(mailbox|storage|quota|buzon|almacenamiento|postfach|casella)[^.!?\n]{0,40}(full|exceeded|almost full|\d\d ?%|lleno|agotad\w+|voll|piena)|(new|nuevo|neue) ?(voice ?(mail|message)|fax|mensaje de voz|sprachnachricht)|voice ?(mail|message)[^.!?\n]{0,30}(received|waiting|new)|(received|have) (a |an )?(new )?(voice|fax) ?(message|mail)?)'
+  account_block: '((account|cuenta|konto|compte|conto|conta|access|acceso|zugang|membership|subscription|cloud (storage|id)|photos|icloud)[^.!?\n]{0,50}(suspend\w*|lock\w*|disabl\w*|limited|restricted|inactive|expired?|terminat\w*|delet\w*|bloquead\w*|suspendid\w*|desactivad\w*|gesperrt|eingeschrankt|abgelaufen|suspendu|bloque|sospes\w*|bloccat\w*|suspens\w*)|(password|contrasena|passwort|kennwort|mot de passe|senha)[^.!?\n]{0,40}(expir\w*|caduc\w*|lauft|abgelaufen|scad\w*)|(payment|pago|zahlung|paiement|pagamento|transaction|billing)[^.!?\n]{0,40}(declined|failed|rejected|overdue|unsuccessful|rechazad\w*|fallid\w*|fehlgeschlagen|abgelehnt|refuse|rifiutat\w*|recusad\w*)|(confirm|verify|validate|unlock|reactivate|bestatigen|verificar|confirmar) (your |sie ihre? |tu |su |ihr )?(account|identity|wallet|konto\w*|cuenta|identidad|access|zugang)|(authenticat\w+|autenticacion|\bmfa\b|\b2fa\b|token|certificate|certificado)[^.!?\n]{0,40}(expir\w*|renew\w*|caduc\w*|renovar))'
   urgency: '\b(urgente|urgent|urgently|inmediat\w*|immediate\w*|asap|hoy mismo|today|lo antes posible|as soon as possible|plazo|deadline|final notice|[uú]ltimo aviso|last reminder|suspend\w*|bloquead\w*|blocked|locked|expir\w*|caduca\w*|within 24|en 24 horas|sofort|dringend)\b'
   confidential: '\b(confidencial|confidential|discreci[oó]n|discreet|between us|entre nosotros|no lo comentes|do not share|don.t share|top secret|vertraulich)\b'
   gift_cards: '(gift ?cards?|tarjetas? (de )?regalo|itunes card|google play card|steam card|amazon (gift )?card|apple card|razer gold)'
@@ -94,7 +116,7 @@ rules:
   - id: legit_esp_newsletter
     title: Bulk mail from an email service provider, authenticated, with unsubscribe
     score: -25
-    when: {all: [{fact: esp.known}, {fact: esp.list_unsubscribe}, {any: [{fact: auth.dkim_aligned_pass}, {fact: auth.dmarc, eq: pass}]}]}
+    when: {all: [{fact: esp.known}, {fact: esp.list_unsubscribe}, {not: {fact: sender.brand_in_display}}, {not: {text: gambling_crypto}}, {any: [{fact: auth.dkim_aligned_pass}, {fact: auth.dmarc, eq: pass}]}]}
     evidence: "{esp.name}; DKIM d={auth.dkim_domain} dmarc={auth.dmarc}; List-Unsubscribe present"
 
   - id: legit_authenticated_sender
@@ -134,7 +156,7 @@ rules:
     when:
       all:
         - any: [{fact: sender.freemail}, {fact: sender.disposable}]
-        - any: [{text: payment}, {text: bank_change}, {text: document}, {fact: sender.exec_title}]
+        - any: [{text: payment}, {text: bank_change}, {text: document}, {all: [{text: payroll}, {text: my_details}]}, {fact: sender.exec_title}]
     evidence: "From {sender.address} ({sender.display})"
 
   - id: sender_abused_tld
@@ -177,12 +199,44 @@ rules:
     evidence: "\"{sender.display}\" <{sender.address}>"
 
   - id: brand_display_name_mismatch
-    title: Display name shows a brand the sending domain does not belong to
+    title: The sender's name is a brand or public body its domain does not belong to
     severity: medium
     score: 20
     attack: [T1684.001]
     when: {fact: sender.brand_in_display}
     evidence: "\"{sender.display}\" <{sender.address}> (brand: {sender.brand_in_display})"
+
+  - id: brand_impersonation_link
+    title: It says it is a brand or public body, and neither its domain nor its links are the brand's
+    severity: high
+    score: 22
+    attack: [T1566.002, T1684.001]
+    when: {all: [{fact: sender.brand_in_display}, {fact: sender.brand_link_elsewhere}]}
+    evidence: "{sender.brand_in_display}: from {sender.domain}, link to {sender.brand_link_elsewhere}"
+
+  - id: brand_in_subject_mismatch
+    title: The subject speaks for a brand or public body, and neither the sender nor the links are the brand's
+    severity: medium
+    score: 18
+    attack: [T1566.002, T1684.001]
+    when: {all: [{fact: sender.brand_in_subject}, {not: {fact: esp.mailing_list}}, {not: {fact: thread.has_in_reply_to}}]}
+    evidence: "{sender.brand_in_subject}; from {sender.address}"
+
+  - id: sender_throwaway_host
+    title: Sender on a free hosting name (no company writes from it)
+    severity: medium
+    score: 15
+    attack: [T1583.006]
+    when: {fact: sender.throwaway_host}
+    evidence: "{sender.domain}"
+
+  - id: sender_without_domain
+    title: The From has no valid domain (it cannot be answered)
+    severity: medium
+    score: 12
+    attack: [T1684.001]
+    when: {fact: sender.no_domain}
+    evidence: "\"{sender.display}\" <{sender.address}>"
 
   - id: own_domain_spoofed
     title: From uses one of the organisation's own domains but fails authentication
@@ -210,19 +264,110 @@ rules:
     evidence: "{body.mailto_freemail}"
 
   - id: bec_bank_details_change
-    title: Payment request announcing new bank details (invoice / BEC fraud)
+    title: It announces new bank details for the payments (invoice / BEC fraud)
     severity: high
     score: 35
     attack: [T1566, T1657]
-    when: {all: [{text: bank_change}, {text: payment}]}
+    when: {all: [{text: bank_change}, {not: {text: asks_if_changed}}, {not: {fact: sender.same_org}}, {fact: text.length, lte: 6000}]}
     evidence: "IBAN / account mentioned: {body.ibans}"
+
+  - id: bec_payroll_change
+    title: Asks to pay somebody's salary into another account (payroll diversion)
+    severity: high
+    score: 35
+    attack: [T1566, T1657]
+    when: {all: [{text: payroll}, {text: my_details}, {not: {fact: sender.same_org}}, {fact: text.length, lte: 3000}]}
+    evidence: "From {sender.address}, outside the recipient's domain"
+
+  - id: bec_availability_probe
+    title: Asks if you are there for a task and not to be called (how a false executive starts)
+    severity: high
+    score: 35
+    attack: [T1566, T1656]
+    when: {all: [{text: availability}, {text: no_calls}, {not: {fact: sender.same_org}}, {not: {fact: esp.list_unsubscribe}}, {fact: links.count, lte: 1}, {fact: text.length, lte: 900}]}
+    evidence: "\"{sender.display}\" <{sender.address}>"
+
+  - id: bec_channel_move
+    title: Asks for your phone number or to go on in WhatsApp / Telegram (out of the company's sight)
+    severity: medium
+    score: 25
+    attack: [T1566, T1656]
+    when: {all: [{text: channel_move}, {not: {fact: sender.same_org}}, {not: {fact: esp.list_unsubscribe}}, {fact: text.length, lte: 1500}]}
+    evidence: "\"{sender.display}\" <{sender.address}>"
+
+  - id: advance_fee_fraud
+    title: An inheritance, a donation or millions for somebody it does not know (advance-fee fraud)
+    severity: high
+    score: 30
+    attack: [T1566, T1657]
+    when: {all: [{text: advance_fee}, {text: private_details}, {not: {fact: esp.list_unsubscribe}}, {not: {fact: esp.mailing_list}}, {not: {fact: sender.same_org}}, {fact: text.length, lte: 6000}]}
+    evidence: "From {sender.address}"
+
+  - id: extortion_demand
+    title: Threatens to publish something or says it hacked the computer, and asks for cryptocurrency (extortion)
+    severity: high
+    score: 45
+    attack: [T1566, T1657]
+    when: {all: [{text: extortion}, {text: extortion_threat}, {not: {fact: esp.mailing_list}}, {not: {fact: esp.list_unsubscribe}}, {fact: text.length, lte: 8000}]}
+
+  - id: recipient_company_in_name
+    title: The sender's name carries the recipient's company, but it writes from outside
+    severity: medium
+    score: 22
+    attack: [T1684.001]
+    when: {fact: sender.recipient_org}
+    evidence: "\"{sender.display}\" <{sender.address}> (recipient's company: {sender.recipient_org})"
+
+  - id: it_desk_impersonation
+    title: It calls itself IT, security or human resources, writes from outside, and brings an account problem or a pay document with a link
+    severity: high
+    score: 28
+    attack: [T1566.002, T1684.001]
+    when: {all: [{fact: sender.it_desk}, {any: [{text: credential}, {text: held_mail}, {text: account_block}, {text: pay_document}]}, {fact: links.count, gte: 1}, {not: {fact: sender.known}}, {not: {fact: sender.same_org}}]}
+    evidence: "\"{sender.display}\" <{sender.address}>"
+
+  - id: delivery_or_fine_lure
+    title: A parcel that could not be delivered or an unpaid fine, with a link
+    severity: low
+    score: 8
+    attack: [T1566.002]
+    when: {all: [{text: delivery_or_fine}, {fact: links.count, gte: 1}, {not: {fact: sender.known}}, {not: {fact: sender.same_org}}, {not: {fact: thread.has_in_reply_to}}, {fact: text.length, lte: 3000}]}
+
+  - id: account_problem_lure
+    title: An account, a password or a payment is about to be blocked, with a link to solve it
+    severity: low
+    score: 8
+    attack: [T1566.002]
+    when: {all: [{any: [{text: held_mail}, {text: account_block}]}, {fact: links.count, gte: 1}, {not: {fact: sender.known}}, {not: {fact: sender.same_org}}, {not: {fact: thread.has_in_reply_to}}, {fact: text.length, lte: 6000}]}
+
+  - id: prize_lure
+    title: You have won or been chosen for something, with a link to claim it
+    severity: medium
+    score: 18
+    attack: [T1566.002]
+    when: {all: [{text: prize}, {fact: links.count, gte: 1}, {not: {fact: sender.known}}, {not: {fact: sender.same_org}}, {not: {fact: esp.mailing_list}}, {fact: text.length, lte: 8000}]}
+
+  - id: gambling_crypto_lure
+    title: Casino bonus, free spins, airdrop or wallet lure
+    severity: medium
+    score: 18
+    attack: [T1566.002]
+    when: {all: [{text: gambling_crypto}, {fact: links.count, gte: 1}, {not: {fact: sender.known}}, {not: {fact: sender.same_org}}, {not: {fact: esp.mailing_list}}, {fact: text.length, lte: 8000}]}
+
+  - id: shared_on_public_service
+    title: Something shared by a stranger that opens in a public form or file service
+    severity: medium
+    score: 16
+    attack: [T1566.002, T1583.006]
+    when: {all: [{fact: links.forms}, {text: something_shared}, {not: {fact: sender.known}}, {not: {fact: sender.same_org}}, {not: {fact: thread.has_in_reply_to}}, {not: {fact: esp.known}}, {fact: text.length, lte: 400}]}
+    evidence: "{links.forms}"
 
   - id: bec_urgent_payment
     title: Urgent, confidential payment request
     severity: medium
     score: 20
     attack: [T1657]
-    when: {all: [{text: payment}, {text: urgency}, {any: [{text: confidential}, {fact: sender.exec_title}]}]}
+    when: {all: [{text: payment}, {text: urgency}, {not: {fact: sender.same_org}}, {any: [{text: confidential}, {fact: sender.exec_title}]}]}
     evidence: "{sender.display}"
 
   - id: gift_card_request
@@ -230,7 +375,7 @@ rules:
     severity: high
     score: 30
     attack: [T1657]
-    when: {all: [{text: gift_cards}, {any: [{text: urgency}, {text: confidential}, {fact: sender.exec_title}]}]}
+    when: {all: [{text: gift_cards}, {not: {fact: sender.same_org}}, {any: [{text: urgency}, {text: confidential}, {text: gift_card_codes}, {fact: sender.exec_title}]}]}
 
   - id: callback_phishing
     title: "Callback phishing (TOAD): fake charge / subscription with a phone number to call"
@@ -312,7 +457,7 @@ rules:
     severity: medium
     score: 18
     attack: [T1566.002, T1583.006]
-    when: {all: [{fact: links.hosting}, {any: [{text: credential}, {text: document}, {text: payment}]}]}
+    when: {all: [{fact: links.hosting}, {not: {fact: sender.same_org}}, {any: [{text: credential}, {text: document}, {text: payment}]}]}
     evidence: "{links.hosting}"
 
   - id: link_direct_download
