@@ -1360,6 +1360,11 @@ fieldset.plain { border: 0; margin: 0; padding: 0; min-width: 0; }
 .verdict-item { font-size: 13px; }
 .verdict-head + .formats-title { margin-top: 12px; }
 .story .disclose ul { padding: 0 12px 4px 30px; }
+.draft { border: 1px solid var(--panel-border); border-radius: 6px; padding: 10px 14px; margin: 0 0 12px; background: var(--panel); }
+.draft-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.draft-out { margin-left: auto; }
+.draft-text { max-height: 420px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0; }
+.draft-tried { display: flex; flex-wrap: wrap; gap: 6px; }
 .story { margin: 6px 0 10px; padding-left: 22px; }
 .story > li { margin: 0 0 8px; line-height: 1.5; overflow-wrap: anywhere; }
 .story ul { margin: 4px 0; padding-left: 18px; }

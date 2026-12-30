@@ -45,6 +45,22 @@ confirmed.
 - The indicators are the ones named in the page and the ones you marked, not a list of what to block. The ones marked as a false positive
   do not come out. All of them are in the IOCs tab.
 
+## Rule drafts
+
+**Reports → Rule drafts → Make drafts** turns what the case does into drafts of rules that you finish:
+
+- **Sigma**, with its **CrowdStrike** query (pySigma), for what it would do in the computer: who starts PowerShell and with which switches,
+  a program or script left in a user folder, a Run key, a command pasted in the Run dialog, what a PowerShell script says.
+- **YARA**, for what a file has inside: pages, scripts, macros (once extracted), RTF, PDF, shortcuts and programs.
+
+**They are generic.** Every word of a rule comes from a fixed table of known switches and constructs, with the other usual ways of writing
+each one; nothing is copied from the case. The author is the user who asks for them. The start of the title and the level are in
+**Settings → Rule drafts**.
+
+Under each draft, what it was tried with: whether it finds what the case does or the file, how many everyday command lines and clean files
+of the app's own folder it also finds, and whether it converts to CrowdStrike. Nobody has tried it with the logs of your network: read it
+before you use it. When nothing in the case is generic enough, there is no draft.
+
 ## AI and MCP
 
 The **AI** tab answers questions about a case ("is this phishing? what would the macro do?")

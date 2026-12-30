@@ -1,3 +1,11 @@
+## 1.520.0 — 2026-12-30 (#657)
+
+**From a sample to a rule: Sigma, CrowdStrike and YARA drafts**
+
+- **Reports → Rule drafts** makes drafts of Sigma rules, each with its CrowdStrike query, and of YARA rules from what the case does. The author is your user; the start of the title and the level are in Settings.
+- They are generic: nothing of the case goes into them, no domains, addresses, names or hashes.
+- Each one says what it was tried with (the case itself, everyday commands, clean files) and whether it converts. They are drafts: read them before you use them.
+
 ## 1.519.0 — 2026-12-30 (#656)
 
 **The case on one page, to paste in a ticket**

@@ -260,6 +260,7 @@
         <div class="itabs" id="reports-tabs">
           <button class="itab is-active" type="button" data-rtab="report">Report</button>
           <button class="itab" type="button" data-rtab="one">One page (for a ticket)</button>
+          <button class="itab" type="button" data-rtab="rules">Rule drafts</button>
           <button class="itab" type="button" data-rtab="md">Markdown (raw, for an LLM)</button>
         </div>
         <div id="reports-pane-report">
@@ -267,6 +268,7 @@
           <iframe id="report-frame" class="report-frame" title="Case report"></iframe>
         </div>
         <div id="reports-pane-one" hidden></div>
+        <div id="reports-pane-rules" hidden></div>
         <div id="reports-pane-md" hidden></div>
       </section>
     </div>
@@ -817,6 +819,15 @@
             </div>
             <div id="yara-errors"></div>
             <div id="yara-body"></div>
+          </div>
+          <div class="settings-card" id="set-ruledrafts">
+            <h4 class="settings-card-title">Rule drafts</h4>
+            <p class="hint-line">What the drafts of <b>Reports → Rule drafts</b> carry. The author is whoever asks for them.</p>
+            <div class="settings-grid">
+              <label>Start of the title<input id="rules-prefix" data-admin-only type="text" maxlength="40" placeholder="(none)" spellcheck="false"></label>
+              <label>Level<select id="rules-level" data-admin-only></select></label>
+            </div>
+            <span id="rules-msg" class="status"></span>
           </div>
           <div class="settings-card" id="set-exceptions">
             <h4 class="settings-card-title">Exceptions</h4>

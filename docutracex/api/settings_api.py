@@ -44,6 +44,21 @@ def tls_bundle() -> Response:
                     headers={"Content-Disposition": 'attachment; filename="docutracex-bundle.pem"'})
 
 
+@router.get("/rules")
+async def get_rule_settings() -> dict:
+    from ..ruledraft import LEVELS
+    return {**appsettings.rule_settings(), "levels": list(LEVELS)}
+
+
+@router.put("/rules")
+async def put_rule_settings(payload: dict = Body(...)) -> dict:
+    try:
+        appsettings.set_rule_settings(payload.get("prefix"), payload.get("level"))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return await get_rule_settings()
+
+
 @router.get("/analysis")
 async def get_analysis() -> dict:
     from .. import isolation

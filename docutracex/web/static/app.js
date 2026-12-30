@@ -5566,14 +5566,83 @@ function setupReportTabs(analysisId) {
     b.onclick = () => {
       box.querySelectorAll("[data-rtab]").forEach((x) => x.classList.toggle("is-active", x === b));
       const tab = b.getAttribute("data-rtab");
-      ["report", "one", "md"].forEach((t) => { document.getElementById(`reports-pane-${t}`).hidden = t !== tab; });
+      ["report", "one", "rules", "md"].forEach((t) => { document.getElementById(`reports-pane-${t}`).hidden = t !== tab; });
       if (tab === "md") loadMdReport(analysisId);
       if (tab === "one") loadOnePage(analysisId);
+      if (tab === "rules") loadRuleDrafts(analysisId);
     };
   });
   if (!document.getElementById("reports-pane-md").hidden) loadMdReport(analysisId);
   if (!document.getElementById("reports-pane-one").hidden) loadOnePage(analysisId);
+  if (!document.getElementById("reports-pane-rules").hidden) loadRuleDrafts(analysisId);
 }
+
+// Drafts of rules from the case (docutracex/ruledraft.py): made when asked for, tried, and not kept
+let _drafts = { id: null, data: null };
+function loadRuleDrafts(analysisId) {
+  const box = document.getElementById("reports-pane-rules");
+  if (!analysisId) { box.innerHTML = '<p class="hint-line">Select a case in Overview first.</p>'; return; }
+  if (_drafts.id !== analysisId) _drafts = { id: analysisId, data: null };
+  box.innerHTML = `<div class="comp-actions"><button class="btn btn-primary btn-sm" type="button" data-drafts-make>${_drafts.data ? "Make them again" : "Make drafts"}</button>
+      <span class="hint-line" data-drafts-say role="status">Sigma, with its CrowdStrike query, and YARA. They carry what the case does, never its addresses, names or hashes. The start of the title and the level are in
+      <a href="#" data-goto-settings="set-ruledrafts">Settings</a>.</span></div><div class="drafts">${_drafts.data ? draftCards(_drafts.data) : ""}</div>`;
+  box.querySelector("[data-drafts-make]").addEventListener("click", async (ev) => {
+    const b = ev.currentTarget, say = box.querySelector("[data-drafts-say]");
+    b.disabled = true; say.textContent = "Making and trying them…";
+    try {
+      const r = await fetch(`/api/cases/${encodeURIComponent(analysisId)}/ruledrafts`, { method: "POST" });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || r.statusText);
+      if (_drafts.id !== analysisId) return;
+      _drafts.data = d;
+      loadRuleDrafts(analysisId);
+    } catch (e) { say.textContent = `They could not be made: ${e.message || e}`; b.disabled = false; }
+  });
+}
+function draftCards(d) {
+  const e = (x) => escapeHtml(String(x ?? ""));
+  if (!d.drafts.length) return '<p class="hint-line">Nothing in this case is generic enough for a rule that would find others like it.</p>';
+  const badge = (cls, text, title) => `<span class="badge badge-${cls}"${title ? ` title="${e(title)}"` : ""}>${e(text)}</span>`;
+  const tried = (x) => {
+    if (x.error) return badge("bad", "does not work", x.error);
+    if (x.kind === "yara") {
+      return [x.matches === true ? badge("ok", "finds the file") : x.matches === false ? badge("bad", "does not find the file") : "",
+        x.clean ? badge(x.clean_hits ? "warn" : "ok", `${x.clean_hits} of ${x.clean} clean files`, `Clean files of this kind in the app's own folder.${x.clean_hits ? ` Among them: ${(x.clean_names || []).join(", ")}` : ""}`)
+          : x.clean === 0 ? badge("muted", "no clean files to try", "The app's own folder has no files of this kind") : ""].join(" ");
+    }
+    return [x.case === true ? badge("ok", "finds what the case does") : badge("muted", "not tried with the case"),
+      x.everyday === null || x.everyday === undefined ? "" : badge(x.everyday ? "warn" : "ok", `${x.everyday} of ${d.everyday} everyday commands`, "Command lines that anybody can see any day"),
+      x.cql ? badge("ok", "converts to CrowdStrike") : x.cql_error ? badge("warn", "no CrowdStrike query", x.cql_error) : ""].join(" ");
+  };
+  return `${d.problem ? `<p class="bad-text">${e(d.problem)}</p>` : ""}<p class="hint-line">${d.drafts.length} draft${d.drafts.length === 1 ? "" : "s"}, by ${e(d.options.author)}. Nobody has tried them with real logs: read them before you use them.</p>`
+    + d.drafts.map((x, n) => `<section class="draft" data-draft="${n}">
+      <div class="draft-head"><b>${e(x.title)}</b> ${x.kind === "yara" ? badge("muted", "YARA") : `<span class="seg"><button type="button" class="btn btn-ghost btn-sm is-on" data-draft-show="rule">Sigma</button>${x.cql ? '<button type="button" class="btn btn-ghost btn-sm" data-draft-show="cql">CrowdStrike</button>' : ""}</span>`}
+        <span class="draft-out"><button type="button" class="btn btn-ghost btn-sm" data-draft-copy>Copy</button> <button type="button" class="btn btn-ghost btn-sm" data-draft-save>Download</button></span></div>
+      <div class="hint-line">From ${e(x.from)}.${x.about ? ` ${e(x.about)}` : ""}</div>
+      <pre class="code-block draft-text">${e(x.rule)}</pre>
+      <div class="draft-tried">${tried(x)}${x.cql_error ? `<div class="hint-line">${e(x.cql_error)}</div>` : ""}${x.error ? `<div class="bad-text">${e(x.error)}</div>` : ""}</div></section>`).join("");
+}
+document.addEventListener("click", async (ev) => {
+  const b = ev.target.closest && ev.target.closest("[data-draft-show], [data-draft-copy], [data-draft-save]");
+  const card = b && b.closest("[data-draft]"), x = card && _drafts.data && _drafts.data.drafts[Number(card.dataset.draft)];
+  if (!x) return;
+  if (b.dataset.draftShow) {
+    card.querySelectorAll("[data-draft-show]").forEach((o) => o.classList.toggle("is-on", o === b));
+    card.querySelector(".draft-text").textContent = x[b.dataset.draftShow];
+    return;
+  }
+  const cql = card.querySelector('[data-draft-show="cql"].is-on'), text = cql ? x.cql : x.rule;
+  if ("draftCopy" in b.dataset) {
+    try { await navigator.clipboard.writeText(text); b.textContent = "Copied ✓"; } catch (_) { b.textContent = "Could not copy"; }
+    setTimeout(() => { b.textContent = "Copy"; }, 1500);
+    return;
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+  a.download = `${x.title.replace(/[^\w]+/g, "_").replace(/^_|_$/g, "").toLowerCase()}.${x.kind === "yara" ? "yar" : cql ? "cql.txt" : "yml"}`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+});
 
 // The case on one page (docutracex/onepage.py): to paste in a ticket with its format, or as Markdown, or to print
 function loadOnePage(analysisId) {
@@ -7444,8 +7513,23 @@ document.getElementById("emu-on")?.addEventListener("change", async (e) => {
   else { msg.className = "status bad-text"; msg.textContent = j.detail || r.statusText; }
 });
 
+async function saveRuleSettings() {
+  const msg = document.getElementById("rules-msg");
+  const r = await fetch("/api/settings/rules", { method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ prefix: document.getElementById("rules-prefix").value, level: document.getElementById("rules-level").value }) });
+  const j = await r.json().catch(() => ({}));
+  msg.className = "status" + (r.ok ? "" : " bad-text");
+  msg.textContent = r.ok ? "Saved: the next drafts carry it." : j.detail || r.statusText;
+}
+["rules-prefix", "rules-level"].forEach((id) => document.getElementById(id)?.addEventListener("change", saveRuleSettings));
+
 async function loadIsolation() {
   try { const d = await (await fetch("/api/settings/analysis")).json(); showIsolation(d); showEmulation(d); } catch (_) { /* optional */ }
+  try {
+    const d = await (await fetch("/api/settings/rules")).json(), level = document.getElementById("rules-level");
+    document.getElementById("rules-prefix").value = d.prefix;
+    level.innerHTML = d.levels.map((x) => `<option${x === d.level ? " selected" : ""}>${escapeHtml(x)}</option>`).join("");
+  } catch (_) { /* optional */ }
 }
 
 document.getElementById("iso-mode")?.addEventListener("change", async (e) => {
