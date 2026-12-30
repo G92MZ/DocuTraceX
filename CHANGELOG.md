@@ -1,3 +1,9 @@
+## 1.511.1 — 2026-12-29 (#648)
+
+**Bumblebee: arrays with a zero near their start are read whole**
+
+- The first values of an array of numbers were lost when one of them was zero, and with them the start of what was hidden in it.
+
 ## 1.511.0 — 2026-12-29 (#647)
 
 **Programs packed with WinUpack are opened without running them**
