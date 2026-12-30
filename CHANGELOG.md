@@ -3,7 +3,7 @@
 **.NET loaders opened to the program they carry**
 
 - The crypters in front of **Formbook, DarkCloud or Agent Tesla** that hide the program in dozens of small pictures are opened to the end: the final program is in Nested, and its configuration in C2 if there is a reader for it.
-- **Formbook / XLoader** is recognised once it is out of its loader. Its servers are not read yet: it decrypts them while it runs.
+- **Formbook / XLoader** is recognised once it is out of its loader. Its servers are not read yet: it decrypts them while it runs. **Umbral Stealer** is read: Discord webhook, version and mutex.
 - A new finding says **how the crypter was set up**: Run key, file name, whether it looks for a virtual machine and how long it waits.
 - Programs behind **.NET Reactor with NecroBit** get their methods back, so they can be decompiled; and the trial version of Reactor, which refuses to run after 14 days, is read too.
 

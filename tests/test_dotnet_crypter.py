@@ -128,3 +128,10 @@ def test_formbook_is_recognised_by_its_shape() -> None:
     got = modern.formbook(d)
     assert got and got["family"] == "Formbook / XLoader" and not got["c2"]
     assert modern.formbook(b"MZ" + d[2:3] + b"\0" + d[4:]) is None and modern.formbook(d[:0x300]) is None
+
+
+def test_umbral_settings() -> None:
+    from docutracex.c2 import stealers
+    got = stealers.extract_all(ms.umbral_exe())
+    assert [r["family"] for r in got] == ["Umbral Stealer"] and got[0]["fields"]["version"] == "v1.3"
+    assert got[0]["c2"][0].startswith("https://discord.com/api/webhooks/000000000000000187/") and got[0]["fields"]["mutex"]

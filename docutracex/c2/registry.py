@@ -99,8 +99,8 @@ EXTRACTORS: dict[str, dict[str, Any]] = {
     },
     "stealers": {
         "name": "AgentTesla-style stealers, Raccoon / StealC / Vidar, macOS stealers", "families": ["AgentTesla",
-                     "Discord-webhook grabbers", "Raccoon Stealer v2", "StealC", "Vidar", "Atomic Stealer (AMOS)", "MacSync Stealer"],
-        "version": "1.3", "formats": [".NET assembly", "PE", "AppleScript", "Mach-O", "memory dump"], "engines": ["strings"], "dependencies": [],
+                     "Umbral Stealer", "Discord-webhook grabbers", "Raccoon Stealer v2", "StealC", "Vidar", "Atomic Stealer (AMOS)", "MacSync Stealer"],
+        "version": "1.4", "formats": [".NET assembly", "PE", "AppleScript", "Mach-O", "memory dump"], "engines": ["strings"], "dependencies": [],
         "fields": ["SMTP / FTP / Telegram / Discord webhook exfiltration", "accounts"], "output": "exfiltration channel",
         "limits": "builds that encrypt their strings need the .NET string decryption or a memory dump",
     },

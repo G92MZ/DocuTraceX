@@ -456,6 +456,18 @@ FAMILIES: list[dict[str, Any]] = [
                   "builds, the C++ ones of Atomic with x86-64 code are read; a later one that hides its script otherwise is not.",
     },
     {
+        "id": "umbral",
+        "name": "Umbral Stealer",
+        "match": ("Umbral Stealer",),
+        "what": "Open-source .NET stealer with a builder: browser passwords and cookies, Discord tokens, wallets, Minecraft and Roblox "
+                "sessions, a picture of the webcam. It blocks the sites of antivirus makers in the hosts file.",
+        "arrives": "Cheats, cracks and mods shared in Discord and YouTube; also renamed in feeds as other families.",
+        "reads": ["the Discord webhook, the version and the mutex"],
+        "next": "Report the webhook to Discord so that it is deleted; close the sessions and change the passwords of that computer; check "
+                "its hosts file and the Defender exclusions.",
+        "limits": "A build whose settings are encrypted another way is not read.",
+    },
+    {
         "id": "discord",
         "name": "Discord-webhook grabbers",
         "match": ("Discord-webhook stealer", "Discord webhook"),

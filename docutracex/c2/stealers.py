@@ -752,6 +752,46 @@ def discord_webhook(data: bytes) -> dict[str, Any] | None:
             "note": "the exfiltration channel is Discord itself: block / report the webhook URL, not the domain"}
 
 
+def umbral(data: bytes, strings: list[str]) -> dict[str, Any] | None:
+    """Umbral Stealer (.NET, public builder): its settings are base64 of AES-GCM, with the key and the nonce in base64 too, one after
+    the other among the strings of the same class."""
+    import base64
+    import binascii
+
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    def raw(s: str) -> bytes:
+        try:
+            return base64.b64decode(s, validate=True) if 16 <= len(s) <= 1200 and not len(s) % 4 else b""
+        except (binascii.Error, ValueError):
+            return b""
+
+    blobs = [raw(s) for s in strings]
+    for i in range(len(blobs) - 2):
+        if len(blobs[i]) != 32 or len(blobs[i + 1]) != 12:
+            continue
+        values = []
+        for b in blobs[i + 2:i + 12]:
+            try:
+                values.append(AESGCM(blobs[i]).decrypt(blobs[i + 1], b, None).decode("utf-8") if len(b) > 16 else "")
+            except (InvalidTag, UnicodeDecodeError):
+                break
+        hook = next((v for v in values if _WEBHOOK.fullmatch(v.encode())), "")
+        if not hook:
+            continue
+        version = next((v for v in values if re.fullmatch(r"v\d+(?:\.\d+)+", v)), "")
+        mutex = next((v for v in values if re.fullmatch(r"[A-Za-z0-9]{16,40}", v)), "")
+        known = any("Umbral" in s for s in strings) or b"Umbral" in data
+        return {"family": "Umbral Stealer" if known else "Discord-webhook stealer", "kind": "stealer",
+                "method": "settings under AES-256-GCM, key and nonce among the strings of the program", "confidence": "high",
+                "summary": {"Channel": ["Discord webhook"], "Webhook": [hook], **({"Version": version} if version else {}),
+                            **({"Mutex": mutex} if mutex else {})},
+                "c2": [hook], "fields": {"webhook 1": hook, "version": version, "mutex": mutex},
+                "note": "the exfiltration channel is Discord itself: block / report the webhook URL, not the domain"}
+    return None
+
+
 def extract_all(data: bytes) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     if data[:2] != b"MZ":
@@ -761,7 +801,7 @@ def extract_all(data: bytes) -> list[dict[str, Any]]:
             return [mac]
     if data[:2] == b"MZ" and b"BSJB" in data:
         strings = user_strings(data)
-        found = [r for fn in (redline, snake) for r in [fn(data, strings) if strings else None] if r]
+        found = [r for fn in (redline, snake, umbral) for r in [fn(data, strings) if strings else None] if r]
         # a decrypted configuration wins over another family's traces
         best = next((r for r in found if r.get("kind") != "indicators"), found[0] if found else None)
         if best:
