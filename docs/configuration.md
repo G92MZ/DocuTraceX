@@ -125,6 +125,17 @@ case is compared with them ([look-alike domains](file-types/email.md)).
   their country and group variants. There is no limit; thousands stay fast.
 - **Brands** — names to protect besides the built-in ones (Microsoft, DocuSign, banks, couriers…):
   your trade names, product names, the names of key suppliers.
+- **Trusted senders** — suppliers and clients that write to you, one per line: a domain (`supplier.example`, its
+  subdomains included) or a whole address (`jane@client.example`). With them, their ordinary mail (an invoice, a link to
+  their own site) can be *clean* instead of *inconclusive*.
+    - They count **only when the message is authenticated**: DMARC passed, or DKIM did with a signature of their own domain.
+      If it did not, the verdict says that somebody is using a name of your list.
+    - They **silence nothing**: a change of bank details, a dangerous attachment, a look-alike or any other signal weighs the
+      same. The account of a real supplier can be stolen, so these still leave it *inconclusive*: a bank account or a salary in the
+      text (an invoice with its IBAN written in the message too), gift cards or crypto coins, a request to keep it quiet or not
+      to call, a link to another site, a request for data with no link.
+    - Free webmail (`gmail.com`), shared hosting (`onmicrosoft.com`) and endings (`co.uk`) are not taken as a whole: write the
+      whole address or name.
 - **Look-alike distance**: how many edits count as a look-alike, by name length (defaults: up to 5
   letters → 1 edit, up to 9 → 2, longer → 3; names under 4 letters are not compared). Raise it to
   catch more, lower it if short names produce noise.

@@ -15,7 +15,7 @@ to a non-loopback address it serves HTTPS with the web app's certificate (``cert
 clients can reach it by IP or host name.
 
 It reads the same ``cases/`` folder as the web app (``DOCUTRACEX_CASES_DIR``
-overrides it). Tools (see ``ai_tools``): list_cases, get_case_overview, case_summary,
+overrides it). Tools (see ``ai_tools``): list_cases, get_case_overview, get_email_triage, case_summary,
 get_findings, get_iocs, get_module, get_reputation, get_network_checks, search_case,
 list_code_objects, list_functions, get_function, get_program_source, get_decrypted, get_nested_tree, get_ml,
 query_registry, list_modules, get_c2, get_c2_raw, get_yara, list_yara_rules, get_dynamic, get_code_overview,
@@ -41,7 +41,8 @@ NAME = "docutracex"
 INSTRUCTIONS = (
     "Read-only access to DocuTraceX forensic cases (documents, e-mail, scripts, installers, binaries, registry "
     "hives). Start with list_cases, then get_case_overview: the essentials of every analysis, what has not been run "
-    "and the tool for each part. Go deeper with case_summary, get_findings and get_iocs; list_modules says what else "
+    "and the tool for each part. For an email, get_email_triage says in one small answer its verdict, why, its indicators and "
+    "whether it can be closed. Go deeper with case_summary, get_findings and get_iocs; list_modules says what else "
     "the case has and search_case looks for a text in all of it.\n"
     "- Raw results: get_module (child= for one Nested child's own); get_nested_tree for the chain of stages; "
     "get_decrypted for what was decrypted statically.\n"
@@ -98,6 +99,13 @@ def build_server():
         reputation, network checks, YARA, ML, registry — plus what has not been run, what failed and which tool gives
         each part whole. Lists say how many they leave out (…_not_shown)."""
         return call(ai_tools.get_case_overview, case_id)
+
+    @server.tool()
+    def get_email_triage(case_id: str) -> dict:
+        """An email case in one small answer, made to be acted on: verdict with what raised and lowered it, doubts, sender
+        and authentication, indicators with their role (link, reply_to, sender, other) without the recipient's own, attachments,
+        and can_close: true only when nothing is left open; why_not lists what is. Never close one with can_close false."""
+        return call(ai_tools.get_email_triage, case_id)
 
     @server.tool()
     def case_summary(case_id: str) -> dict:

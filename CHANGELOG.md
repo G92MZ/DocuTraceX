@@ -1,4 +1,4 @@
-## 1.536.0 — 2026-12-30 (#672)
+## 1.538.0 — 2026-12-31 (#672)
 
 **.NET loaders opened to the program they carry**
 
@@ -7,7 +7,7 @@
 - A new finding says **how the crypter was set up**: Run key, file name, whether it looks for a virtual machine and how long it waits.
 - Programs behind **.NET Reactor with NecroBit** get their methods back, so they can be decompiled; and the trial version of Reactor, which refuses to run after 14 days, is read too.
 
-## 1.532.0 — 2026-12-30 (#669)
+## 1.537.0 — 2026-12-31 (#669)
 
 **JavaScript written today is followed to the end**
 
@@ -15,6 +15,31 @@
 - What a script hides with **AES-GCM, scrypt, PBKDF2 or the browser's own crypto** is decrypted, and so is what JScript and VBScript open with **.NET classes** (`RijndaelManaged`, `MemoryStream`).
 - Code left for later is followed too: `onload`, a click, a message to an extension.
 - Fewer false warnings: ordinary modern scripts no longer get "a call that could not be resolved".
+
+## 1.536.0 — 2026-12-30 (#671)
+
+**An email in one small answer, ready to automate**
+
+- New `get_email_triage` in the MCP server and `/api/cases/<id>/triage` in the web app: the verdict with its reasons, the sender and its authentication, the indicators with the part each one plays, the attachments, and whether the message can be closed without anybody looking at it.
+- `can_close` is true only when nothing is left open; `why_not` says what is.
+- An email that brings another one inside, as when a colleague forwards you a phishing, is no longer clean: the verdict was of the message outside. Take the original out and analyse it.
+- Analyse again the emails from before 1.530.0 if you want to close them this way.
+
+## 1.535.0 — 2026-12-30 (#670)
+
+**Trusted senders: fewer inconclusive emails from suppliers and clients**
+
+- **Settings → Your organisation → Trusted senders**: write the domains or addresses of the suppliers and clients you know. Their ordinary mail (an invoice, a link to their own site) can now be clean.
+- They count only when the message is authenticated (DMARC, or DKIM of their own domain). If it is not, the verdict says that somebody is using a name of your list.
+- The list hides nothing: every signal weighs the same, and a bank account, a salary, gift cards, a request to keep it quiet or a link to another site still leaves the message inconclusive.
+
+## 1.534.0 — 2026-12-30 (#668)
+
+**Phone scams: a false charge and a number to call**
+
+- A phone number at the end of a sentence ("call 900 000 000.") is now read, so these scams no longer slip through.
+- An ordinary renewal or invoice that gives a help line is no longer taken for one: the charge has to be already made and the call be the way to stop it, or the message be about a product these scams always use.
+- A real payment or signature service (PayPal, DocuSign…) that carries a note with a false charge and a phone number is flagged too.
 
 ## 1.531.0 — 2026-12-30 (#667)
 

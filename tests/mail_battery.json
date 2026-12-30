@@ -78,7 +78,14 @@
   "third batch/correo cuota": "inconclusive",
   "third batch/firma": "inconclusive",
   "third batch/factura enlace": "inconclusive",
-  "third batch/premio 2": "inconclusive"
+  "third batch/premio 2": "inconclusive",
+  "call/subscription charged (en)": "suspicious",
+  "call/subscription charged (es)": "suspicious",
+  "call/purchase of bitcoin (en)": "suspicious",
+  "call/antivirus renewed (de)": "suspicious",
+  "call/plan active, questions by phone (en)": "suspicious",
+  "call/from a webmail address (en)": "phishing",
+  "call/note inside a real payment service (en)": "suspicious"
  },
  "ordinary": {
   "invoice (es)": "inconclusive",
@@ -143,6 +150,14 @@
   "third batch/notaria": "inconclusive",
   "third batch/directivo cliente": "clean",
   "third batch/saas renovacion": "inconclusive",
-  "third batch/asociacion": "inconclusive"
+  "third batch/asociacion": "inconclusive",
+  "call/renewal in January (es)": "inconclusive",
+  "call/invoice with a help line (es)": "inconclusive",
+  "call/shop order (en)": "inconclusive",
+  "call/order summary (en)": "inconclusive",
+  "call/appointment (es)": "inconclusive",
+  "call/bank security notice (es)": "inconclusive",
+  "call/subscription cancelled (en)": "clean",
+  "call/real invoice by a payment service (en)": "inconclusive"
  }
 }

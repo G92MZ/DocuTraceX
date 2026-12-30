@@ -115,7 +115,8 @@ localize meister mercury monster obsidian overdrive panther particle peacock per
 tangerine teamwork teleport travelers universe vitality voyager whimsical
 """.split())
 # letters of other alphabets that read as Latin ones
-_LOOKS = str.maketrans("аеорсухіјѕԁһӏпкмтвнАВЕКМНОРСТХІЅοαικρτυνΑΒΕΖΗΙΚΜΝΟΡΤΥΧ", "aeopcyxijsdhlnkmtbhabekmhopctxisoaikptuvabezhikmnoptyx")
+_LOOKS = str.maketrans(  # Cyrillic, Greek, Cherokee
+    "аеорсухіјѕԁһӏпкмтвнАВЕКМНОРСТХІЅοαικρτυνΑΒΕΖΗΙΚΜΝΟΡΤΥΧᎪᏴᏟᎬᎻᏦᏞᎷᏢᏚᎢᏙᎳᏃᎫᎠᎡᏀ", "aeopcyxijsdhlnkmtbhabekmhopctxisoaikptuvabezhikmnoptyxabcehklmpstvwzjdrg")
 
 
 def plain(text: str) -> str:
