@@ -810,8 +810,15 @@ mark.find-hit.current { background: #e8c95a; color: #0b0e12; }
 @media (max-width: 900px) { .hex-main { grid-template-columns: 1fr; } .hex-grid { font-size: 11px; } }
 
 /* Findings grouped by source (same look as the IOC groups) */
+.fg-source { max-width: 360px; }
 .fgroup-sev { display: inline-flex; gap: 4px; flex-wrap: wrap; margin-left: 8px; vertical-align: middle; }
 .fgroup-marks { float: right; margin-top: 2px; }
+.fgroup-line > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.fgroup-line > summary .badge { min-width: 70px; text-align: center; }
+.fgroup-line .fgroup-files, .fgroup-line .fgroup-n { font-size: 13px; color: var(--text-dim); }
+.fgroup-line .fgroup-files { overflow-wrap: anywhere; }
+.fgroup-line .fgroup-marks { float: none; margin: 0 0 0 auto; }
+.fgroup-line .fgroup-n { white-space: nowrap; }
 
 /* Hex: colour legend */
 .hex-legend { margin: 4px 0 2px; font-size: 12px; }

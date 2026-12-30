@@ -76,7 +76,7 @@ really is, what it would do, what it carries inside, and where it would connect.
 
 | | |
 |---|---|
-| **Findings** | every analyser's findings with their evidence, grouped by source, by file or as a list, with your marks (TP / FP / Suspicious / Informational) and comments, preserved across re-analysis |
+| **Findings** | every analyser's findings with their evidence, one line for each thing the file does (or by source, by file or as a list), with your marks (TP / FP / Suspicious / Informational) and comments, preserved across re-analysis |
 | **IOCs** | URLs, domains, IPs, emails, paths, registry keys, commands and hashes, filtered for noise, each with where it came from |
 | **Nested** | everything inside the file — attachments, archive entries, embedded objects, unpacked binaries, decrypted stages — analysed in turn, many levels deep |
 | **YARA · ML · C2 · Hex** | your rules on every object, a machine-learning second opinion, implant configurations, and a hex viewer that jumps to any offset |

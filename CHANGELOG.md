@@ -1,3 +1,10 @@
+## 1.517.0 — 2026-12-30 (#654)
+
+**Findings in a few lines: what the file does**
+
+- The Findings tab now opens **By behaviour**: one line for each thing the file does ("Downloads or runs programs or commands", "The sender is not who it says"…), with its files and, when you open it, the rules that saw it. The sample e-mail goes from 95 rows to 11 lines.
+- No finding is hidden or changed, your marks stay, and it works in the cases you already have. *By source*, *By file* and *List* are still there.
+
 ## 1.516.0 — 2026-12-30 (#653)
 
 **Decryption routines, run alone on an emulated CPU (off by default)**

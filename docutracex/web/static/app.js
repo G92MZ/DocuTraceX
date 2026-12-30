@@ -1002,8 +1002,8 @@ function findingRowsHtml(findings, ids) {
 }
 
 const FINDING_HEADERS = ["Severity", "Source", "Rule", "Detail", "Location", "Mark"];
-// Findings always open grouped by source; "By file" / "List" last until the page reloads.
-let _findingsView = "source";
+// Findings always open grouped by what they say the file does; the other views last until the page reloads.
+let _findingsView = "behaviour";
 try { localStorage.removeItem("dtx.findingsView"); } catch (e) { /* old saved choice, no longer used */ }
 
 // ctx: { filename, kind, tree } — the case file and its nested tree, so the
@@ -1013,11 +1013,12 @@ function paneFindings(findings, ids, ctx) {
   ids = ids || (_compState.sections || []).map((s) => s.id);
   ctx = ctx || {};
   const toggle = `<div class="findings-toolbar">
-      <span class="seg"><button type="button" class="btn btn-ghost btn-sm${_findingsView === "source" ? " is-on" : ""}" data-fview="source">By source</button><button type="button" class="btn btn-ghost btn-sm${_findingsView === "tree" ? " is-on" : ""}" data-fview="tree">By file</button><button type="button" class="btn btn-ghost btn-sm${_findingsView === "list" ? " is-on" : ""}" data-fview="list">List</button></span>
+      <span class="seg"><button type="button" class="btn btn-ghost btn-sm${_findingsView === "behaviour" ? " is-on" : ""}" data-fview="behaviour" title="One line for each thing the file does, with the rules that saw it inside">By behaviour</button><button type="button" class="btn btn-ghost btn-sm${_findingsView === "source" ? " is-on" : ""}" data-fview="source">By source</button><button type="button" class="btn btn-ghost btn-sm${_findingsView === "tree" ? " is-on" : ""}" data-fview="tree">By file</button><button type="button" class="btn btn-ghost btn-sm${_findingsView === "list" ? " is-on" : ""}" data-fview="list">List</button></span>
       ${_findingsView === "tree" ? `<button class="btn btn-ghost btn-sm" type="button" data-details-open="details.ftree-findings" data-within=".subpane">Expand all</button>
       <button class="btn btn-ghost btn-sm" type="button" data-details-close="details.ftree-findings" data-within=".subpane">Collapse all</button>` : ""}
     </div>`;
-  if (_findingsView === "source") return toggle + paneFindingsBySource(findings, ids);
+  if (_findingsView === "behaviour") return toggle + paneFindingsGrouped(findings, ids, behaviourGroups(findings, ctx.behaviours));
+  if (_findingsView === "source") return toggle + paneFindingsGrouped(findings, ids, sourceGroups(findings));
   if (_findingsView !== "tree" || !(ctx.tree || []).length) {
     return toggle + table(FINDING_HEADERS, findingRowsHtml(findings, ids), "findings-table");
   }
@@ -1077,13 +1078,39 @@ const MARK_SHORT = { true_positive: "TP", false_positive: "FP", suspicious: "sus
                      informational: "info", unreviewed: "unreviewed" };
 const _fgClosed = (() => { try { return new Set(JSON.parse(localStorage.getItem("dtx.findingGroupsClosed") || "[]")); } catch (e) { return new Set(); } })();
 
-function paneFindingsBySource(findings, ids) {
+function groupFindings(findings, key) {
   const by = {};
-  findings.forEach((f) => { const k = f.source || "other"; (by[k] = by[k] || []).push(f); });
+  findings.forEach((f) => { const k = key(f); (by[k] = by[k] || []).push(f); });
+  return by;
+}
+
+function sourceGroups(findings) {
+  const by = groupFindings(findings, (f) => f.source || "other");
   const worstRank = (fs) => Math.min(...fs.map((f) => SEV_RANK[f.severity] ?? 4));
   const keys = Object.keys(by).sort((a, b) => worstRank(by[a]) - worstRank(by[b]) || by[b].length - by[a].length
                                               || a.localeCompare(b));
-  const label = (k) => FINDING_SOURCE_LABEL[k] || k;
+  return { by, keys, label: (k) => FINDING_SOURCE_LABEL[k] || k, what: "source" };
+}
+
+// One line for each thing the file does (docutracex/behaviours.py says which and in what order).
+const _fbOpen = new Set();        // the ones left open, until the page reloads
+
+function behaviourGroups(findings, titles) {
+  const by = groupFindings(findings, (f) => f.behaviour || "other");
+  const name = Object.fromEntries((titles || []).map((t) => [t.id, t.title]));
+  const keys = [...(titles || []).map((t) => t.id).filter((k) => by[k]), ...Object.keys(by).filter((k) => !name[k])];
+  return { by, keys, label: (k) => name[k] || "Other signs", what: "behaviour" };
+}
+
+// The files a group speaks of: the first level inside the case file (an attachment, an entry of the archive)
+function findingFiles(fs) {
+  const names = [...new Set(fs.map((f) => String(f.location || "")).filter((l) => l.startsWith("nested:"))
+    .map((l) => l.slice(7).split(" › ")[0]).filter(Boolean))];
+  return names.slice(0, 3).join(", ") + (names.length > 3 ? ` +${names.length - 3}` : "");
+}
+
+function paneFindingsGrouped(findings, ids, { by, keys, label, what }) {
+  const lines = what === "behaviour";
   const sevChips = (fs) => ["high", "medium", "low", "info"].map((sv) => {
     const n = fs.filter((f) => f.severity === sv && !f.silenced).length;
     return n ? `<span class="badge badge-${SEV_CLASS[sv] || "muted"}">${n} ${sv}</span>` : "";
@@ -1094,21 +1121,31 @@ function paneFindingsBySource(findings, ids) {
     return Object.entries(c).sort((a, b) => (a[0] === "unreviewed") - (b[0] === "unreviewed") || b[1] - a[1])
       .map(([m, n]) => `${n} ${MARK_SHORT[m] || m}`).join(" · ");
   };
-  const opts = `<option value="">All sources (${findings.length})</option>` +
+  const opts = `<option value="">All ${what}s (${findings.length})</option>` +
     keys.map((k) => `<option value="${escapeHtml(k)}">${escapeHtml(label(k))} (${by[k].length})</option>`).join("");
   const chips = keys.map((k) =>
     `<button type="button" class="ioc-chip" data-fg-chip="${escapeHtml(k)}">${escapeHtml(label(k))} <b data-fg-count="${escapeHtml(k)}">${by[k].length}</b></button>`).join("");
   const groups = keys.map((k) => {
     const fs = by[k].slice().sort((a, b) => (SEV_RANK[a.severity] ?? 4) - (SEV_RANK[b.severity] ?? 4));
+    if (lines) {
+      const loud = fs.filter((f) => !f.silenced), worst = loud.length ? loud[0].severity : "info";
+      return `<details class="ioc-group fgroup fgroup-line" data-fg-group="${escapeHtml(k)}"${_fbOpen.has(k) ? " open" : ""}>
+        <summary><span class="badge badge-${SEV_CLASS[worst] || "muted"}">${escapeHtml(worst)}</span> <b>${escapeHtml(label(k))}</b>
+          <span class="muted fgroup-files">${escapeHtml(findingFiles(fs))}</span>
+          <span class="hint-line fgroup-marks">${escapeHtml(markLine(fs.filter((f) => f.mark && f.mark.state !== "unreviewed")))}</span>
+          <span class="muted fgroup-n"><span data-fg-gcount="${escapeHtml(k)}">${fs.length}</span> ${fs.length === 1 ? "finding" : "findings"}</span></summary>
+        ${table(FINDING_HEADERS, findingRowsHtml(fs, ids), "findings-table")}
+      </details>`;
+    }
     return `<details class="ioc-group fgroup" data-fg-group="${escapeHtml(k)}"${_fgClosed.has(k) ? "" : " open"}>
       <summary><b>${escapeHtml(label(k))}</b> <span class="muted">· <span data-fg-gcount="${escapeHtml(k)}">${fs.length}</span></span>
         <span class="fgroup-sev">${sevChips(fs)}</span> <span class="hint-line fgroup-marks">${escapeHtml(markLine(fs))}</span></summary>
       ${table(FINDING_HEADERS, findingRowsHtml(fs, ids), "findings-table")}
     </details>`;
   }).join("");
-  return `<div class="fg-pane">
+  return `<div class="fg-pane" data-fg-what="${what}">
     <div class="ioc-toolbar">
-      <select class="fg-source" aria-label="Show one source">${opts}</select>
+      <select class="fg-source" aria-label="Show one ${what}">${opts}</select>
       <input class="fg-q" type="search" placeholder="filter findings…" aria-label="Filter findings">
       <select class="fg-sev" aria-label="Minimum severity"><option value="">any severity</option>
         <option value="0">high</option><option value="1">medium or higher</option><option value="2">low or higher</option></select>
@@ -1120,8 +1157,8 @@ function paneFindingsBySource(findings, ids) {
       <button class="btn btn-ghost btn-sm fg-expand" type="button">Expand all</button>
       <button class="btn btn-ghost btn-sm fg-collapse" type="button">Collapse all</button>
     </div>
-    <p class="hint-line fg-summary">${findings.length} finding(s) from ${keys.length} source(s)</p>
-    <div class="ioc-chips">${chips}</div>
+    <p class="hint-line fg-summary">${findings.length} finding(s) ${lines ? "in" : "from"} ${keys.length} ${what}(s)</p>
+    ${lines ? "" : `<div class="ioc-chips">${chips}</div>`}
     ${groups}
     <p class="hint-line fg-empty" hidden>No finding matches the filter.</p>
   </div>`;
@@ -1133,6 +1170,7 @@ function wireFindingGroups(root) {
   const src = pane.querySelector(".fg-source"), q = pane.querySelector(".fg-q");
   const sev = pane.querySelector(".fg-sev"), mark = pane.querySelector(".fg-mark");
   const groups = [...pane.querySelectorAll("[data-fg-group]")];
+  const what = pane.dataset.fgWhat, lines = what === "behaviour";
   const save = () => { try { localStorage.setItem("dtx.findingGroupsClosed", JSON.stringify([..._fgClosed])); } catch (e) { /* per-viewer only */ } };
   const apply = () => {
     const only = src.value, needle = q.value.trim().toLowerCase();
@@ -1151,22 +1189,25 @@ function wireFindingGroups(root) {
         r.hidden = !ok; if (ok) n++;
       });
       pane.querySelector(`[data-fg-gcount="${CSS.escape(k)}"]`).textContent = n;
-      pane.querySelector(`[data-fg-count="${CSS.escape(k)}"]`).textContent = n;
       const chip = pane.querySelector(`[data-fg-chip="${CSS.escape(k)}"]`);
-      chip.classList.toggle("active", only === k);
-      chip.classList.toggle("empty", n === 0);
+      if (chip) {
+        pane.querySelector(`[data-fg-count="${CSS.escape(k)}"]`).textContent = n;
+        chip.classList.toggle("active", only === k);
+        chip.classList.toggle("empty", n === 0);
+      }
       const vis = n > 0 && (!only || only === k);
       g.hidden = !vis;
       if (vis) { shown += n; nsrc++; }
     });
     const filtered = only || needle || sev.value || mk;
-    pane.querySelector(".fg-summary").textContent = `${shown} finding(s) from ${nsrc} source(s)` + (filtered ? " (filtered)" : "");
+    pane.querySelector(".fg-summary").textContent = `${shown} finding(s) ${lines ? "in" : "from"} ${nsrc} ${what}(s)` + (filtered ? " (filtered)" : "");
     pane.querySelector(".fg-empty").hidden = shown > 0;
   };
   [src, sev, mark].forEach((el) => el.addEventListener("change", apply));
   q.addEventListener("input", apply);
   pane.querySelector(".fg-reset").addEventListener("click", () => { src.value = ""; q.value = ""; sev.value = ""; mark.value = ""; apply(); });
   groups.forEach((g) => g.addEventListener("toggle", () => {
+    if (lines) { _fbOpen[g.open ? "add" : "delete"](g.dataset.fgGroup); return; }
     if (g.open) _fgClosed.delete(g.dataset.fgGroup); else _fgClosed.add(g.dataset.fgGroup);
     save();
   }));
@@ -4779,7 +4820,7 @@ async function openComponents(analysisId, keepTab, viewId) {
     const sections = [];
     const headerHtml = verdictCard(d.verdict) + isolationLine(d.isolation) + lockBanner(mods) + (email ? hopsTable(email) : "");
     const loud = findings.filter((f) => !f.silenced).length;
-    sections.push({ id: "findings", label: `Findings (${loud}${loud < findings.length ? ` + ${findings.length - loud} silenced` : ""})`, render: () => paneFindings(findings) });
+    sections.push({ id: "findings", label: `Findings (${loud}${loud < findings.length ? ` + ${findings.length - loud} silenced` : ""})`, render: () => paneFindings(findings, null, { behaviours: d.behaviours }) });
     sections.push({ id: "iocs", label: `IOCs (${ni})`, html: paneIocs(iocs, mods.netcheck) });
     if (d.attack && (d.attack.techniques || []).length) {
       sections.push({ id: "attack", label: `ATT&CK (${d.attack.techniques.length})`, html: paneAttack(d.attack, viewId ? "" : analysisId) });
@@ -4988,7 +5029,7 @@ async function openComponents(analysisId, keepTab, viewId) {
     // pivot points at a tab that is actually present for this case.
     const ids = sections.map((s) => s.id);
     const fIdx = sections.findIndex((s) => s.id === "findings");
-    const fctx = { filename: d.filename, kind: viewId ? d.kind : "", tree: (nested && nested.tree) || [] };
+    const fctx = { filename: d.filename, kind: viewId ? d.kind : "", tree: (nested && nested.tree) || [], behaviours: d.behaviours };
     _ftreeChains = collectChains(fctx.tree);
     if (fIdx >= 0) sections[fIdx].render = () => paneFindings(findings, ids, fctx);
     const active = keepTab && sections.some((x) => x.id === keepTab) ? keepTab : sections[0].id;
