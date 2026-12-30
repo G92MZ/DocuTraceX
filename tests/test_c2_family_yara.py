@@ -74,7 +74,7 @@ def test_compile_skips_a_broken_file_and_names_families(rules) -> None:  # noqa:
     rep = rules.ensure_compiled()
     assert not rep["errors"] and rep["rule_count"] == 4          # 1 CAPE + 2 ditekSHen + the built-in marker
     got = {h["family"]: h for h in rules.extract(b"MZ DTX-TEST-FORMBOOK-1 DTX-TEST-FORMBOOK-2 DTX-TEST-GULOADER")}
-    assert set(got) == {"Formbook", "GuLoader"}
+    assert set(got) == {"Formbook / XLoader", "GuLoader"}
     assert got["Formbook"]["confidence"] == "medium" and got["GuLoader"]["confidence"] == "low"   # CAPE vs one set
     assert got["Formbook"]["yara"][0] == {"source": "CAPE", "rule": "Formbook", "description": ""}
 
@@ -95,7 +95,7 @@ def test_c2_scan_identifies_and_corroborates(rules) -> None:  # noqa: ANN001
     from docutracex import c2
     (rules.base() / "ditekshen" / "malware.yar").write_text(DITEK_LIKE.split("rule MALWARE_Win_Broken")[0])
     cfgs, runs = c2.scan_object_detailed(Path("x.exe"), b"MZ" + b"\0" * 64 + b"DTX-TEST-FORMBOOK-1 DTX-TEST-FORMBOOK-2")
-    assert [(c["family"], c["kind"]) for c in cfgs] == [("Formbook", "indicators")]
+    assert [(c["family"], c["kind"]) for c in cfgs] == [("Formbook / XLoader", "indicators")]
     f = c2._finding(cfgs[0])
     assert f["severity"] == "high" and f["detail"] == "Formbook identified by YARA (CAPE)"
     assert {r["extractor"]: r["status"] for r in runs}["family_yara"] == "indicators"
