@@ -30,7 +30,8 @@ each analysed with its own family's tools, many levels deep.
     sender (DMARC, or an aligned DKIM signature) and it asks for nothing that has to be checked. If it is about money, asks for
     data or for an answer, has links from a sender that is not known, or is not authenticated, it is *inconclusive*, and the
     box says why. Mail from the recipient's own domain, verified, and from well-known companies, from their own domain, can be
-    clean. If you close messages automatically, close only the *clean* ones.
+    clean, and so can mail from your **trusted senders** ([Settings](../configuration.md#your-organisation-own-domains-and-brands)),
+    when it is authenticated. If you close messages automatically, close only the *clean* ones.
 
     ![Verdict of sample.eml](../assets/shots/email/verdict.webp){ .shot }
 

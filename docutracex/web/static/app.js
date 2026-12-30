@@ -2311,6 +2311,7 @@ function emailVerdictBox(mr) {
   return `<div class="email-verdict"><h3 class="formats-title">Verdict <span class="badge ${VERDICT_CLS[v.verdict] || "badge-muted"}">${escapeHtml(v.verdict)}</span>
       <span class="hint-line">score ${v.score} · clean &lt; ${th.clean}, suspicious &lt; ${th.suspicious}, phishing &lt; ${th.phishing}, above: malicious when a payload / known-bad signal is present</span></h3>
     ${(v.doubts || []).length ? `<div class="hint-line">Nothing found against it, but it cannot be taken as good:<ul>${v.doubts.map((d) => `<li>${escapeHtml(d)}</li>`).join("")}</ul></div>` : ""}
+    ${mr.engine?.facts?.sender?.trusted ? `<div class="hint-line">Trusted sender: <span class="mono">${escapeHtml(mr.engine.facts.sender.trusted)}</span> is in your list, and the message is authenticated.</div>` : ""}
     ${(v.raised || []).length ? `<details class="disclose" open><summary>What raised it (${v.raised.length})</summary>${table(["Signal", "Score", "Why"], sig(v.raised))}</details>` : ""}
     ${(v.lowered || []).length ? `<details class="disclose" open><summary>What lowered it (legitimacy signals)</summary>${table(["Signal", "Score", "Why"], sig(v.lowered))}</details>` : ""}
   </div>`;
@@ -7582,6 +7583,7 @@ async function loadEmailOrg() {
     document.getElementById("sim-defaults").textContent = dft.short_len
       ? `(default: ≤${dft.short_len} → ${dft.short_dist}, ≤${dft.long_len} → ${dft.long_dist}, longer → ${dft.xlong_dist}, min ${dft.min_len})` : "";
     document.getElementById("email-brands").value = (e.brands || []).join("\n");
+    document.getElementById("email-trusted").value = (e.trusted_senders || []).join("\n");
   } catch (_) { /* optional */ }
   try { renderTrusted(await (await fetch("/api/settings/trusted-domains")).json()); } catch (_) { /* optional */ }
 }
@@ -7625,10 +7627,14 @@ document.getElementById("email-save").addEventListener("click", async () => {
   try {
     const r = await fetch("/api/settings/email", { method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ own_domains: document.getElementById("email-own").value, brands: document.getElementById("email-brands").value,
+        trusted_senders: document.getElementById("email-trusted").value,
         similarity: Object.fromEntries(SIM_FIELDS.map(([id, k]) => [k, Number(document.getElementById(id).value)])) }) });
     const j = await r.json();
     if (!r.ok) throw new Error(j.detail || r.statusText);
-    msg.className = "status ok-text"; msg.textContent = `Saved (${j.own_domains.length} domain(s), ${j.brands.length} brand(s)); applies to new analyses.`;
+    const out = j.trusted_rejected || [];
+    msg.className = out.length ? "status bad-text" : "status ok-text";
+    msg.textContent = `Saved (${j.own_domains.length} domain(s), ${j.brands.length} brand(s), ${j.trusted_senders.length} trusted sender(s)); applies to new analyses.`
+      + (out.length ? ` Left out: ${out.map((x) => `${x.entry} (${x.why})`).join("; ")}.` : "");
   } catch (err) { msg.className = "status bad-text"; msg.textContent = String(err.message || err); }
 });
 

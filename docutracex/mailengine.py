@@ -19,7 +19,8 @@ that has to be checked; otherwise it is *inconclusive*, and says why.
 
 Facts (dotted paths): sender.{address, domain, display, freemail, disposable,
 tld_abused, reputation, exec_title, brand_in_display, brand_link_elsewhere,
-brand_in_subject, throwaway_host, no_domain, same_org, known (a company of the lists, verified), carries_notes, it_desk, recipient_org, own_domain, own_lookalike,
+brand_in_subject, throwaway_host, no_domain, same_org, known (a company of the lists, verified), carries_notes, trusted (the entry
+of the analyst's own list it is under, when it is authenticated), trusted_unverified (the same, when it is not), it_desk, recipient_org, own_domain, own_lookalike,
 external_with_own_configured}, reply_to.{address, domain, differs, freemail,
 disposable, reputation, own_lookalike}, auth.{spf, dkim, dmarc, dmarc_fail,
 dmarc_policy, dkim_domain, dkim_aligned_pass, arc_pass, arc_summary,
@@ -620,7 +621,7 @@ def _real_images(html: str) -> int:
 
 
 def facts(email: dict[str, Any], mailrules: dict[str, Any], case_root: Path | None = None) -> dict[str, Any]:
-    from . import brandlist, mailintel, urlwrap
+    from . import brandlist, mailintel, mailtrust, urlwrap
     from .appsettings import email_settings
     cfg = email_settings()
     own = cfg["own_domains"]
@@ -677,6 +678,7 @@ def facts(email: dict[str, Any], mailrules: dict[str, Any], case_root: Path | No
     if (flat := _folded(text_all)) != text_all:           # the lexicons read it as written and as it looks, without accents
         text_all += "\n" + flat
     auth = _auth(email, mailrules)
+    listed = mailtrust.match(sender, cfg.get("trusted_senders") or [])
     rcpt_domains = {_registrable(_dom(a)) for a in recipients} - {""}
     same_org = _registrable(sdom) in rcpt_domains and not mailintel.is_freemail(sdom) and not auth["dmarc_fail"] and auth["spf"] not in ("fail", "softfail")
     pw = _PASSWORD.search(body)
@@ -703,6 +705,7 @@ def facts(email: dict[str, Any], mailrules: dict[str, Any], case_root: Path | No
                    "same_org": same_org, "known": (auth["dmarc"] == "pass" or auth["dkim_aligned_pass"]) and not mailintel.is_freemail(sdom) and brandlist.known_domain(sdom),
                    "it_desk": bool(not brand and _IT_DESK.search(brandlist.plain(display))),
                    "recipient_org": "" if same_org else _recipient_org(display, sdom, rcpt_domains),
+                   "trusted": listed if mailtrust.verified(auth) else "", "trusted_unverified": "" if mailtrust.verified(auth) else listed,
                    "carries_notes": _registrable(sdom) in _NOTE_SERVICES and auth["dmarc"] == "pass",
                    "throwaway_host": next((p for p in _THROWAWAY_SENDERS if sdom.endswith("." + p)), ""),
                    "no_domain": bool(display or sender) and not re.fullmatch(r"(?:[\w-]+\.)+[^\W\d_][\w-]+", sdom),
@@ -861,17 +864,24 @@ def doubts(f: dict[str, Any], legit_bulk: bool) -> list[str]:
         if not vouched and auth["spf"] != "pass":
             out.append("it uses a domain of the recipient's, and no server says that it was verified (SPF, DKIM, DMARC)")
         return out
-    if not vouched:
+    trusted = s.get("trusted") or ""
+    if s.get("trusted_unverified"):
+        out.append(f"it says it comes from {s['trusted_unverified']}, which is in your list of trusted senders, but no server verified it (DMARC, DKIM)")
+    elif not vouched:
         out.append("nobody vouches for the sender: DMARC did not pass and no aligned DKIM signature was verified")
-    if s["freemail"] or s["disposable"]:
+    if (s["freemail"] or s["disposable"]) and "@" not in trusted:
         out.append("it comes from a free webmail address, which anybody can open")
-    known = s["known"]
+    known = s["known"] or bool(trusted)
     money, data = asks("asks_money"), asks("asks_data")
     if money and not known:
         out.append("it is about money (a payment, an account, an invoice), from outside")
-    if known and money and f["body"]["phones"]:
+    if known and money and f["body"]["phones"] and (not trusted or s.get("carries_notes")):
         out.append("it is about money and gives a phone number to call: services of well-known companies are used to send these")
-    if data and not known:
+    if trusted and asks("even_if_trusted"):
+        out.append("you trust the sender, but it is about a bank account, a salary, gift cards or coins, or asks to keep it quiet: check it by another way")
+    if trusted and links["foreign"]:
+        out.append(f"you trust the sender, but it has links to another site ({links['foreign'][0]}): the account of a supplier can be stolen")
+    if data and not known or trusted and data and not links["count"]:
         out.append("it asks to sign in, to confirm or to give data, from outside")
     if links["count"] and not known and not (legit_bulk and f["esp"]["list_unsubscribe"]):
         out.append("it has links, from a sender that is not known")
