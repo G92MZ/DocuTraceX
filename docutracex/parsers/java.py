@@ -45,9 +45,14 @@ _JAR_EXT = {".jar", ".war", ".ear"}
 _JSP_EXT = {".jsp", ".jspx", ".jspf"}
 
 
-def _finding(rule: str, severity: str, detail: str, location: str, evidence: str = "") -> dict:
+def _finding(rule: str, severity: str, detail: str, location: str, evidence: str = "", attack: str = "") -> dict:
     return {"tool": "java", "rule": rule, "severity": severity, "detail": detail,
-            "location": location, "evidence": evidence[:2000]}
+            "location": location, "evidence": evidence[:2000], **({"attack": attack} if attack else {})}
+
+
+def stamp(finding: dict[str, Any]) -> dict[str, Any]:
+    """A finding of java_crypt as this module's."""
+    return {"tool": "java", **finding}
 
 
 # --- .class constant pool ----------------------------------------------------
@@ -298,12 +303,15 @@ def _serialized_findings(paths: list[Path]) -> list[dict]:
     out: list[dict] = []
     for p in paths[:_MAX_CLASSES]:
         try:
-            head = p.read_bytes()[:4]
+            head = p.read_bytes()[:96]
         except OSError:
             continue
-        if head == _SER_MAGIC:
-            out.append(_finding("java_serialized_object", "high",
-                                "serialized Java object stream (deserialization payload)",
+        if head[:4] == _SER_MAGIC:
+            if b"java.security.KeyRep" in head:
+                out.append(_finding("java_key_inside", "medium", "a cryptographic key goes in the file, as Java writes it: it opens something the program carries",
+                                    f"file:{p.name}", p.name, "T1027.013"))
+                continue
+            out.append(_finding("java_serialized_object", "high", "serialized Java object stream (deserialization payload)",
                                 f"file:{p.name}", p.name, "T1190"))
     return out
 

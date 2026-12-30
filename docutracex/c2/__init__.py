@@ -39,13 +39,13 @@ FAMILIES = ("Cobalt Strike", "Metasploit / Meterpreter", "Remcos", "AsyncRAT", "
             "njRAT", "XWorm", "AgentTesla", "NanoCore", "RedLine / META", "Snake Keylogger",
             "Raccoon Stealer v2", "StealC", "Vidar", "Lumma Stealer", "Warzone / AveMaria", "DarkGate", "DarkCloud", "Houdini / WSH RAT",
             "Brute Ratel C4", "Havoc (Demon)", "Kharon (AdaptixC2)", "Bumblebee", "Pure family", "IceXLoader", "Latrodectus", "GuLoader", "PlugX", "Sliver", "Merlin", "Mythic (Go agent)",
-            "Go implant", "macOS stealers (Atomic / MacSync)", "Discord-webhook grabbers", "RMM / remote access")
+            "STRRAT", "jRAT / Adwind", "Go implant", "macOS stealers (Atomic / MacSync)", "Discord-webhook grabbers", "RMM / remote access")
 
 
 # Files other analyses derived from the sample (managed resources, pixels,
 # decrypted stages, hidden payloads, unpacked code): scanned first, so a big
 # extraction (an MSI with hundreds of files) never pushes them past MAX_FILES.
-_DERIVED_DIRS = ("dotnet_resources", "stages", "decrypted", "hidden", "unpacked", "go_embed", "code_streams")
+_DERIVED_DIRS = ("java_payloads", "dotnet_resources", "stages", "decrypted", "hidden", "unpacked", "go_embed", "code_streams")
 _DERIVED_SOURCES = ("code-resources", "decrypted", "stage", "hidden", "unpacked")
 
 
@@ -204,6 +204,9 @@ def _scan_detailed(path: Path, data: bytes) -> tuple[list[dict[str, Any]], list[
     out += run("metasploit", lambda: metasploit.extract(data))
     if not any(r.get("kind") == "RAT" for r in out):
         out += run("dotnet_more", lambda: dotnet_more.extract_all(data))
+    if data[:4] == b"PK\x03\x04":
+        from . import java_rats
+        out += run("java", lambda: java_rats.extract(data))
     from . import darkcloud
     out += run("darkcloud", lambda: darkcloud.extract(data))
     if not any(r.get("kind") in ("RAT", "stealer") and r.get("c2") for r in out):
