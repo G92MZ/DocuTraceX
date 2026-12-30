@@ -1,4 +1,4 @@
-## 1.533.0 — 2026-12-30 (#670)
+## 1.534.0 — 2026-12-30 (#670)
 
 **Trusted senders: fewer inconclusive emails from suppliers and clients**
 
@@ -6,7 +6,7 @@
 - They count only when the message is authenticated (DMARC, or DKIM of their own domain). If it is not, the verdict says that somebody is using a name of your list.
 - The list hides nothing: every signal weighs the same, and a bank account, a salary, gift cards, a request to keep it quiet or a link to another site still leaves the message inconclusive.
 
-## 1.532.0 — 2026-12-30 (#668)
+## 1.533.0 — 2026-12-30 (#668)
 
 **Phone scams: a false charge and a number to call**
 
