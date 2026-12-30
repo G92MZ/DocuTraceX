@@ -1,4 +1,4 @@
-## 1.533.0 — 2026-12-30 (#670)
+## 1.533.0 — 2026-12-30 (#672)
 
 **.NET loaders opened to the program they carry**
 
