@@ -1,4 +1,4 @@
-"""Findings tab, 'By source' view: one collapsible group per source with
+"""Findings tab: 'By behaviour', the view it opens with (one line for each thing the file does), and 'By source': one collapsible group per source with
 severity / mark counts, filters, and the collapsed state remembered.
 Browser test (Playwright + Chromium); skipped where they are not installed."""
 
@@ -67,7 +67,18 @@ def test_findings_grouped_by_source(tmp_path: Path, monkeypatch: pytest.MonkeyPa
             page.goto(f"http://127.0.0.1:{port}/")
             page.evaluate("() => { try { localStorage.clear(); } catch (e) {} }")
             page.evaluate("(id) => openComponents(id, 'findings')", cid)
-            page.wait_for_selector("[data-fg-group]")
+            page.wait_for_selector('[data-fg-what="behaviour"] [data-fg-group]')
+            # one closed line for each behaviour, with all the findings inside
+            assert page.eval_on_selector_all("[data-fg-group]", "els => els.every(e => !e.open)")
+            lines = page.eval_on_selector_all("[data-fg-group] > summary b", "els => els.map(e => e.textContent)")
+            assert "Downloads or runs programs or commands" in lines and lines[-1] == "What the file is"
+            rows = page.eval_on_selector_all("[data-frow]", "els => els.length")
+            assert "factura.js" in page.inner_text('[data-fg-group="run"] > summary')
+            page.click('[data-fg-group="run"] > summary')
+            page.wait_for_selector('[data-fg-group="run"] [data-frow]')
+            page.click('[data-fview="source"]')
+            page.wait_for_selector('[data-fg-what="source"] [data-fg-group]')
+            assert page.eval_on_selector_all("[data-frow]", "els => els.length") == rows
             groups = page.eval_on_selector_all("[data-fg-group]", "els => els.map(e => e.dataset.fgGroup)")
             assert {"pe", "pdf", "javascript"} <= set(groups)
             total = page.eval_on_selector_all("[data-frow]", "els => els.length")
@@ -89,14 +100,14 @@ def test_findings_grouped_by_source(tmp_path: Path, monkeypatch: pytest.MonkeyPa
             page.wait_for_selector("[data-fg-group]")
             assert page.eval_on_selector('[data-fg-group="pdf"]', "e => e.open") is False
             assert page.eval_on_selector('[data-fg-group="pe"]', "e => e.open") is True
-            # 'By file' lasts until reload; a reload (even with an old saved choice) opens By source again
+            # 'By file' lasts until reload; a reload (even with an old saved choice) opens By behaviour again
             page.click('[data-fview="tree"]')
             page.wait_for_selector(".subpane .nested-tree")   # the Nested panel above keeps its own (hidden) list
             page.evaluate("() => { try { localStorage.setItem('dtx.findingsView', 'tree'); } catch (e) {} }")
             page.reload()
             page.evaluate("(id) => openComponents(id, 'findings')", cid)
             page.wait_for_selector("[data-fg-group]")
-            assert page.eval_on_selector('[data-fview="source"]', "e => e.classList.contains('is-on')")
+            assert page.eval_on_selector('[data-fview="behaviour"]', "e => e.classList.contains('is-on')")
             assert not errors, errors
             browser.close()
     finally:
