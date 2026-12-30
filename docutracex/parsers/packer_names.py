@@ -17,7 +17,6 @@ _STARTS: tuple[tuple[str, re.Pattern[bytes]], ...] = tuple((name, re.compile(rx,
     # comparisons of a register with itself and jumps into the middle of an instruction
     ("EXE32Pack", rb"\x3b\xc0\x74\x02\x81\x83\x55\x3b\xc0\x74\x02\x81\x83\x53\x3b\xc9\x74\x01\xbc\x56\x3b\xd2\x74\x02\x81\x85\x57\xe8\0\0\0\0"),
     ("EXPressor", rb"\x55\x8b\xec\x81\xec..\0\0\x53\x56\x57.{0,12}\xeb\x0ceXPr-v\."),
-    ("JDPack", rb"\x60\xe8\0\0\0\0\x5d\x8b\xd5\x81\xed....\x2b\x95....\x81\xea\x06\0\0\0\x89\x95....\x83\xbd....\0\x0f\x85"),
     ("MoleBox", rb"\xe8\0\0\0\0\x60\xe8\x4f\0\0\0"),
     ("NeoLite", rb"\xe9.\0\0\0.{15,30}NeoLite Executable File Compressor"),
     # a jump back and, after it, the import table of the loader itself
