@@ -219,10 +219,11 @@ FAMILIES: list[dict[str, Any]] = [
         "what": "Loader and RAT sold as a service (AutoIt-based): hidden VNC, credential theft, crypto mining, "
                 "and the delivery of ransomware and other payloads.",
         "arrives": "MSI or VBS / LNK chains that drop AutoIt and a compiled script; Teams and email phishing.",
-        "reads": ["the configuration (XOR + base64 with the builder's own alphabet) when it is in the clear",
+        "reads": ["the settings of version 6 (XOR), and the older ones (base64 with the builder's own alphabet)",
+                  "the final program kept after the compiled AutoIt script",
                   "C2 URLs and port, campaign"],
         "next": "Hunt the C2 URLs and the AutoIt / script pair on the endpoints.",
-        "limits": "Usually not unpacked statically (MSI / AutoIt): read the AutoIt script or a memory dump.",
+        "limits": "The compiled script has to be in the case: when only the installer or the first script is, get the .a3x.",
     },
     {
         "id": "darkcloud",
