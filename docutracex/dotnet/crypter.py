@@ -15,7 +15,6 @@ What it does, layer by layer:
 """
 from __future__ import annotations
 
-import gzip
 import hashlib
 import hmac
 import re
@@ -45,16 +44,23 @@ def _unpad(b: bytes) -> bytes:
     return b[:-n] if 1 <= n <= 16 and b.endswith(bytes([n]) * n) else b
 
 
+def _gunzip(b: bytes) -> bytes | None:
+    """The text of a GZip that is whole and no larger than ``MAX_PLAIN``: a few kilobytes can open into gigabytes."""
+    z = zlib.decompressobj(31)
+    try:
+        out = z.decompress(b, MAX_PLAIN)
+    except zlib.error:
+        return None
+    return out if z.eof else None
+
+
 def _sealed_once(d: bytes, dk: bytes) -> bytes | None:
     """``[4][salt 16][nonce 8][AES-CTR, GZip …][HMAC 32]``, the HMAC over all that comes before it."""
     from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
     if not hmac.compare_digest(hmac.new(dk[32:], d[:-32], "sha256").digest(), d[-32:]):
         return None
     out = Cipher(algorithms.AES(dk[:32]), modes.CTR(d[20:28] + bytes(8))).decryptor().update(d[28:-32])
-    try:
-        return zlib.decompressobj(31).decompress(out, MAX_PLAIN) if out[:2] == b"\x1f\x8b" else out
-    except zlib.error:
-        return None
+    return _gunzip(out) if out[:2] == b"\x1f\x8b" else out
 
 
 def _sealed_twice(d: bytes, dk: bytes) -> bytes | None:
@@ -67,12 +73,7 @@ def _sealed_twice(d: bytes, dk: bytes) -> bytes | None:
     if len(keys) < 64 or len(body[16:-32]) % 16 or not hmac.compare_digest(hmac.new(keys[32:64], body[:-32], "sha256").digest(), body[-32:]):
         return None
     out = _unpad(_aes(keys[:32], modes.CBC(body[:16]), body[16:-32]))
-    if out[:2] == b"\x1f\x8b":
-        try:
-            return gzip.decompress(out)
-        except (OSError, EOFError, zlib.error):
-            return None
-    return out
+    return _gunzip(out) if out[:2] == b"\x1f\x8b" else out
 
 
 def rounds_of(methods: list[dict[str, Any]]) -> list[int]:
@@ -122,10 +123,9 @@ def chained(d: bytes, words: list[str]) -> tuple[bytes, str] | None:
         plain = bytes(out[:-1])
         lfanew = int.from_bytes(plain[0x3C:0x40], "little")
         if first == 0x1F:
-            try:
-                return gzip.decompress(plain), f'XOR and the next byte, key "{word[:24]}", GZip'
-            except (OSError, EOFError, zlib.error):
+            if (opened := _gunzip(plain)) is None:
                 continue
+            return opened, f'XOR and the next byte, key "{word[:24]}", GZip'
         if plain[lfanew:lfanew + 4] == b"PE\0\0":
             return plain, f'XOR and the next byte, key "{word[:24]}"'
     return None
@@ -161,13 +161,13 @@ def gather(pictures: list[tuple[str, bytes]]) -> list[tuple[str, int, bytes]]:
     the piece in the first pixel and the piece from the third one on."""
     series: dict[str, dict[int, bytes]] = {}
     for name, b in pictures:
-        # "64104ff80": is it 0, 80 or 9480? as many series as ways to read it; only the one with no gaps holds
+        # "foto1980": is it 0, 80 or 980? as many series as ways to read it; only the one with no gaps holds
         for i in range(1, 5):
             if len(name) > i and name[-i:].isdigit() and (i == 1 or name[-i] != "0"):
                 series.setdefault(name[:-i], {})[int(name[-i:])] = b
     out: list[tuple[str, int, bytes]] = []
     for name, items in sorted(series.items(), key=lambda s: (-len(s[1]), len(s[0]))):
-        if any(name.startswith(whole) for whole, _n, _d in out):              # "64104ff81" is a part of "64104ff8"
+        if any(name.startswith(whole) for whole, _n, _d in out):              # "foto198" + "1" is a part of "foto19" + "81"
             continue
         if len(items) < 3 or sorted(items) != list(range(min(items), min(items) + len(items))) or min(items) > 1:
             continue

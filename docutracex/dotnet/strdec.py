@@ -285,7 +285,7 @@ def _password_bytes(pw: bytes, salt: bytes, rounds: int, sizes: tuple[int, ...])
 
 def _derived(raw: bytes, methods: list[dict[str, Any]]) -> tuple[str, bytes, str] | None:
     """A key made with ``Rfc2898DeriveBytes`` / ``PasswordDeriveBytes``: the salt and the rounds are in the method that decrypts; the
-    password is a text or, in the loaders of 2025-26, a **number** that whoever calls it passes (``BitConverter.GetBytes(261709)``)."""
+    password is a text or, in the loaders of 2025-26, a **number** that whoever calls it passes (``BitConverter.GetBytes(260187)``)."""
     from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
     if len(raw) % 16:
         return None
