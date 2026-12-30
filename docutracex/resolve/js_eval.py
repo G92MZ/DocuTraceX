@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 import math
 import re
@@ -40,6 +41,8 @@ from typing import Any, Callable
 
 from . import commands
 from . import arith
+from . import js_modern as M
+from . import net_com
 from . import transforms as T
 from .sinks import Sinks
 from .value import Value
@@ -50,6 +53,7 @@ MAX_LOOP = 3_000_000
 LOOP_STEPS = 1_500_000       # one loop's share: a longer one (a busy loop) is left to an emulator
 MAX_DEPTH = 12
 MAX_CALL_DEPTH = 80
+MAX_HANDLERS = 60
 MAX_STR = 64 * 1024 * 1024
 # JSFuck and its kin take letters from what the engine prints: "GMT" from a date, quotes from the old HTML methods
 _SYMBOLS = re.compile(r"[\[\]()!+\s;]+")
@@ -92,6 +96,7 @@ class JSObj(dict):
     proto: "JSObj | None" = None
     cls: str = "Object"
     getters: "dict[str, Any] | None" = None              # { get name() { … } }
+    setters: "dict[str, Any] | None" = None
 
 
 class Unk:
@@ -112,6 +117,17 @@ class JSFunc:
         self.bound_args: list = []
         self.props: dict[str, Any] = {}
         self.recipe: tuple[str, ...] = ()
+        # of a class: what it extends, the fields of each object, whether it writes no constructor, its static accessors
+        self.parent: Any = None
+        self.fields: list = []
+        self.implicit = False
+        self.called = False
+        self.getters: dict[str, Any] | None = None
+        self.setters: dict[str, Any] | None = None
+
+
+# the built-ins whose prototype a script extends or borrows from
+_KINDS = {"String": "", "Array": None, "Number": 0, "Function": None, "Object": None}
 
 
 class Native:
@@ -160,6 +176,13 @@ class Scope:
             s = s.parent
         return None
 
+    def var_scope(self) -> "Scope":
+        """Where a ``var`` lives: the function (or the script) around this block."""
+        s = self
+        while not s.func and s.parent is not None:
+            s = s.parent
+        return s
+
 
 class _Break(Exception):
     def __init__(self, label: str | None = None) -> None:
@@ -169,6 +192,10 @@ class _Break(Exception):
 class _Continue(Exception):
     def __init__(self, label: str | None = None) -> None:
         self.label = label
+
+
+class _Short(Exception):
+    """``a?.b`` with ``a`` null: the whole chain is undefined."""
 
 
 class _Return(Exception):
@@ -349,7 +376,7 @@ def typeof(v: Any) -> str:
     if isinstance(v, bool):
         return "boolean"
     if is_num(v):
-        return "number"
+        return "bigint" if isinstance(v, M.Big) else "number"
     if isinstance(v, str):
         return "string"
     if isinstance(v, (JSFunc, Native)):
@@ -438,7 +465,9 @@ class Interp:  # noqa: PLR0904
         self.ran: set[str] = set()
         self.tracked: dict[str, Any] = {}
         self.last: Any = UNDEF
+        self.kdf_left = M.MAX_KDF                     # what the whole script may still spend deriving keys
         self.streams: list[Host] = []
+        self.handlers: list[JSFunc] = []              # functions left for later: an event, a library that calls them back
         self.glob = Host("global")
         self.builtins = self._builtins()
 
@@ -449,6 +478,11 @@ class Interp:  # noqa: PLR0904
         try:
             return esprima.parseScript(code, opts)
         except Exception:  # noqa: BLE001
+            from . import js_syntax                   # what was added to the language after ES2017
+            try:
+                return js_syntax.parse(code, opts)
+            except Exception:  # noqa: BLE001
+                pass
             alt = re.sub(r"\?\.(?!\d)", ".", code).replace("??", "||")
             alt = re.sub(r"^\s*#!.*", "", alt)
             alt = re.sub(r"/\*@cc_on|@\*/|@if\s*\([^)]*\)|@elif\s*\([^)]*\)|@else|@end", "", alt)
@@ -468,9 +502,32 @@ class Interp:  # noqa: PLR0904
             pass
         except _Throw as e:
             self.errors.append(f"script stops: throws {to_str(e.value)[:120]}")
+        self.run_handlers()
         for h in self.streams:
             self._flush_text(h, None)
         self.computed_values()
+
+    def run_handlers(self) -> None:
+        """What the page or a library would call when something happens (``onload``, a click, a message): each one once."""
+        i = 0
+        while i < len(self.handlers) and i < MAX_HANDLERS:
+            f = self.handlers[i]
+            i += 1
+            if f.called:
+                continue
+            try:
+                self.call_func(f, UNDEF, [Unk("what the event brings", quiet=True) for _ in f.node.params])
+            except Limit:
+                return
+            except (_Quit, _Return, _Break, _Continue):
+                pass
+            except _Throw as e:
+                self.errors.append(f"a handler stops: throws {to_str(e.value)[:120]}")
+            except Exception as exc:  # noqa: BLE001
+                self.errors.append(f"a handler stops: {type(exc).__name__}: {exc}"[:300])
+
+    def later(self, args: Any) -> None:
+        self.handlers.extend(a for a in args if isinstance(a, JSFunc))
 
     def tick(self) -> None:
         self.steps += 1
@@ -495,12 +552,14 @@ class Interp:  # noqa: PLR0904
             if st is None:
                 return
             t = st.type
-            if t == "FunctionDeclaration" and st.id is not None:
+            if t in ("ExportNamedDeclaration", "ExportDefaultDeclaration"):
+                walk(st.declaration)
+            elif t == "FunctionDeclaration" and st.id is not None:
                 scope.vars[st.id.name] = JSFunc(st, scope, self.source, st.id.name)
             elif t == "VariableDeclaration" and st.kind == "var":
                 for d in st.declarations:
                     for nm in self._pattern_names(d.id):
-                        scope.vars.setdefault(nm, UNDEF)
+                        scope.var_scope().vars.setdefault(nm, UNDEF)
             elif t == "BlockStatement":
                 for s in st.body:
                     walk(s)
@@ -546,7 +605,7 @@ class Interp:  # noqa: PLR0904
 
     # -- statements --------------------------------------------------------------------------------
     def body(self, stmts: list, scope: Scope, top: bool = False) -> None:
-        self.hoist(stmts, scope)
+        self.hoist(stmts, scope.var_scope() if top else scope)
         for st in stmts:
             if top:
                 try:
@@ -574,7 +633,8 @@ class Interp:  # noqa: PLR0904
                         scope.vars[d.id.name if d.id.type == "Identifier" else "_"] = UNDEF
                     continue
                 v = self.eval(d.init, scope, name_hint=d.id.name if d.id.type == "Identifier" else "")
-                self.bind(d.id, v, scope, declare=True, line=self.line(d))
+                to = scope.var_scope() if st.kind == "var" and d.id.type == "Identifier" else scope
+                self.bind(d.id, v, to, declare=True, line=self.line(d))
         elif t == "FunctionDeclaration":
             pass                                                 # hoisted
         elif t == "ReturnStatement":
@@ -627,9 +687,17 @@ class Interp:  # noqa: PLR0904
         elif t in ("EmptyStatement", "DebuggerStatement"):
             pass
         elif t == "WithStatement":
-            self.stmt(st.body, scope)
+            self.stmt(st.body, M.with_scope(self, self.eval(st.object, scope), scope))
         elif t == "ClassDeclaration":
-            scope.vars[st.id.name] = self.make_class(st, scope)
+            scope.vars[st.id.name] = M.class_(self, st, scope)
+        elif t == "ImportDeclaration":
+            M.import_statement(self, st, scope)
+        elif t in ("ExportNamedDeclaration", "ExportDefaultDeclaration", "ExportAllDeclaration"):
+            d = getattr(st, "declaration", None)
+            if d is not None and d.type.endswith("Declaration"):
+                self.stmt(d, scope)
+            elif d is not None:
+                self.eval(d, scope)
         else:
             self.errors.append(f"line {self.line(st)}: {t} not followed")
 
@@ -731,7 +799,7 @@ class Interp:  # noqa: PLR0904
         if self._fast_char_loop(st, scope):
             return
         before = self._loop_before(st.body, scope)
-        cap = MAX_LOOP if (st.test is not None or self._has_break(st.body)) else 3
+        cap = MAX_LOOP if (st.test is not None or self._has_break(st.body)) else M.endless(scope)
         n, start = 0, self.steps
         while n < cap:
             n += 1
@@ -755,7 +823,7 @@ class Interp:  # noqa: PLR0904
     def loop_while(self, st: Any, scope: Scope, label: str | None) -> None:
         before = self._loop_before(st.body, scope)
         always = st.test.type == "Literal" or self.text(st.test, 20) in ("!![]", "!0", "true", "1")
-        cap = 3 if (always and not self._has_break(st.body)) else MAX_LOOP
+        cap = M.endless(scope) if (always and not self._has_break(st.body)) else MAX_LOOP
         n, start = 0, self.steps
         first = st.type == "DoWhileStatement"
         while n < cap:
@@ -1079,6 +1147,8 @@ class Interp:  # noqa: PLR0904
             return
         s = scope.find(name)
         fs = s if s is not None else self.gscope
+        if fs is self.gscope and isinstance(v, JSFunc) and name.startswith("on") and name.islower():         # onload = …
+            self.later([v])
         fs.vars[name] = v
 
     def _label(self, name: str, v: Any, line: int | None) -> Any:
@@ -1166,7 +1236,11 @@ class Interp:  # noqa: PLR0904
         if t == "AssignmentExpression":
             return self.assign(n, scope)
         if t == "MemberExpression":
+            if n.object.type == "Super":
+                return M.super_(self, scope, n, [], self.member_key(n, scope))
             o = self.eval(n.object, scope)
+            if n.optional and (o is None or o is UNDEF):
+                raise _Short
             k = self.member_key(n, scope)
             return self.get(o, k, n)
         if t in ("CallExpression", "NewExpression"):
@@ -1191,8 +1265,11 @@ class Interp:  # noqa: PLR0904
                     continue
                 k = self.prop_key(pr, scope)
                 if pr.kind in ("get", "set"):
+                    f = JSFunc(pr.value, scope, self.source, k)
                     if pr.kind == "get":
-                        o.getters = {**(o.getters or {}), k: JSFunc(pr.value, scope, self.source, k)}
+                        o.getters = {**(o.getters or {}), k: f}
+                    else:
+                        o.setters = {**(o.setters or {}), k: f}
                     continue
                 o[k] = self.eval(pr.value, scope, name_hint=k)
             return o
@@ -1226,11 +1303,19 @@ class Interp:  # noqa: PLR0904
             if isinstance(tagf, Native) and tagf.name == "String.raw":
                 return "".join(s + (to_str(self.eval(e, scope)) if i < len(n.quasi.expressions) else "")
                                for i, (s, e) in enumerate(zip(strs_raw, list(n.quasi.expressions) + [None])))
+            strs.extra = {"raw": strs_raw}
             return self.invoke(tagf, UNDEF, [strs] + [self.eval(e, scope) for e in n.quasi.expressions], n)
         if t == "AwaitExpression":
-            return self.eval(n.argument, scope)
+            return M.awaited(self, self.eval(n.argument, scope))
+        if t == "YieldExpression":
+            return M.yield_(self, n, scope)
+        if t == "ChainExpression":
+            try:
+                return self.eval(n.expression, scope)
+            except _Short:
+                return UNDEF
         if t == "ClassExpression":
-            return self.make_class(n, scope)
+            return M.class_(self, n, scope)
         if t == "SpreadElement":
             return self.eval(n.argument, scope)
         raise TypeError(f"{t} not followed")
@@ -1279,9 +1364,11 @@ class Interp:  # noqa: PLR0904
             return True
         v = self.eval(n.argument, scope)
         if isinstance(v, Unk) and op != "void":
-            return Unk(v.why, v.recipe)
+            return Unk(v.why, v.recipe, v.quiet)
         if op == "!":
             return not truthy(v)
+        if op in ("-", "~") and isinstance(v, M.Big):
+            return M.Big(-v if op == "-" else ~v)
         if op == "-":
             return norm(-to_num(self.prim(v)))
         if op == "+":
@@ -1347,8 +1434,8 @@ class Interp:  # noqa: PLR0904
         if isinstance(a, Unk) or isinstance(b, Unk):
             u = a if isinstance(a, Unk) else b
             if op in ("===", "!==", "==", "!=", "<", ">", "<=", ">=", "instanceof", "in"):
-                return Unk(u.why)
-            return Unk(u.why, u.recipe)
+                return Unk(u.why, quiet=u.quiet)
+            return Unk(u.why, u.recipe, u.quiet)
         if op == "+":
             a, b = self.prim(a), self.prim(b)
             if isinstance(a, str) or isinstance(b, str) or isinstance(a, (list, bytearray, JSFunc, Native, Host)) \
@@ -1360,7 +1447,10 @@ class Interp:  # noqa: PLR0904
                 ra, rb = rec(a), rec(b)
                 r = ra if (ra and (len(sa) >= len(sb) or not rb)) else rb
                 return tag(out, r) if r else out
-            return norm(to_num(a) + to_num(b))
+            x, y = to_num(a), to_num(b)
+            if isinstance(x, M.Big) and isinstance(y, int):
+                return M.big_op("+", x, y)
+            return norm(x + y)
         if op in ("===", "!=="):
             e = self.strict_eq(a, b)
             return e if op == "===" else not e
@@ -1380,7 +1470,12 @@ class Interp:  # noqa: PLR0904
             if isinstance(b, Native):
                 return (b.name == "Array" and isinstance(a, list)) or (b.name == "Object" and isinstance(a, (dict, list)))
             if isinstance(b, JSFunc) and isinstance(a, JSObj):
-                return a.proto is b.props.get("prototype")
+                up, seen = a.proto, 0
+                while up is not None and seen < 50:
+                    if up is b.props.get("prototype"):
+                        return True
+                    up, seen = up.proto, seen + 1
+                return False
             return False
         if op == "in":
             k = self.key_str(a)
@@ -1392,6 +1487,8 @@ class Interp:  # noqa: PLR0904
                 return to_str(k) in b.props or b is self.glob and (self.gscope.find(to_str(k)) is not None)
             return False
         x, y = to_num(self.prim(a)), to_num(self.prim(b))
+        if (isinstance(x, M.Big) or isinstance(y, M.Big)) and isinstance(x, int) and isinstance(y, int) and op in M.BIG_OPS:
+            return M.big_op(op, x, y)
         if op == "-":
             return norm(x - y)
         if op == "*":
@@ -1459,10 +1556,11 @@ class Interp:  # noqa: PLR0904
         if isinstance(v, (list, bytearray)):
             return list(v)
         if isinstance(v, dict):
-            return list(v.values())
+            walked = M.iterate(self, v)
+            return list(v.values()) if walked is None else walked
         if isinstance(v, Host) and v.kind in ("Map", "Set"):
             return list(v.st["items"])
-        return []
+        return M.iterate(self, v) or []
 
     # -- properties ----------------------------------------------------------------------------------
     def find_prop(self, o: JSObj, k: str) -> Any:
@@ -1479,7 +1577,7 @@ class Interp:  # noqa: PLR0904
         if isinstance(o, Unk):
             return Unk(o.why, o.recipe, o.quiet)
         if isinstance(k, Unk):
-            return Unk(k.why)
+            return Unk(k.why, quiet=k.quiet)
         if o is None or o is UNDEF:
             raise _Throw(Host("Error", message=f"TypeError: cannot read '{to_str(k)}' of {to_str(o)}"))
         if isinstance(o, str):
@@ -1492,7 +1590,7 @@ class Interp:  # noqa: PLR0904
             return self.method(o, k)
         if isinstance(o, (list, bytearray)):
             if is_num(k) or (isinstance(k, str) and k.isdigit()):
-                i = int(k)
+                i = int(k) if math.isfinite(float(k)) else -1       # list[NaN]: undefined
                 if 0 <= i < len(o) and float(k).is_integer():
                     return o[i]
                 return (getattr(o, "extra", None) or {}).get(to_str(k), UNDEF)
@@ -1508,6 +1606,10 @@ class Interp:  # noqa: PLR0904
         if isinstance(o, JSObj):
             ks = to_str(k)
             v = self.find_prop(o, ks)
+            if v is UNDEF and (kind := next((c for c in _KINDS if o is self.builtins[c].props.get("prototype")), None)):
+                return self.method(self.builtins["Function"] if kind == "Function" else JSObj() if kind == "Object" else JSArr() if kind == "Array" else _KINDS[kind], ks)            # Array.prototype.slice, String.prototype.replace…: the built-in one
+            if v is UNDEF:
+                v = self.added(o, ks)
             if v is UNDEF:
                 x, n = o, 0
                 while x is not None and n < 50:
@@ -1521,7 +1623,14 @@ class Interp:  # noqa: PLR0904
             ks = to_str(k)
             if ks in o.props:
                 return o.props[ks]
-            if ks == "prototype" and isinstance(o, JSFunc):
+            up, n = (o if isinstance(o, JSFunc) else None), 0
+            while isinstance(up, JSFunc) and n < 50 and (up.getters or up.parent is not None):       # static members, inherited too
+                if up.getters and ks in up.getters:
+                    return self.call_func(up.getters[ks], o, [])
+                if ks != "prototype" and ks in up.props:
+                    return up.props[ks]
+                up, n = up.parent, n + 1
+            if ks == "prototype" and (isinstance(o, JSFunc) or o.name in _KINDS):
                 p = o.props["prototype"] = JSObj()
                 return p
             if isinstance(o, Native) and o.name in self.statics and ks in self.statics[o.name]:
@@ -1535,6 +1644,10 @@ class Interp:  # noqa: PLR0904
 
     def put(self, o: Any, k: Any, v: Any, line: int | None = None) -> None:
         if isinstance(o, Unk):
+            if isinstance(v, JSFunc) and isinstance(k, str) and k.lower().startswith("on"):
+                self.later([v])
+            return
+        if isinstance(k, Unk) and k.quiet:
             return
         if isinstance(k, Unk):
             self.sinks.unresolved_("a property with a computed name", k.why, "the name is not in the script", line)
@@ -1569,7 +1682,16 @@ class Interp:  # noqa: PLR0904
             o.extra[to_str(k)] = v
             return
         if isinstance(o, JSObj):
-            o[to_str(k)] = v
+            ks, up, n = to_str(k), o, 0
+            while up is not None and n < 50:
+                if up.setters and ks in up.setters:
+                    self.call_func(up.setters[ks], o, [v])
+                    return
+                up, n = up.proto, n + 1
+            o[ks] = v
+            return
+        if isinstance(o, JSFunc) and o.setters and to_str(k) in o.setters:
+            self.call_func(o.setters[to_str(k)], o, [v])
             return
         if isinstance(o, (JSFunc, Native)):
             o.props[to_str(k)] = v
@@ -1587,9 +1709,21 @@ class Interp:  # noqa: PLR0904
                 args.append(self.eval(a, scope))
         c = n.callee
         this: Any = UNDEF
-        if c.type == "MemberExpression":
+        if c.type == "Super":
+            return M.super_(self, scope, n, args)
+        if c.type == "Import":
+            return M.import_(self, args[0] if args else UNDEF, n)
+        if c.type == "MemberExpression" and c.object.type == "Super":
+            this = self.lookup("this", scope, quiet=True)
+            fn = self.eval(c, scope)
+        elif c.type == "MemberExpression":
             this = self.eval(c.object, scope)
+            if c.optional and (this is None or this is UNDEF):
+                raise _Short
             k = self.member_key(c, scope)
+            if isinstance(k, Unk) and k.quiet:
+                self.later(args)
+                return Unk(f"the result of {self.text(c, 60)}", quiet=True)
             if isinstance(k, Unk):
                 self.sinks.unresolved_(self.text(n), k.why, "the name of the method it calls is computed at run time",
                                        self.line(n))
@@ -1597,8 +1731,13 @@ class Interp:  # noqa: PLR0904
             fn = self.get(this, k, c)
         else:
             fn = self.eval(c, scope)
+        if n.optional and (fn is None or fn is UNDEF):
+            raise _Short
         if new:
             return self.construct(fn, args, n)
+        if fn is self.builtins["eval"] and c.type == "Identifier" and c.name == "eval":
+            # called by its name, eval sees the variables (and the ``this``) of the function around it
+            return self.do_eval(args[0] if args else UNDEF, "eval", self.line(n), want=True, scope=scope)
         return self.invoke(fn, this, args, n)
 
     def called_as(self, name: str, node: Any) -> str:
@@ -1619,9 +1758,15 @@ class Interp:  # noqa: PLR0904
             if not fn.quiet:
                 self.sinks.unresolved_(self.text(node) if node is not None else "a call", fn.why,
                                        "the function it calls is computed at run time", self.line(node))
+            self.later(args)
             return Unk(f"the result of {self.text(getattr(node, 'callee', None), 60) or 'a call'}", quiet=fn.quiet)
         if isinstance(fn, Host) and fn.kind == "callable":
             return fn.st["fn"](this, args, node)
+        if isinstance(fn, Host) and fn.kind == "Proxy":
+            trap = self.get(fn.st["handler"], "apply") if isinstance(fn.st["handler"], JSObj) else UNDEF
+            if isinstance(trap, (JSFunc, Native)):
+                return self.invoke(trap, fn.st["handler"], [fn.st["target"], this, JSArr(args)], node)
+            return self.invoke(fn.st["target"], this, args, node)
         if isinstance(fn, Host) and fn.kind == "WArgs":           # WScript.Arguments(0): the collection called
             return self.invoke(self.host_get(fn, "Item", node), fn, args, node)
         if fn is UNDEF or fn is None:
@@ -1633,6 +1778,7 @@ class Interp:  # noqa: PLR0904
         if self.call_depth >= MAX_CALL_DEPTH:
             raise _Throw(Host("Error", message="RangeError: call depth"))
         node = f.node
+        f.called = True
         sc = Scope(f.closure, func=True)
         if f.bound_args:
             args = f.bound_args + list(args)
@@ -1650,12 +1796,30 @@ class Interp:  # noqa: PLR0904
         self.source = f.src
         self.call_depth += 1
         try:
+            if node.generator:
+                def run() -> Any:
+                    outer, self.source = self.source, f.src
+                    try:
+                        self.body(node.body.body, sc)
+                    except _Return as r:
+                        return r.value
+                    finally:
+                        self.source = outer
+                    return UNDEF
+                gen = sc.vars["%gen"] = M.generator(run)
+                return gen
             if node.type == "ArrowFunctionExpression" and node.expression:
-                return self.eval(node.body, sc)
+                r = self.eval(node.body, sc)
+                return M.promise(r) if node.isAsync else r
             self.body(node.body.body, sc)
-            return UNDEF
+            return M.promise(UNDEF) if node.isAsync else UNDEF
         except _Return as r:
-            return r.value
+            return M.promise(r.value) if node.isAsync else r.value
+        except _Throw as e:
+            if not node.isAsync:
+                raise
+            self.errors.append(f"async function stops: throws {to_str(e.value)[:120]}")
+            return M.rejected(e.value)
         finally:
             self.call_depth -= 1
             self.source = saved
@@ -1670,7 +1834,7 @@ class Interp:  # noqa: PLR0904
             proto = self.get(fn, "prototype")
             if isinstance(proto, JSObj):
                 o.proto = proto
-            r = self.call_func(fn, o, args)
+            r = M.build(self, fn, o, args)
             return r if isinstance(r, (JSObj, JSArr, Host, JSFunc)) else o
         if isinstance(fn, Unk):
             if not fn.quiet:
@@ -1680,33 +1844,27 @@ class Interp:  # noqa: PLR0904
             return fn.st["fn"](UNDEF, args, node)
         raise _Throw(Host("Error", message="TypeError: not a constructor"))
 
-    def make_class(self, n: Any, scope: Scope) -> Any:
-        ctor = None
-        proto = JSObj()
-        for m in n.body.body:
-            if m.type != "MethodDefinition":
-                continue
-            name = m.key.name if m.key.type == "Identifier" else to_str(m.key.value)
-            f = JSFunc(m.value, scope, self.source, name)
-            if m.kind == "constructor":
-                ctor = f
-            elif not m.static:
-                proto[name] = f
-        if ctor is None:
-            empty = self.parse("(function(){})").body[0].expression
-            ctor = JSFunc(empty, scope, "(function(){})", n.id.name if n.id else "")
-        ctor.props["prototype"] = proto
-        return ctor
-
     # -- built-in methods ------------------------------------------------------------------------------
+    def added(self, o: Any, name: str) -> Any:
+        kind = ("String" if isinstance(o, str) else "Array" if isinstance(o, (list, bytearray)) else "Function" if isinstance(o, (JSFunc, Native))
+                else "Number" if is_num(o) else "")
+        for c in (kind, "Object"):
+            proto = self.builtins[c].props.get("prototype") if c else None
+            if proto and proto is not o and name in proto:
+                return proto[name]
+        return UNDEF
+
     def method(self, o: Any, name: str) -> Any:
-        """``o.name`` for strings, arrays, numbers, functions and plain objects."""
+        """``o.name`` for strings, arrays, numbers, functions and plain objects: first, what the script adds to all of its kind
+        (``String.prototype.x = …``)."""
+        if (own := self.added(o, name)) is not UNDEF:
+            return own
         def m(fn: Callable[..., Any]) -> Native:
             return Native(name, lambda this, args, node: fn(this, args, node))
         if isinstance(o, str):
-            f = self.string_method(name)
+            f = M.string_method(self, name) or self.string_method(name)
         elif isinstance(o, (list, bytearray)):
-            f = self.array_method(name)
+            f = M.array_method(self, name) or self.array_method(name)
         elif isinstance(o, (JSFunc, Native)):
             f = self.func_method(name)
         elif is_num(o):
@@ -2208,7 +2366,7 @@ class Interp:  # noqa: PLR0904
         def from_char_code(this: Any, a: list, n: Any) -> Any:
             u = next((x for x in a if isinstance(x, Unk)), None)
             if u is not None:                 # a code not known statically: so is the text
-                return Unk(u.why, u.recipe)
+                return Unk(u.why, u.recipe, u.quiet)
             out = self.from_char_code(a)
             return tag(out, ("char codes",)) if len(out) >= 16 else out
 
@@ -2238,7 +2396,7 @@ class Interp:  # noqa: PLR0904
                           freeze=nat("Object.freeze", lambda t, a, n: a0(a)),
                           getOwnPropertyNames=nat("Object.getOwnPropertyNames", lambda t, a, n: JSArr(list(a0(a).keys()) if isinstance(a0(a), dict) else [])),
                           prototype=JSObj())
-        B["Number"] = nat("Number", lambda t, a, n: to_num(self.prim(a0(a))) if a else 0, None,
+        B["Number"] = nat("Number", lambda t, a, n: (int(x) if isinstance(x := to_num(self.prim(a0(a))), M.Big) else x) if a else 0, None,
                           parseInt=nat("parseInt", parse_int), parseFloat=nat("parseFloat", parse_float),
                           isInteger=nat("Number.isInteger", lambda t, a, n: is_num(a0(a)) and float(a0(a)).is_integer()),
                           MAX_SAFE_INTEGER=2 ** 53 - 1)
@@ -2250,8 +2408,8 @@ class Interp:  # noqa: PLR0904
                          lambda a, n: Host("Error", message=to_str(a0(a)) if a else ""))
         for e in ("TypeError", "RangeError", "SyntaxError", "ReferenceError"):
             B[e] = B["Error"]
-        B["Date"] = nat("Date", lambda t, a, n: _DATE if self.only_symbols else Unk("the current date"),
-                        lambda a, n: Host("Date", args=a), now=nat("Date.now", lambda t, a, n: Unk("the current date")))
+        B["Date"] = nat("Date", lambda t, a, n: _DATE if self.only_symbols else Unk("the current date", quiet=True),
+                        lambda a, n: Host("Date", args=a), now=nat("Date.now", lambda t, a, n: Unk("the current date", quiet=True)))
         B["Math"] = self._math()
         B["JSON"] = Host("JSON")
         B["Symbol"] = nat("Symbol", lambda t, a, n: Host("Symbol"), iterator="@@iterator")
@@ -2304,6 +2462,7 @@ class Interp:  # noqa: PLR0904
         B["Enumerator"] = nat("Enumerator", lambda t, a, n: Host("Enumerator", items=list(self.iterate(a0(a))), i=0),
                               lambda a, n: Host("Enumerator", items=list(self.iterate(a0(a))), i=0))
         self.statics = {"String": B["String"].props}
+        M.builtins(self, B, nat)
         return B
 
     def _assign(self, a: list) -> Any:
@@ -2333,9 +2492,19 @@ class Interp:  # noqa: PLR0904
         f = a[0] if a else UNDEF
         if isinstance(f, (JSFunc, Native)):
             def res(this: Any, args: list, n: Any) -> Any:
-                p.st["value"] = args[0] if args else UNDEF
+                if not p.st.get("set"):
+                    inner = M.promise(args[0] if args else UNDEF)
+                    p.st.update(inner.st, set=True)
                 return UNDEF
-            self.invoke(f, UNDEF, [Native("resolve", res), Native("reject", lambda t, a, n: UNDEF)])
+
+            def rej(this: Any, args: list, n: Any) -> Any:
+                if not p.st.get("set"):
+                    p.st.update(error=args[0] if args else UNDEF, set=True)
+                return UNDEF
+            try:
+                self.invoke(f, UNDEF, [Native("resolve", res), Native("reject", rej)])
+            except _Throw as e:
+                rej(None, [e.value], None)
         return p
 
     def _math(self) -> Host:
@@ -2447,6 +2616,8 @@ class Interp:  # noqa: PLR0904
 
     def timer(self, a: list, node: Any, name: str) -> Any:
         f = a[0] if a else UNDEF
+        if isinstance(f, Unk) and f.quiet:           # (a function handed over by whoever calls)
+            return 1
         if isinstance(f, (str, Unk)):
             self.do_eval(f, self.called_as(name, node), self.line(node))
         elif isinstance(f, (JSFunc, Native)):
@@ -2458,7 +2629,10 @@ class Interp:  # noqa: PLR0904
 
     def fetch(self, a: list, node: Any) -> Any:
         url = a[0] if a else UNDEF
-        self.download(url, "fetch", "returns it to the script", self.line(node))
+        if isinstance(url, str) and not rec(url) and not re.match(r"(?i)[a-z][\w+.-]*:|//|\\\\", url):
+            self.sinks.step(self.line(node), "asks its own site for", Value("str", str(url)[:300], ()))      # a relative address
+        elif not (isinstance(url, Unk) and url.quiet):
+            self.download(url, "fetch", "returns it to the script", self.line(node))
         why = f"the content downloaded from {to_str(url) if not isinstance(url, Unk) else url.why}"
         resp = Host("Response", why=why)
         return Host("Promise", value=resp)
@@ -2521,13 +2695,17 @@ class Interp:  # noqa: PLR0904
             return Host("http", mod=name)
         if name == "zlib":
             return Host("zlib")
+        if name == "vm":
+            return Host("vm")
+        if name == "module":
+            return self.builtins["Module"]
         if name == "crypto":
             return Host("nodecrypto")
         if name in ("crypto-js",):
             return self.builtins["CryptoJS"]
         if name == "pako":
             return self.builtins["pako"]
-        if name in ("os", "path", "util", "process"):
+        if name in ("os", "path", "util", "process", "worker_threads"):
             return Host(name)
         return Unk(f"the module '{name}' ({_LIB_UNKNOWN})", quiet=True)
 
@@ -2558,7 +2736,7 @@ class Interp:  # noqa: PLR0904
             return Host("WMI")
         if p.startswith("msscriptcontrol.scriptcontrol"):
             return Host("ScriptControl", lang="VBScript")
-        return Host("COM", progid=to_str(progid))
+        return net_com.create(to_str(progid), Host) or Host("COM", progid=to_str(progid))
 
     # -- host objects: properties ----------------------------------------------------------------------
     def host_get(self, h: Host, k: str, node: Any) -> Any:  # noqa: C901, PLR0911, PLR0912
@@ -2715,14 +2893,16 @@ class Interp:  # noqa: PLR0904
             return Unk(why)
         if kind == "Promise":
             if k == "then":
-                def then(a: list, n: Any) -> Any:
-                    f = a[0] if a else UNDEF
-                    if isinstance(f, (JSFunc, Native)):
-                        r = self.invoke(f, UNDEF, [h.st.get("value", UNDEF)], n)
-                        return r if isinstance(r, Host) and r.kind == "Promise" else Host("Promise", value=r)
+                return mth(lambda a, n: M.after(self, h, a[0] if a else UNDEF, a[1] if len(a) > 1 else UNDEF, n))
+            if k == "catch" and "error" in h.st:
+                return mth(lambda a, n: M.after(self, h, UNDEF, a[0] if a else UNDEF, n))
+            if k == "finally":
+                def fin(a: list, n: Any) -> Any:
+                    if a and isinstance(a[0], (JSFunc, Native)):
+                        self.invoke(a[0], UNDEF, [], n)
                     return h
-                return mth(then)
-            if k in ("catch", "finally") or ("why" in h.st and k in ("write", "end", "on", "once", "setHeader", "setTimeout", "destroy", "abort")):
+                return mth(fin)
+            if k == "catch" or ("why" in h.st and k in ("write", "end", "on", "once", "setHeader", "setTimeout", "destroy", "abort")):
                 return mth(lambda a, n: h)             # (http.request: a request that is written and sent)
             return UNDEF
         if kind == "WriteStream":
@@ -2828,7 +3008,7 @@ class Interp:  # noqa: PLR0904
             if k == "href":
                 return h.st.get("href", "about:blank")
             if k in ("hostname", "host"):
-                return Unk("the page's own address")
+                return Unk("the page's own address", quiet=True)
             return ""
         if kind == "navigator":
             if k == "userAgent":
@@ -2890,7 +3070,7 @@ class Interp:  # noqa: PLR0904
                 return ""
             return UNDEF
         if kind == "Date":
-            return mth(lambda a, n: Unk("the current date"))
+            return mth(lambda a, n: Unk("the current date", quiet=True))
         if kind == "process":
             if k == "env":
                 return Host("env")
@@ -2902,7 +3082,29 @@ class Interp:  # noqa: PLR0904
                 def ex2(a: list, n: Any) -> Any:
                     raise _Quit()
                 return mth(ex2)
+            if k == "mainModule":
+                return JSObj(require=self.builtins["require"], filename="C:\\script.js")
+            if k == "cwd":
+                return mth(lambda a, n: ".")
+            if k == "nextTick":
+                return mth(lambda a, n: self.timer(a, n, "process.nextTick"))
+            if k in ("on", "once", "setMaxListeners", "emitWarning"):
+                return mth(lambda a, n: h)
             return UNDEF
+        if kind == "util":
+            if k == "promisify":
+                return mth(lambda a, n: a[0] if a else UNDEF)
+            if k == "TextDecoder":
+                return self.builtins.get("TextDecoder", UNDEF)
+            return UNDEF
+        if kind == "worker_threads":
+            if k == "Worker":                          # new Worker(code, { eval: true })
+                def worker(a: list, n: Any) -> Any:
+                    if len(a) > 1 and isinstance(a[1], dict) and truthy(a[1].get("eval", False)):
+                        self.do_eval(a[0], "new Worker(eval)", self.line(n))
+                    return JSObj()
+                return Native("Worker", lambda t, a, n: worker(a, n), worker)
+            return True if k == "isMainThread" else UNDEF
         if kind == "env":
             return self.env(k)
         if kind == "os":
@@ -2926,10 +3128,15 @@ class Interp:  # noqa: PLR0904
                             return self.launch(cmd, f"child_process.{k}", n)
                         cmd = " ".join([to_str(cmd)] + [to_str(x) for x in a[1]])
                     self.launch(cmd, f"child_process.{k}", n)
+                    back = a[-1] if len(a) > 1 and isinstance(a[-1], (JSFunc, Native)) else None
+                    if back is not None:                 # exec(command, (error, output) => …)
+                        self.invoke(back, UNDEF, [None, Unk("the output of a command"), ""], n)
                     return Unk("the output of a command")
                 return mth(run)
             return UNDEF
         if kind == "fs":
+            if k == "promises":
+                return h
             if k == "createWriteStream":
                 return mth(lambda a, n: Host("WriteStream", path=to_str(a[0]) if a else ""))
             if k in ("writeFileSync", "writeFile", "appendFileSync"):
@@ -2989,7 +3196,7 @@ class Interp:  # noqa: PLR0904
                                              iv=a[2] if len(a) > 2 else None, buf=bytearray(), rec=()))
             if k == "createHash":
                 return mth(lambda a, n: Host("Hash", alg=to_str(a[0]) if a else "sha256", buf=bytearray()))
-            return UNDEF
+            return M.node_crypto(self, k, mth)
         if kind == "Decipher":
             if k == "update":
                 def up(a: list, n: Any) -> Any:
@@ -3009,8 +3216,10 @@ class Interp:  # noqa: PLR0904
                 return mth(up)
             if k == "final":
                 return mth(lambda a, n: self.node_decipher(h, to_str(a[0]) if a and a[0] is not UNDEF else h.st.get("out", "")))
-            if k == "setAutoPadding":
+            if k in ("setAutoPadding", "setAAD"):
                 return mth(lambda a, n: h)
+            if k == "setAuthTag":
+                return mth(lambda a, n: h.st.update(tag=bin_of(a[0]) if a else None) or h)
             return UNDEF
         if kind == "Hash":
             if k == "update":
@@ -3020,7 +3229,8 @@ class Interp:  # noqa: PLR0904
                 return mth(hu)
             if k == "digest":
                 def hd(a: list, n: Any) -> Any:
-                    d = T.digest(h.st["alg"], bytes(h.st["buf"]))
+                    d = (hmac.new(h.st["key"], bytes(h.st["buf"]), h.st["alg"]).digest() if "key" in h.st
+                         else T.digest(h.st["alg"], bytes(h.st["buf"])))
                     enc = to_str(a[0]) if a else ""
                     return d.hex() if enc == "hex" else base64.b64encode(d).decode() if enc == "base64" else JSBytes(d)
                 return mth(hd)
@@ -3083,6 +3293,12 @@ class Interp:  # noqa: PLR0904
             return mth(lambda a, n: Unk("a WMI call on the victim's machine"))
         if kind == "COM" and kl == "installproduct" and str(h.st.get("progid")).lower().startswith("windowsinstaller."):
             return mth(self.install_msi)
+        if kind in M.KINDS:
+            return M.host_get(self, h, k, mth, node)
+        if kind.startswith("Net"):
+            return net_com.get({"interp": self, "Unk": Unk, "UNDEF": UNDEF, "Throw": _Throw, "Host": Host, "JSBytes": JSBytes, "JSArr": JSArr,
+                                "bin_of": bin_of, "to_num": to_num, "to_str": to_str, "step": step, "tag": tag, "rec": rec,
+                                "as_text": T.as_text}, h, k, mth, node)
         if kind == "COM":
             return mth(lambda a, n: Unk(f"{h.st.get('progid')}.{k}() on the victim's machine", quiet=True))
         if kind == "Symbol":
@@ -3091,8 +3307,13 @@ class Interp:  # noqa: PLR0904
 
     def host_set(self, h: Host, k: str, v: Any, line: int | None) -> None:
         kl = k.lower()
+        if kl.startswith("on") and isinstance(v, JSFunc):
+            self.later([v])
         if h.kind == "global":
             self.assign_name(k, v, self.gscope, line)
+            return
+        if h.kind.startswith("Net"):
+            net_com.put(h, k, v)
             return
         if h.kind == "XMLElem":
             if kl == "datatype":
@@ -3145,6 +3366,8 @@ class Interp:  # noqa: PLR0904
                  "documentElement"):
             return mth(lambda a, n: Host("Elem", tag=to_str(a[0]) if a else "")) if k not in ("body", "head", "documentElement") \
                 else Host("Elem", tag=k)
+        if k in ("addEventListener", "attachEvent"):
+            return mth(lambda a, n: self.later(a) or UNDEF)
         if k in ("cookie", "referrer", "domain", "URL"):
             return Unk(f"document.{k} (the page)")
         return Unk(f"document.{k}", quiet=True)
@@ -3186,7 +3409,9 @@ class Interp:  # noqa: PLR0904
             return mth(lambda a, n: h)
         if k in ("querySelector", "getElementsByTagName", "closest", "getContext"):
             return mth(lambda a, n: Host("Elem", tag=to_str(a[0]) if a else ""))
-        if k in ("addEventListener", "removeEventListener", "removeChild", "remove", "focus", "blur", "click", "submit", "removeAttribute",
+        if k in ("addEventListener", "attachEvent"):
+            return mth(lambda a, n: self.later(a) or UNDEF)
+        if k in ("removeEventListener", "removeChild", "remove", "focus", "blur", "click", "submit", "removeAttribute",
                  "attachEvent", "scrollIntoView", "insertAdjacentHTML", "dispatchEvent"):
             return mth(lambda a, n: UNDEF)
         return Unk(f"the page's element ({k})", quiet=True) if k in ("value", "innerText", "innerHTML", "textContent") else UNDEF
@@ -3532,7 +3757,7 @@ class Interp:  # noqa: PLR0904
                 return step(b, "", base64.b64encode(bin_of(b) or b"").decode())
             return b
         if isinstance(txt, Unk):
-            return Unk(txt.why, txt.recipe)
+            return Unk(txt.why, txt.recipe, txt.quiet)
         try:
             if dt == "bin.base64":
                 return step(txt, "base64 (MSXML bin.base64)", JSBytes(T.b64decode(to_str(txt))))
@@ -3629,7 +3854,7 @@ class Interp:  # noqa: PLR0904
         if k == "pow":
             return Native("Math.pow", lambda t, a, n: self.binop("**", a[0] if a else UNDEF, a[1] if len(a) > 1 else UNDEF))
         if k == "random":
-            return Native("Math.random", lambda t, a, n: Unk("a random number"))
+            return Native("Math.random", lambda t, a, n: Unk("a random number", quiet=True))
         if k == "imul":
             return Native("Math.imul", lambda t, a, n: to_int32(to_int32(a[0]) * to_int32(a[1])))
         if k in ("PI", "E"):
@@ -3662,7 +3887,7 @@ class Interp:  # noqa: PLR0904
             def p(t: Any, a: list, n: Any) -> Any:
                 s = a[0] if a else ""
                 if isinstance(s, Unk):
-                    return Unk(s.why)
+                    return Unk(s.why, quiet=s.quiet)
                 try:
                     return to_js(json.loads(to_str(s)))
                 except (ValueError, RecursionError) as exc:
@@ -3675,7 +3900,7 @@ class Interp:  # noqa: PLR0904
     # -- bytes, CryptoJS, Node crypto -------------------------------------------------------------------
     def bytes_op(self, v: Any, name: str, fn: Callable[[bytes], bytes], out: Any = JSBytes) -> Any:
         if isinstance(v, Unk):
-            return Unk(v.why, v.recipe + (name,))
+            return Unk(v.why, v.recipe + (name,), v.quiet)
         b = bin_of(v)
         if b is None:
             raise _Throw(Host("Error", message=f"{name}: not bytes"))
@@ -3691,7 +3916,7 @@ class Interp:  # noqa: PLR0904
         v = a[0] if a else ""
         enc = to_str(a[1]).lower() if len(a) > 1 and a[1] is not UNDEF else "utf8"
         if isinstance(v, Unk):
-            return Unk(v.why, v.recipe)
+            return Unk(v.why, v.recipe, v.quiet)
         if isinstance(v, str):
             try:
                 if enc == "base64" or enc == "base64url":
@@ -3734,7 +3959,7 @@ class Interp:  # noqa: PLR0904
                 out = T.rc4(data, key)
             else:
                 base = {"des-ede3": "3des"}.get(m.group(1), m.group(1)) if m else "aes"
-                out = T.decrypt(base, data, key, iv, (m.group(3) if m and m.group(3) else "cbc"))
+                out = M.gcm(data, key, iv or b"", h.st.get("tag")) if m and m.group(3) == "gcm" else T.decrypt(base, data, key, iv, (m.group(3) if m and m.group(3) else "cbc"))
         except T.TransformError as exc:
             raise _Throw(Host("Error", message=f"decipher: {exc}")) from exc
         r = h.st["rec"] + (f"{alg}(key {len(key)} bytes)",)
@@ -3788,7 +4013,7 @@ class Interp:  # noqa: PLR0904
 
     def cjs_parse(self, enc: str, v: Any) -> Any:
         if isinstance(v, Unk):
-            return Unk(v.why, v.recipe)
+            return Unk(v.why, v.recipe, v.quiet)
         s = to_str(v)
         try:
             if enc in ("Base64", "Base64url"):
@@ -3805,7 +4030,7 @@ class Interp:  # noqa: PLR0904
 
     def wa_str(self, wa: Any, enc: Any) -> Any:
         if isinstance(wa, Unk):
-            return Unk(wa.why, wa.recipe)
+            return Unk(wa.why, wa.recipe, wa.quiet)
         if not (isinstance(wa, Host) and wa.kind == "WordArray"):
             return to_str(wa)
         d = wa.st["data"]
@@ -3840,7 +4065,7 @@ class Interp:  # noqa: PLR0904
         cfg = a[2] if len(a) > 2 and isinstance(a[2], dict) else {}
         for x in (ct, key):
             if isinstance(x, Unk):
-                return Unk(x.why, x.recipe)
+                return Unk(x.why, x.recipe, x.quiet)
         if isinstance(ct, Host) and ct.kind == "CipherParams":
             data, r = ct.st["ct"], ct.recipe
         elif isinstance(ct, dict) and isinstance(ct.get("ciphertext"), Host):

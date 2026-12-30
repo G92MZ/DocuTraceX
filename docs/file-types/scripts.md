@@ -104,6 +104,15 @@ saved with `ADODB.Stream` / `FileSystemObject` / `fs` are a written file with it
   `bin.base64` / `bin.hex`, `ADODB.Stream` charset tricks, CryptoJS (AES with a passphrase or a
   key + IV, DES, TripleDES, RC4), pako, Node `Buffer` / `zlib` / `crypto.createDecipheriv`; XOR,
   add and subtract loops are named in the recipe (`xor(key k)`).
+- **Today's language**: classes with private names, fields and `static` blocks, `async` / `await` (also at the
+  top of a module), generators, `import` and `import()` (a `data:` address is one more stage), `?.` `??` `||=`,
+  `BigInt`, `Proxy` / `Reflect`, Node's `vm` and `module._compile`, workers. Ciphers: Node `crypto` (AES-GCM,
+  `scrypt`, `pbkdf2`, `hkdf`) and the browser's `crypto.subtle`, the one HTML smuggling uses.
+- **.NET by COM** (JScript and VBScript): `System.IO.MemoryStream`, `System.Text.*Encoding`,
+  `RijndaelManaged` and the other ciphers and hashes are computed; the program that
+  `BinaryFormatter.Deserialize_2` loads in memory (DotNetToJScript) is a stage.
+- **Events**: what a page, an extension or a library would call later (`onload`, `addEventListener`,
+  `$(document).ready`, `onMessage`) is followed too, once.
 - **Computed names**: `this['ev'+'al']`, `window[a+b]`, `[]['constructor']['constructor'](code)`,
   `new Function(…)`.
 - A script that **reads its own file** (`WScript.ScriptFullName`) gets its own source; a
@@ -193,7 +202,7 @@ request (`RegRead`, `$_POST`, `$env(…)`, a file) makes the call a dynamic call
 |---|---|---|---|
 | PowerShell | `iex` / `ScriptBlock::Create` / `-enc`, `Assembly.Load`, `WriteAllBytes`, `Start-Process` | base64, AES / 3DES (`CreateDecryptor`), GZip / Deflate, `-bxor` loops, `SecureString -Key`, here-strings | values from the machine (registry, files, `$env:` that is not standard), the network, `Add-Type` C# it does not compile |
 | Python | `exec` / `eval` / `compile`, `ctypes` memory, `subprocess`, `open().write` | base64 / b85 / hex, zlib / gzip / lzma / bz2, `marshal`, PyCryptodome / `cryptography` (AES, Fernet…), XOR comprehensions | C extensions, `pickle`, network data, imported modules not in the file |
-| JavaScript / JScript | `eval` / `Function` / `setTimeout("…")` / `document.write`, `ADODB.Stream` / FSO / `fs` writes, WSH and WMI commands, `<script src>` added to the page, Node `http.get` callbacks | `atob`, `unescape`, `fromCharCode`, MSXML `bin.base64`, CryptoJS, pako, Node `zlib` / `crypto`, obfuscator.io, JSFuck / JJEncode / AAEncode | DOM events and timers that need a page, anti-analysis that needs a real engine (the V8 sandbox covers part of it) |
+| JavaScript / JScript | `eval` / `Function` / `setTimeout("…")` / `document.write`, `ADODB.Stream` / FSO / `fs` writes, WSH and WMI commands, `<script src>` added to the page, Node `http.get` callbacks | `atob`, `unescape`, `fromCharCode`, MSXML `bin.base64`, CryptoJS, pako, Node `zlib` / `crypto`, obfuscator.io, JSFuck / JJEncode / AAEncode | what depends on the content of a page or on what an event brings, anti-analysis that needs a real engine (the V8 sandbox covers part of it) |
 | VBScript | `Execute` / `ExecuteGlobal` / `Eval`, the same COM objects as JScript, `Declare`d memory APIs | `Chr` / `Asc` / `Mid` loops, `StrReverse`, `Replace`, `Split` / `Join`, MSXML `bin.base64` | `GetObject` of live objects, classes with behaviour |
 | Batch | `cmd /c`, files written with `echo` / `certutil -decode` / `copy /b` / `more`, `echo … \| powershell -` | `%var:~s,l%`, `%var:a=b%`, `set /a`, `!var!`, `certutil -decode` / `-decodehex` | `for /f` over a command's output, `reg query`, `set /p` (what the user types); lines over 8191 characters (cmd's own limit) |
 | PHP / Perl / Ruby / Lua / AutoHotkey | `eval` / `assert` / `create_function` / `preg_replace /e`, `load`, `instance_eval`; commands; written files | base64, gz*, `str_rot13`, `strrev`, `pack` / `unpack`, `openssl_decrypt`, `s///`, `tr`, `string.char`, XOR loops | the web request (`$_POST`, `$_GET`), extensions / gems / rocks not in the file, object-oriented frameworks |
