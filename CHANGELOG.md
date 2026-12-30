@@ -1,4 +1,4 @@
-## 1.523.0 — 2026-12-30 (#660)
+## 1.523.0 — 2026-12-30 (#661)
 
 **A script that hides what it runs no longer looks clean**
 
