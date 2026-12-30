@@ -477,6 +477,32 @@ def md_report_zip(analysis_id: str):
                     headers={"Content-Disposition": f'attachment; filename="{analysis_id}_{stem}_report.zip"'})
 
 
+def _one_page(analysis_id: str, defang: bool) -> dict:
+    from .. import onepage
+    try:
+        manifest = case_service.get_case(analysis_id)
+    except CaseError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return onepage.build(analysis_id, manifest, defang)
+
+
+@router.get("/{analysis_id}/onepage")
+def one_page(analysis_id: str, defang: bool = True):
+    """The case on one page, to print or read."""
+    from fastapi.responses import HTMLResponse
+
+    from .. import onepage
+    return HTMLResponse(content=onepage.page(_one_page(analysis_id, defang)))
+
+
+@router.get("/{analysis_id}/onepage/copy")
+def one_page_copy(analysis_id: str, defang: bool = True) -> dict:
+    """The same page to paste in a ticket: ``html`` keeps its format, ``markdown`` is text."""
+    from .. import onepage
+    d = _one_page(analysis_id, defang)
+    return {"html": onepage.fragment(d), "markdown": onepage.markdown(d)}
+
+
 @router.get("/{analysis_id}/report")
 async def case_report(analysis_id: str, iocs: str = "marked"):
     """Render a self-contained HTML report for the case (printable to PDF)."""

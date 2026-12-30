@@ -1,3 +1,10 @@
+## 1.519.0 — 2026-12-30 (#656)
+
+**The case on one page, to paste in a ticket**
+
+- **Reports → One page (for a ticket)** puts the case on one page: the file, the verdict, what happened, what could not be seen, the indicators it names (each with the part it plays) and what you confirmed.
+- Copy it with its format, as Markdown, or print it. Addresses go defanged unless you untick it.
+
 ## 1.518.0 — 2026-12-30 (#655)
 
 **What happened here: the case told in a few lines**

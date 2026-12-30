@@ -288,7 +288,7 @@ def _missing(findings: list[dict[str, Any]], modules: dict[str, Any], fetched: l
 
 def build(findings: list[dict[str, Any]], modules: dict[str, Any] | None = None, steps_run: list[dict[str, Any]] | None = None, name: str = "",
           level: str = "malicious") -> dict[str, Any]:
-    """``{steps: [{text, ids, also?, deduced?, source?}], missing: [{text, do, go}], not_run: […]}`` from the marked findings of a case."""
+    """``{steps: [{text, ids, also?, deduced?, source?}], named: [{type, value, what}], missing: [{text, do, go}], not_run: […]}`` from the marked findings of a case."""
     modules = modules or {}
     alive = [f for f in findings if not f.get("silenced") and (f.get("mark") or {}).get("state") not in ("false_positive", "informational")]
     found = sorted((f for f in alive if f.get("rule") and (f.get("severity") in ("high", "medium") or f["rule"] == "domain_similar_in_case")), key=lambda f: _SEV[f["severity"]])
@@ -298,7 +298,35 @@ def build(findings: list[dict[str, Any]], modules: dict[str, Any] | None = None,
     if set(modules) & _READS and ("email" in modules or not set(modules) & (_PROGRAMS - {"c2", "golang"})):
         steps = _tell(found, modules, fetched, stored, name, level == "malicious" or (level == "suspicious" and "email" in modules))
     asked = [(k, n) for k, n in (("yara", "YARA"), ("c2", "C2 configuration"), ("ml", "Machine Learning")) if k not in modules]
-    return {"steps": steps, "missing": _missing(alive, modules, fetched, steps_run or [], stored, name), "not_run": [n for _k, n in asked]}
+    return {"steps": steps, "named": _named(modules, fetched, found) if steps else [], "missing": _missing(alive, modules, fetched, steps_run or [], stored, name), "not_run": [n for _k, n in asked]}
+
+
+def _named(modules: dict[str, Any], fetched: list[dict[str, Any]], found: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """The indicators the story names, with the part each one plays: ``{type, value, what}``. The domain that is imitated is not one."""
+    out: list[dict[str, str]] = []
+
+    def add(kind: str, value: Any, what: str) -> None:
+        if value and not any(x["value"] == str(value) for x in out):
+            out.append({"type": kind, "value": str(value), "what": what})
+    a, mail = (modules.get("email") or {}).get("addresses") or {}, modules.get("mailrules") or {}
+    if any(behaviours.of(f) == "sender" or f["rule"] in ("lookalike_domain", "domain_similar_in_case") for f in found):
+        add("email", a.get("from"), "Sender it shows")
+        if ((mail.get("engine") or {}).get("facts") or {}).get("reply_to", {}).get("differs"):
+            add("email", a.get("reply_to"), "Where the replies go")
+    if modules.get("email") and any(behaviours.of(f) == "phish" or f["rule"] == "lookalike_domain" for f in found):
+        fakes = _fakes(modules)
+        urls = [(str(x.get("text") or ""), "QR code") for x in mail.get("qr") or []] + [(str(x.get("original") or ""), "Link") for x in mail.get("decoded_urls") or []]
+        urls += [(str(u), "Link") for u in (modules.get("email") or {}).get("html_links") or []]
+        for url, what in urls:
+            if any(_host(url) == reg or _host(url).endswith(f".{reg}") for reg in fakes):
+                add("url", url, f"{what} of the message")
+    does = {"save_run": "Downloaded and run by", "run": "Downloaded and run by", "save": "Downloaded by", "open": "Opened by", "get": "Contacted by"}
+    for d in fetched[:8]:
+        add("url", d["url"], f"{does[d['kind']]} {q(d['file'], 80) if d['file'] else 'the message'}")
+    for f in verdict._families(modules, set()):
+        for s in f["servers"][:4]:
+            add("server", s, f"Server of {f['name']}")
+    return out
 
 
 def of_case(paths: Any, name: str, level: str) -> dict[str, Any]:
