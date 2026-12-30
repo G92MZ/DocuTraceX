@@ -52,6 +52,30 @@ def test_eml_received_chain_ordered_origin_first(tmp_path: Path) -> None:
     assert hops[1]["delta_seconds"] == 5
 
 
+@pytest.mark.parametrize(("received", "ip"), [
+    ("from a.example (a.example [203.0.113.7]) by mx.example with ESMTP", "203.0.113.7"),
+    ("from a.example (unknown [IPv6:2001:db8::7]) by mx.example with ESMTP", "2001:db8::7"),
+    ("from a.example (a.example [::ffff:203.0.113.7]) by mx.example with SMTP", "203.0.113.7"),
+    ("from a.example (2001:db8:1:2::7) by b.example (2001:db8:9::9) with HTTPS", "2001:db8:1:2::7"),   # Microsoft 365
+    ("from a.example (203.0.113.7) by b.example (10.1.2.3) with HTTPS", "203.0.113.7"),
+    ("from a.example ([fe80::1%4]) by b.example ([fe80::2%4]) with mapi id 15.20.0000.000", "fe80::1"),
+    ("from a.example ([203.0.113.7]:4567 helo=x) by mx.example with esmtp", "203.0.113.7"),            # Exim
+    ("from [203.0.113.7] (helo=[198.51.100.9]) by mx.example with esmtp", "203.0.113.7"),
+    # what the receiver saw, not what the sender said it was (HELO)
+    ("from [198.51.100.9] (unknown [203.0.113.7]) by mx.example with ESMTP", "203.0.113.7"),
+    ("from unknown (HELO [198.51.100.9]) (203.0.113.7) by mx.example with SMTP", "203.0.113.7"),
+    # the address of the receiver is not the one it came from
+    ("from a.example by mx.example ([203.0.113.7]) with ESMTP", ""),
+    ("by 2001:db8:1::5 with SMTP id abc", ""),
+    # numbers that are no address
+    ("from a.example (8.14.4/8.14.4) by mx.example with ESMTP id 10:20:30", ""),
+    ("from a.example (a.example [999.1.1.1]) by mx.example with ESMTP", ""),
+    ("from a.example (unbalanced [203.0.113.7] by mx.example with ESMTP", "203.0.113.7"),
+])
+def test_received_hop_address_formats(received: str, ip: str) -> None:
+    assert mail._parse_received([received + "; Wed, 14 Oct 2026 20:00:00 +0000"])[0]["ip"] == ip
+
+
 def test_eml_auth_and_spoof_findings(tmp_path: Path) -> None:
     p = tmp_path / "m.eml"
     p.write_bytes(_spoofy_eml())

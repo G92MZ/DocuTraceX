@@ -217,6 +217,7 @@ def test_sample_exchange_messageid_is_clean(tmp_path: Path) -> None:
     f = next(x for x in res["findings"] if x["rule"] == "messageid_domain_mismatch")
     assert f["severity"] == "info" and "Exchange Online" in f["detail"]
     assert "received_chain_break" not in {x["rule"] for x in res["findings"]}       # Exchange's own hops
+    assert [h["ip"] for h in em["received_chain"]] == ["::1", "2001:db8:40:100::7", "2001:db8:41::5", "192.0.2.25"]
     assert res["verdict"]["verdict"] == "clean"
     vals = {i["value"].lower() for i in ioc.extract(ioc.sources_from_modules({"email": em, "mailrules": res}))["iocs"]}
     assert not any("exchangelabs" in v for v in vals)
@@ -236,3 +237,16 @@ def test_hops_inside_one_mail_provider_are_no_chain_break() -> None:
                                          ("relay.attacker.example", "mx.corp.example"))
     assert "received_chain_break" in run(("x.example", "mx.evil-outlook.com"),
                                          ("am0pr00cu000.outbound.protection.outlook.com", "mx.corp.example"))
+
+
+def test_private_hop_after_public_ignores_the_machine_itself() -> None:
+    def run(*ips: str) -> set:
+        res = {"findings": []}
+        mail_rules._received({"received_chain": [{"ip": ip} for ip in ips]}, res)
+        return {f["rule"] for f in res["findings"]}
+    # public resolvers: the documentation ranges count as private
+    assert "received_private_after_public" in run("1.1.1.1", "10.0.0.5", "1.1.1.1")
+    assert "received_private_after_public" in run("2606:4700:4700::1111", "10.0.0.5", "1.1.1.1")
+    # a server that hands the message to itself is not a step back into a private network
+    assert "received_private_after_public" not in run("1.1.1.1", "::1", "1.1.1.1")
+    assert "received_private_after_public" not in run("1.1.1.1", "fe80::1", "127.0.0.1", "1.1.1.1")

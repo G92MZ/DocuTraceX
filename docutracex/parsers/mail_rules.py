@@ -536,6 +536,15 @@ def _lookalikes(email: dict[str, Any], links: list[str], res: dict[str, Any]) ->
 
 # --- Received chain / sender fingerprint -----------------------------------------------
 
+def _is_local(ip: str) -> bool:
+    """Loopback or link-local (``::1``, ``fe80::…``): the same machine or its cable."""
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return a.is_loopback or a.is_link_local
+
+
 def _is_private(ip: str) -> bool:
     try:
         return ipaddress.ip_address(ip).is_private
@@ -584,6 +593,8 @@ def _received(email: dict[str, Any], res: dict[str, Any]) -> None:
     seen_public = False
     for i, h in enumerate(hops):
         ip = h.get("ip") or ""
+        if ip and _is_local(ip):
+            continue                                   # a server handing the message to itself: no network hop
         if ip and not _is_private(ip):
             seen_public = True
         elif ip and _is_private(ip) and seen_public and i < len(hops) - 1:
