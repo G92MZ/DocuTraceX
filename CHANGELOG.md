@@ -1,3 +1,11 @@
+## 1.524.0 — 2026-12-30 (#663)
+
+**Emails that pretend to be a brand or a public body**
+
+- A sender called like a bank, a courier, a shop or a tax agency that writes from somebody else's domain is reported, also when it passes SPF, DKIM and DMARC, and also when the name has invisible marks or letters of other alphabets.
+- New list in **Settings → Email reputation lists**: some 2,500 brands with their domains, from 2FA Directory.
+- Senders on free hosting names (`*.onmicrosoft.com`, `*.firebaseapp.com`) and senders with no valid domain raise the score.
+
 ## 1.523.0 — 2026-12-30 (#662)
 
 **A fixed set of emails to measure the email rules**

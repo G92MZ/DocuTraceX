@@ -166,7 +166,8 @@ downloaded and refreshed weekly (C2 view → *Family YARA rules* → *Refresh no
 
 ## Email reputation lists and Microsoft 365
 
-- **Email reputation lists** (free webmail, disposable domains, phishing domains and IPs, malware
+- **Email reputation lists** (free webmail, disposable domains, brands and their domains — sourced from
+  [2FA Directory](https://2fa.directory/) by 2factorauth, MIT —, phishing domains and IPs, malware
   hosts) are compared locally — nothing is sent — and refreshed on start when older than a day. An
   optional, free [abuse.ch key](#api-keys) gets URLhaus directly.
 - **Microsoft 365 tenants**: resolve the sender's tenant (`X-MS-Exchange-CrossTenant-Id`) with

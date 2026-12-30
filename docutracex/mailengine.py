@@ -16,7 +16,8 @@ the built-in checks raised (``weights``), minus the legitimacy signals
 listing which signals weighed and how much.
 
 Facts (dotted paths): sender.{address, domain, display, freemail, disposable,
-tld_abused, reputation, exec_title, brand_in_display, own_domain, own_lookalike,
+tld_abused, reputation, exec_title, brand_in_display, brand_link_elsewhere,
+brand_in_subject, throwaway_host, no_domain, own_domain, own_lookalike,
 external_with_own_configured}, reply_to.{address, domain, differs, freemail,
 disposable, reputation, own_lookalike}, auth.{spf, dkim, dmarc, dmarc_fail,
 dmarc_policy, dkim_domain, dkim_aligned_pass, arc_pass, arc_summary,
@@ -44,7 +45,7 @@ log = get_logger(__name__)
 
 RULES_DIR = Path(__file__).parent / "rules" / "email"
 SEVERITIES = ("info", "low", "medium", "high")
-_INVISIBLE = re.compile("[​‌‍‎‏‪-‮⁦-⁩﻿­]")
+_INVISIBLE = re.compile("[\u034f\u115f\u3164\ufe00-\ufe0e\U000e0100-\U000e01ef​‌‍‎‏‪-‮⁦-⁩﻿­]")
 _PHONE = re.compile(r"(?<![\w/.$€£-])(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?)?\d{2,4}(?:[\s.-]\d{2,4}){1,4}(?![\w/.-])")
 _IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){3,7}(?:[ ]?[A-Z0-9]{1,4})?\b")
 _PASSWORD = re.compile(r"(?i)\b(?:contrase[nñ]a|password|passwort|kennwort|mot de passe|clave|pwd|pass|code)\b"
@@ -456,22 +457,35 @@ def own_lookalike(host: str, own: list[str]) -> str:
 
 
 def _brand_in_display(display: str, domain: str, brands: list[str]) -> str:
-    try:
-        from .parsers.mail_rules import BRANDS, _OFFICIAL
-    except Exception:  # noqa: BLE001
-        BRANDS, _OFFICIAL = {}, set()
-    disp = (display or "").lower()
+    """The brand or public body the sender's name says it is, when it does not write from its domain."""
+    from . import brandlist
     reg = _registrable(domain)
+    disp = brandlist.plain(display)
     own = re.sub(r"[^a-z0-9]", "", reg.split(".")[0])
-    if len(own) >= 5 and own in re.sub(r"[^a-z0-9]", "", disp):      # it says who it is: "Visor News for Apple" <a@visor.example>
+    if not disp or "." in domain and len(own) >= 5 and own in disp.replace(" ", ""):      # it says who it is: "Visor News for Apple" <a@visor.example>
         return ""
-    for b in list(BRANDS) + list(brands):
-        if len(b) >= 4 and re.search(rf"(?<![a-z]){re.escape(b)}(?![a-z])", disp):
-            official = set(BRANDS.get(b, ())) | {d for d in _OFFICIAL if b in d}
-            if reg in official or b in reg:
-                return ""
-            return b
-    return ""
+    for b in brands:                                                    # the ones of Settings: anywhere in the name
+        if len(b) >= 4 and re.search(rf"(?<![a-z]){re.escape(brandlist.plain(b))}(?![a-z])", disp):
+            return "" if b.lower() in reg else b
+    hit = brandlist.named(display)
+    return hit[0] if hit and not brandlist.belongs(domain, *hit) else ""
+
+
+def _brand_in_subject(subject: str, sender: str, hosts: list[str]) -> str:
+    """A brand the subject speaks for ("Poste Italiane: your parcel…") when neither the sender nor any link is the brand's."""
+    from . import brandlist
+    head = re.split(r"\s*[:|\u2013\u2014-]\s+", subject, maxsplit=1)
+    if len(head) < 2 or not hosts:
+        return ""
+    hit = brandlist.named(head[0])
+    if not hit or any(brandlist.belongs(h, *hit) for h in [sender, *hosts]):
+        return ""
+    return hit[0]
+
+
+# hosting where anyone gets a name in a minute, used as the domain of the sender (no company writes from it)
+_THROWAWAY_SENDERS = ("onmicrosoft.com", "firebaseapp.com", "web.app", "workers.dev", "pages.dev", "github.io", "netlify.app", "vercel.app", "azurewebsites.net",
+                      "herokuapp.com", "appspot.com", "blogspot.com", "glitch.me", "onrender.com")
 
 
 def _auth(email: dict[str, Any], mailrules: dict[str, Any]) -> dict[str, Any]:
@@ -569,7 +583,7 @@ def _real_images(html: str) -> int:
 
 
 def facts(email: dict[str, Any], mailrules: dict[str, Any], case_root: Path | None = None) -> dict[str, Any]:
-    from . import mailintel, urlwrap
+    from . import brandlist, mailintel, urlwrap
     from .appsettings import email_settings
     cfg = email_settings()
     own = cfg["own_domains"]
@@ -633,12 +647,18 @@ def facts(email: dict[str, Any], mailrules: dict[str, Any], case_root: Path | No
     to_raw = next((h.get("value", "") for h in email.get("headers") or [] if h.get("name", "").lower() == "to"), "")
     att = _attachments(email, case_root)
     text_len = len(re.sub(r"\s+", " ", body).strip())
+    brand = _brand_in_display(display, sdom, cfg["brands"])
+    brand_known = brandlist.named(display) if brand and brandlist.sure(brand) else None
     f: dict[str, Any] = {
         "sender": {"address": sender, "domain": sdom, "display": display,
                    "freemail": mailintel.is_freemail(sdom), "disposable": mailintel.is_disposable(sdom),
                    "tld_abused": mailintel.tld_abused(sdom), "reputation": mailintel.bad_reputation(sdom),
                    "exec_title": bool(_EXEC.search(display)),
-                   "brand_in_display": _brand_in_display(display, sdom, cfg["brands"]),
+                   "brand_in_display": brand,
+                   "brand_link_elsewhere": next((h for h in hosts if brand_known and not mailintel.tracker(h) and not brandlist.belongs(h, *brand_known)), ""),
+                   "brand_in_subject": "" if brand else _brand_in_subject(subject, sdom, hosts),
+                   "throwaway_host": next((p for p in _THROWAWAY_SENDERS if sdom.endswith("." + p)), ""),
+                   "no_domain": bool(display or sender) and not re.fullmatch(r"(?:[\w-]+\.)+[^\W\d_][\w-]+", sdom),
                    "own_domain": bool(own) and any(sdom == d or sdom.endswith("." + d) for d in own),
                    "own_lookalike": own_lookalike(sdom, own),
                    "external_with_own_configured": bool(own) and not any(sdom == d or sdom.endswith("." + d) for d in own)},

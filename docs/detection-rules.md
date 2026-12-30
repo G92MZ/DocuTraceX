@@ -831,13 +831,14 @@ Each needs the call and something else beside it: a second call, a text or a dec
 | `raw_socket` | low | T1095 | Raw TCP / UDP connection |
 | `websocket` | low | T1071.001 | WebSocket channel |
 
-### E-mail engine: `rules/email/core.yml` (73)
+### E-mail engine: `rules/email/core.yml` (77)
 
 Their score adds to the verdict of the message.
 
 | Rule | Severity | Score | ATT&CK | What it says |
 |---|---|---|---|---|
 | `bec_bank_details_change` | high | 35 | T1566, T1657 | Payment request announcing new bank details (invoice / BEC fraud) |
+| `brand_impersonation_link` | high | 22 | T1566.002, T1684.001 | It says it is a brand or public body, and neither its domain nor its links are the brand's |
 | `callback_phishing` | high | 35 | T1566.004 | Callback phishing (TOAD): fake charge / subscription with a phone number to call |
 | `freemail_business_request` | high | 25 | T1566, T1585.002 | Business / payment request from a free webmail address |
 | `gift_card_request` | high | 30 | T1657 | Gift-card purchase request |
@@ -864,7 +865,8 @@ Their score adds to the verdict of the message.
 | `thread_self_reference` | high | 25 | T1566, T1684.001 | The message references its own Message-ID (forged thread identifiers) |
 | `authentication_results_untrusted` | medium | 20 | T1036 | An Authentication-Results header below the receiving server claims a pass |
 | `bec_urgent_payment` | medium | 20 | T1657 | Urgent, confidential payment request |
-| `brand_display_name_mismatch` | medium | 20 | T1684.001 | Display name shows a brand the sending domain does not belong to |
+| `brand_display_name_mismatch` | medium | 20 | T1684.001 | The sender's name is a brand or public body its domain does not belong to |
+| `brand_in_subject_mismatch` | medium | 18 | T1566.002, T1684.001 | The subject speaks for a brand or public body, and neither the sender nor the links are the brand's |
 | `calendar_invite_links` | medium | 15 | T1566.002 | Calendar invitation (.ics) carrying links |
 | `executive_display_name_external` | medium | 15 | T1684.001 | Executive title in the display name of an external / webmail sender |
 | `fake_reply_thread` | medium | 12 | T1566 | Subject says RE: / FW: but the message belongs to no thread |
@@ -884,6 +886,8 @@ Their score adds to the verdict of the message.
 | `ms_date_vs_arrival` | medium | 8 | T1566, T1070.006 | The Date header disagrees with when Exchange received the message (forged or replayed date) |
 | `password_with_archive` | medium | 12 | T1027.013 | Password given in the body next to an archive / document attachment |
 | `sender_disposable` | medium | 15 | T1585.002 | Sender on a disposable (throw-away) email domain |
+| `sender_throwaway_host` | medium | 15 | T1583.006 | Sender on a free hosting name (no company writes from it) |
+| `sender_without_domain` | medium | 12 | T1684.001 | The From has no valid domain (it cannot be answered) |
 | `tenant_domain_sprawl` | medium | 10 | T1583.001 | The sender's Microsoft 365 tenant rotates many domains unrelated to its name |
 | `thread_chronology_inverted` | medium | 10 | T1566, T1070.006 | Messages of the thread are dated out of order (anomalous sequence) |
 | `thread_index_after_date` | medium | 8 | T1566, T1070.006 | Outlook's Thread-Index says the conversation started after this message was written |

@@ -167,7 +167,7 @@ def _sender(found: list[dict[str, Any]], email: dict[str, Any], mail: dict[str, 
     rules = {f["rule"] for f in proof}
     facts = (mail.get("engine") or {}).get("facts") or {}
     name = str(a.get("from_display") or "")
-    out = f"An e-mail says it comes from {q(a['from'])}" + (f", as {q(name, 60)}" if name and rules & {"executive_display_name_external", "brand_display_name_mismatch"} else "")
+    out = f"An e-mail says it comes from {q(a['from'])}" + (f", as {q(name, 60)}" if name and rules & {"executive_display_name_external", "brand_display_name_mismatch", "brand_impersonation_link"} else "")
     fails = [n for n, r in (("SPF", r"spf_(?:soft)?fail"), ("DKIM", r"dkim_(?:fail|body_hash_mismatch)"), ("DMARC", r"dmarc_fail")) if any(re.fullmatch(r, x) for x in rules)]
     also = [f"{_and(fails)} {'fail' if len(fails) > 1 else 'fails'}"] if fails else []
     if (facts.get("reply_to") or {}).get("differs"):

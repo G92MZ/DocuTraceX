@@ -94,7 +94,7 @@ rules:
   - id: legit_esp_newsletter
     title: Bulk mail from an email service provider, authenticated, with unsubscribe
     score: -25
-    when: {all: [{fact: esp.known}, {fact: esp.list_unsubscribe}, {any: [{fact: auth.dkim_aligned_pass}, {fact: auth.dmarc, eq: pass}]}]}
+    when: {all: [{fact: esp.known}, {fact: esp.list_unsubscribe}, {not: {fact: sender.brand_in_display}}, {any: [{fact: auth.dkim_aligned_pass}, {fact: auth.dmarc, eq: pass}]}]}
     evidence: "{esp.name}; DKIM d={auth.dkim_domain} dmarc={auth.dmarc}; List-Unsubscribe present"
 
   - id: legit_authenticated_sender
@@ -177,12 +177,44 @@ rules:
     evidence: "\"{sender.display}\" <{sender.address}>"
 
   - id: brand_display_name_mismatch
-    title: Display name shows a brand the sending domain does not belong to
+    title: The sender's name is a brand or public body its domain does not belong to
     severity: medium
     score: 20
     attack: [T1684.001]
     when: {fact: sender.brand_in_display}
     evidence: "\"{sender.display}\" <{sender.address}> (brand: {sender.brand_in_display})"
+
+  - id: brand_impersonation_link
+    title: It says it is a brand or public body, and neither its domain nor its links are the brand's
+    severity: high
+    score: 22
+    attack: [T1566.002, T1684.001]
+    when: {all: [{fact: sender.brand_in_display}, {fact: sender.brand_link_elsewhere}]}
+    evidence: "{sender.brand_in_display}: from {sender.domain}, link to {sender.brand_link_elsewhere}"
+
+  - id: brand_in_subject_mismatch
+    title: The subject speaks for a brand or public body, and neither the sender nor the links are the brand's
+    severity: medium
+    score: 18
+    attack: [T1566.002, T1684.001]
+    when: {all: [{fact: sender.brand_in_subject}, {not: {fact: esp.mailing_list}}, {not: {fact: thread.has_in_reply_to}}]}
+    evidence: "{sender.brand_in_subject}; from {sender.address}"
+
+  - id: sender_throwaway_host
+    title: Sender on a free hosting name (no company writes from it)
+    severity: medium
+    score: 15
+    attack: [T1583.006]
+    when: {fact: sender.throwaway_host}
+    evidence: "{sender.domain}"
+
+  - id: sender_without_domain
+    title: The From has no valid domain (it cannot be answered)
+    severity: medium
+    score: 12
+    attack: [T1684.001]
+    when: {fact: sender.no_domain}
+    evidence: "\"{sender.display}\" <{sender.address}>"
 
   - id: own_domain_spoofed
     title: From uses one of the organisation's own domains but fails authentication
