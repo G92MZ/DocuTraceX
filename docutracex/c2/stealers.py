@@ -645,7 +645,38 @@ def _custom_b64(s: str, alphabet: str) -> bytes | None:
         return None
 
 
+_DG_NAMES = {"1": "Starts with Windows", "3": "Checks the screen", "4": "Checks the disk", "11": "Name", "15": "Port", "18": "Least disk (GB)",
+             "19": "Least memory (MB)", "25": "Campaign", "27": "Key of the script"}
+
+
+def darkgate_settings(data: bytes) -> dict[str, Any] | None:
+    """The settings of version 6: lines ``number=value`` under a XOR of one byte, the servers first."""
+    for k in range(256):
+        for m in re.finditer(re.escape(bytes(c ^ k for c in b"\r\n8=")), data):
+            first = max(0, m.start() - 1200)
+            text = bytes(c ^ k for c in data[first:m.start() + 3000])
+            here = m.start() - first
+            if b"\r\n15=" not in text[here:here + 1200] or b"\r\n11=" not in text[here:here + 400]:
+                continue
+            servers = re.search(rb".=([\w.:/|-]{4,1100})$", text[:here])
+            rows = dict(re.findall(r"(?m)^(\w{1,8})=([^\r\n\0]*)\r$", text[here:].split(b"\0")[0].decode("latin-1")))
+            if not servers or not rows.get("15", "").isdigit():
+                continue
+            port = rows["15"]
+            hosts = [h for h in servers[1].decode().split("|") if _url_host(h) or _url_host(f"http://{h}")]
+            if not hosts:
+                continue
+            urls = [h if "://" in h else f"http://{h}:{port}" for h in hosts]
+            named = {_DG_NAMES.get(n, n if n == "tabla" else f"setting {n}"): v[:300] for n, v in rows.items()}
+            return {"family": "DarkGate", "kind": "loader", "method": f"settings of version 6 (XOR 0x{k:02x})", "confidence": "high",
+                    "summary": {"C2": urls, **{n: named[n] for n in ("Port", "Campaign", "Name", "Key of the script", "Starts with Windows") if n in named}},
+                    "c2": list(dict.fromkeys(_url_host(u) or u for u in urls)), "fields": named}
+    return None
+
+
 def darkgate(data: bytes) -> dict[str, Any] | None:
+    if found := darkgate_settings(data):
+        return found
     alphabets = []
     for m in _ALPHA.finditer(data):
         a = m.group(0).decode()[:64]

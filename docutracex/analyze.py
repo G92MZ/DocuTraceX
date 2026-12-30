@@ -1027,6 +1027,10 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
                 overall_counts["components"] = arc["counts"]["entries"]
                 findings_total += arc["counts"]["findings"]
             items = [{"path": f, "filename": Path(n).name} for f, n in jfiles]
+            from .parsers import java_crypt
+            hidden = run("java: what the JAR hides (strings, payload)",
+                         lambda: java_crypt.unpack(original, paths.extracted_dir / "java_payloads", original.name)) or {}
+            items = [{"path": f, "filename": n, "origin": o} for f, n, o in hidden.get("files") or []] + items
             if items:
                 nested_res = run("nested: recursive scan of the archive entries",
                                  lambda: nested.scan_children(items, paths, unlock_ctx={"user": user_pw}))
@@ -1037,6 +1041,10 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
 
         jres = run("java: manifest · web.xml · signing · .class constant-pool / Kuna · JSP rules",
                    lambda: java.analyze(original, paths.extracted_dir))
+        if jext in (".jar", ".war", ".ear") and hidden.get("findings"):
+            jres["findings"] = [java.stamp(x) for x in hidden["findings"]] + (jres.get("findings") or [])
+            jres.setdefault("counts", {})["findings"] = len(jres["findings"])
+            jres["status"] = "ok_with_findings"
         write_subresult(paths, "java", jres)
         ran.append("java")
         findings_total += jres.get("counts", {}).get("findings", 0)
@@ -1236,9 +1244,7 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
     # AutoIt-Ripper, the script goes to the nested analysis with the stages.
     try:
         from .parsers import autoit
-        with original.open("rb") as fh:
-            a3x_head = fh.read(autoit.HEAD)
-        if autoit.is_a3x(a3x_head):
+        if autoit.is_a3x(autoit.head(original)):
             ares = run("autoit: compiled script (.a3x) · AutoIt-Ripper",
                        lambda: autoit.analyze(original, paths.extracted_dir / "autoit", original.name))
             poly_children += [{"path": fp, "filename": fn, "origin": f"AutoIt script recovered from {original.name}"}

@@ -309,6 +309,10 @@ AutoIt-Ripper recovers the script (as it does for compiled AutoIt EXEs) and the 
 reads it. Next to it, a renamed `AutoIt3.exe` is still found by the *OriginalFilename* of its
 version information (the same goes for the other portable interpreters).
 
+**A compiled script is found wherever it begins** in the first megabyte of a file, and read up to 128 MB. When a loader keeps a
+program after the end mark of the script, under a short XOR key that repeats (DarkGate), it is put right and goes to Nested
+(`autoit_hidden_program`).
+
 **Obfuscated AutoIt strings are decrypted statically.** Obfuscated AutoIt (DarkGate and other
 loaders) hides every string behind the script's own decoder functions: `F("C4B2CAC7…", "key")`. A
 small AutoIt evaluator built into DocuTraceX runs those decoders on their constant arguments and
