@@ -13,15 +13,10 @@ _STARTS: tuple[tuple[str, re.Pattern[bytes]], ...] = tuple((name, re.compile(rx,
     # the modules of the process through fs:[30h], with the locals where its compiler leaves them
     ("Alienyze", rb"\x55\x8b\xec\x81\xec\x60\x01\0\0\x53\x56\x64\xa1\x30\0\0\0\x89\x85\x70\xff\xff\xff\x8b\x8d\x70\xff\xff\xff\x8b\x51\x0c"
                  rb"\x89\x55\xac\x8b\x45\xac\x8b\x48\x0c\x8b\x51\x28"),
-    ("Eronana Packer", rb"\x60\x68....\xe8\x17\xfc\xff\xff\x89\x45\xfc\x61\xff\x65\xfc"),
-    # comparisons of a register with itself and jumps into the middle of an instruction
-    ("EXE32Pack", rb"\x3b\xc0\x74\x02\x81\x83\x55\x3b\xc0\x74\x02\x81\x83\x53\x3b\xc9\x74\x01\xbc\x56\x3b\xd2\x74\x02\x81\x85\x57\xe8\0\0\0\0"),
-    ("EXPressor", rb"\x55\x8b\xec\x81\xec..\0\0\x53\x56\x57.{0,12}\xeb\x0ceXPr-v\."),
     ("MoleBox", rb"\xe8\0\0\0\0\x60\xe8\x4f\0\0\0"),
     ("NeoLite", rb"\xe9.\0\0\0.{15,30}NeoLite Executable File Compressor"),
     # a jump back and, after it, the import table of the loader itself
     ("tElock", rb"\xe9..\xff\xff\0\0\0....\x1e...\0{8}\x3e...\x2e...\x26...\0"),
-    ("Yoda's Crypter", rb"\x55\x8b\xec\x53\x56\x57\x60\xe8\0\0\0\0\x5d\x81\xed....\xb9....\x81\xe9....\x8b\xd5\x81\xc2....\x8d\x3a\x8b\xf7\x33\xc0"),
     ("Y0da Protector", rb"\xe8\x03\0\0\0\xeb\x01.\xbb\x55\0\0\0\xe8\x03\0\0\0\xeb\x01.\xe8.\0\0\0\xe8\x03\0\0\0\xeb\x01"),
 ))
 _MINGW = (b".text", b".data", b".rdata", b".bss", b".idata", b".CRT", b".tls", b".rsrc")

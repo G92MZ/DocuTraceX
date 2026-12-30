@@ -92,3 +92,11 @@ def test_codefiles_dumps_powershell(tmp_path: Path) -> None:
     assert (cp.root / sc["code_file"]).read_text() == full
     assert (cp.root / sc["code_file_deob"]).read_text() == "calc"
     assert sc["code_file"].startswith("extracted/code/powershell/")
+
+
+def test_the_steps_show_the_arguments_as_they_are_written() -> None:
+    from docutracex.resolve import ps_eval
+    steps = ps_eval.resolve(r"Add-MpPreference -ExclusionPath C:\Visor -Force; $a = New-ScheduledTaskAction -Execute 'C:\v.exe' -Argument '/x'").steps
+    text = [f"{s['what']} {s['value']}" for s in steps]
+    assert text[0].startswith("Add-MpPreference: -ExclusionPath C:\\Visor -Force") and text[1].startswith("New-ScheduledTaskAction: -Execute C:\\v.exe -Argument /x")
+    assert "object at" not in " ".join(text)

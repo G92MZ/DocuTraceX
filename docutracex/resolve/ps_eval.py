@@ -2542,6 +2542,10 @@ class Interp:
         del it
         return named, pos
 
+    def written(self, args: list) -> str:
+        """The arguments of a command as somebody would write them: ``-Name value``, and a switch by its name alone."""
+        return " ".join(f"-{a[1]}" + ("" if a[2] is _SWITCH else f" {self.text(a[2])}") if a[0] == "named" else self.text(a[-1]) for a in args)
+
     def invoke_command(self, name: str, args: list, line: int | None, node: Any, piped: Any = None) -> Any:  # noqa: C901
         raw = name
         resolved = self.resolve_name(name)
@@ -2774,7 +2778,7 @@ class Interp:
             if low in ("register-scheduledtask", "new-scheduledtaskaction", "set-mppreference", "add-mppreference",
                        "stop-process", "remove-item", "copy-item", "move-item", "invoke-item",
                        "expand-archive", "restart-computer", "stop-computer", "start-service", "stop-service"):
-                txt = " ".join(self.text(a[-1]) for a in args)
+                txt = self.written(args)
                 self.sinks.step(line, f"{resolved}: {txt[:200]}", Value.of(txt))
                 return _Silent(None)
             if low in ("convertfrom-json",):
@@ -2788,7 +2792,7 @@ class Interp:
             if low == "get-member":
                 return None
             # not a known command: an external program (or a name the script did not define)
-            txt = " ".join(f"-{a[1]}" + ("" if a[2] is _SWITCH else f" {self.text(a[2])}") if a[0] == "named" else self.text(a[-1]) for a in args)
+            txt = self.written(args)
             if not resolved and re.search(r"(?i)\.(exe|com|bat|cmd|vbs|js|hta|msi|dll)$|^(mshta|rundll32|regsvr32|wscript|cscript|certutil|bitsadmin|msiexec|schtasks|reg|wmic|curl|wget)$", base):
                 self.sinks.step(line, f"runs {raw} {txt[:200]}", Value.of(txt))
                 self.external(f"{raw} {txt}", line, ())

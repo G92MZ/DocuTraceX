@@ -1,3 +1,10 @@
+## 1.522.0 — 2026-12-30 (#659)
+
+**Four more packers opened without running them**
+
+- A program under **Yoda's Crypter** 1.3 or packed with **EXE32Pack** 1.42, **Eronana Packer** or **eXPressor** 1.6 is opened by reading it, and what is inside is analysed in Nested, with its imports and its entry point.
+- The steps of a PowerShell script show the arguments as they are written (`Add-MpPreference -ExclusionPath C:\Visor`), and not `<object object at …>`.
+
 ## 1.521.0 — 2026-12-30 (#658)
 
 **What happened here, also for programs**
