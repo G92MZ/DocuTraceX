@@ -21,8 +21,7 @@ NSIS, 7z/RAR/ZIP    7-Zip (``7z x``)                            LGPL-2.1
 SFX
 Nuitka onefile      own reader (nuitka_read)                    MIT
 Enigma Virtual Box  own reader (evb_read: files + restored      Apache-2.0
-                    EXE), then evbunpack (portable Python,
-                    compared)
+                    EXE)
 ==================  ==========================================  ==============
 
 External unpacker binaries are resolved exclusively from ``tools/`` (never committed).
@@ -195,8 +194,7 @@ def tool_status() -> dict[str, str]:
         die = None
     return {"die": p(die), "upx": p(upx_exe()), "innoextract": p(innoextract_exe()),
             "7zip": p(sevenzip_exe()),
-            "autoit-ripper": "portable" if _has_module("autoit_ripper") else "bundled",
-            "evbunpack": "portable" if _has_module("evbunpack") else ""}
+            "autoit-ripper": "portable" if _has_module("autoit_ripper") else "bundled"}
 
 
 def _run(cmd: list[str], timeout: int, cwd: Path | None = None) -> dict[str, Any]:
@@ -1094,10 +1092,8 @@ def _unpack_nuitka(path: Path, out: Path) -> dict[str, Any]:
 
 
 def _unpack_evb(path: Path, out: Path) -> dict[str, Any]:
-    """DocuTraceX's own reader (evb_read) extracts the virtual files (current and legacy
-    layouts) and restores the packed program without its .enigma sections; evbunpack, when
-    provisioned, runs next to it (compared) and adds anything only it gives."""
-    import shutil
+    """DocuTraceX's own reader (evb_read) extracts the virtual files (current and legacy layouts) and restores the packed
+    program without its .enigma sections."""
     import time as _time
 
     from . import evb_read
@@ -1114,28 +1110,6 @@ def _unpack_evb(path: Path, out: Path) -> dict[str, Any]:
               if own.get("written") else "")
     if own.get("restored"):
         detail = (detail + "; " if detail else "") + f"packed program restored ({own['restored']['name']})"
-    if _has_module("evbunpack"):
-        tmp = out.parent / f"{out.name}.evbunpack"
-        shutil.rmtree(tmp, ignore_errors=True)
-        tmp.mkdir(parents=True)
-        try:
-            r = _run([str(_portable()), "-m", "evbunpack", str(path), str(tmp)], UNPACK_TIMEOUT)
-            rec["duration_s"] += r["duration_s"]
-            rec["compare"] = evb_read.compare(own, tmp)
-            added = []
-            for p in sorted(tmp.rglob("*")):           # what only evbunpack gave (the restored EXE…)
-                dest = out / p.relative_to(tmp)
-                if p.is_file() and not dest.exists():
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(p, dest)
-                    added.append(p.relative_to(tmp).as_posix())
-            if added:
-                rec["tool"] += " + evbunpack"
-                detail = (detail + "; " if detail else "") + f"evbunpack added {', '.join(added[:5])}"
-            elif r.get("timed_out"):
-                detail = (detail + "; " if detail else "") + f"evbunpack timed out after {UNPACK_TIMEOUT}s"
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
     if any(p.is_file() for p in out.rglob("*")):
         return {**rec, "status": "ok", "detail": detail or "Enigma Virtual Box files extracted"}
     errs = "; ".join(own.get("errors") or [])[:300]

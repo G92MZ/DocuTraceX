@@ -19,8 +19,7 @@ analysed.
       Inno Setup (its `[Code]` script read too), NSIS, WinRAR / 7-Zip SFX, PyInstaller, Nuitka onefile (its
       payload read by DocuTraceX itself: every layout, the one of Nuitka 4 too, zstd, CRC32, archive mode),
       AutoIt, Enigma Virtual Box (its virtual files read by DocuTraceX itself, aPLib and the
-      older layout included, and the packed program restored without its .enigma sections;
-      evbunpack, when present, is compared), ASPack, MEW, PECompact, RLPack, NSPack, PEtite, Packman, WinUpack, MPRESS for 32-bit programs, FSG 2.0 and 1.0 (own readers: the program, its imports and its entry point), ent8 (told also with its sections renamed; its code,
+      older layout included, and the packed program restored without its .enigma sections), ASPack, MEW, PECompact, RLPack, NSPack, PEtite, Packman, WinUpack, MPRESS for 32-bit programs, FSG 2.0 and 1.0 (own readers: the program, its imports and its entry point), ent8 (told also with its sections renamed; its code,
       strings and hidden imports are decrypted by DocuTraceX itself without running anything, x64 and x86,
       and only the functions of its virtual machine stay closed)…; protectors such as Themida, VMProtect
       or .NET virtualisers are named, with why their content cannot be read statically.
