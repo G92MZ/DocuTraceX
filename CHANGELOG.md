@@ -1,3 +1,11 @@
+## 1.531.0 — 2026-12-30 (#667)
+
+**Java malware opened layer by layer**
+
+- The strings that **Allatori** hides in a JAR are decrypted, and the program a Java loader carries under AES or DES is opened with the key found in the JAR itself. Both go to Nested.
+- The settings of **STRRAT** and of **jRAT / Adwind / QRat** are read: servers, ports, campaign and names.
+- A JAR with a serialized Java object inside no longer breaks its analysis.
+
 ## 1.530.1 — 2026-12-30 (#665)
 
 **AutoIt loaders opened to the end, and DarkGate 6 read**
