@@ -219,7 +219,7 @@ def assess_leaf(label: str, data: bytes, chain: str = "") -> dict[str, Any]:
 
 def finding(entry: dict[str, Any]) -> dict[str, Any]:
     if entry["role"] == "payload":
-        detail = f"{entry['family']} payload reached — configuration needs a dynamic analysis"
+        detail = f"{entry['family'].removesuffix(' payload')} payload reached — configuration needs a dynamic analysis"
     elif entry["role"] == "probable_payload":
         detail = "Probable final payload without a readable configuration — check it with a dynamic analysis"
     else:

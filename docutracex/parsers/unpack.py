@@ -73,6 +73,10 @@ FAMILIES: dict[str, str] = {
     "winupack": "WinUpack",
     "bero": "BeRoEXEPacker",
     "jdpack": "JDPack",
+    "yoda": "Yoda's Crypter",
+    "exe32pack": "EXE32Pack",
+    "eronana": "Eronana Packer",
+    "expressor": "eXPressor",
     "autoit": "AutoIt (compiled script)",
     "ahk": "AutoHotkey (compiled script, Ahk2Exe)",
     "inno": "Inno Setup",
@@ -233,8 +237,8 @@ def _upx_layout(pe: Any | None) -> bool:
     try:
         if pe is None or len(pe.sections) < 3:
             return False
-        from . import bero, jdpack, packer_names
-        if bero.detect(pe) or jdpack.detect(pe) or packer_names.named(pe):                              # (BeRoEXEPacker has the same shape)
+        from . import bero, eronana, exe32pack, expressor, jdpack, packer_names, yoda
+        if any(x.detect(pe) for x in (bero, jdpack, yoda, exe32pack, eronana, expressor)) or packer_names.named(pe):                              # (BeRoEXEPacker has the same shape)
             return False
         s0, s1 = pe.sections[0], pe.sections[1]
         ep = pe.OPTIONAL_HEADER.AddressOfEntryPoint
@@ -321,6 +325,11 @@ def heuristics(blob: bytes, pe: Any | None) -> list[dict[str, str]]:
     from . import jdpack
     if ev := jdpack.detect(pe):
         add("jdpack", "entry point", ev)
+    # Yoda's Crypter 1.3, EXE32Pack 1.42, Eronana Packer and eXPressor 1.6, by their loader
+    from . import eronana, exe32pack, expressor, yoda
+    for family, reader in (("yoda", yoda), ("exe32pack", exe32pack), ("eronana", eronana), ("expressor", expressor)):
+        if ev := reader.detect(pe):
+            add(family, "entry point", ev)
     # AutoIt: script resource / overlay markers.
     if b"AU3!EA06" in blob or b"AU3!EA05" in blob:
         add("autoit", "marker", "AU3!EA0x script marker")
@@ -1202,12 +1211,14 @@ def _unpack_enigma(path: Path, out: Path) -> dict[str, Any]:
 
 
 def _unpack_own(path: Path, sub: Path, family: str) -> dict[str, Any]:
-    """FSG, MPRESS, ASPack, MEW, PECompact, RLPack, NSPack, PEtite, Packman, WinUpack, BeRoEXEPacker and JDPack, with the reader of each in parsers/."""
+    """FSG, MPRESS, ASPack, MEW, PECompact, RLPack, NSPack, PEtite, Packman, WinUpack, BeRoEXEPacker, JDPack, Yoda's Crypter, EXE32Pack, Eronana Packer and eXPressor,
+    with the reader of each in parsers/."""
     import pefile
 
-    from . import aspack, bero, fsg, jdpack, mew, mpress, nspack, packman, pecompact, petite, rlpack, winupack
+    from . import aspack, bero, eronana, exe32pack, expressor, fsg, jdpack, mew, mpress, nspack, packman, pecompact, petite, rlpack, winupack, yoda
     reader = {"fsg": fsg, "mpress": mpress, "aspack": aspack, "mew": mew, "pecompact": pecompact, "rlpack": rlpack, "nspack": nspack, "petite": petite,
-              "packman": packman, "winupack": winupack, "bero": bero, "jdpack": jdpack}[family]
+              "packman": packman, "winupack": winupack, "bero": bero, "jdpack": jdpack, "yoda": yoda, "exe32pack": exe32pack, "eronana": eronana,
+              "expressor": expressor}[family]
     t0 = time.perf_counter()
     res: dict[str, Any] = {"tool": f"DocuTraceX {FAMILIES[family]} reader"}
     blob = path.read_bytes()
@@ -1248,6 +1259,10 @@ _UNPACKERS = {
     "winupack": lambda p, o: _unpack_own(p, o, "winupack"),
     "bero": lambda p, o: _unpack_own(p, o, "bero"),
     "jdpack": lambda p, o: _unpack_own(p, o, "jdpack"),
+    "yoda": lambda p, o: _unpack_own(p, o, "yoda"),
+    "exe32pack": lambda p, o: _unpack_own(p, o, "exe32pack"),
+    "eronana": lambda p, o: _unpack_own(p, o, "eronana"),
+    "expressor": lambda p, o: _unpack_own(p, o, "expressor"),
     "nuitka": _unpack_nuitka,
     "evb": _unpack_evb,
     "autoit": _unpack_autoit,

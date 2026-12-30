@@ -917,6 +917,65 @@ def test_jdpack_is_unpacked_without_running_it(tmp_path) -> None:  # noqa: ANN00
             pass
 
 
+def _packed_well(good: bytes, family: str, reader, tmp_path) -> None:  # noqa: ANN001
+    """The inert program of the samples comes out whole; damaged, it gives a reason and never another exception."""
+    import random
+    from pathlib import Path as _P
+
+    import pefile
+    src = tmp_path / "factura.exe"
+    src.write_bytes(good)
+    rec = unpack.process(src, good, pefile.PE(data=good, fast_load=True), tmp_path / "o", use_die=False)
+    assert (rec["status"], rec["family"], rec["no_static"]) == ("unpacked", family, []), rec
+    ((path, _name),) = rec["_files"]
+    new = _P(path).read_bytes()
+    pe = pefile.PE(data=new)
+    assert [(e.dll, [i.name or i.ordinal for i in e.imports]) for e in pe.DIRECTORY_ENTRY_IMPORT] == [
+        (b"kernel32.dll", [b"CreateFileA", b"WriteFile", b"WinExec"]), (b"wininet.dll", [b"InternetOpenA", b"InternetReadFile", 17])]
+    assert pe.OPTIONAL_HEADER.AddressOfEntryPoint == 0x1230 and pe.get_data(0x1230, 3) == b"\x55\x8b\xec" and pe.get_data(0x1300, 5) == b"\xe8\x2b\0\0\0"
+    assert b"http://cdn-update.example.net/factura-2026-02" in new and b"facturas.example.net" in new and not reader.detect(pe)
+    assert not unpack.heuristics(new, pe) and not unpack.no_static_hits(pe, new)
+    rnd = random.Random(33)
+    for i in range(200):
+        bad = bytearray(good)
+        for _ in range(1 + i % 4):
+            bad[rnd.randrange(0x200, len(bad))] ^= 1 << rnd.randrange(8)
+        if i % 10 == 0:
+            del bad[rnd.randrange(0x200, len(bad)):]
+        try:
+            reader.unpack(bytes(bad), pefile.PE(data=bytes(bad), fast_load=True))
+        except (reader.Unreadable, pefile.PEFormatError):
+            pass
+
+
+def test_yodas_crypter_is_opened_without_running_it(tmp_path) -> None:  # noqa: ANN001
+    from docutracex.parsers import yoda
+    _packed_well(ms.yoda_exe(), "yoda", yoda, tmp_path)
+
+
+@pytest.mark.parametrize("best", [False, True])
+def test_exe32pack_is_unpacked_without_running_it(tmp_path, best: bool) -> None:  # noqa: ANN001
+    from docutracex.parsers import exe32pack
+    _packed_well(ms.exe32pack_exe(best), "exe32pack", exe32pack, tmp_path)
+
+
+def test_eronana_packer_is_unpacked_without_running_it(tmp_path) -> None:  # noqa: ANN001
+    from docutracex.parsers import eronana
+    _packed_well(ms.eronana_exe(), "eronana", eronana, tmp_path)
+
+
+def test_expressor_is_unpacked_without_running_it(tmp_path) -> None:  # noqa: ANN001
+    import pefile
+
+    from docutracex.parsers import expressor
+    good = ms.expressor_exe()
+    _packed_well(good, "expressor", expressor, tmp_path)
+    solid = bytearray(good)                                    # (its sections packed as one: it says so)
+    solid[solid.index(b"-table-") + 7 + 0x98] = 1
+    with pytest.raises(expressor.Unreadable, match="packed as one"):
+        expressor.unpack(bytes(solid), pefile.PE(data=bytes(solid), fast_load=True))
+
+
 def test_packers_only_named(tmp_path, monkeypatch) -> None:  # noqa: ANN001
     import sys as _s
     from pathlib import Path as _P
@@ -936,10 +995,10 @@ def test_packers_only_named(tmp_path, monkeypatch) -> None:  # noqa: ANN001
         rec = unpack.process(src, blob, pe, tmp_path / "o", use_die=False)
         assert rec["status"] == "no_static" and name in rec["findings"][0]["detail"], rec
     monkeypatch.setattr(unpack, "run_die", lambda _p: {"status": "ok"})
-    monkeypatch.setattr(unpack, "die_families", lambda _d: ([], ["Yoda(1.3)"]))      # (another name for it)
+    monkeypatch.setattr(unpack, "die_families", lambda _d: ([], ["Molebox(2.x)"]))      # (another name for it)
     blob = ms.packer_start_exe()
     pe = pefile.PE(data=blob, fast_load=True)
-    assert unpack.process(src, blob, pe, tmp_path / "o", use_die=True)["no_static"] == ["Yoda's Crypter"]
+    assert unpack.process(src, blob, pe, tmp_path / "o", use_die=True)["no_static"] == ["MoleBox"]
     other = blob[:0x200] + b"\x90" * 64 + blob[0x240:]                 # the same file with another start: it is UPX's shape
     pe = pefile.PE(data=other, fast_load=True)
     assert packer_names.named(pe) is None and [h["family"] for h in unpack.heuristics(other, pe)] == ["upx"]
