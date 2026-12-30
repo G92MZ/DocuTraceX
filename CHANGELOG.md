@@ -1,3 +1,11 @@
+## 1.530.1 — 2026-12-30 (#665)
+
+**AutoIt loaders opened to the end, and DarkGate 6 read**
+
+- Compiled **AutoIt** scripts that were not opened now are: the ones with a lot of filler before them, with made-up dates, or bigger than 10 MB.
+- The program that **DarkGate** hides after its script is opened (Nested), and its settings are read: servers, port, campaign and key.
+- An **Inno Setup** installer that carries an AutoIt script is opened as the installer it is, with all its files, and not only as the script.
+
 ## 1.530.0 — 2026-12-30 (#666)
 
 **An email is clean only when there is proof of it**
@@ -468,6 +476,7 @@
 - AutoIt loaders: the program they carry as encrypted text is opened with the key that the script has, and scripts that hide their strings behind `Call` and negative numbers are read.
 - Files named as Office documents are analysed as what they are: a script, a piece of a program.
 - Self-extracting 7-Zip and RAR files with a signature or other data at the end are opened too, and what they run is said.
+
 ## 1.475.0 — 2026-12-24 (#602)
 
 **Loaders that looked like ordinary programs are recognised**

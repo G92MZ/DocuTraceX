@@ -194,6 +194,45 @@ def test_stealer_details(tmp_path: Path) -> None:
     assert wz["C2"] == ["cdn-update.example.net:5200"]
 
 
+def test_darkgate_6_keeps_its_program_after_the_script(tmp_path: Path) -> None:
+    """The script is found after 120 KB of something else and with made-up dates; the program after its end mark is put right."""
+    import random
+
+    import pefile
+
+    from docutracex.c2 import stealers
+    from docutracex.parsers import autoit
+    good = ms.darkgate_a3x()
+    p = tmp_path / "script.a3x"
+    p.write_bytes(good)
+    r = autoit.analyze(p, tmp_path / "out")
+    assert {f["rule"] for f in r["findings"]} == {"autoit_a3x", "autoit_hidden_program"} and "120000 bytes" in r["findings"][-1]["detail"], r
+    files = {n: Path(f).read_bytes() for f, n in r["_files"]}
+    assert "inert DocuTraceX sample" in files["script.au3"].decode()
+    pe = pefile.PE(data=files["program_after_the_script.exe"])
+    assert pe.sections[0].Name.startswith(b".text") and len(files["program_after_the_script.exe"]) == 0x1200
+    found = stealers.darkgate(files["program_after_the_script.exe"])
+    assert found["summary"]["C2"] == ["http://cdn-update.example.net:8080", "http://203.0.113.47:8080"] and found["summary"]["Campaign"] == "factura2026"
+    rnd = random.Random(5)
+    for _ in range(60):                                        # damaged: nothing or something, never an exception
+        bad = bytearray(good)
+        for _i in range(4):
+            bad[rnd.randrange(120_000, len(bad))] ^= 1 << rnd.randrange(8)
+        for x in (autoit.hidden_program(bytes(bad[:rnd.randrange(121_000, len(bad))])),):
+            stealers.darkgate(x or bytes(bad))
+
+
+def test_an_installer_goes_before_the_autoit_script_it_carries(tmp_path: Path, monkeypatch) -> None:  # noqa: ANN001
+    from docutracex.parsers import unpack
+    seen = []
+    for f in ("autoit", "inno"):
+        monkeypatch.setitem(unpack._UNPACKERS, f, lambda _p, _o, f=f: seen.append(f) or {"status": "error", "tool": f, "detail": "no"})
+    p = tmp_path / "setup.exe"
+    p.write_bytes(b"MZ" + bytes(100) + b"Inno Setup Setup Data (6.3.0)" + bytes(100) + ms.a3x_blob("Exit"))
+    unpack.process(p, p.read_bytes(), None, tmp_path / "o", use_die=False)
+    assert seen == ["inno", "autoit"]
+
+
 def test_darkgate_custom_alphabet(tmp_path: Path) -> None:
     r = _scan(tmp_path, "dg.bin", ms.darkgate_blob())
     assert [x["family"] for x in r] == ["DarkGate"]

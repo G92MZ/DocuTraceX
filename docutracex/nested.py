@@ -266,7 +266,7 @@ def _kind(path: Path, name: str) -> str:
         if head24.lstrip(b"\xef\xbb\xbf")[:4] == b"{\\rt":
             return "rtf"  # Word opens RTF whatever the extension (.doc that is RTF)
         from .parsers import autoit
-        if autoit.is_a3x(head64k):
+        if autoit.is_a3x(autoit.head(path)):
             return "autoit"  # a compiled AutoIt script (.a3x) under any name
     except OSError:
         pass

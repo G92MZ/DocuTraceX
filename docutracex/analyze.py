@@ -1236,9 +1236,7 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
     # AutoIt-Ripper, the script goes to the nested analysis with the stages.
     try:
         from .parsers import autoit
-        with original.open("rb") as fh:
-            a3x_head = fh.read(autoit.HEAD)
-        if autoit.is_a3x(a3x_head):
+        if autoit.is_a3x(autoit.head(original)):
             ares = run("autoit: compiled script (.a3x) · AutoIt-Ripper",
                        lambda: autoit.analyze(original, paths.extracted_dir / "autoit", original.name))
             poly_children += [{"path": fp, "filename": fn, "origin": f"AutoIt script recovered from {original.name}"}
