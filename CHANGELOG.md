@@ -1,4 +1,4 @@
-## 1.534.0 — 2026-12-30 (#671)
+## 1.535.0 — 2026-12-30 (#671)
 
 **An email in one small answer, ready to automate**
 
@@ -7,7 +7,7 @@
 - An email that brings another one inside, as when a colleague forwards you a phishing, is no longer clean: the verdict was of the message outside. Take the original out and analyse it.
 - Analyse again the emails from before 1.530.0 if you want to close them this way.
 
-## 1.533.0 — 2026-12-30 (#670)
+## 1.534.0 — 2026-12-30 (#670)
 
 **Trusted senders: fewer inconclusive emails from suppliers and clients**
 
@@ -15,7 +15,7 @@
 - They count only when the message is authenticated (DMARC, or DKIM of their own domain). If it is not, the verdict says that somebody is using a name of your list.
 - The list hides nothing: every signal weighs the same, and a bank account, a salary, gift cards, a request to keep it quiet or a link to another site still leaves the message inconclusive.
 
-## 1.532.0 — 2026-12-30 (#668)
+## 1.533.0 — 2026-12-30 (#668)
 
 **Phone scams: a false charge and a number to call**
 
