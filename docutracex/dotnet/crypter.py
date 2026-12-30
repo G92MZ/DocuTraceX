@@ -101,6 +101,36 @@ def unseal(blob: bytes, passwords: list[str], rounds: list[int]) -> tuple[bytes,
     return None
 
 
+# --- a resource against its next byte --------------------------------------------------------------------------
+def chained(d: bytes, words: list[str]) -> tuple[bytes, str] | None:
+    """``b[i] = (b[i] ^ key[i]) - b[i + 1]``, in place and one step too many (the first byte twice), with a text of the program as the
+    key: the loop of the crypters that keep the payload in a ``byte[]`` resource, one byte longer than the program."""
+    n = len(d)
+    if n < 1024:
+        return None
+    for word in dict.fromkeys(words):
+        k = word.encode("utf-8", "replace")
+        if not 4 <= len(k) <= 64:
+            continue
+        one = ((d[1] ^ k[1 % len(k)]) - d[2]) & 255
+        first = (((((d[0] ^ k[0]) - d[1]) & 255) ^ k[n % len(k)]) - one) & 255
+        if bytes((first, one)) not in (b"MZ", b"\x1f\x8b"):
+            continue
+        key = (k * (n // len(k) + 1))[:n]
+        out = bytearray(((a ^ b) - c) & 255 for a, b, c in zip(d, key, d[1:] + bytes([((d[0] ^ k[0]) - d[1]) & 255])))
+        out[0] = first
+        plain = bytes(out[:-1])
+        lfanew = int.from_bytes(plain[0x3C:0x40], "little")
+        if first == 0x1F:
+            try:
+                return gzip.decompress(plain), f'XOR and the next byte, key "{word[:24]}", GZip'
+            except (OSError, EOFError, zlib.error):
+                continue
+        if plain[lfanew:lfanew + 4] == b"PE\0\0":
+            return plain, f'XOR and the next byte, key "{word[:24]}"'
+    return None
+
+
 # --- the pictures ---------------------------------------------------------------------------------------------
 def _pixels(b: bytes) -> bytes | None:
     """The pixels of a 24-bit picture as the program reads them (``LockBits``: rows from the top, blue first)."""

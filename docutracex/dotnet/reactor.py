@@ -335,9 +335,8 @@ def keyed(assemblies: list[bytes], strings: list[str]) -> list[tuple[bytes, list
     import dnfile
 
     from .resources import is_resources, parse
+    from .crypter import chained
     keys = cilemu.key_material(strings)
-    if not keys["arrays"]:
-        return []
     blobs: list[tuple[str, bytes]] = []
     for data in assemblies:
         try:
@@ -352,6 +351,8 @@ def keyed(assemblies: list[bytes], strings: list[str]) -> list[tuple[bytes, list
         pe.close()
     out = []
     for name, raw in sorted(blobs, key=lambda x: len(x[1]), reverse=True)[:8]:
-        if len(raw) >= 1024:
+        if got := chained(raw, strings):
+            out.append((got[0], [f"resource {name}", got[1]]))
+        elif len(raw) >= 1024 and keys["arrays"]:
             out += [(blob, [f"resource {name}", *steps]) for blob, steps in cilemu.open_blob(raw, keys)]
     return out

@@ -104,3 +104,27 @@ def test_sample_from_the_invoice_to_the_stealer(tmp_path: Path) -> None:
     assert Path(final["path"]).read_bytes() == ms.darkcloud_shared_key_exe()
     found = next(f for f in second["findings"] if f["rule"] == "dotnet:crypter")
     assert "6 pictures" in found["detail"] and "file name: factura-0187.exe" in found["detail"] and "waits (seconds): 15" in found["detail"]
+
+
+def test_payload_with_each_byte_against_the_next() -> None:
+    """The loop goes one step too far and touches the first byte twice."""
+    plain = ms.formbook_shape_exe()
+    word, n = "tLoteFactura", len(plain) + 1
+    k = [ord(word[i % len(word)]) for i in range(n + 1)]
+    d = bytearray(n)
+    d[-1] = 0x5A
+    for i in range(n - 2, 0, -1):                # from the end: b[i] = (out[i] + b[i + 1]) ^ key[i]
+        d[i] = ((plain[i] + d[i + 1]) & 255) ^ k[i]
+    middle = ((plain[0] + plain[1]) & 255) ^ k[n]
+    d[0] = ((middle + d[1]) & 255) ^ k[0]
+    got = crypter.chained(bytes(d), ["svchost.exe", word])
+    assert got and got[0] == plain and word in got[1]
+    assert crypter.chained(bytes(d), ["svchost.exe", "MSBuild.exe"]) is None
+
+
+def test_formbook_is_recognised_by_its_shape() -> None:
+    from docutracex.c2 import modern
+    d = ms.formbook_shape_exe()
+    got = modern.formbook(d)
+    assert got and got["family"] == "Formbook / XLoader" and not got["c2"]
+    assert modern.formbook(b"MZ" + d[2:3] + b"\0" + d[4:]) is None and modern.formbook(d[:0x300]) is None

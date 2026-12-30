@@ -375,6 +375,18 @@ FAMILIES: list[dict[str, Any]] = [
         "limits": "The program has to be out of its loaders: it is recognised by its messages, which are plain text in it.",
     },
     {
+        "id": "formbook",
+        "name": "Formbook / XLoader",
+        "match": ("Formbook", "XLoader"),
+        "what": "Stealer sold as a service since 2016 (XLoader since 2020, also for macOS): passwords, cookies, what is typed and "
+                "screenshots; it can also download and start other programs.",
+        "arrives": "Phishing with an \"order\" or an \"invoice\", behind a .NET or NSIS loader that starts it inside a program of Windows.",
+        "reads": ["that it is Formbook, once it is out of its loaders"],
+        "next": "Look in the proxy and the DNS for a computer that asks for dozens of unrelated domains with the same short path: the real "
+                "server is one of them. Change the passwords kept in the browsers of that computer.",
+        "limits": "Its servers are not read: it decrypts them in several layers while it runs, mixed with decoys.",
+    },
+    {
         "id": "plugx",
         "name": "PlugX (Korplug)",
         "match": ("PlugX",),
