@@ -11,7 +11,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
-_HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})")
+_LABEL = re.compile(r"[a-z0-9-]{1,63}")
+_TLD = re.compile(r"[a-z]{2,63}|xn--[a-z0-9-]{2,59}")
 _LOCAL = re.compile(r"[^\s@<>\"',;:()\[\]\\]{1,64}")
 
 
@@ -23,11 +24,18 @@ def _host(domain: str) -> str:
         return d
 
 
+def _is_host(host: str) -> bool:
+    """A domain name, checked label by label (one expression for all of it can be slow with a long text)."""
+    labels = host.split(".") if len(host) <= 253 else []
+    return (len(labels) > 1 and bool(_TLD.fullmatch(labels[-1]))
+            and all(_LABEL.fullmatch(x) and x[0] != "-" and x[-1] != "-" for x in labels))
+
+
 def _why_not(host: str) -> str:
     """Why a whole domain cannot be trusted ("" when it can)."""
     from . import mailengine, mailintel
     from .domainsim import registrable
-    if not _HOST.fullmatch(host):
+    if not _is_host(host):
         return "it is not a domain or an address"
     if mailintel.is_freemail(host):
         return "anybody can open an address there: write the whole address"
@@ -51,7 +59,7 @@ def parse(entries: Any) -> tuple[list[str], list[dict[str, str]]]:
         local, at, dom = e.rpartition("@")
         host = _host(dom)
         if at:
-            why = "" if _LOCAL.fullmatch(local) and _HOST.fullmatch(host) else "it is not a domain or an address"
+            why = "" if _LOCAL.fullmatch(local) and _is_host(host) else "it is not a domain or an address"
         else:
             why = _why_not(host)
         if why:
