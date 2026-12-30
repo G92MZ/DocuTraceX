@@ -990,7 +990,7 @@ function findingRowsHtml(findings, ids) {
     const quiet = f.silenced
       ? `<div class="hint-line silenced-why">Silenced by an exception: ${escapeHtml(f.silenced.why)} · <a href="#set-exceptions" data-exc-edit="${escapeHtml(f.silenced.id)}">edit</a></div>`
       : (f.id && f.source !== "manual" && !_openViewId ? `<button class="btn btn-ghost btn-sm" type="button" data-exc-new="${escapeHtml(f.id)}" title="An exception: this rule stops counting here, for a signer, a file or always">Silence…</button>` : "");
-    return `<tr data-frow${f.silenced ? ' data-silenced class="silenced"' : ""} data-hay="${escapeHtml(hay)}">
+    return `<tr data-frow data-fid="${escapeHtml(f.id || "")}"${f.silenced ? ' data-silenced class="silenced"' : ""} data-hay="${escapeHtml(hay)}">
       <td><span class="badge badge-${SEV_CLASS[f.severity] || "warn"}">${escapeHtml(f.severity)}</span></td>
       <td>${escapeHtml(f.source)}</td>
       <td class="mono">${escapeHtml(f.rule)}</td>
@@ -1004,6 +1004,7 @@ function findingRowsHtml(findings, ids) {
 const FINDING_HEADERS = ["Severity", "Source", "Rule", "Detail", "Location", "Mark"];
 // Findings always open grouped by what they say the file does; the other views last until the page reloads.
 let _findingsView = "behaviour";
+let _fgOnly = null;          // {ids, label}: the findings behind a line of the story
 try { localStorage.removeItem("dtx.findingsView"); } catch (e) { /* old saved choice, no longer used */ }
 
 // ctx: { filename, kind, tree } — the case file and its nested tree, so the
@@ -1133,7 +1134,7 @@ function paneFindingsGrouped(findings, ids, { by, keys, label, what }) {
         <summary><span class="badge badge-${SEV_CLASS[worst] || "muted"}">${escapeHtml(worst)}</span> <b>${escapeHtml(label(k))}</b>
           <span class="muted fgroup-files">${escapeHtml(findingFiles(fs))}</span>
           <span class="hint-line fgroup-marks">${escapeHtml(markLine(fs.filter((f) => f.mark && f.mark.state !== "unreviewed")))}</span>
-          <span class="muted fgroup-n"><span data-fg-gcount="${escapeHtml(k)}">${fs.length}</span> ${fs.length === 1 ? "finding" : "findings"}</span></summary>
+          <span class="muted fgroup-n"><span data-fg-gcount="${escapeHtml(k)}">${fs.length}</span> <span class="fgroup-w">${fs.length === 1 ? "finding" : "findings"}</span></span></summary>
         ${table(FINDING_HEADERS, findingRowsHtml(fs, ids), "findings-table")}
       </details>`;
     }
@@ -1171,6 +1172,7 @@ function wireFindingGroups(root) {
   const sev = pane.querySelector(".fg-sev"), mark = pane.querySelector(".fg-mark");
   const groups = [...pane.querySelectorAll("[data-fg-group]")];
   const what = pane.dataset.fgWhat, lines = what === "behaviour";
+  let only1 = _fgOnly; _fgOnly = null;                       // coming from the story: only its findings, until Reset
   const save = () => { try { localStorage.setItem("dtx.findingGroupsClosed", JSON.stringify([..._fgClosed])); } catch (e) { /* per-viewer only */ } };
   const apply = () => {
     const only = src.value, needle = q.value.trim().toLowerCase();
@@ -1185,10 +1187,12 @@ function wireFindingGroups(root) {
         const msel = r.querySelector(".mark-select");      // live value: marks changed after load count
         const state = msel ? msel.value : "unreviewed";
         const quiet = "silenced" in r.dataset;
-        const ok = (!needle || h.includes(needle)) && rank <= maxRank && (!mk || (mk === "silenced" ? quiet : mk === "loud" ? !quiet : state === mk));
+        const ok = (!only1 || only1.has(r.dataset.fid)) && (!needle || h.includes(needle)) && rank <= maxRank && (!mk || (mk === "silenced" ? quiet : mk === "loud" ? !quiet : state === mk));
         r.hidden = !ok; if (ok) n++;
       });
       pane.querySelector(`[data-fg-gcount="${CSS.escape(k)}"]`).textContent = n;
+      const word = g.querySelector(".fgroup-w");
+      if (word) word.textContent = n === 1 ? "finding" : "findings";
       const chip = pane.querySelector(`[data-fg-chip="${CSS.escape(k)}"]`);
       if (chip) {
         pane.querySelector(`[data-fg-count="${CSS.escape(k)}"]`).textContent = n;
@@ -1199,13 +1203,13 @@ function wireFindingGroups(root) {
       g.hidden = !vis;
       if (vis) { shown += n; nsrc++; }
     });
-    const filtered = only || needle || sev.value || mk;
-    pane.querySelector(".fg-summary").textContent = `${shown} finding(s) ${lines ? "in" : "from"} ${nsrc} ${what}(s)` + (filtered ? " (filtered)" : "");
+    const filtered = only || needle || sev.value || mk || only1;
+    pane.querySelector(".fg-summary").textContent = `${shown} finding(s) ${lines ? "in" : "from"} ${nsrc} ${what}(s)` + (only1 ? " — the ones behind that line. Reset shows them all" : filtered ? " (filtered)" : "");
     pane.querySelector(".fg-empty").hidden = shown > 0;
   };
   [src, sev, mark].forEach((el) => el.addEventListener("change", apply));
   q.addEventListener("input", apply);
-  pane.querySelector(".fg-reset").addEventListener("click", () => { src.value = ""; q.value = ""; sev.value = ""; mark.value = ""; apply(); });
+  pane.querySelector(".fg-reset").addEventListener("click", () => { src.value = ""; q.value = ""; sev.value = ""; mark.value = ""; only1 = null; apply(); });
   groups.forEach((g) => g.addEventListener("toggle", () => {
     if (lines) { _fbOpen[g.open ? "add" : "delete"](g.dataset.fgGroup); return; }
     if (g.open) _fgClosed.delete(g.dataset.fgGroup); else _fgClosed.add(g.dataset.fgGroup);
@@ -1220,6 +1224,7 @@ function wireFindingGroups(root) {
     const g = pane.querySelector(`[data-fg-group="${CSS.escape(k)}"]`);
     if (g && src.value) { g.open = true; g.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
   }));
+  if (only1) { apply(); if (groups.filter((g) => !g.hidden).length < 3) groups.forEach((g) => { if (!g.hidden) g.open = true; }); }
 }
 
 // chains present in the current nested tree (set while building the pane)
@@ -1349,18 +1354,42 @@ function verdictCard(v) {
   if (!v || !CASE_VERDICT[v.level]) return "";
   const e = (x) => escapeHtml(String(x ?? ""));
   const sev = { high: "bad", medium: "warn" };
+  const st = v.story || {}, told = st.steps || [], missing = st.missing || [];
   const proofs = v.proofs.map((p) => `<li><span class="badge badge-${sev[p.severity] || "muted"}">${e(p.severity)}</span> ${e(p.text)}${p.confirmed ? ' <span class="badge badge-bad">confirmed</span>' : ""}
       <span class="hint-line">${e(FINDING_SOURCE_LABEL[p.source] || p.source)}${p.location ? ` · ${e(p.location)}` : ""}${p.times > 1 ? ` · ${p.times} times` : ""}</span></li>`).join("");
-  const steps = v.steps.map((s) => `<li><b>${e(s.title)}</b>${s.items.map((i) => `<div class="verdict-item">${e(i.text)}</div>`).join("")}${s.more ? `<div class="hint-line">and ${s.more} more in Findings</div>` : ""}</li>`).join("");
+  const steps = told.length ? "" : v.steps.map((s) => `<li><b>${e(s.title)}</b>${s.items.map((i) => `<div class="verdict-item">${e(i.text)}</div>`).join("")}${s.more ? `<div class="hint-line">and ${s.more} more in Findings</div>` : ""}</li>`).join("");
+  const whyList = proofs ? `<ul class="verdict-list">${proofs}</ul>` : "";
   return `<section class="case-verdict case-verdict-${v.level}" data-case-verdict>
-      <div class="verdict-head"><span class="badge badge-${CASE_VERDICT[v.level][0]} verdict-level">${CASE_VERDICT[v.level][1]}</span> <b>${e(v.summary)}</b></div>
-      <div class="hint-line">${e(v.why)}</div>
-      ${proofs ? `<div class="verdict-cols"><div><h3 class="formats-title">Why</h3><ul class="verdict-list">${proofs}</ul></div>` : '<div class="verdict-cols">'}
-      ${steps ? `<div><h3 class="formats-title">What it does</h3><ol class="verdict-list">${steps}</ol></div>` : ""}</div>
-      ${v.unread.length ? `<details class="disclose"${v.level === "inconclusive" ? " open" : ""}><summary>What could not be read (${v.unread.length})</summary><ul class="verdict-list">${v.unread.map((x) => `<li>${e(x)}</li>`).join("")}</ul></details>` : ""}
-      <div class="hint-line">Worked out from the findings with fixed rules, without AI. It changes when you mark them.</div>
+      <div class="verdict-head"><span class="badge badge-${CASE_VERDICT[v.level][0]} verdict-level">${CASE_VERDICT[v.level][1]}</span> <b>${e(told.length ? v.why : v.summary)}</b></div>
+      ${told.length ? `<h3 class="formats-title">What happened here</h3><ol class="story">${told.map(storyLine).join("")}</ol>` : `<div class="hint-line">${e(v.why)}</div>`}
+      ${missing.length ? `<div class="story-missing"><h3 class="formats-title">What could not be seen</h3><ul>${missing.map((m) => `<li>${storyText(m.text)} ${m.go
+        ? `<button type="button" class="linklike" data-story-go="${e(m.go)}">${e(m.do)}</button>` : `<span class="hint-line">${e(m.do)}.</span>`}</li>`).join("")}</ul></div>` : ""}
+      ${told.length ? (whyList ? `<details class="disclose"><summary>The findings that weigh most (${v.proofs.length})</summary>${whyList}</details>` : "")
+        : `<div class="verdict-cols">${whyList ? `<div><h3 class="formats-title">Why</h3>${whyList}</div>` : ""}${steps ? `<div><h3 class="formats-title">What it does</h3><ol class="verdict-list">${steps}</ol></div>` : ""}</div>`}
+      <div class="hint-line">Worked out from the findings with fixed rules, without AI. It changes when you mark them.${(st.not_run || []).length ? ` Not launched in this case: ${e(st.not_run.join(", "))}.` : ""}</div>
     </section>`;
 }
+// The story (docutracex/story.py): the values of the case come between two \x02 and are shown apart, always as text
+function storyText(t) {
+  return String(t || "").split("\x02").map((x, n) => (n % 2 ? `<span class="story-value">${escapeHtml(x)}</span>` : escapeHtml(x))).join("");
+}
+function storyLine(s) {
+  const proof = (x) => (x.ids && x.ids.length ? ` <button type="button" class="linklike" data-story-ids="${escapeHtml(x.ids.join(" "))}">${x.ids.length} finding${x.ids.length === 1 ? "" : "s"}</button>` : "");
+  const also = s.also || [], n = s.others || also.length;
+  return `<li>${s.deduced ? '<span class="badge badge-muted" title="Worked out from the lines above, not seen in the file">Deduced</span> ' : ""}${storyText(s.text)}${s.deduced ? ` <span class="hint-line">${escapeHtml(s.source || "")}</span>` : proof(s)}
+      ${also.length ? `<details class="disclose"><summary>${n === 1 ? "And another file" : `And ${n} more files`}</summary><ul>${also.map((a) => `<li>${storyText(a.text)}${proof(a)}</li>`).join("")}${n > also.length ? `<li class="hint-line">and ${n - also.length} more in Findings</li>` : ""}</ul></details>` : ""}</li>`;
+}
+document.addEventListener("click", (ev) => {
+  const b = ev.target.closest && ev.target.closest("[data-story-ids], [data-story-go]");
+  if (!b) return;
+  const go = b.dataset.storyGo || "findings";
+  if (b.dataset.storyIds) { _fgOnly = new Set(b.dataset.storyIds.split(" ")); _findingsView = "behaviour"; }
+  if (!(_compState.sections || []).some((s) => s.id === go)) return;
+  _compState.active = go;
+  renderSubtabs();
+  const bar = document.querySelector("#comp-body .subtabs");
+  if (bar) bar.scrollIntoView({ block: "start" });
+});
 function refreshVerdict(v) {
   const now = document.querySelector("#comp-body [data-case-verdict]");
   if (!v || !now || _openViewId) return;

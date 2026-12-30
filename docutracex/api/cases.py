@@ -19,6 +19,13 @@ from re import error as re_error
 router = APIRouter(prefix="/api/cases", tags=["cases"])
 
 
+def _verdict_now(paths, analysis_id: str) -> dict:
+    """The verdict after a mark, with the story that goes with it."""
+    from .. import story, verdict
+    v = verdict.remember(paths)
+    return {**v, "story": story.of_case(paths, case_service.get_case(analysis_id)["original"]["filename"], v["level"])}
+
+
 def _load_findings_with_marks(analysis_id: str) -> dict:
     """Consolidated findings for a case, each enriched with its mark."""
     from ..storage import CasePaths, read_json
@@ -216,7 +223,7 @@ async def delete_case(analysis_id: str, request: Request) -> dict:
 @router.get("/{analysis_id}/components")
 async def get_components(analysis_id: str) -> JSONResponse:
     """Return the component/relationship analysis for a case (OOXML for now)."""
-    from .. import attackview, behaviours, verdict
+    from .. import attackview, behaviours, story, verdict
     from ..storage import CasePaths, read_json
 
     try:
@@ -250,6 +257,9 @@ async def get_components(analysis_id: str) -> JSONResponse:
     # plain JSON encoder: pydantic's refuses results nested deeper than its limit ("Circular reference
     # detected (depth exceeded)") — a long chain of stages / recipes can be that deep
     behaviours.add(marked["findings"])
+    steps_run = (read_json(paths.summary) or {}).get("steps")
+    adds_up = verdict.build(marked["findings"], modules, steps_run)
+    adds_up["story"] = story.build(marked["findings"], modules, steps_run, manifest["original"]["filename"], adds_up["level"])
     return JSONResponse(content={
         "yara_findings": [f for f in triage["findings"] if f.get("source") != "ml"],
         "ml_findings": [f for f in triage["findings"] if f.get("source") == "ml"],
@@ -262,7 +272,7 @@ async def get_components(analysis_id: str) -> JSONResponse:
         "findings": marked["findings"],
         "behaviours": behaviours.titles(marked["findings"]),
         "attack": attackview.build(marked["findings"], modules),
-        "verdict": verdict.build(marked["findings"], modules, (read_json(paths.summary) or {}).get("steps")),
+        "verdict": adds_up,
         "marks_counts": marked["counts"],
         "marks_orphans": marked["orphans"],
     })
@@ -274,7 +284,7 @@ async def get_nested_components(analysis_id: str, view_id: str) -> JSONResponse:
     open it like a case (its tabs), plus its place in the tree."""
     import re as _re
 
-    from .. import attackview, behaviours, exceptions, verdict
+    from .. import attackview, behaviours, exceptions, story, verdict
     from .. import nested as nested_mod
     from ..storage import CasePaths, read_json
 
@@ -331,12 +341,14 @@ async def get_nested_components(analysis_id: str, view_id: str) -> JSONResponse:
     findings = [{**f, "source": f.get("source") or f.get("tool") or "nested"} for f in view.get("findings") or []]
     findings = exceptions.apply(paths, findings, place=f"nested:{view.get('chain') or view.get('filename') or ''}")
     behaviours.add(findings)
+    adds_up = verdict.build(findings, modules)
+    adds_up["story"] = {**story.build([{**f, "location": ""} for f in findings], modules, None, str(view.get("filename") or ""), adds_up["level"]), "not_run": []}
     return JSONResponse(content={         # plain encoder, as in get_components
         "analysis_id": analysis_id, "view_id": view_id, "nested_view": True,
         "filename": view.get("filename"), "chain": view.get("chain"), "kind": view.get("kind"),
         "state": "nested", "modules": modules, "iocs": view.get("iocs"),
         "findings": findings, "behaviours": behaviours.titles(findings), "attack": attackview.build(findings, {k: v for k, v in modules.items() if k != "nested"}),
-        "verdict": verdict.build(findings, modules),
+        "verdict": adds_up,
         "yara_findings": yara_findings,
     })
 
@@ -915,7 +927,6 @@ async def case_tasks(analysis_id: str) -> dict:
 async def set_mark(analysis_id: str, finding_id: str,
                    payload: dict = Body(...)) -> dict:
     """Create or update the mark for one finding (TP/FP/Suspicious/...). Answers with the verdict as it is after it."""
-    from .. import verdict
     from ..storage import CasePaths
 
     try:
@@ -929,7 +940,7 @@ async def set_mark(analysis_id: str, finding_id: str,
         )
     except marks_service.MarkError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"finding_id": finding_id, "mark": mark, "verdict": verdict.remember(CasePaths(analysis_id))}
+    return {"finding_id": finding_id, "mark": mark, "verdict": _verdict_now(CasePaths(analysis_id), analysis_id)}
 
 
 @router.get("/{analysis_id}/exception-options/{finding_id}")
@@ -953,7 +964,6 @@ async def exception_options(analysis_id: str, finding_id: str) -> dict:
 async def add_manual_finding(analysis_id: str, payload: dict = Body(...)) -> dict:
     """Add a component item (IOC, attachment, header, ...) as a finding by hand,
     optionally marking it right away (e.g. true_positive)."""
-    from .. import verdict
     from ..storage import CasePaths
 
     try:
@@ -974,12 +984,11 @@ async def add_manual_finding(analysis_id: str, payload: dict = Body(...)) -> dic
     except marks_service.MarkError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     # sJkzUVgDiA
-    return {"finding": f, "mark": mark, "verdict": verdict.remember(paths)}
+    return {"finding": f, "mark": mark, "verdict": _verdict_now(paths, analysis_id)}
 
 
 @router.delete("/{analysis_id}/manual-findings/{finding_id}")
 async def remove_manual_finding(analysis_id: str, finding_id: str) -> dict:
-    from .. import verdict
     from ..storage import CasePaths
 
     try:
@@ -988,7 +997,7 @@ async def remove_manual_finding(analysis_id: str, finding_id: str) -> dict:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     if not marks_service.remove_manual(CasePaths(analysis_id), finding_id):
         raise HTTPException(status_code=404, detail="Manual finding not found")
-    return {"removed": finding_id, "verdict": verdict.remember(CasePaths(analysis_id))}
+    return {"removed": finding_id, "verdict": _verdict_now(CasePaths(analysis_id), analysis_id)}
 
 
 # --- network checks (on demand, through the configured proxy) -----------------------

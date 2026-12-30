@@ -1,3 +1,11 @@
+## 1.518.0 — 2026-12-30 (#655)
+
+**What happened here: the case told in a few lines**
+
+- A case of an e-mail, a document, a web page or a script now opens with **What happened here**: who it says it comes from, where its links lead, what each file downloads and runs. Every line opens the findings behind it, and what is deduced and not seen says so.
+- **What could not be seen** puts together, in one place, what was missing (a second stage that is not in the case, a file without its password, a value only known when it runs) and what to do about it.
+- Fixed rules, no AI. It changes when you mark findings, and it works in the cases you already have. Programs keep the list of steps for now.
+
 ## 1.517.0 — 2026-12-30 (#654)
 
 **Findings in a few lines: what the file does**
