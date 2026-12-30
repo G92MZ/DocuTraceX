@@ -155,8 +155,8 @@ class _BitWriter:
         self.out.append(b)
 
 
-def aplib_pack(data: bytes) -> bytes:
-    """A valid aPLib stream (greedy: literals, short and long matches). For samples/tests."""
+def aplib_pack(data: bytes, *, nspack: bool = False) -> bytes:
+    """A valid aPLib stream (greedy: literals, short and long matches), or one of the variant of NSPack. For samples/tests."""
     if not data:
         return b""
     w = _BitWriter()
@@ -191,7 +191,7 @@ def aplib_pack(data: bytes) -> bytes:
                 best_len = 0
             else:
                 w.bit(1), w.bit(0)
-                w.gamma((best_off >> 8) + (2 if after_match else 3))
+                w.gamma((best_off >> 8) + (2 if after_match and not nspack else 3))
                 w.byte(best_off & 0xFF)
                 w.gamma(length)
                 after_match = True

@@ -72,6 +72,7 @@ FAMILIES: dict[str, str] = {
     "packman": "Packman",
     "winupack": "WinUpack",
     "bero": "BeRoEXEPacker",
+    "jdpack": "JDPack",
     "autoit": "AutoIt (compiled script)",
     "ahk": "AutoHotkey (compiled script, Ahk2Exe)",
     "inno": "Inno Setup",
@@ -232,8 +233,8 @@ def _upx_layout(pe: Any | None) -> bool:
     try:
         if pe is None or len(pe.sections) < 3:
             return False
-        from . import bero, packer_names
-        if bero.detect(pe) or packer_names.named(pe):                              # (BeRoEXEPacker has the same shape)
+        from . import bero, jdpack, packer_names
+        if bero.detect(pe) or jdpack.detect(pe) or packer_names.named(pe):                              # (BeRoEXEPacker has the same shape)
             return False
         s0, s1 = pe.sections[0], pe.sections[1]
         ep = pe.OPTIONAL_HEADER.AddressOfEntryPoint
@@ -316,6 +317,10 @@ def heuristics(blob: bytes, pe: Any | None) -> list[dict[str, str]]:
     from . import bero
     if ev := bero.detect(pe):
         add("bero", "entry point", ev)
+    # JDPack 1.01, by its loader
+    from . import jdpack
+    if ev := jdpack.detect(pe):
+        add("jdpack", "entry point", ev)
     # AutoIt: script resource / overlay markers.
     if b"AU3!EA06" in blob or b"AU3!EA05" in blob:
         add("autoit", "marker", "AU3!EA0x script marker")
@@ -1197,12 +1202,12 @@ def _unpack_enigma(path: Path, out: Path) -> dict[str, Any]:
 
 
 def _unpack_own(path: Path, sub: Path, family: str) -> dict[str, Any]:
-    """FSG, MPRESS, ASPack, MEW, PECompact, RLPack, NSPack, PEtite, Packman, WinUpack and BeRoEXEPacker, with the reader of each in parsers/."""
+    """FSG, MPRESS, ASPack, MEW, PECompact, RLPack, NSPack, PEtite, Packman, WinUpack, BeRoEXEPacker and JDPack, with the reader of each in parsers/."""
     import pefile
 
-    from . import aspack, bero, fsg, mew, mpress, nspack, packman, pecompact, petite, rlpack, winupack
+    from . import aspack, bero, fsg, jdpack, mew, mpress, nspack, packman, pecompact, petite, rlpack, winupack
     reader = {"fsg": fsg, "mpress": mpress, "aspack": aspack, "mew": mew, "pecompact": pecompact, "rlpack": rlpack, "nspack": nspack, "petite": petite,
-              "packman": packman, "winupack": winupack, "bero": bero}[family]
+              "packman": packman, "winupack": winupack, "bero": bero, "jdpack": jdpack}[family]
     t0 = time.perf_counter()
     res: dict[str, Any] = {"tool": f"DocuTraceX {FAMILIES[family]} reader"}
     blob = path.read_bytes()
@@ -1242,6 +1247,7 @@ _UNPACKERS = {
     "packman": lambda p, o: _unpack_own(p, o, "packman"),
     "winupack": lambda p, o: _unpack_own(p, o, "winupack"),
     "bero": lambda p, o: _unpack_own(p, o, "bero"),
+    "jdpack": lambda p, o: _unpack_own(p, o, "jdpack"),
     "nuitka": _unpack_nuitka,
     "evb": _unpack_evb,
     "autoit": _unpack_autoit,

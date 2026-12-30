@@ -1,3 +1,10 @@
+## 1.515.0 — 2026-12-30 (#652)
+
+**Programs packed with JDPack are opened without running them**
+
+- 32-bit programs packed with JDPack 1.01 are unpacked by reading them: the program inside, with its imports and its entry point, goes to **Nested** and is analysed like any other file.
+- Sample: `sample_jdpack.exe`.
+
 ## 1.514.0 — 2026-12-30 (#651)
 
 **Programs packed with BeRoEXEPacker are opened without running them**
