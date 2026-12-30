@@ -23,8 +23,10 @@ import math
 import re
 import sys
 from collections import Counter
+from html import unescape
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from .. import toolrun
 from ..logging_config import get_logger
@@ -43,7 +45,7 @@ _KEEP_CODE = 60_000
 _SANDBOX_TIMEOUT = tmo(15)
 _SANDBOX_OUTPUT = 64 * 1024 * 1024
 _PARALLEL_SCRIPTS = 3        # scripts analysed at once (the sandbox is a separate process)
-_SCRIPT_EXT = {".js", ".mjs", ".jse", ".wsf", ".hta", ".html", ".htm", ".shtml", ".xhtml", ".svg",
+_SCRIPT_EXT = {".js", ".mjs", ".cjs", ".jse", ".wsf", ".hta", ".html", ".htm", ".shtml", ".xhtml", ".svg",
                ".mht", ".mhtml", ".xsl", ".sct", ".wsc"}
 
 # Behaviour patterns live in the shared catalogue (script_rules); this module
@@ -63,17 +65,41 @@ _HANDLER = re.compile(r"\bon[a-z]{3,20}\s*=\s*(\"[^\"]{1,4000}\"|'[^']{1,4000}')
 _JS_LINK = re.compile(r"href\s*=\s*[\"']\s*javascript:([^\"']{1,4000})", re.IGNORECASE)
 
 
-def scripts_from_html(html: str) -> list[str]:
-    """Inline <script> code (not src=), event handlers and javascript: links."""
-    out: list[str] = []
+_CDATA = re.compile(r"^\s*(?://|/\*)?\s*<!\[CDATA\[(?:\s*\*/)?|(?://|/\*)?\s*\]\]>\s*(?:\*/)?\s*$")
+_DATA_SCRIPT = re.compile(r"(?i)<script\b[^>]*?\b(?:src|(?:xlink:)?href)\s*=\s*[\"']\s*data:([^,\"']*),([^\"']*)")
+
+
+def _data_scripts(page: str) -> list[str]:
+    """The code of <script src="data:…"> (in an SVG, href): it is in the page, not anywhere else."""
+    out = []
+    for kind, body in _DATA_SCRIPT.findall(page):
+        text = unquote(unescape(body))
+        if ";base64" in kind.lower():
+            try:
+                text = base64.b64decode(re.sub(r"\s", "", text) + "==").decode("utf-8", "replace")
+            except ValueError:
+                continue
+        if text.strip():
+            out.append(text)
+    return out
+
+
+def scripts_from_html(html: str, xml: bool = False) -> list[str]:
+    """Inline <script> code, the one in a data: address, event handlers and javascript: links. In an SVG (``xml``) the code can be
+    in a CDATA section or written with entities: it is given as the browser runs it."""
+    out: list[str] = _data_scripts(html)
     for attrs, code in _SCRIPT_TAG.findall(html):
+        if "<![CDATA[" in code[:200]:
+            code = _CDATA.sub("", code)
+        elif xml:
+            code = unescape(code)
         lang = re.search(r"language\s*=\s*[\"']?([\w.]+)", attrs, re.IGNORECASE)
         if lang and "vb" in lang.group(1).lower():
             continue  # VBScript blocks (HTA) are not JavaScript
         if code.strip():
             out.append(code)
-    handlers = [h[1:-1] for h in _HANDLER.findall(html)]
-    links = _JS_LINK.findall(html)
+    handlers = [unescape(h[1:-1]) for h in _HANDLER.findall(html)]
+    links = [unescape(x) for x in _JS_LINK.findall(html)]
     extra = handlers + links
     if extra:
         out.append("\n".join(extra))
@@ -156,14 +182,14 @@ def _from_file(path: Path, rel: str, force_script: bool = False,
                    "note": "named .jse but not Script Encoder output: read as plain JScript"} if dec.get("plain") else
                   {"kind": "jscript-encoded", "code": dec["code"], "note": "decoded from Script Encoder (.jse)"})
             items.append(it)
-    elif ext == ".js":
+    elif ext in (".js", ".mjs", ".cjs"):
         items.append({"kind": "jscript/js", "code": text})
     elif ext in (".wsf", ".wsc", ".sct"):
         for attrs, code in _SCRIPT_TAG.findall(text):
             if not re.search(r"vbscript", attrs, re.IGNORECASE) and code.strip():
                 items.append({"kind": "wsf-jscript", "code": re.sub(r"^\s*<!\[CDATA\[|\]\]>\s*$", "", code.strip())})
     else:
-        for code in scripts_from_html(text):
+        for code in scripts_from_html(text, ext == ".svg"):
             items.append({"kind": "hta" if ext == ".hta" else ("svg" if ext == ".svg" else "html"), "code": code})
     for it in items:
         it["origin"] = rel
