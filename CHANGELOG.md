@@ -1,3 +1,12 @@
+## 1.532.0 — 2026-12-30 (#668)
+
+**JavaScript written today is followed to the end**
+
+- Scripts with **modern JavaScript** (classes with private fields, `await`, generators, `?.`, `BigInt`, `import()`…) are now read. Before, a single one of these stopped the whole script.
+- What a script hides with **AES-GCM, scrypt, PBKDF2 or the browser's own crypto** is decrypted, and so is what JScript and VBScript open with **.NET classes** (`RijndaelManaged`, `MemoryStream`).
+- Code left for later is followed too: `onload`, a click, a message to an extension.
+- Fewer false warnings: ordinary modern scripts no longer get "a call that could not be resolved".
+
 ## 1.531.0 — 2026-12-30 (#667)
 
 **Java malware opened layer by layer**
