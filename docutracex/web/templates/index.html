@@ -727,7 +727,10 @@
         <div class="email-org">
           <label>Own domains<textarea id="email-own" rows="4" placeholder="corp.example&#10;corp-group.example"></textarea></label>
           <label>Brands<textarea id="email-brands" rows="4" placeholder="corpname"></textarea></label>
+          <label>Trusted senders<textarea id="email-trusted" rows="4" placeholder="supplier.example&#10;jane@client.example"></textarea></label>
         </div>
+        <div class="hint-line">Trusted senders: suppliers and clients that write to you, a domain or a whole address per line. They count only when the message is
+          authenticated (DMARC, or DKIM of their own domain). A change of bank details, a dangerous attachment or any other signal still counts against them.</div>
         <div class="hint-line sim-settings">Look-alike distance (maximum Levenshtein edits, so 2 also catches 1), for own domains and brands:
           names of up to <input id="sim-short-len" type="number" min="1" max="30" style="width:4em"> letters →
           <input id="sim-short-dist" type="number" min="0" max="5" style="width:4em"> edit(s); up to

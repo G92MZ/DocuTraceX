@@ -49,7 +49,7 @@ DEFAULTS: dict[str, Any] = {
     },
     # Email rules: the organisation's own domains (spoofing / look-alikes of
     # them weigh most) and extra brands to protect, besides the built-in ones.
-    "email": {"own_domains": [], "brands": []},
+    "email": {"own_domains": [], "brands": [], "trusted_senders": []},
     # What the drafts of rules carry (ruledraft.py): the start of the title and the level
     "rules": {"prefix": "", "level": "high"},
     # Findings the analyst does not want to count (exceptions.py)
@@ -250,26 +250,31 @@ def public_network() -> dict[str, Any]:
 
 
 def email_settings() -> dict[str, Any]:
-    from . import similarity
+    from . import mailtrust, similarity
     data = load()
     e = data.get("email") or {}
     clean = lambda xs: sorted({str(x).strip().lower().lstrip("@").rstrip(".") for x in xs or [] if str(x).strip()})  # noqa: E731
     return {"own_domains": clean(e.get("own_domains")), "brands": clean(e.get("brands")),
+            "trusted_senders": mailtrust.parse(e.get("trusted_senders"))[0],
             "similarity": similarity.clean(data.get("similarity")), "similarity_defaults": dict(similarity.DEFAULTS)}
 
 
 def set_email_settings(own_domains: list[str], brands: list[str],
-                       similarity_values: dict[str, Any] | None = None) -> dict[str, Any]:
-    from . import similarity
+                       similarity_values: dict[str, Any] | None = None,
+                       trusted_senders: list[str] | None = None) -> dict[str, Any]:
+    """``trusted_senders`` None: the list stays as it is. The answer says which entries were left out, and why."""
+    from . import mailtrust, similarity
     data = load()
+    before = (data.get("email") or {}).get("trusted_senders") or []
+    trusted, rejected = mailtrust.parse(before if trusted_senders is None else trusted_senders)
     # no cap: the look-alike engine pre-filters each pair cheaply (domainsim._may_match),
     # so thousands of own domains stay fast; duplicates are dropped
     data["email"] = {"own_domains": list(dict.fromkeys(own_domains or [])),
-                     "brands": list(dict.fromkeys(brands or []))}
+                     "brands": list(dict.fromkeys(brands or [])), "trusted_senders": trusted}
     if similarity_values is not None:
         data["similarity"] = {**similarity.clean({**similarity_values, "rev": similarity.REV}), "rev": similarity.REV}
     save(data)
-    return email_settings()
+    return {**email_settings(), "trusted_rejected": rejected}
 
 
 def trusted_domains() -> dict[str, Any]:
