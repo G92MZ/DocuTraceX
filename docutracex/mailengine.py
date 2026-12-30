@@ -17,14 +17,14 @@ listing which signals weighed and how much.
 
 Facts (dotted paths): sender.{address, domain, display, freemail, disposable,
 tld_abused, reputation, exec_title, brand_in_display, brand_link_elsewhere,
-brand_in_subject, throwaway_host, no_domain, own_domain, own_lookalike,
+brand_in_subject, throwaway_host, no_domain, same_org, it_desk, recipient_org, own_domain, own_lookalike,
 external_with_own_configured}, reply_to.{address, domain, differs, freemail,
 disposable, reputation, own_lookalike}, auth.{spf, dkim, dmarc, dmarc_fail,
 dmarc_policy, dkim_domain, dkim_aligned_pass, arc_pass, arc_summary,
 untrusted_pass}, esp.{known, name, list_unsubscribe}, thread.{subject,
 reply_prefix, has_in_reply_to, has_references}, recipients.{to_count,
 undisclosed, in_subject}, text.{length}, body.{phones, ibans, password_hint,
-mailto_freemail}, links.{count, domains, abused_tld, reputation, hosting,
+mailto_freemail}, links.{count, domains, abused_tld, reputation, hosting, forms,
 download, ip, redirects, own_lookalike}, attachments.{count, names, encrypted,
 archives, svg_script, ics_links, images}, invisible.{subject, display},
 content.{image_only}."""
@@ -483,6 +483,33 @@ def _brand_in_subject(subject: str, sender: str, hosts: list[str]) -> str:
     return hit[0]
 
 
+_IT_DESK = re.compile(r"\b(it|ti|its|help ?desk|service desk|soporte( tecnico| ti| it)?|informatica|administrador|admin|administrator|webmaster|postmaster|mail ?(admin\w*|delivery|server|system|team|box|support|"
+                      r"daemon|service)|email (admin\w*|support|team|service)|webmail|security( team| alert| center| department)?|seguridad|account (team|support|notice|security)|support team|technical support|"
+                      r"cloud( storage| support| team| service| infrastructure team)?|storage|system administrator|pbx|voice ?mail|voip|billing alert|payment (failed|declined)|notification center|recursos humanos|rrhh|human resources|hr( department| team)?|personalabteilung|ressources humaines|risorse umane)\b")
+_FORM_SERVICES = {"forms.gle", "forms.office.com", "forms.microsoft.com", "typeform.com", "jotform.com", "formstack.com", "wufoo.com", "cognitoforms.com", "sites.google.com", "canva.com", "notion.site",
+                  "gamma.app", "padlet.com", "123formbuilder.com", "zohopublic.com", "airtable.com", "forms.zohopublic.com", "tally.so", "surveymonkey.com"}
+
+
+def _recipient_org(display: str, domain: str, rcpt_domains: set[str]) -> str:
+    """The recipient's company (its domain, or the name of it) inside the name of a sender that is not of it."""
+    from . import brandlist, mailintel
+    disp = brandlist.plain(display)
+    for d in rcpt_domains:
+        label = brandlist.plain(d.split(".")[0])
+        if mailintel.is_freemail(d) or label in brandlist.plain(domain):
+            continue
+        if brandlist.plain(d) in disp or len(label) >= 5 and label in disp.split() and disp != label:
+            return d
+    return ""
+
+
+def _folded(text: str) -> str:
+    """``text`` with styled letters as plain ones and without accents, invisible or combining marks (the punctuation stays)."""
+    import unicodedata
+    s = unicodedata.normalize("NFKD", unicodedata.normalize("NFKC", text))
+    return "".join(c for c in s if unicodedata.category(c) not in ("Mn", "Me", "Cf"))
+
+
 # hosting where anyone gets a name in a minute, used as the domain of the sender (no company writes from it)
 _THROWAWAY_SENDERS = ("onmicrosoft.com", "firebaseapp.com", "web.app", "workers.dev", "pages.dev", "github.io", "netlify.app", "vercel.app", "azurewebsites.net",
                       "herokuapp.com", "appspot.com", "blogspot.com", "glitch.me", "onrender.com")
@@ -637,6 +664,11 @@ def facts(email: dict[str, Any], mailrules: dict[str, Any], case_root: Path | No
     kit = _phish_url_patterns(links, recipients, sdom)
     mailtos = sorted({m.group(1).lower() for m in _MAILTO.finditer(html + "\n" + body)})
     text_all = f"{subject}\n{body}"
+    if (flat := _folded(text_all)) != text_all:           # the lexicons read it as written and as it looks, without accents
+        text_all += "\n" + flat
+    auth = _auth(email, mailrules)
+    rcpt_domains = {_registrable(_dom(a)) for a in recipients} - {""}
+    same_org = _registrable(sdom) in rcpt_domains and not mailintel.is_freemail(sdom) and not auth["dmarc_fail"] and auth["spf"] not in ("fail", "softfail")
     pw = _PASSWORD.search(body)
     phones = []
     for m in _PHONE.finditer(body):
@@ -657,6 +689,8 @@ def facts(email: dict[str, Any], mailrules: dict[str, Any], case_root: Path | No
                    "brand_in_display": brand,
                    "brand_link_elsewhere": next((h for h in hosts if brand_known and not mailintel.tracker(h) and not brandlist.belongs(h, *brand_known)), ""),
                    "brand_in_subject": "" if brand else _brand_in_subject(subject, sdom, hosts),
+                   "same_org": same_org, "it_desk": bool(not brand and _IT_DESK.search(brandlist.plain(display))),
+                   "recipient_org": "" if same_org else _recipient_org(display, sdom, rcpt_domains),
                    "throwaway_host": next((p for p in _THROWAWAY_SENDERS if sdom.endswith("." + p)), ""),
                    "no_domain": bool(display or sender) and not re.fullmatch(r"(?:[\w-]+\.)+[^\W\d_][\w-]+", sdom),
                    "own_domain": bool(own) and any(sdom == d or sdom.endswith("." + d) for d in own),
@@ -665,7 +699,7 @@ def facts(email: dict[str, Any], mailrules: dict[str, Any], case_root: Path | No
         "reply_to": {"address": reply, "domain": rdom, "differs": bool(rdom) and rdom != sdom,
                      "freemail": mailintel.is_freemail(rdom), "disposable": mailintel.is_disposable(rdom),
                      "reputation": mailintel.bad_reputation(rdom), "own_lookalike": own_lookalike(rdom, own)},
-        "auth": _auth(email, mailrules),
+        "auth": auth,
         "esp": _esp(email),
         "ms": {**ms_facts(email.get("microsoft") or {}),
                **ms_extra_facts(email.get("microsoft") or {}, sdom, addrs.get("date") or "", subject,
@@ -689,6 +723,7 @@ def facts(email: dict[str, Any], mailrules: dict[str, Any], case_root: Path | No
                   "reputation": reputation[:10],
                   "hosting": [f"{h} ({mailintel.hosting_service(h)})" for h in hosts
                               if mailintel.hosting_service(h) and _registrable(h) != _registrable(sdom)][:10],
+                  "forms": [h for h in hosts if h in _FORM_SERVICES or _registrable(h) in _FORM_SERVICES][:5],
                   "download": [u for u in links if urlparse(u).path.lower().endswith(_DOWNLOAD_EXT)][:10],
                   "ip": [h for h in hosts if is_ip(h)][:10], "redirects": redirects[:10],
                   "shortener": [h for h in hosts if shortener(h)][:10],

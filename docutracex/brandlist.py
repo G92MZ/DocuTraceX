@@ -79,7 +79,7 @@ BUILTIN: tuple[tuple[str, str], ...] = (
     ("docusign|dropbox|wetransfer|=adobe|adobe sign|adobe acrobat|=zoom", "docusign.com docusign.net dropbox.com dropboxmail.com wetransfer.com adobe.com adobesign.com zoom.us zoom.com"),
     ("mcafee|=norton|norton antivirus|norton 360|norton lifelock|geek squad|=avast|=kaspersky|totalav",
      "mcafee.com norton.com nortonlifelock.com gendigital.com lifelock.com geeksquad.com bestbuy.com avast.com kaspersky.com totalav.com"),
-    ("facebook|instagram|whatsapp|linkedin|tiktok|=meta|meta business|=telegram|=x|=twitter|=snapchat",
+    ("facebook|instagram|whatsapp|linkedin|tiktok|=meta|meta business|=telegram|=twitter|=snapchat",
      "facebook.com facebookmail.com fb.com metamail.com meta.com instagram.com whatsapp.com linkedin.com tiktok.com telegram.org x.com twitter.com snapchat.com"),
     # streaming, travel, shops
     ("netflix|=spotify|disney plus|=disney|=hbo max|=dazn|=twitch|=steam|playstation|=roblox",

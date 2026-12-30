@@ -1,3 +1,11 @@
+## 1.525.0 — 2026-12-30 (#664)
+
+**Fraud with words only: payroll, bank details, false executives, WhatsApp**
+
+- Emails with no link and no attachment that ask to change where a salary or an invoice is paid, that ask if you are there and not to be called, that ask for your phone number, or that promise prizes, inheritances or crypto coins now raise the score, in several languages.
+- An IBAN in the footer of an ordinary invoice is no longer taken for a change of bank details.
+- Mail from your own domain that passes authentication does not set off these rules.
+
 ## 1.524.0 — 2026-12-30 (#663)
 
 **Emails that pretend to be a brand or a public body**
