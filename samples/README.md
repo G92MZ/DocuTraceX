@@ -40,6 +40,7 @@ The test suite unpacks it on its own.
 | `pdf/` | PDF |
 | `javascript/`, `powershell/`, `vbscript/`, `batch/`, `hta/`, `python/` | scripts (`python/` also holds `.pyc`) |
 | `javascript/sample_decoy_filler.js` | **Decoy filler** (javascript). Inert: the same download (`https://factura-sync.example.net/pago.php?id=2026-0187`, built by one small helper that **is** called) buried under 80 decoy functions nothing calls (~98 % of the script). Expected: `javascript_resolved_download` and `javascript_decoy_code` (*…% of the script is code that never runs: 80 function(s) defined and never called*). |
+| `javascript/sample_code_not_followed.mjs` | A module that runs a text taken out of a **WebAssembly** memory: what it runs cannot be worked out from the script (inert: the text is a comment). Expected: **js_code_not_followed** (medium) "line 7: runs code that could not be worked out", the verdict **Inconclusive** and, in *What could not be seen*, the same line. |
 | `javascript/sample_symbols_jjencode.js` | **JScript written in JJEncode** (inert): only `$`, `_`, `+` and quotes, two `Function` calls. Expected: `javascript_resolved_download` of `https://cdn-update.example.net/factura/etapa2.exe`. |
 | `shortcuts/` | `.lnk`, `.url`, `.rdp`, `.library-ms` |
 | `archives/`, `disk-images/`, `installers/` | ZIP / TAR / CAB, ISO, MSI, macOS .pkg |
@@ -616,6 +617,7 @@ Needs Chromium (provisioned for the network checks).
 | `html/sample_phish_factura.html` | Credential page: title names `portal-facturas.example`, the form posts to `recogida-datos.example` (*names one domain but sends to another*); victim `ana.garcia@cliente-ejemplo.example` prefilled (field value, and Base64 in a variable) → **Victim** table and the IOC tag; a script sends the typed fields to a chat-bot relay (*sent by script*, *exfiltration*); anti-analysis (right-click, F12, `ipapi.co`, Turnstile); remote CSS / logo / favicon in **Resources**; a **QR drawn with table cells** read from the preview (`/qr/tabla`). |
 | `html/sample_phish_loader.html` | The same page as `document.write(atob("…"))` in an empty page: *loader page*, **recovered layer 1 (base64 literal)**, and the preview / QR / victim of the recovered page. |
 | `html/sample_qr_drawn.svg` | A QR made of `<rect>` elements (no image): read from the preview (`/qr/svg`). |
+| `html/sample_svg_script.svg` | An SVG "invoice" whose script, in a **CDATA** section, takes the reader to another page, its address under a XOR (inert). Expected: **javascript_resolved_download** (high) with `https://facturas-portal.example.net/acceso?id=2026-0205`. |
 
 ## .NET assemblies (Components → .NET)
 

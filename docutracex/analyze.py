@@ -29,7 +29,7 @@ log = get_logger(__name__)
 # Scripting-file extensions: a standalone one of these gets the scripting engine
 # (deobfuscation + behaviour rules) even though it has no family parser.
 _SCRIPTING_EXT = {
-    ".js", ".mjs", ".jse", ".vbs", ".vbe", ".wsf", ".wsc", ".sct", ".hta",
+    ".js", ".mjs", ".cjs", ".jse", ".vbs", ".vbe", ".wsf", ".wsc", ".sct", ".hta",
     ".html", ".htm", ".svg", ".mht", ".mhtml", ".ps1", ".psm1", ".psd1",
     ".bat", ".cmd", ".py", ".pyw", ".pyc", ".pyo",
     # generic engine (parsers/genscript.py)

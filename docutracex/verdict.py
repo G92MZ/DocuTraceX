@@ -48,7 +48,7 @@ _TITLE = {s[0]: s[1] for s in _STEPS}
 _SAID = {s[0]: s[2] for s in _STEPS}
 
 # Facts about the reading, not about the file's behaviour: they neither add to the verdict nor appear as steps.
-_CONTEXT = re.compile(r"_deobfuscated$|_unresolved_dynamic_call$|_resolved_stages$|strings_decrypted$|strings_emulated$|^not_a_zip$|^oleid_|^pe_malformed$|_unpacked$")
+_CONTEXT = re.compile(r"_deobfuscated$|_unresolved_dynamic_call$|_code_not_followed$|_resolved_stages$|strings_decrypted$|strings_emulated$|^not_a_zip$|^oleid_|^pe_malformed$|_unpacked$")
 # A part that was not read
 _UNREAD = re.compile(r"^encrypted_(?:archive|document|file|pdf)|overlay_encrypted|pe_protector|pe_code_obfuscated|^go:garble|elf_packed|^c2:dynamic_analysis|pe_no_imports|^pe_packed$")
 _NOT_OPENED = re.compile(r"not opened|could not be (?:opened|read|decrypted)|password protected", re.I)
@@ -198,7 +198,7 @@ def _unread(findings: list[dict[str, Any]], dropped: set[str], steps_run: list[d
     out = []
     for f in findings:
         rule, detail = str(f.get("rule") or ""), str(f.get("detail") or "")
-        if str(f.get("id")) in dropped or not (_UNREAD.search(rule) or (_NOT_OPENED.search(detail) and f.get("severity") != "info")):
+        if str(f.get("id")) in dropped or not (_UNREAD.search(rule) or (rule.endswith("_code_not_followed") and f.get("severity") != "low") or (_NOT_OPENED.search(detail) and f.get("severity") != "info")):
             continue
         out.append(plain(detail)[:220])
     out += [f"This step failed: {s.get('step')}" for s in steps_run if s.get("status") == "error"]
