@@ -19,6 +19,7 @@ extracted attachments (hashed, type-identified, flagged).
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import re
 from html.parser import HTMLParser
 from datetime import datetime, timezone
@@ -37,6 +38,7 @@ log = get_logger(__name__)
 _BODY_SAMPLE = 20000
 _MAX_ATTACH = 100_000         # every attachment
 _MAX_HOPS = 100
+_MAX_HOP_CHARS = 4096         # of one Received header, when looking for its address
 
 # MAPI property tags (stream suffixes). Prefer the Unicode (001F) variants.
 _MAPI = {
@@ -64,7 +66,52 @@ def _finding(rule: str, severity: str, detail: str, location: str = "headers") -
 _RE_FROM = re.compile(r"\bfrom\s+([^\s;()]+)", re.IGNORECASE)
 _RE_BY = re.compile(r"\bby\s+([^\s;()]+)", re.IGNORECASE)
 _RE_WITH = re.compile(r"\bwith\s+([A-Z0-9./]+)", re.IGNORECASE)
-_RE_IP = re.compile(r"\[(\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F:]+)\]")
+_RE_IP_LITERAL = re.compile(r"\[([^\[\]\s]+)\]")
+_RE_HELO = re.compile(r"\b(?:helo|ehlo)[ =]\s*[^\s()]+", re.IGNORECASE)
+
+
+def _hop_address(token: str) -> str:
+    """``token`` as a plain IP, or "" when it is not one: takes the ``IPv6:`` tag and the
+    ``%scope`` off, and writes an IPv4 dressed as IPv6 (``::ffff:…``) as the IPv4 it is."""
+    token = re.sub(r"^ipv6:", "", token.strip(), flags=re.IGNORECASE).split("%", 1)[0]
+    try:
+        ip = ipaddress.ip_address(token)
+    except ValueError:
+        return ""
+    return str(getattr(ip, "ipv4_mapped", None) or ip)
+
+
+def _hop_ip(flat: str) -> str:
+    """The address the message came from in one Received header.
+
+    Only the ``from`` clause counts: what follows ``by`` is the receiver. Inside its
+    parentheses is what the receiver saw; outside them, and in a HELO, what the sender
+    claimed, so that is the last resort. Read as ``[1.2.3.4]``, ``[IPv6:…]``,
+    ``[::ffff:1.2.3.4]`` and ``(1.2.3.4)`` / ``(2001:…)`` (Microsoft 365)."""
+    flat = flat[:_MAX_HOP_CHARS]
+    m = _RE_FROM.search(flat)
+    if not m:
+        return ""
+    inside: list[str] = []
+    outside: list[str] = []
+    depth, start, pos = 0, m.start(), m.start()
+    for pos in range(m.start(), len(flat) + 1):
+        ch = flat[pos:pos + 1]
+        if ch in ("(", ")", ""):
+            (inside if depth else outside).append(flat[start:pos])
+            start = pos + 1
+            depth = depth + 1 if ch == "(" else max(0, depth - 1)
+        elif depth == 0 and (ch == ";" or re.match(r"\sby\s", flat[pos:pos + 4], re.IGNORECASE)):
+            outside.append(flat[start:pos])
+            break
+    inside = [_RE_HELO.sub(" ", t) for t in inside]
+    literals = lambda parts: (x for t in parts for x in _RE_IP_LITERAL.findall(t))  # noqa: E731
+    bare = (x for t in inside for x in t.split())
+    for token in (*literals(inside), *bare, *literals(outside)):
+        ip = _hop_address(token)
+        if ip:
+            return ip
+    return ""
 
 
 def _parse_received(values: list[str]) -> list[dict[str, Any]]:
@@ -86,12 +133,11 @@ def _parse_received(values: list[str]) -> list[dict[str, Any]]:
         # gmzpt
         m_by = _RE_BY.search(flat)
         m_with = _RE_WITH.search(flat)
-        m_ip = _RE_IP.search(flat)
         hops.append({
             "from": m_from.group(1) if m_from else "",
             "by": m_by.group(1) if m_by else "",
             "with": m_with.group(1) if m_with else "",
-            "ip": m_ip.group(1) if m_ip else "",
+            "ip": _hop_ip(flat),
             "timestamp": ts or "",
             "_dt": dt,
         })

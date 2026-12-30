@@ -6,6 +6,14 @@
 - The scripts of an **SVG** are read however they are written: in a CDATA section, with entities, in a `data:` address or in `onload`. Before, most of them were not followed.
 - Modules of JavaScript (`.mjs` and `.cjs`) are analysed like any other script.
 
+## 1.522.1 — 2026-12-30 (#660)
+
+**The IP of every hop in the Received chain**
+
+- Hops that write their address as `(2001:…)` or `(1.2.3.4)` (Microsoft 365), `[IPv6:…]` or `[::ffff:1.2.3.4]` now show it; they were left with no IP.
+- The IP is always the one the server saw the message come from: not the one the sender claims in its HELO, nor the address of the server that receives it.
+- A server that hands the message to itself (`::1`, `fe80::…`) no longer counts as a private IP after public hops.
+
 ## 1.522.0 — 2026-12-30 (#659)
 
 **Four more packers opened without running them**
