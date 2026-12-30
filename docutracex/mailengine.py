@@ -13,17 +13,20 @@ The **verdict** adds the scores of the rules that matched and of the findings
 the built-in checks raised (``weights``), minus the legitimacy signals
 (negative scores: an authenticated newsletter from a known ESP is not
 "suspicious"), and maps it to clean / suspicious / phishing / malicious —
-listing which signals weighed and how much.
+listing which signals weighed and how much. A message with nothing against it
+is *clean* only when somebody vouches for the sender and it asks for nothing
+that has to be checked; otherwise it is *inconclusive*, and says why.
 
 Facts (dotted paths): sender.{address, domain, display, freemail, disposable,
-tld_abused, reputation, exec_title, brand_in_display, own_domain, own_lookalike,
+tld_abused, reputation, exec_title, brand_in_display, brand_link_elsewhere,
+brand_in_subject, throwaway_host, no_domain, same_org, known (a company of the lists, verified), it_desk, recipient_org, own_domain, own_lookalike,
 external_with_own_configured}, reply_to.{address, domain, differs, freemail,
 disposable, reputation, own_lookalike}, auth.{spf, dkim, dmarc, dmarc_fail,
 dmarc_policy, dkim_domain, dkim_aligned_pass, arc_pass, arc_summary,
 untrusted_pass}, esp.{known, name, list_unsubscribe}, thread.{subject,
 reply_prefix, has_in_reply_to, has_references}, recipients.{to_count,
 undisclosed, in_subject}, text.{length}, body.{phones, ibans, password_hint,
-mailto_freemail}, links.{count, domains, abused_tld, reputation, hosting,
+mailto_freemail}, links.{count, domains, abused_tld, reputation, hosting, forms, foreign,
 download, ip, redirects, own_lookalike}, attachments.{count, names, encrypted,
 archives, svg_script, ics_links, images}, invisible.{subject, display},
 content.{image_only}."""
@@ -44,7 +47,8 @@ log = get_logger(__name__)
 
 RULES_DIR = Path(__file__).parent / "rules" / "email"
 SEVERITIES = ("info", "low", "medium", "high")
-_INVISIBLE = re.compile("[​‌‍‎‏‪-‮⁦-⁩﻿­]")
+WEAK_SIGNALS = 8          # points raised, whatever was lowered, from which a message is not called clean
+_INVISIBLE = re.compile("[\u034f\u115f\u3164\ufe00-\ufe0e\U000e0100-\U000e01ef​‌‍‎‏‪-‮⁦-⁩﻿­]")
 _PHONE = re.compile(r"(?<![\w/.$€£-])(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?)?\d{2,4}(?:[\s.-]\d{2,4}){1,4}(?![\w/.-])")
 _IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){3,7}(?:[ ]?[A-Z0-9]{1,4})?\b")
 _PASSWORD = re.compile(r"(?i)\b(?:contrase[nñ]a|password|passwort|kennwort|mot de passe|clave|pwd|pass|code)\b"
@@ -456,22 +460,65 @@ def own_lookalike(host: str, own: list[str]) -> str:
 
 
 def _brand_in_display(display: str, domain: str, brands: list[str]) -> str:
-    try:
-        from .parsers.mail_rules import BRANDS, _OFFICIAL
-    except Exception:  # noqa: BLE001
-        BRANDS, _OFFICIAL = {}, set()
-    disp = (display or "").lower()
+    """The brand or public body the sender's name says it is, when it does not write from its domain."""
+    from . import brandlist
     reg = _registrable(domain)
+    disp = brandlist.plain(display)
     own = re.sub(r"[^a-z0-9]", "", reg.split(".")[0])
-    if len(own) >= 5 and own in re.sub(r"[^a-z0-9]", "", disp):      # it says who it is: "Visor News for Apple" <a@visor.example>
+    if not disp or "." in domain and len(own) >= 5 and own in disp.replace(" ", ""):      # it says who it is: "Visor News for Apple" <a@visor.example>
         return ""
-    for b in list(BRANDS) + list(brands):
-        if len(b) >= 4 and re.search(rf"(?<![a-z]){re.escape(b)}(?![a-z])", disp):
-            official = set(BRANDS.get(b, ())) | {d for d in _OFFICIAL if b in d}
-            if reg in official or b in reg:
-                return ""
-            return b
+    for b in brands:                                                    # the ones of Settings: anywhere in the name
+        if len(b) >= 4 and re.search(rf"(?<![a-z]){re.escape(brandlist.plain(b))}(?![a-z])", disp):
+            return "" if b.lower() in reg else b
+    hit = brandlist.named(display)
+    return hit[0] if hit and not brandlist.belongs(domain, *hit) else ""
+
+
+def _brand_in_subject(subject: str, sender: str, hosts: list[str]) -> str:
+    """A brand the subject speaks for ("Poste Italiane: your parcel…") when neither the sender nor any link is the brand's."""
+    from . import brandlist
+    head = re.split(r"\s*[:|\u2013\u2014-]\s+", subject, maxsplit=1)
+    if len(head) < 2 or not hosts:
+        return ""
+    hit = brandlist.named(head[0])
+    if not hit or any(brandlist.belongs(h, *hit) for h in [sender, *hosts]):
+        return ""
+    return hit[0]
+
+
+_IT_DESK = re.compile(r"\b(it|ti|its|help ?desk|service desk|soporte( tecnico| ti| it)?|informatica|administrador|admin|administrator|webmaster|postmaster|mail ?(admin\w*|delivery|server|system|team|box|support|"
+                      r"daemon|service)|email (admin\w*|support|team|service)|webmail|security( team| alert| center| department)?|seguridad|account (team|support|notice|security)|support team|technical support|"
+                      r"cloud( storage| support| team| service| infrastructure team)?|storage|system administrator|pbx|voice ?mail|voip|billing alert|payment (failed|declined)|notification center|recursos humanos|rrhh|human resources|hr( department| team)?|personalabteilung|ressources humaines|risorse umane)\b")
+# what the templates of ordinary mailings link to besides their own site: fonts, images, social networks, app shops
+_COMMON_LINKS = {"googleapis.com", "gstatic.com", "w3.org", "facebook.com", "instagram.com", "linkedin.com", "twitter.com", "x.com", "youtube.com", "youtu.be", "pinterest.com", "tiktok.com",
+                 "whatsapp.com", "apple.com", "google.com", "microsoft.com", "cloudfront.net", "typekit.net", "vimeo.com", "spotify.com", "threads.net", "bsky.app", "mcusercontent.com"}
+_FORM_SERVICES = {"forms.gle", "forms.office.com", "forms.microsoft.com", "typeform.com", "jotform.com", "formstack.com", "wufoo.com", "cognitoforms.com", "sites.google.com", "canva.com", "notion.site",
+                  "gamma.app", "padlet.com", "123formbuilder.com", "zohopublic.com", "airtable.com", "forms.zohopublic.com", "tally.so", "surveymonkey.com"}
+
+
+def _recipient_org(display: str, domain: str, rcpt_domains: set[str]) -> str:
+    """The recipient's company (its domain, or the name of it) inside the name of a sender that is not of it."""
+    from . import brandlist, mailintel
+    disp = brandlist.plain(display)
+    for d in rcpt_domains:
+        label = brandlist.plain(d.split(".")[0])
+        if mailintel.is_freemail(d) or label in brandlist.plain(domain):
+            continue
+        if brandlist.plain(d) in disp or len(label) >= 5 and label in disp.split() and disp != label:
+            return d
     return ""
+
+
+def _folded(text: str) -> str:
+    """``text`` with styled letters as plain ones and without accents, invisible or combining marks (the punctuation stays)."""
+    import unicodedata
+    s = unicodedata.normalize("NFKD", unicodedata.normalize("NFKC", text))
+    return "".join(c for c in s if unicodedata.category(c) not in ("Mn", "Me", "Cf"))
+
+
+# hosting where anyone gets a name in a minute, used as the domain of the sender (no company writes from it)
+_THROWAWAY_SENDERS = ("onmicrosoft.com", "firebaseapp.com", "web.app", "workers.dev", "pages.dev", "github.io", "netlify.app", "vercel.app", "azurewebsites.net",
+                      "herokuapp.com", "appspot.com", "blogspot.com", "glitch.me", "onrender.com")
 
 
 def _auth(email: dict[str, Any], mailrules: dict[str, Any]) -> dict[str, Any]:
@@ -569,7 +616,7 @@ def _real_images(html: str) -> int:
 
 
 def facts(email: dict[str, Any], mailrules: dict[str, Any], case_root: Path | None = None) -> dict[str, Any]:
-    from . import mailintel, urlwrap
+    from . import brandlist, mailintel, urlwrap
     from .appsettings import email_settings
     cfg = email_settings()
     own = cfg["own_domains"]
@@ -623,6 +670,11 @@ def facts(email: dict[str, Any], mailrules: dict[str, Any], case_root: Path | No
     kit = _phish_url_patterns(links, recipients, sdom)
     mailtos = sorted({m.group(1).lower() for m in _MAILTO.finditer(html + "\n" + body)})
     text_all = f"{subject}\n{body}"
+    if (flat := _folded(text_all)) != text_all:           # the lexicons read it as written and as it looks, without accents
+        text_all += "\n" + flat
+    auth = _auth(email, mailrules)
+    rcpt_domains = {_registrable(_dom(a)) for a in recipients} - {""}
+    same_org = _registrable(sdom) in rcpt_domains and not mailintel.is_freemail(sdom) and not auth["dmarc_fail"] and auth["spf"] not in ("fail", "softfail")
     pw = _PASSWORD.search(body)
     phones = []
     for m in _PHONE.finditer(body):
@@ -633,19 +685,27 @@ def facts(email: dict[str, Any], mailrules: dict[str, Any], case_root: Path | No
     to_raw = next((h.get("value", "") for h in email.get("headers") or [] if h.get("name", "").lower() == "to"), "")
     att = _attachments(email, case_root)
     text_len = len(re.sub(r"\s+", " ", body).strip())
+    brand = _brand_in_display(display, sdom, cfg["brands"])
+    brand_known = brandlist.named(display) if brand and brandlist.sure(brand) else None
     f: dict[str, Any] = {
         "sender": {"address": sender, "domain": sdom, "display": display,
                    "freemail": mailintel.is_freemail(sdom), "disposable": mailintel.is_disposable(sdom),
                    "tld_abused": mailintel.tld_abused(sdom), "reputation": mailintel.bad_reputation(sdom),
                    "exec_title": bool(_EXEC.search(display)),
-                   "brand_in_display": _brand_in_display(display, sdom, cfg["brands"]),
+                   "brand_in_display": brand,
+                   "brand_link_elsewhere": next((h for h in hosts if brand_known and not mailintel.tracker(h) and not brandlist.belongs(h, *brand_known)), ""),
+                   "brand_in_subject": "" if brand else _brand_in_subject(subject, sdom, hosts),
+                   "same_org": same_org, "known": (auth["dmarc"] == "pass" or auth["dkim_aligned_pass"]) and brandlist.known_domain(sdom), "it_desk": bool(not brand and _IT_DESK.search(brandlist.plain(display))),
+                   "recipient_org": "" if same_org else _recipient_org(display, sdom, rcpt_domains),
+                   "throwaway_host": next((p for p in _THROWAWAY_SENDERS if sdom.endswith("." + p)), ""),
+                   "no_domain": bool(display or sender) and not re.fullmatch(r"(?:[\w-]+\.)+[^\W\d_][\w-]+", sdom),
                    "own_domain": bool(own) and any(sdom == d or sdom.endswith("." + d) for d in own),
                    "own_lookalike": own_lookalike(sdom, own),
                    "external_with_own_configured": bool(own) and not any(sdom == d or sdom.endswith("." + d) for d in own)},
         "reply_to": {"address": reply, "domain": rdom, "differs": bool(rdom) and rdom != sdom,
                      "freemail": mailintel.is_freemail(rdom), "disposable": mailintel.is_disposable(rdom),
                      "reputation": mailintel.bad_reputation(rdom), "own_lookalike": own_lookalike(rdom, own)},
-        "auth": _auth(email, mailrules),
+        "auth": auth,
         "esp": _esp(email),
         "ms": {**ms_facts(email.get("microsoft") or {}),
                **ms_extra_facts(email.get("microsoft") or {}, sdom, addrs.get("date") or "", subject,
@@ -669,6 +729,9 @@ def facts(email: dict[str, Any], mailrules: dict[str, Any], case_root: Path | No
                   "reputation": reputation[:10],
                   "hosting": [f"{h} ({mailintel.hosting_service(h)})" for h in hosts
                               if mailintel.hosting_service(h) and _registrable(h) != _registrable(sdom)][:10],
+                  "foreign": [h for h in hosts if _registrable(h) != _registrable(sdom) and not mailintel.tracker(h) and not urlwrap.is_gateway_host(h)
+                              and _registrable(h) not in _COMMON_LINKS][:5],
+                  "forms": [h for h in hosts if h in _FORM_SERVICES or _registrable(h) in _FORM_SERVICES][:5],
                   "download": [u for u in links if urlparse(u).path.lower().endswith(_DOWNLOAD_EXT)][:10],
                   "ip": [h for h in hosts if is_ip(h)][:10], "redirects": redirects[:10],
                   "shortener": [h for h in hosts if shortener(h)][:10],
@@ -775,8 +838,48 @@ def weight(rule: str, severity: str) -> int:
     return int(w["default"].get(severity, 0))
 
 
-def verdict(signals: list[dict[str, Any]]) -> dict[str, Any]:
-    """signals = [{id, score, why, kind}] → {score, verdict, raised, lowered}."""
+def doubts(f: dict[str, Any], legit_bulk: bool) -> list[str]:
+    """Why a message with nothing against it cannot be called clean: nobody vouches for who sends it, or it asks for something that
+    has to be checked with whoever is said to ask for it. Not signals: they add nothing to the score."""
+    lex = rules()["_lex"]
+
+    def asks(name: str) -> bool:
+        rx = lex.get(name)
+        return bool(rx and rx.search(_get(f, "text.all") or ""))
+    out = []
+    s, auth, links = f["sender"], f["auth"], f["links"]
+    vouched = auth["dmarc"] == "pass" or auth["dkim_aligned_pass"]
+    inside = s["same_org"] or s["own_domain"] and not auth["dmarc_fail"] and auth["spf"] not in ("fail", "softfail")
+    if inside:
+        if not vouched and auth["spf"] != "pass":
+            out.append("it uses a domain of the recipient's, and no server says that it was verified (SPF, DKIM, DMARC)")
+        return out
+    if not vouched:
+        out.append("nobody vouches for the sender: DMARC did not pass and no aligned DKIM signature was verified")
+    if s["freemail"] or s["disposable"]:
+        out.append("it comes from a free webmail address, which anybody can open")
+    known = s["known"]
+    money, data = asks("asks_money"), asks("asks_data")
+    if money and not known:
+        out.append("it is about money (a payment, an account, an invoice), from outside")
+    if known and money and (f["body"]["phones"] or re.search(r"\+?\(?\d[\d\s().-]{7,16}\d", _get(f, "text.all") or "")):
+        out.append("it is about money and gives a phone number to call: services of well-known companies are used to send these")
+    if data and not known:
+        out.append("it asks to sign in, to confirm or to give data, from outside")
+    if links["count"] and not known and not (legit_bulk and f["esp"]["list_unsubscribe"]):
+        out.append("it has links, from a sender that is not known")
+    elif links["foreign"] and not known:
+        out.append(f"it is a mailing whose links go to another site ({links['foreign'][0]})")
+    if asks("asks_reply") and not known and not legit_bulk and f["text"]["length"] <= 1500 and not links["count"]:
+        out.append("it asks for an answer: many frauds start with nothing else")
+    if f["attachments"]["encrypted"]:
+        out.append("an attachment is encrypted and could not be read")
+    return out
+
+
+def verdict(signals: list[dict[str, Any]], open_points: list[str] | None = None) -> dict[str, Any]:
+    """signals = [{id, score, why, kind}] → {score, verdict, raised, lowered, doubts}. With a low score, ``open_points`` (:func:`doubts`)
+    make it *inconclusive*: nothing was found, which is not the same as *clean*."""
     th = rules()["verdict"]
     score = sum(s["score"] for s in signals)
     v = "malicious"
@@ -788,7 +891,13 @@ def verdict(signals: list[dict[str, Any]]) -> dict[str, Any]:
     if v == "malicious" and needs and not any(s["id"] in needs and s["score"] > 0 for s in signals):
         v = "phishing"                  # a lot of phishing signals, but no payload / known-bad infrastructure
     raised = sorted((s for s in signals if s["score"] > 0), key=lambda s: -s["score"])
+    points = list(open_points or [])
+    if v == "clean" and sum(s["score"] for s in raised) >= WEAK_SIGNALS:
+        points.append(f"{len(raised)} weak signal{'s' if len(raised) > 1 else ''} against it")
+    if v == "clean" and points:
+        v = "inconclusive"
     lowered = sorted((s for s in signals if s["score"] < 0), key=lambda s: s["score"])
     return {"score": score, "verdict": v, "raised": raised, "lowered": lowered,
+            "doubts": points if v == "inconclusive" else [],
             "thresholds": {k: th.get(k) for k in ("clean", "suspicious", "phishing")},
             "malicious_requires": sorted(needs)}

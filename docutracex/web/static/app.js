@@ -2300,7 +2300,7 @@ function paneEmailBody(email, mr) {
 }
 
 // Email rules shown with the body: decoded gateway links, QR codes, emldump parts.
-const VERDICT_CLS = { clean: "badge-ok", suspicious: "badge-warn", phishing: "badge-bad", malicious: "badge-bad" };
+const VERDICT_CLS = { clean: "badge-ok", inconclusive: "badge-muted", suspicious: "badge-warn", phishing: "badge-bad", malicious: "badge-bad" };
 
 function emailVerdictBox(mr) {
   const v = mr && mr.verdict;
@@ -2310,6 +2310,7 @@ function emailVerdictBox(mr) {
   const th = v.thresholds || {};
   return `<div class="email-verdict"><h3 class="formats-title">Verdict <span class="badge ${VERDICT_CLS[v.verdict] || "badge-muted"}">${escapeHtml(v.verdict)}</span>
       <span class="hint-line">score ${v.score} · clean &lt; ${th.clean}, suspicious &lt; ${th.suspicious}, phishing &lt; ${th.phishing}, above: malicious when a payload / known-bad signal is present</span></h3>
+    ${(v.doubts || []).length ? `<div class="hint-line">Nothing found against it, but it cannot be taken as good:<ul>${v.doubts.map((d) => `<li>${escapeHtml(d)}</li>`).join("")}</ul></div>` : ""}
     ${(v.raised || []).length ? `<details class="disclose" open><summary>What raised it (${v.raised.length})</summary>${table(["Signal", "Score", "Why"], sig(v.raised))}</details>` : ""}
     ${(v.lowered || []).length ? `<details class="disclose" open><summary>What lowered it (legitimacy signals)</summary>${table(["Signal", "Score", "Why"], sig(v.lowered))}</details>` : ""}
   </div>`;

@@ -165,6 +165,9 @@ def build(findings: list[dict[str, Any]], modules: dict[str, Any] | None = None,
     unread = _unread(findings, dropped, steps_run or [])
     if level == "none" and unread:
         level, why = "inconclusive", "Nothing found says that it is malicious, but part of it could not be read."
+    elif level == "none" and mail == "inconclusive":
+        points = ((modules.get("mailrules") or {}).get("verdict") or {}).get("doubts") or []
+        level, why = "inconclusive", "Nothing found says that it is malicious, but the message cannot be taken as good: " + "; ".join(points[:3]) + "."
 
     weight = {id(p): (p not in confirmed, p not in read, _RANK[p["severity"]], p["step"] not in _ACTS) for p in proofs}
     ranked = sorted(proofs, key=lambda p: weight[id(p)])
@@ -178,7 +181,7 @@ def build(findings: list[dict[str, Any]], modules: dict[str, Any] | None = None,
         shown = shown[:3]
 
     story = _story(ranked, _downloads(modules), families)
-    return {"level": level, "label": LABEL[level], "why": why, "summary": _sentence(level, story, families, unread), "proofs": shown, "steps": story, "unread": unread,
+    return {"level": level, "label": LABEL[level], "why": why, "summary": _sentence(level, story, families, unread, mail == "inconclusive" and not unread), "proofs": shown, "steps": story, "unread": unread,
             "families": families, "counts": {"high": sum(p["severity"] == "high" for p in proofs), "medium": sum(p["severity"] == "medium" for p in proofs)}}
 
 
@@ -221,7 +224,7 @@ def _story(ranked: list[dict[str, Any]], downloads: list[dict[str, str]], famili
     return [{"id": sid, "title": _TITLE[sid], "items": steps[sid][:6], "more": max(0, len(steps[sid]) - 6)} for sid in _ORDER if steps.get(sid)]
 
 
-def _sentence(level: str, story: list[dict[str, Any]], families: list[dict[str, Any]], unread: list[str]) -> str:
+def _sentence(level: str, story: list[dict[str, Any]], families: list[dict[str, Any]], unread: list[str], message: bool = False) -> str:
     """One line for the top of the case."""
     does = [_SAID[s["id"]] for s in story if s["id"] in _SAID and _SAID[s["id"]]]
     said = ", ".join(does[:-1]) + (" and " if len(does) > 1 else "") + does[-1] if does else ""
@@ -230,6 +233,8 @@ def _sentence(level: str, story: list[dict[str, Any]], families: list[dict[str, 
         if who:
             return f"Recognised as {who}. It {said}." if said else f"Recognised as {who}."
         return f"It {said}." if said else "See the findings."
+    if level == "inconclusive" and message:
+        return "Nothing was found against the message, and nothing proves that it is good. Check it with whoever it says it comes from, by another way."
     if level == "inconclusive":
         return "What could be read shows no signs of malware. Open it in a sandbox before trusting it."
     return "The static analysis shows no signs of malware. That is not proof that the file is clean."
