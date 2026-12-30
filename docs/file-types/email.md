@@ -22,9 +22,15 @@ each analysed with its own family's tools, many levels deep.
 
 ??? abstract "E-mail verdict — why this email is suspicious, signal by signal"
 
-    A score built from every email signal, with the thresholds that turn it into *clean*,
+    A score built from every email signal, with the thresholds that turn it into *clean*, *inconclusive*,
     *suspicious*, *phishing* or *malicious*. Each signal says what raised it and how much, so the
     verdict can be argued, not just trusted.
+
+    **Clean means proof, not silence.** With nothing against it, a message is *clean* only when somebody vouches for the
+    sender (DMARC, or an aligned DKIM signature) and it asks for nothing that has to be checked. If it is about money, asks for
+    data or for an answer, has links from a sender that is not known, or is not authenticated, it is *inconclusive*, and the
+    box says why. Mail from the recipient's own domain, verified, and from well-known companies, from their own domain, can be
+    clean. If you close messages automatically, close only the *clean* ones.
 
     ![Verdict of sample.eml](../assets/shots/email/verdict.webp){ .shot }
 

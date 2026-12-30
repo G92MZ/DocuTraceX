@@ -199,7 +199,7 @@ def test_case_stage_payload(tmp_path: Path) -> None:
     ("newsletter_eml", "clean", {"legit_esp_newsletter"}),
     ("lure_attachments_eml", "malicious", {"password_protected_attachment", "svg_active_content",
                                            "calendar_invite_links", "fake_reply_thread"}),
-    ("gateway_links_eml", "clean", set()),
+    ("gateway_links_eml", "inconclusive", set()),
 ])
 def test_samples(tmp_path: Path, fn: str, verdict: str, must: set) -> None:
     import make_samples as ms
