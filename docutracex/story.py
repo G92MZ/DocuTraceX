@@ -410,12 +410,18 @@ def _missing(findings: list[dict[str, Any]], modules: dict[str, Any], fetched: l
                     add(f"{name} hides its code, so what it does could only be read in part.", "Run it in Dynamic to see what it does")
                     continue
             add(f"{name}: {verdict.plain(detail)[:180].rstrip('.')}.", "Run it in Dynamic to see what it does" if packed else "Look at what the finding says", "" if packed else "findings")
+    for f in findings:
+        if str(f.get("rule") or "").endswith("_code_not_followed") and f.get("severity") != "low":
+            at = re.search(r"\blines? \d[\d, …]*(?=:)", str(f.get("detail") or ""))
+            add(f"{q(_file_of(f.get('location'), stored, main), 80)}: the code that runs{' at ' + at[0] if at else ''} could not be worked out.", "Run it in Dynamic to see it, or open its Resolution")
     if final:
         shown = final[:2] + ([f"{len(final) - 2} more"] if len(final) > 2 else [])
         add(f"{_and(shown)} {'look like final programs, but their settings' if len(final) > 1 else 'looks like the final program, but its settings'} could not be read.", "Run it in Dynamic to see what it does and where it connects")
     for m in _SCRIPTS:
         for s in (modules.get(m) or {}).get("scripts") or []:
             for u in (s.get("resolution") or {}).get("unresolved") or []:
+                if str(u.get("why") or "").startswith("the code ") and any(x["text"].startswith(f"{q(_file_of(s.get('location'), stored, main), 80)}: the code that runs") for x in out):
+                    continue                                     # (said already)
                 add(f"{q(_file_of(s.get('location'), stored, main), 80)}: {str(u.get('why') or 'a value could not be worked out').rstrip('.')}.", "Run it in Dynamic to see the value")
     for s in steps_run:
         if s.get("status") in ("error", "timeout"):

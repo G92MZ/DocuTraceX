@@ -1,4 +1,4 @@
-## 1.527.0 — 2026-12-30 (#666)
+## 1.530.0 — 2026-12-30 (#666)
 
 **An email is clean only when there is proof of it**
 
@@ -6,7 +6,7 @@
 - If you close messages automatically, close only the clean ones. The verdict can now be `inconclusive`, with its reasons in `doubts`.
 - Cases already analysed keep their verdict until you analyse them again.
 
-## 1.525.0 — 2026-12-30 (#664)
+## 1.529.0 — 2026-12-30 (#664)
 
 **Fraud with words only: payroll, bank details, false executives, WhatsApp**
 
@@ -14,7 +14,7 @@
 - An IBAN in the footer of an ordinary invoice is no longer taken for a change of bank details.
 - Mail from your own domain that passes authentication does not set off these rules.
 
-## 1.524.0 — 2026-12-30 (#663)
+## 1.528.0 — 2026-12-30 (#663)
 
 **Emails that pretend to be a brand or a public body**
 
@@ -22,11 +22,19 @@
 - New list in **Settings → Email reputation lists**: some 2,500 brands with their domains, from 2FA Directory.
 - Senders on free hosting names (`*.onmicrosoft.com`, `*.firebaseapp.com`) and senders with no valid domain raise the score.
 
-## 1.523.0 — 2026-12-30 (#662)
+## 1.527.0 — 2026-12-30 (#662)
 
 **A fixed set of emails to measure the email rules**
 
 - 65 invented emails, deceptive and ordinary, say with every change of the rules what it gains and what it breaks. Nothing changes in the analysis yet: it is the base for the next versions.
+
+## 1.525.0 — 2026-12-30 (#661)
+
+**A script that hides what it runs no longer looks clean**
+
+- When a script runs code that DocuTraceX could not work out, a finding says so with **the line** and what stopped the reading. If much of the script is packed text, the verdict is **Inconclusive** and no longer clean.
+- The scripts of an **SVG** are read however they are written: in a CDATA section, with entities, in a `data:` address or in `onload`. Before, most of them were not followed.
+- Modules of JavaScript (`.mjs` and `.cjs`) are analysed like any other script.
 
 ## 1.522.1 — 2026-12-30 (#660)
 
