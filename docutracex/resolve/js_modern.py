@@ -19,7 +19,9 @@ from . import transforms as T
 from .value import Value
 
 MAX_YIELDS = 20_000
-MAX_ROUNDS = 2_000_000                                # of PBKDF2: past it, the key is not computed
+MAX_KDF = 4_000_000                                   # hash blocks for all the keys one script derives (PBKDF2, scrypt, HKDF)
+MAX_KEY = 4096                                        # bytes of a derived key
+MAX_BITS = 1 << 18                                    # of a BigInt
 KINDS = {"Generator", "Array Iterator", "vm", "vmScript", "NodeModule", "Proxy", "subtle", "CryptoKey", "webcrypto"}
 
 
@@ -30,17 +32,22 @@ class Big(int):
 # --- BigInt ----------------------------------------------------------------------------------------
 def big_op(op: str, a: int, b: int) -> Any:
     x, y = int(a), int(b)
+    if max(x.bit_length(), y.bit_length()) > MAX_BITS:
+        raise J.Limit("BigInt size")
     if op in ("/", "%"):
         if y == 0:
             raise J._Throw(J.Host("Error", message="RangeError: Division by zero"))
         q = abs(x) // abs(y) * (1 if (x < 0) == (y < 0) else -1)
         return Big(q if op == "/" else x - q * y)
-    if (op == "**" and (y > 8192 or x.bit_length() * max(y, 0) > 1 << 18)) or (op == "<<" and y > 1 << 18):
-        raise J.Limit("BigInt size")
     if op in ("**", "<<", ">>") and y < 0:
         if op == "**":
             raise J._Throw(J.Host("Error", message="RangeError: exponent"))
-        op, y = (">>" if op == "<<" else "<<"), min(-y, 1 << 18)
+        op, y = (">>" if op == "<<" else "<<"), -y
+    # the size of the result, before it is computed
+    bits = {"*": x.bit_length() + y.bit_length(), "<<": x.bit_length() + y if x else 0,
+            "**": x.bit_length() * y if abs(x) > 1 else 1}.get(op, max(x.bit_length(), y.bit_length()))
+    if bits > MAX_BITS:
+        raise J.Limit("BigInt size")
     return Big({"+": lambda: x + y, "-": lambda: x - y, "*": lambda: x * y, "**": lambda: x ** y, "&": lambda: x & y,
                 "|": lambda: x | y, "^": lambda: x ^ y, "<<": lambda: x << y, ">>": lambda: x >> y}[op]())
 
@@ -453,14 +460,16 @@ def node_crypto(js: Any, k: str, mth: Callable[..., Any]) -> Any:
         def scrypt(a: list) -> Any:
             o = a[3] if len(a) > 3 and isinstance(a[3], dict) else {}
             n, r, p = (int(J.to_num(o.get(x, o.get(y, d)))) for x, y, d in (("N", "cost", 16384), ("r", "blockSize", 8), ("p", "parallelization", 1)))
-            if n * r * p > 1 << 21:
-                raise ValueError("too costly to compute here")
-            return J.JSBytes(hashlib.scrypt(_raw(a[0]), salt=_raw(a[1]), n=n, r=r, p=p, dklen=num(a, 2, 32), maxmem=1 << 29))
+            pw, salt, size = _raw(a[0]), _raw(a[1]), num(a, 2, 32)
+            if min(n, r, p) < 1:
+                raise ValueError("invalid parameters")
+            spend(js, 2 * n * r * p + _blocks(pw, salt, 1, size, 32), size)
+            return J.JSBytes(hashlib.scrypt(pw, salt=salt, n=n, r=r, p=p, dklen=size, maxmem=1 << 29))
         return known(scrypt)
     if k in ("pbkdf2Sync", "pbkdf2"):
-        return known(lambda a: J.JSBytes(_pbkdf2(_raw(a[0]), _raw(a[1]), num(a, 2, 1), num(a, 3, 32), _hash(a[4] if len(a) > 4 else "sha1"))))
+        return known(lambda a: J.JSBytes(_pbkdf2(js, _raw(a[0]), _raw(a[1]), num(a, 2, 1), num(a, 3, 32), _hash(a[4] if len(a) > 4 else "sha1"))))
     if k in ("hkdfSync", "hkdf"):
-        return known(lambda a: J.JSBytes(_hkdf(_raw(a[1]), _raw(a[2]), _raw(a[3]), num(a, 4, 32), _hash(a[0]))))
+        return known(lambda a: J.JSBytes(_hkdf(js, _raw(a[1]), _raw(a[2]), _raw(a[3]), num(a, 4, 32), _hash(a[0]))))
     if k == "createHmac":
         return known(lambda a: J.Host("Hash", alg=_hash(a[0]), key=_raw(a[1]), buf=bytearray()))
     if k == "createSecretKey":
@@ -472,17 +481,34 @@ def node_crypto(js: Any, k: str, mth: Callable[..., Any]) -> Any:
     return J.UNDEF
 
 
-def _pbkdf2(pw: bytes, salt: bytes, rounds: int, size: int, name: str) -> bytes:
-    if rounds > MAX_ROUNDS or size > 4096:
+def _blocks(pw: bytes, salt: bytes, rounds: int, size: int, digest: int) -> int:
+    """What a PBKDF2 costs, in hash blocks: the rounds, once for each piece of the key, and reading the password and the salt."""
+    pieces = -(-size // digest)
+    return pieces * (rounds + len(salt) // 64) + len(pw) // 64
+
+
+def spend(js: Any, cost: int, size: int) -> None:
+    """Take ``cost`` from what the script may still spend on keys, all its calls together."""
+    if not 1 <= size <= MAX_KEY:
+        raise ValueError("invalid key length")
+    if cost > js.kdf_left:
         raise ValueError("too costly to compute here")
-    return hashlib.pbkdf2_hmac(name, pw, salt, max(rounds, 1), size)
+    js.kdf_left -= cost
 
 
-def _hkdf(key: bytes, salt: bytes, info: bytes, size: int, name: str) -> bytes:
+def _pbkdf2(js: Any, pw: bytes, salt: bytes, rounds: int, size: int, name: str) -> bytes:
+    rounds = max(rounds, 1)
+    spend(js, _blocks(pw, salt, rounds, size, hashlib.new(name).digest_size), size)
+    return hashlib.pbkdf2_hmac(name, pw, salt, rounds, size)
+
+
+def _hkdf(js: Any, key: bytes, salt: bytes, info: bytes, size: int, name: str) -> bytes:
+    pieces = -(-size // hashlib.new(name).digest_size)
+    spend(js, pieces * (1 + len(info) // 64) + (len(key) + len(salt)) // 64, size)
     prk = hmac.new(salt or bytes(hashlib.new(name).digest_size), key, name).digest()
     out = block = b""
     i = 1
-    while len(out) < min(size, 4096):
+    while len(out) < size:
         block = hmac.new(prk, block + info + bytes([i]), name).digest()
         out, i = out + block, i + 1
     return out[:size]
@@ -504,9 +530,9 @@ def subtle(js: Any, k: str, a: list) -> Any:  # noqa: C901
     def derive(o: Any, key: Any, bits: int) -> bytes:
         name = alg_of(o)
         if name == "PBKDF2":
-            return _pbkdf2(_raw(key), _raw(opt(o, "salt")), int(J.to_num(opt(o, "iterations", 1))), bits // 8, _hash(opt(o, "hash", "sha1")))
+            return _pbkdf2(js, _raw(key), _raw(opt(o, "salt")), int(J.to_num(opt(o, "iterations", 1))), bits // 8, _hash(opt(o, "hash", "sha1")))
         if name == "HKDF":
-            return _hkdf(_raw(key), _raw(opt(o, "salt")), _raw(opt(o, "info")), bits // 8, _hash(opt(o, "hash", "sha256")))
+            return _hkdf(js, _raw(key), _raw(opt(o, "salt")), _raw(opt(o, "info")), bits // 8, _hash(opt(o, "hash", "sha256")))
         raise T.TransformError(f"{name} not followed")
 
     try:
@@ -534,7 +560,7 @@ def subtle(js: Any, k: str, a: list) -> Any:  # noqa: C901
             else:
                 raise T.TransformError(f"{name} not followed")
             return promise(J.step(a[2], f"{name.lower()} (key {len(key)} bytes)", J.JSBytes(out)))
-    except (T.TransformError, ValueError) as exc:
+    except (T.TransformError, ValueError, OverflowError) as exc:
         return rejected(J.Host("Error", message=f"crypto.subtle.{k}: {exc}"))
     return promise(J.Unk(f"crypto.subtle.{k}()", quiet=True))
 
@@ -560,8 +586,11 @@ def builtins(js: Any, B: dict[str, Any], nat: Callable[..., Any]) -> None:  # no
         return Big(int(x))
 
     def cut(a: list, signed: bool) -> Any:
-        bits = max(int(J.to_num(arg(a))), 0)
-        v = int(arg(a, 1)) & ((1 << bits) - 1)
+        size = J.to_num(arg(a))
+        if not 0 <= size <= MAX_BITS:                 # (also NaN and Infinity)
+            raise J.Limit("BigInt size")
+        bits = int(size)
+        v = int(big(arg(a, 1))) & ((1 << bits) - 1)
         return Big(v - (1 << bits) if signed and bits and v >> (bits - 1) else v)
 
     def every(a: list, settled: bool) -> Any:

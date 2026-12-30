@@ -465,6 +465,7 @@ class Interp:  # noqa: PLR0904
         self.ran: set[str] = set()
         self.tracked: dict[str, Any] = {}
         self.last: Any = UNDEF
+        self.kdf_left = M.MAX_KDF                     # what the whole script may still spend deriving keys
         self.streams: list[Host] = []
         self.handlers: list[JSFunc] = []              # functions left for later: an event, a library that calls them back
         self.glob = Host("global")
