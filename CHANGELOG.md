@@ -1,3 +1,12 @@
+## 1.534.0 — 2026-12-30 (#671)
+
+**An email in one small answer, ready to automate**
+
+- New `get_email_triage` in the MCP server and `/api/cases/<id>/triage` in the web app: the verdict with its reasons, the sender and its authentication, the indicators with the part each one plays, the attachments, and whether the message can be closed without anybody looking at it.
+- `can_close` is true only when nothing is left open; `why_not` says what is.
+- An email that brings another one inside, as when a colleague forwards you a phishing, is no longer clean: the verdict was of the message outside. Take the original out and analyse it.
+- Analyse again the emails from before 1.530.0 if you want to close them this way.
+
 ## 1.533.0 — 2026-12-30 (#670)
 
 **Trusted senders: fewer inconclusive emails from suppliers and clients**

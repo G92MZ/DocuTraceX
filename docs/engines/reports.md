@@ -171,7 +171,7 @@ only called when you ask, and its key stays in your browser.
 
 | To read | Tools |
 |---|---|
-| The case | `list_cases`, **`get_case_overview`** (start here: the essentials of every analysis in one short answer), `case_summary`, `get_findings` (with your marks), `get_iocs`, `list_modules` (everything the case has), `search_case` (a text in all of it: results, dynamic traces, code, scripts, tool outputs) |
+| The case | `list_cases`, **`get_case_overview`** (start here: the essentials of every analysis in one short answer), **`get_email_triage`** (an email in one small answer, see [below](#an-email-in-one-small-answer)), `case_summary`, `get_findings` (with your marks), `get_iocs`, `list_modules` (everything the case has), `search_case` (a text in all of it: results, dynamic traces, code, scripts, tool outputs) |
 | Results of the analyses | `get_module` (any module's result; `child` for a Nested child's own), `get_nested_tree`, `get_decrypted`, `get_ml`, `get_network_checks` |
 | Binaries | `list_code_objects`, `get_code_overview` (imported APIs, strings, capabilities, crypto, Go types…), `list_functions`, `get_function`, `get_call_graph` (how it reaches its sensitive code), `get_program_source` (the whole program in C), `get_dotnet_source` (the C# of the methods you decompiled in the .NET tab) |
 | Dynamic runs | `get_dynamic`: summary, highlights and API calls; `part` gives a long part of the trace whole (timeline, strings in memory, registry…) |
@@ -180,6 +180,30 @@ only called when you ask, and its key stays in your browser.
 | Files | `read_case_text` (lists the files of the case and gives one whole: recovered scripts, complete tool outputs) and `read_case_bytes` (the Hex tab: bytes, search, decoding, structure) |
 
 The files a client can read are the evidence and what was taken out of it; nothing outside the case.
+
+### An email in one small answer
+
+For a playbook or an agent that receives emails: `get_email_triage` over MCP, or `GET /api/cases/<case id>/triage` in the web
+app's API (signed in, like the rest of it). The same JSON in both:
+
+| Field | What it says |
+|---|---|
+| `can_close`, `why_not` | Whether it can be closed without anybody looking at it and, if not, everything that is left open |
+| `verdict`, `score`, `doubts`, `raised`, `lowered` | The verdict of the message and its reasons |
+| `case_verdict`, `case_why`, `case_unread` | The verdict of the whole case, attachments included, and what could not be read |
+| `message` | Subject, sender, reply address, date, Message-ID, SPF / DKIM / DMARC, and the entry of your trusted senders it is under |
+| `iocs` | Each indicator with its `role` (`link`, `reply_to`, `sender`, `other`). The recipient's own are left out and counted in `iocs_own_left_out` |
+| `attachments`, `bad_reputation` | Name, SHA-256 and type of each attachment; indicators the reputation services know as bad |
+
+**`can_close` is true only when all of this holds:** the analysis finished with no failed step, the message is *clean*, the case shows
+no signs, it does not bring another message inside, no indicator has a bad reputation, no YARA hit is waiting for review and no analyst
+marked a finding as real or suspicious. A case analysed with a version before 1.530.0 is never closable: analyse it again.
+
+- `well_known: true` in an indicator means that its domain belongs to a well-known company or to free webmail: block the URL, not the domain.
+- **A reported email comes inside another one.** When somebody forwards you a suspicious message, the one outside is from your
+  colleague and is good. So a message that carries or forwards another one is *inconclusive*: take the original out and analyse it.
+- Use the message as your mail server delivered it. The verdict trusts the `Authentication-Results` at its top, and in a file that
+  somebody made by hand that header can say anything.
 
 **To ask about a whole case**, `get_case_overview` is enough to begin with: the gravest findings grouped by
 rule (without your false positives), C2, indicators, what the scripts download, stages, decrypted data, code,

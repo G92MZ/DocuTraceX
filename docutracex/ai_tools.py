@@ -8,6 +8,7 @@ network. Outputs are bounded so they fit in a model's context.
 Tools:
   - list_cases()                                   cases, newest first
   - get_case_overview(case_id)                     a little of everything (``ai_overview``)
+  - get_email_triage(case_id)                      an email in one small answer (``mailtriage``)
   - case_summary(case_id)                          file, type, hashes, counts, modules
   - get_findings(case_id, severity?, source?, mark?, contains?, limit?)
   - get_iocs(case_id, type?, contains?, limit?)
@@ -63,6 +64,7 @@ _SEV_ORDER = {"high": 0, "medium": 1, "low": 2, "info": 3}
 TOOLS_DOC = [
     ("list_cases()", "cases, newest first (id, file, type, state, counts)"),
     ("get_case_overview(case_id)", "start here: the essentials of every analysis in one short answer, what has not been run, and the tool for each part"),
+    ("get_email_triage(case_id)", "an email case in one small answer: verdict, why, indicators with their role, and can_close with why_not"),
     ("case_summary(case_id)", "file, detected type, hashes, counts, modules run, steps"),
     ("get_findings(case_id, severity?, source?, mark?, contains?, limit?)", "consolidated findings with evidence and analyst marks"),
     ("get_iocs(case_id, type?, contains?, limit?)", "URLs, domains, IPs, hashes with provenance"),
@@ -216,6 +218,12 @@ def get_case_overview(case_id: str) -> dict[str, Any]:
     """The essentials of every analysis of the case in one bounded answer (see ``ai_overview``)."""
     from . import ai_overview
     return ai_overview.build(case_id)
+
+
+def get_email_triage(case_id: str) -> dict[str, Any]:
+    """An email in one small answer: verdict, why, indicators, and whether it can be closed (see ``mailtriage``)."""
+    from . import mailtriage
+    return mailtriage.build(_paths(case_id))
 
 
 def get_findings(case_id: str, severity: str | None = None, source: str | None = None, mark: str | None = None,
@@ -1263,7 +1271,7 @@ def read_case_bytes(case_id: str, path: str, offset: int = 0, length: int = 512,
 
 
 TOOLS = {
-    "list_cases": list_cases, "get_case_overview": get_case_overview, "case_summary": case_summary, "get_findings": get_findings, "get_iocs": get_iocs,
+    "list_cases": list_cases, "get_case_overview": get_case_overview, "get_email_triage": get_email_triage, "case_summary": case_summary, "get_findings": get_findings, "get_iocs": get_iocs,
     "get_reputation": get_reputation,
     "get_module": get_module, "get_network_checks": get_network_checks, "search_case": search_case,
     "list_code_objects": list_code_objects, "list_functions": list_functions, "get_function": get_function,
@@ -1300,6 +1308,9 @@ SCHEMAS = [
                                       "parameters": {"type": "object", "properties": {}}}},
     {"type": "function", "function": {"name": "get_case_overview",
                                       "description": "Start here for a question about a whole case: the essentials of every analysis in one short answer (gravest findings, C2, IOCs, downloads, stages, code, dynamic runs, reputation, YARA, ML…), what has not been run, what failed, and which tool gives each part whole.",
+                                      "parameters": {"type": "object", "properties": _CASE, "required": ["case_id"]}}},
+    {"type": "function", "function": {"name": "get_email_triage",
+                                      "description": "An email case in one small answer: verdict with what raised and lowered it, doubts, sender and authentication, indicators with their role, attachments, and can_close with why_not.",
                                       "parameters": {"type": "object", "properties": _CASE, "required": ["case_id"]}}},
     {"type": "function", "function": {"name": "case_summary", "description": "Summary of a case: file, detected type, hashes, counts, modules and steps.",
                                       "parameters": {"type": "object", "properties": _CASE, "required": ["case_id"]}}},
