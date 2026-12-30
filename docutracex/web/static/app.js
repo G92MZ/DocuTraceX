@@ -3325,6 +3325,9 @@ function panePeItem(it, n, fileRec) {
     it.unpack ? toolTab("unpack", "Packer / unpack", { status: it.unpack.status,
                           detail: it.unpack.detail || (it.unpack.status === "none" ? "no packer detected" : "") },
                         paneUnpack(it.unpack) + netFindingsList(byTool("unpack"))) : null,
+    it.emulation ? toolTab("emulation", "Emulation", { status: it.emulation.status, detail: it.emulation.detail },
+                           itable(["File (in Nested)", "What it is", "Bytes", "Routine"], (it.emulation.files || []).map((x) => [x.name, x.kind, x.size, x.routine]))
+                           + netFindingsList(byTool("emulation"))) : null,
     it.rust ? { id: "rust", label: "Rust", html: paneRust(it.rust, it.floss) } : null,
     it.floss ? toolTab("floss", "FLOSS", it.floss, paneFloss(it)) : null,
     it.capa ? toolTab("capa", "capa", it.capa, paneCapa(it.capa, it)) : null,
@@ -7318,8 +7321,25 @@ function showIsolation(d) {
       : d.isolation_ok === false ? `Why: ${d.isolation_why}` : "" : "";
 }
 
+function showEmulation(d) {
+  const box = document.getElementById("emu-on"), msg = document.getElementById("emu-msg");
+  if (!box) return;
+  box.value = d.emulate_decryption ? "on" : "off";
+  const why = !d.emulate_decryption ? "" : !d.emulator_installed ? "Unicorn is not installed: run the installer again."
+    : d.isolation_supported && (d.isolation === "off" || d.isolation_ok === false) ? "It only runs inside the container, which is not in use: nothing will be emulated." : "";
+  msg.className = "status" + (why ? " bad-text" : ""); msg.textContent = why;
+}
+
+document.getElementById("emu-on")?.addEventListener("change", async (e) => {
+  const r = await fetch("/api/settings/analysis", { method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ emulate_decryption: e.target.value === "on" }) });
+  const j = await r.json().catch(() => ({})), msg = document.getElementById("emu-msg");
+  if (r.ok) { showEmulation(j); if (!msg.textContent) msg.textContent = "Saved: it applies to the next analysis."; }
+  else { msg.className = "status bad-text"; msg.textContent = j.detail || r.statusText; }
+});
+
 async function loadIsolation() {
-  try { showIsolation(await (await fetch("/api/settings/analysis")).json()); } catch (_) { /* optional */ }
+  try { const d = await (await fetch("/api/settings/analysis")).json(); showIsolation(d); showEmulation(d); } catch (_) { /* optional */ }
 }
 
 document.getElementById("iso-mode")?.addEventListener("change", async (e) => {
@@ -7328,7 +7348,7 @@ document.getElementById("iso-mode")?.addEventListener("change", async (e) => {
   const r = await fetch("/api/settings/analysis", { method: "PUT", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ isolation: e.target.value }) });
   const j = await r.json().catch(() => ({}));
-  if (r.ok) showIsolation(j);
+  if (r.ok) { showIsolation(j); showEmulation(j); }
   else { msg.className = "status bad-text"; msg.textContent = j.detail || r.statusText; }
 });
 

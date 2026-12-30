@@ -1,3 +1,11 @@
+## 1.516.0 — 2026-12-30 (#653)
+
+**Decryption routines, run alone on an emulated CPU (off by default)**
+
+- Settings → Isolation → **Decryption by emulation**: when a program carries its code or its strings under a cipher of its own, only the routine that decrypts them is run, on an emulated CPU without Windows, files or network, and always inside the isolated container.
+- What it decrypts is never run: it goes to **Nested** and is analysed like any other file.
+- Sample: `sample_emulated_decryption.exe`.
+
 ## 1.515.0 — 2026-12-30 (#652)
 
 **Programs packed with JDPack are opened without running them**

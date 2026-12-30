@@ -3,6 +3,7 @@
 
     python scripts/isolation_compare.py [folder | archive.zip] [--limit N] [--out report.md]
     python scripts/isolation_compare.py --page        # what the web service reads by itself (docutracex/aside.py)
+    python scripts/isolation_compare.py --emulation   # decryption routines: emulated in the container, never out of it
 
 Every file is analysed twice, in throw-away cases: as always, and in its container. Then the two are compared: findings,
 IOCs, extracted files, the state of every step and of every tool. Without an argument, the samples of the repository.
@@ -296,6 +297,28 @@ def page(files: list[tuple[str, bytes]], work: Path) -> int:
     return 1 if bad else 0
 
 
+def _emulation(work: Path) -> int:
+    """The sample with a cipher of its own: decrypted in the container, and not touched without it."""
+    from docutracex import appsettings
+    data = next(d for n, d in _files(ROOT / "samples" / "samples.zip") if n.endswith("sample_emulated_decryption.exe"))
+    bad, old = 0, appsettings.emulate_decryption()
+    appsettings.set_emulate_decryption(True)
+    try:
+        for how in ("required", "off"):
+            _root, out, secs, err = _analyse("factura.exe", data, how, work)
+            text = json.dumps(out, default=str)
+            opened = "decrypted-program-1.exe" in text and "factura-2026-0201.bin" in text
+            refused = "only runs inside the isolated container" in text
+            ok = not err and (opened and not refused if how == "required" else refused and not opened)
+            bad += not ok
+            print(f"{'OK  ' if ok else 'FAIL'} isolation {how}: decrypted {opened}, refused {refused}, {secs:.0f} s {err}", flush=True)
+            if not ok:
+                print(re.findall(r'"emulation": \{[^{}]{0,600}', text)[:2])
+    finally:
+        appsettings.set_emulate_decryption(old)
+    return 1 if bad else 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     ap.add_argument("source", nargs="?", type=Path, default=ROOT / "samples" / "samples.zip")
@@ -304,6 +327,7 @@ def main() -> int:
     ap.add_argument("--shard", default="1/1", help="only one part of them: 2/4 is the second of four")
     ap.add_argument("--out", type=Path)
     ap.add_argument("--page", action="store_true", help="what the web service reads by itself, instead of the analysis")
+    ap.add_argument("--emulation", action="store_true", help="decryption routines: emulated in the container, never out of it")
     a = ap.parse_args()
     from docutracex import isolation
     from docutracex.config import settings
@@ -317,6 +341,8 @@ def main() -> int:
     if not st.get("ok"):
         return 1
     print("programs of tools/ that cannot start in a container:", *(p.relative_to(settings.tools_dir) for p in fixed(settings.tools_dir)), flush=True)
+    if a.emulation:
+        return _emulation(work)
     if a.page:
         few = [x for x in _files(a.source) if a.match in x[0]]
         folders = [os.path.dirname(x[0]) for x in few]
