@@ -220,6 +220,14 @@ def belongs(domain: str, name: str, domains: frozenset[str] | set[str]) -> bool:
     return False
 
 
+def known_domain(domain: str) -> bool:
+    """``domain`` is one of a company or public body of the lists."""
+    from .mailengine import _registrable
+    h = (domain or "").lower().strip(".")
+    reg = _registrable(h)
+    return bool(reg) and (any(h == d or h.endswith("." + d) for _strict, doms in _builtin()[0].values() for d in doms) or any(reg in doms for doms in downloaded().values()))
+
+
 def parse(text: str) -> set[str]:
     """2FA Directory's v3 ``all.json`` ([[name, {domain, additional-domains…}]…]) → "domain<TAB>name" lines."""
     import json

@@ -21,7 +21,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED = Path(__file__).with_suffix(".json")
-LEVELS = ("clean", "suspicious", "phishing", "malicious")
+LEVELS = ("clean", "inconclusive", "suspicious", "phishing", "malicious")
 DATE = "Wed, 30 Dec 2026 10:00:00 +0000"
 
 

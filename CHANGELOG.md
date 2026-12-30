@@ -1,3 +1,11 @@
+## 1.530.0 — 2026-12-30 (#666)
+
+**An email is clean only when there is proof of it**
+
+- An email with nothing against it is **clean** only when its sender is verified and it asks for nothing that has to be checked. Otherwise it is **inconclusive**, and the verdict says why.
+- If you close messages automatically, close only the clean ones. The verdict can now be `inconclusive`, with its reasons in `doubts`.
+- Cases already analysed keep their verdict until you analyse them again.
+
 ## 1.529.0 — 2026-12-30 (#664)
 
 **Fraud with words only: payroll, bank details, false executives, WhatsApp**

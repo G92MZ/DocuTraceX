@@ -20,3 +20,4 @@ tests/test_boxps.py
 tests/test_mail_battery.py
 tests/test_mail_brands.py
 tests/test_mail_word_fraud.py
+tests/test_mail_clean.py

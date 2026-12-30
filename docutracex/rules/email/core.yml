@@ -76,6 +76,10 @@ weights:
     brand_in_subdomain: 6
 
 lexicons:
+  # what keeps a message with nothing against it from being called clean (mailengine.doubts): wide on purpose, they accuse nobody
+  asks_money: '\b(pay|paid|payments?|payable|invoices?|wire|transfer\w*|bank\w*|account(?!ing)s?|iban|swift|beneficiary|salary|payroll|paycheck|refund\w*|charged?|billing|gift ?cards?|steam cards?|bitcoin|btc|crypto\w*|wallet|toll|fine|donation|loan|pag(o|os|a|ar|ue|uen|amento|amenti)|factura\w*|abon(o|e|en|ar)|cobro\w*|cuenta|cuentas|banco|bancari[oa]s?|transferencia\w*|nomina|sueldo|multa|sancion|infraccion|reembolso|tarjeta|donacion|herencia|prestamo|premio|sorteo|bonifico|conto|stipendio|fattura|facture|compte|virement|reglements?|coordonnees|salaire|rechnung|konto|uberweis\w*|gehalt|zahl\w+|fatura|conta|boleto|[€$£] ?\d|\d ?[€$£])\b|[€$£] ?\d|\d ?€'
+  asks_data: '\b(passwords?|passcode|credentials?|log ?in|sign ?in|verify|verification|confirm (your|the|that|this|it|receipt)|authenticat\w+|mailbox|storage|quota|account|identity|passport|(phone|mobile|cell|telephone) number|whats ?app|telegram|sign (it|the|here)|signature|contrasena\w*|clave|credencial\w*|iniciar sesion|verifi(que|ca|car|caci[oó]n)|confirm(e|a|ar|en) (que|su|sus|tu|tus|la|el|los|las)|identidad|dni|pasaporte|movil|telefono|buzon|almacenamiento|datos (personales|bancarios)|firm(a|ar|e)|passwort|kennwort|anmeld\w+|bestatigen sie|mot de passe|identifiant\w*|confirmer (votre|vos)|senha|codice|parola)\b'
+  asks_reply: '\?|\b(reply|respond|answer|let me know|get back|contact me|call me|email me|need you|do not (mention|tell|share)|between us|responde\w*|contesta\w*|avisa(me|nos)|escribeme|llamame|necesito|te necesito|no (comentes|digas)|rispond\w+|repond\w+|antwort\w*|respond\w+)\b'
   payment: '\b(factura|facturas|invoice|invoices|pago|pagos|payment|transferencia|wire transfer|remittance|remesa|abono|cobro|vencimiento|overdue|outstanding|proforma|albar[aá]n|purchase order|orden de compra|rechnung|zahlung|facture|paiement|fattura|pagamento)\b'
   asks_if_changed: '\b(si|if|in case|when|wenn|falls|caso|se|quando|cuando|alguien|algun\w*|any|anyone|whether)\b[^.!?\n]{0,40}(ha |han |has |have |hat |haben )?(cambiad|chang|gewechselt|cambiat|mud(ou|aram))'
   delivery_or_fine: '((paquete|envio|pedido|parcel|package|shipment|delivery|colis|livraison|paket|sendung|pacco|spedizione|encomenda|pakket)[^.!?\n]{0,60}(no (se )?ha podido|could ?n.t|could not|failed|unable|retenid\w*|held|on hold|pendiente|pending|customs|aduana\w*|confirm\w*|direccion|address|zoll|retenu|douane|giacenza|dogana|taxad\w*|alfandega)|(multa|sancion|expediente sancionador|traffic fine|parking fine|toll (fee|payment|balance)|unpaid toll|amende|bussgeld)[^.!?\n]{0,80}(pendiente|pago|pagar|pay\w*|unpaid|due|overdue|descuento|impay\w*|offen))'
@@ -319,7 +323,7 @@ rules:
     severity: high
     score: 28
     attack: [T1566.002, T1684.001]
-    when: {all: [{fact: sender.it_desk}, {any: [{text: credential}, {text: held_mail}, {text: account_block}, {text: pay_document}]}, {fact: links.count, gte: 1}, {not: {fact: sender.same_org}}]}
+    when: {all: [{fact: sender.it_desk}, {any: [{text: credential}, {text: held_mail}, {text: account_block}, {text: pay_document}]}, {fact: links.count, gte: 1}, {not: {fact: sender.known}}, {not: {fact: sender.same_org}}]}
     evidence: "\"{sender.display}\" <{sender.address}>"
 
   - id: delivery_or_fine_lure
@@ -327,35 +331,35 @@ rules:
     severity: low
     score: 8
     attack: [T1566.002]
-    when: {all: [{text: delivery_or_fine}, {fact: links.count, gte: 1}, {not: {fact: sender.same_org}}, {not: {fact: thread.has_in_reply_to}}, {fact: text.length, lte: 3000}]}
+    when: {all: [{text: delivery_or_fine}, {fact: links.count, gte: 1}, {not: {fact: sender.known}}, {not: {fact: sender.same_org}}, {not: {fact: thread.has_in_reply_to}}, {fact: text.length, lte: 3000}]}
 
   - id: account_problem_lure
     title: An account, a password or a payment is about to be blocked, with a link to solve it
     severity: low
     score: 8
     attack: [T1566.002]
-    when: {all: [{any: [{text: held_mail}, {text: account_block}]}, {fact: links.count, gte: 1}, {not: {fact: sender.same_org}}, {not: {fact: thread.has_in_reply_to}}, {fact: text.length, lte: 6000}]}
+    when: {all: [{any: [{text: held_mail}, {text: account_block}]}, {fact: links.count, gte: 1}, {not: {fact: sender.known}}, {not: {fact: sender.same_org}}, {not: {fact: thread.has_in_reply_to}}, {fact: text.length, lte: 6000}]}
 
   - id: prize_lure
     title: You have won or been chosen for something, with a link to claim it
     severity: medium
     score: 18
     attack: [T1566.002]
-    when: {all: [{text: prize}, {fact: links.count, gte: 1}, {not: {fact: sender.same_org}}, {not: {fact: esp.mailing_list}}, {fact: text.length, lte: 8000}]}
+    when: {all: [{text: prize}, {fact: links.count, gte: 1}, {not: {fact: sender.known}}, {not: {fact: sender.same_org}}, {not: {fact: esp.mailing_list}}, {fact: text.length, lte: 8000}]}
 
   - id: gambling_crypto_lure
     title: Casino bonus, free spins, airdrop or wallet lure
     severity: medium
     score: 18
     attack: [T1566.002]
-    when: {all: [{text: gambling_crypto}, {fact: links.count, gte: 1}, {not: {fact: sender.same_org}}, {not: {fact: esp.mailing_list}}, {fact: text.length, lte: 8000}]}
+    when: {all: [{text: gambling_crypto}, {fact: links.count, gte: 1}, {not: {fact: sender.known}}, {not: {fact: sender.same_org}}, {not: {fact: esp.mailing_list}}, {fact: text.length, lte: 8000}]}
 
   - id: shared_on_public_service
     title: Something shared by a stranger that opens in a public form or file service
     severity: medium
     score: 16
     attack: [T1566.002, T1583.006]
-    when: {all: [{fact: links.forms}, {text: something_shared}, {not: {fact: sender.same_org}}, {not: {fact: thread.has_in_reply_to}}, {not: {fact: esp.known}}, {fact: text.length, lte: 400}]}
+    when: {all: [{fact: links.forms}, {text: something_shared}, {not: {fact: sender.known}}, {not: {fact: sender.same_org}}, {not: {fact: thread.has_in_reply_to}}, {not: {fact: esp.known}}, {fact: text.length, lte: 400}]}
     evidence: "{links.forms}"
 
   - id: bec_urgent_payment
