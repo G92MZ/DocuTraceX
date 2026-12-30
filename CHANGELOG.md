@@ -1,3 +1,11 @@
+## 1.533.0 — 2026-12-30 (#670)
+
+**.NET loaders opened to the program they carry**
+
+- The crypters in front of **Formbook, DarkCloud or Agent Tesla** that hide the program in dozens of small pictures are opened to the end: the final program is in Nested, and its configuration in C2 if there is a reader for it.
+- A new finding says **how the crypter was set up**: Run key, file name, whether it looks for a virtual machine and how long it waits.
+- Programs behind **.NET Reactor with NecroBit** get their methods back, so they can be decompiled; and the trial version of Reactor, which refuses to run after 14 days, is read too.
+
 ## 1.532.0 — 2026-12-30 (#669)
 
 **JavaScript written today is followed to the end**

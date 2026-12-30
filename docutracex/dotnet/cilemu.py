@@ -457,6 +457,7 @@ class Emu:
         self._callee: Any = None                     # the platform method being called (its signature tells overloads)
         self.built: dict[int, bytes] = {}            # that code, by method
         self.resolvers: list[Obj] = []               # its handlers of a resource / an assembly that is not found
+        self.skip: set[int] = set()         # methods taken as done (a start-up routine that patches the process)
         self.streams: list[bytes] | None = None      # the arrays opened as a stream, when someone wants them
 
     def _one_name_each(self) -> None:
@@ -964,6 +965,8 @@ class Emu:
         insns, idx, nargs, void = b
         if insns is None:
             return self.runtime_method(rid, args, depth)
+        if rid in self.skip:
+            return None if void else OPQ
         if self.endless.get(rid, 0) > MAX_ENDLESS:
             raise EmuError(f"never ends @ method #{rid} IL_0000")       # what its steps would show, a while later
         if not hasattr(self, "_call_cctor"):

@@ -254,6 +254,87 @@ def _type_of(m: dict[str, Any]) -> str:
     return str(m.get("method") or "").split("::")[0]
 
 
+MAX_DERIVED_ROUNDS = 6_000_000          # of the hash, for all the passwords tried on a resource
+_SIZES = {8, 16, 24, 32, 48, 64, 128, 192, 256}
+
+
+def _password_bytes(pw: bytes, salt: bytes, rounds: int, sizes: tuple[int, ...]) -> bytes:
+    """.NET's ``PasswordDeriveBytes`` (SHA-1), asked for each of ``sizes`` in turn — with the mistake it has always made when a
+    request starts in what the one before left over."""
+    base = hashlib.sha1(pw + salt).digest()  # noqa: S324
+    for _ in range(max(rounds, 2) - 2):
+        base = hashlib.sha1(base).digest()  # noqa: S324
+    prefix, out, extra, used = 0, b"", b"", 0
+    for want in sizes:
+        got = b""
+        if extra:
+            left = len(extra) - used
+            if left >= want:
+                out += extra[used:used + want]
+                used += want
+                continue
+            got, extra = extra[left:2 * left], b""
+        need, block = want - len(got), b""
+        while len(block) < need:
+            block += hashlib.sha1((str(prefix).encode() if prefix else b"") + base).digest()  # noqa: S324
+            prefix += 1
+        out += got + block[:need]
+        extra, used = (block, need) if len(block) > need else (b"", 0)
+    return out
+
+
+def _derived(raw: bytes, methods: list[dict[str, Any]]) -> tuple[str, bytes, str] | None:
+    """A key made with ``Rfc2898DeriveBytes`` / ``PasswordDeriveBytes``: the salt and the rounds are in the method that decrypts; the
+    password is a text or, in the loaders of 2025-26, a **number** that whoever calls it passes (``BitConverter.GetBytes(261709)``)."""
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+    if len(raw) % 16:
+        return None
+    spent = 0
+    for m in methods:
+        old = any("PasswordDeriveBytes::" in c for c in m["calls"])
+        if not old and not any("Rfc2898DeriveBytes::" in c for c in m["calls"]):
+            continue
+        own = [o for o in methods if _type_of(o) == _type_of(m)]
+        texts = [s for s in m["_all_strings"] if s]
+        salts = [bytes(a) for a in m.get("_arrays") or [] if 4 <= len(a) <= 64] + [s.encode() for s in texts if 4 <= len(s) <= 64]
+        salts = salts or [bytes(a) for o in own for a in o.get("_arrays") or [] if 8 <= len(a) <= 64]
+        rounds = [n for n in dict.fromkeys(m.get("_ints") or []) if 1 < n <= 1_000_000 and n not in _SIZES]
+        rounds = sorted(rounds, reverse=True)[:3] or [100 if old else 1000]
+        callers = [o for o in methods if m["rid"] in {r for r, _a in o.get("_sites") or []} | {r for r, _i in o.get("_int_sites") or []}
+                   or m["method"] in o["calls"]]
+        near, far = [m, *callers], methods
+        words: dict[bytes, str] = {}
+        for group in (near, own, far):
+            for o in group:
+                for s in o["_all_strings"]:
+                    if 1 <= len(s) <= 128:
+                        words.setdefault(s.encode(), f'"{s[:24]}"')
+                if any("BitConverter::GetBytes" in c for c in m["calls"]):
+                    for n in o.get("_ints") or []:
+                        if n > 255 or n < -1:
+                            words.setdefault((n & 0xFFFFFFFF).to_bytes(4, "little"), f"the number {n}")
+        for n in rounds:
+            for salt in dict.fromkeys(salts[:6]):
+                for word, label in words.items():
+                    spent += 3 * n
+                    if spent > MAX_DERIVED_ROUNDS:
+                        return None
+                    dk = _password_bytes(word, salt, n, (32, 16)) if old else hashlib.pbkdf2_hmac("sha1", word, salt, n, 48)
+                    for size in (32, 16, 24):
+                        block = Cipher(algorithms.AES(dk[:size]), modes.ECB()).decryptor().update(raw[:16])
+                        for iv, mode in ((dk[size:size + 16], "CBC"), (bytes(16), "CBC iv=0"), (None, "ECB")):
+                            if not _payload(bytes(a ^ b for a, b in zip(block, iv or bytes(16)))):
+                                continue
+                            d = Cipher(algorithms.AES(dk[:size]), modes.ECB() if iv is None else modes.CBC(iv)).decryptor()
+                            out = d.update(raw) + d.finalize()
+                            pad = out[-1]
+                            out = out[:-pad] if 1 <= pad <= 16 and out.endswith(bytes([pad]) * pad) else out
+                            if ext := _payload(out):
+                                kdf = "PasswordDeriveBytes" if old else "PBKDF2"
+                                return f"AES-{size * 8} {mode}, key {kdf}({label}, salt {salt[:8].hex()}, {n} rounds) ({m['method']})", out, ext
+    return None
+
+
 def decrypt_blob(raw: bytes, methods: list[dict[str, Any]]) -> tuple[str, bytes, str] | None:
     """Try the decryptors of the assembly (their key strings / static arrays and
     algorithm) on an encrypted resource; keep only a recognisable file.
@@ -263,6 +344,8 @@ def decrypt_blob(raw: bytes, methods: list[dict[str, Any]]) -> tuple[str, bytes,
     last in every string of the assembly (bounded)."""
     if len(raw) < 16:
         return None
+    if got := _derived(raw, methods):
+        return got
     crypto = [(m, (_hints(m) & {"aes", "xor"}) | ({"rc4"} if _rc4_shape(m) else set())) for m in methods]
     crypto = [(m, h) for m, h in crypto if h]
     if not crypto:

@@ -87,6 +87,86 @@ def find(emu: cilemu.Emu) -> dict[str, Any] | None:
     return {"decoder": decoder, "resource": resource, "resolver": resolver} if decoder else None
 
 
+def _trial(emu: cilemu.Emu) -> set[int]:
+    """The check of a program protected with a trial copy of Reactor: fourteen days after it was built, it stops."""
+    got = set()
+    for rid, m in enumerate(emu.t.MethodDef or [], 1):
+        body = emu.body(rid) if m.Rva and m.Flags.mdStatic else None
+        if body and body[0] and len(body[0]) < 200 and any(
+                i.opcode.name == "ldstr" and "unregistered version of Eziriz" in str(emu.ustring(i.operand)) for i in body[0]):
+            got.add(rid)
+    return got
+
+
+def _starters(emu: cilemu.Emu) -> set[int]:
+    """The routine that puts the bodies of the methods back in memory when the program starts (NecroBit)."""
+    got = set()
+    for rid, m in enumerate(emu.t.MethodDef or [], 1):
+        if m.Rva and m.Flags.mdStatic:
+            try:
+                calls = _reads(emu, rid)[1]
+            except Exception:  # noqa: BLE001
+                continue
+            if any(c.endswith("Marshal::GetHINSTANCE") for c in calls) and any(c.endswith("::GetManifestResourceStream") for c in calls):
+                got.add(rid)
+        # with its calls behind proxies it says nothing of the sort: the one huge routine that the initializer it adds calls
+        if m.Rva and str(m.Name) == ".cctor" and emu.owners.get(rid, "").startswith("<Module>{"):
+            for i in (emu.body(rid) or [None])[0] or []:
+                if i.opcode.name == "call" and getattr(i.operand, "table", None) == 0x06:
+                    b = emu.body(i.operand.rid)
+                    if b and b[0] and len(b[0]) > 2000 and not b[2] and b[3]:
+                        got.add(i.operand.rid)
+    return got
+
+
+def _hooked(data: bytes, pe: Any, streams: list[bytes], seconds: float) -> tuple[bytes | None, int]:
+    """The bodies the start-up routine never writes back, but hands to the compiler (``necrobit``)."""
+    from . import necrobit
+    got = necrobit.rebuild(data, pe, streams)
+    if got[0] or seconds < 5:
+        return got
+    emu = cilemu.Emu(pe)
+    for rid in sorted(_starters(emu)):
+        emu.streams = []
+        _call(emu, rid, [], seconds)               # (it stops when it asks for the memory of the process: the table is open by then)
+        got = necrobit.rebuild(data, pe, emu.streams)
+        if got[0]:
+            break
+    return got
+
+
+def _behind(out: dict[str, Any], data: bytes) -> None:
+    """What the methods, now that they can be read, say of what the program keeps: the keys in them, and its sealed resources."""
+    import dnfile
+
+    from . import cil, crypter
+    from .resources import is_resources, parse
+    try:
+        pe = dnfile.dnPE(data=out["bodies"])
+        methods = cil.disassemble(pe).get("_methods") or []
+        out["arrays"] = [a for m in methods for a in m.get("_arrays") or [] if len(a) in (16, 24, 32)]
+        pe.close()
+    except Exception:  # noqa: BLE001
+        return
+    _done[hashlib.sha256(out["bodies"]).hexdigest()] = {**out, "bodies": None}        # the same program: not a second time
+    rounds = crypter.rounds_of(methods)
+    if not rounds or out["payloads"]:
+        return
+    for asm in [*out["assemblies"], data]:
+        try:
+            pe = dnfile.dnPE(data=asm)
+            names = cilemu.Emu(pe).resources().items()
+        except Exception:  # noqa: BLE001
+            continue
+        for _name, raw in names:
+            for e in (parse(raw).get("entries") or []) if is_resources(raw) else []:
+                blob = e.get("_data") or b""
+                got = crypter.unseal(blob, out["strings"], rounds) if len(blob) >= 1024 else None
+                if got:
+                    out["payloads"].append((got[0], [f"resource {e.get('name')}", got[1]]))
+        pe.close()
+
+
 def _text(raw: bytes) -> str | None:
     try:
         s = raw.decode("utf-16-le")
@@ -170,7 +250,7 @@ def _evaluate(data: bytes, seconds: float) -> dict[str, Any] | None:
         where = find(emu)
         if not where:
             return None
-        emu.streams = []
+        emu.streams, emu.skip = [], _trial(emu)
         out: dict[str, Any] = {"strings": [], "assemblies": [], "payloads": [], "error": "", "bodies": None,
                                "methods": 0, "resource": where["resource"],
                                "decoder": emu.owners.get(where["decoder"], ""),
@@ -180,22 +260,41 @@ def _evaluate(data: bytes, seconds: float) -> dict[str, Any] | None:
             return out
         first, out["error"] = _call(emu, where["decoder"], [0], seconds)
         first = first if isinstance(first, str) else ""
-        if first:
-            best: list[str] = [first]
+        if not first and (starters := _starters(emu)):
+            # its start-up routine writes the bodies of the methods in memory, through a hook of the compiler: nothing the decoders need
+            tried, emu = emu, cilemu.Emu(pe)
+            emu.streams, emu.skip = tried.streams, tried.skip | starters
+            again, err = _call(emu, where["decoder"], [0], seconds - (time.monotonic() - t0))
+            first = again if isinstance(again, str) else ""
+            out["error"] = "" if first else err
+        if first or out["error"]:                 # (the table may be complete even if handing out its first string failed)
+            best: list[str] = [first] if first else []
             for v in emu.statics.values():
                 if isinstance(v, cilemu.Arr) and v.kind == "u1" and 8 <= len(v.data) <= 1 << 24:
                     got = table(bytes(v.data), first)
                     best = got if len(got) > len(best) else best
             out["strings"] = [s for s in best if s]
+            if out["strings"]:
+                out["error"] = ""
         out["bodies"], out["methods"] = restore(data, pe, emu.streams)
         left = seconds - (time.monotonic() - t0)
         if where["resolver"] and left > 5:
             args = [None, cilemu.Obj("System.ResolveEventArgs")]
+            emu.watch_pe = True                   # (the last versions reach Assembly.Load by its number: what is handed over is kept)
             _r, err = _call(emu, where["resolver"], args, left)
-            out["assemblies"] = [b for b in emu.assemblies if b[:2] == b"MZ"]
+            if err and (starters := _starters(emu)) and not starters <= emu.skip:
+                known, emu = emu.skip, cilemu.Emu(pe)              # from the beginning: that routine left things half done
+                emu.skip, emu.watch_pe = known | starters, True
+                _r, err = _call(emu, where["resolver"], args, seconds - (time.monotonic() - t0))
+            emu.watch_pe = False
+            out["assemblies"] = list(dict.fromkeys([*(b for b in emu.assemblies if b[:2] == b"MZ"), *(b for b, _how in emu.pe_blobs)]))
             if err and not out["assemblies"]:
                 out["error"] = (out["error"] + " · " if out["error"] else "") + f"resources: {err}"
         out["payloads"] = keyed([data, *out["assemblies"]], out["strings"])
+        if not out["bodies"] and out["strings"]:
+            out["bodies"], out["methods"] = _hooked(data, pe, emu.streams or [], seconds - (time.monotonic() - t0))
+        if out["bodies"]:
+            _behind(out, data)
         return out
     finally:
         try:
