@@ -1366,7 +1366,7 @@ function verdictCard(v) {
         ? `<button type="button" class="linklike" data-story-go="${e(m.go)}">${e(m.do)}</button>` : `<span class="hint-line">${e(m.do)}.</span>`}</li>`).join("")}</ul></div>` : ""}
       ${told.length ? (whyList ? `<details class="disclose"><summary>The findings that weigh most (${v.proofs.length})</summary>${whyList}</details>` : "")
         : `<div class="verdict-cols">${whyList ? `<div><h3 class="formats-title">Why</h3>${whyList}</div>` : ""}${steps ? `<div><h3 class="formats-title">What it does</h3><ol class="verdict-list">${steps}</ol></div>` : ""}</div>`}
-      <div class="hint-line">Worked out from the findings with fixed rules, without AI. It changes when you mark them.${(st.not_run || []).length ? ` Not launched in this case: ${e(st.not_run.join(", "))}.` : ""}</div>
+      <div class="hint-line">Worked out from the findings with fixed rules, without AI. It changes when you mark them.${v.story && !_openViewId ? ' <button type="button" class="linklike" data-one-page>One page for a ticket</button>.' : ""}${(st.not_run || []).length ? ` Not launched in this case: ${e(st.not_run.join(", "))}.` : ""}</div>
     </section>`;
 }
 // The story (docutracex/story.py): the values of the case come between two \x02 and are shown apart, always as text
@@ -5565,14 +5565,50 @@ function setupReportTabs(analysisId) {
   box.querySelectorAll("[data-rtab]").forEach((b) => {
     b.onclick = () => {
       box.querySelectorAll("[data-rtab]").forEach((x) => x.classList.toggle("is-active", x === b));
-      const md = b.getAttribute("data-rtab") === "md";
-      document.getElementById("reports-pane-report").hidden = md;
-      document.getElementById("reports-pane-md").hidden = !md;
-      if (md) loadMdReport(analysisId);
+      const tab = b.getAttribute("data-rtab");
+      ["report", "one", "md"].forEach((t) => { document.getElementById(`reports-pane-${t}`).hidden = t !== tab; });
+      if (tab === "md") loadMdReport(analysisId);
+      if (tab === "one") loadOnePage(analysisId);
     };
   });
   if (!document.getElementById("reports-pane-md").hidden) loadMdReport(analysisId);
+  if (!document.getElementById("reports-pane-one").hidden) loadOnePage(analysisId);
 }
+
+// The case on one page (docutracex/onepage.py): to paste in a ticket with its format, or as Markdown, or to print
+function loadOnePage(analysisId) {
+  const box = document.getElementById("reports-pane-one");
+  if (!analysisId) { box.innerHTML = '<p class="hint-line">Select a case in Overview first.</p>'; return; }
+  const base = `/api/cases/${encodeURIComponent(analysisId)}/onepage`;
+  box.innerHTML = `<div class="comp-actions">
+      <button class="btn btn-primary btn-sm" type="button" data-one="html">Copy for a ticket</button>
+      <button class="btn btn-ghost btn-sm" type="button" data-one="markdown">Copy as Markdown</button>
+      <a class="btn btn-ghost btn-sm one-open" target="_blank" rel="noopener" title="In the new tab: Print → Save as PDF">Open to print</a>
+      <label class="hint-line" title="hxxps://visor[.]example: nobody opens it by accident"><input type="checkbox" class="one-defang" checked> Defang addresses</label>
+      <span class="hint-line one-status" role="status"></span></div>
+    <iframe class="report-frame" title="The case on one page"></iframe>`;
+  const query = () => `?defang=${box.querySelector(".one-defang").checked}`;
+  const say = box.querySelector(".one-status");
+  const show = () => { say.textContent = ""; box.querySelector(".one-open").href = base + query(); box.querySelector("iframe").src = `${base}${query()}&t=${Date.now()}`; };
+  box.querySelector(".one-defang").addEventListener("change", show);
+  box.querySelectorAll("[data-one]").forEach((b) => b.addEventListener("click", async () => {
+    try {
+      const r = await fetch(`${base}/copy${query()}`);
+      if (!r.ok) throw new Error(r.statusText);
+      const d = await r.json();
+      if (b.dataset.one === "html" && window.ClipboardItem) {
+        await navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([d.html], { type: "text/html" }), "text/plain": new Blob([d.markdown], { type: "text/plain" }) })]);
+      } else await navigator.clipboard.writeText(d.markdown);
+      say.textContent = "Copied: paste it in the ticket.";
+    } catch (e) { say.textContent = `Could not copy it (${e.message || e}). Open it to print and copy it from there.`; }
+  }));
+  show();
+}
+document.addEventListener("click", (ev) => {
+  if (!(ev.target.closest && ev.target.closest("[data-one-page]"))) return;
+  document.querySelector('.tab[data-view="reports"]').click();
+  document.querySelector('#reports-tabs [data-rtab="one"]').click();
+});
 
 function loadReports(analysisId) {
   setupReportTabs(analysisId);

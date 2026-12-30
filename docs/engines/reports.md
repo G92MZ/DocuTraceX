@@ -33,6 +33,18 @@ YARA, C2 and the other modules run after the analysis are in it too: it is built
 **Download with every output (.zip)** adds each complete output as a file of its own — FLOSS's
 every string included — and every recovered script.
 
+## One page, for a ticket
+
+**Reports → One page (for a ticket)**, or the link under *What happened here*, puts the case on one page: the file and its SHA-256, the
+verdict, what happened, what could not be seen, the indicators the story names with the part each one plays, and the findings you
+confirmed.
+
+- **Copy for a ticket** keeps the format when pasted in Jira, ServiceNow, Outlook or Word; **Copy as Markdown** is text; **Open to print**
+  gives a page to save as PDF.
+- Addresses are written defanged (`hxxps://visor[.]example`) unless you untick it.
+- The indicators are the ones named in the page and the ones you marked, not a list of what to block. The ones marked as a false positive
+  do not come out. All of them are in the IOCs tab.
+
 ## AI and MCP
 
 The **AI** tab answers questions about a case ("is this phishing? what would the macro do?")
