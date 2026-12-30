@@ -18,3 +18,4 @@ tests/test_aside.py
 tests/test_tool_timeouts.py
 tests/test_boxps.py
 tests/test_mail_battery.py
+tests/test_mail_brands.py

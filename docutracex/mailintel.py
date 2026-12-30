@@ -7,6 +7,8 @@ day, and from Settings → *Email reputation lists*). Only permissive licences:
   ~200 mail.com vanity domains (accountant.com, engineer.com, usa.com…);
 * **disposable** — disposable-email-domains (CC0);
 * **phishing domains / IPs** — Phishing-Database/Phishing.Database (MIT);
+* **brands** — 2FA Directory by 2factorauth (MIT): services with their own domains, to tell who a sender
+  says it is from where it writes (:mod:`brandlist`);
 * **malware hosts** — URLhaus by abuse.ch (CC0): its export with a free abuse.ch Auth-Key,
   else malware-filter's mirror of the online hosts (CC0).
 
@@ -39,6 +41,9 @@ FEEDS: dict[str, dict[str, Any]] = {
                    "url": "https://raw.githubusercontent.com/disposable-email-domains/disposable-email-domains/main/"
                           "disposable_email_blocklist.conf",
                    "source": "github.com/disposable-email-domains/disposable-email-domains"},
+    "brands": {"label": "Brands and their domains", "license": "MIT", "kind": "brands",
+               "url": "https://api.2fa.directory/v3/all.json", "page": "https://2fa.directory/",
+               "source": "Data sourced from 2FA Directory by 2factorauth"},
     "phishing_domains": {"label": "Phishing domains (active)", "license": "MIT", "kind": "domains",
                          "url": "https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/"
                                 "phishing-domains-ACTIVE/phishing-domains-ACTIVE.manifest.txt",
@@ -152,6 +157,9 @@ def _urlhaus_csv(text: str) -> set[str]:
 def parse(name: str, text: str) -> set[str]:
     out: set[str] = set()
     head = text.lstrip()[:400]
+    if name == "brands":
+        from . import brandlist
+        return brandlist.parse(text)
     if name == "urlhaus_hosts" and ("url_status" in head or head.startswith('"')):
         return _urlhaus_csv(text)
     if name == "freemail" and text.lstrip().startswith("["):
