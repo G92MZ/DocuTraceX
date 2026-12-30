@@ -1,3 +1,9 @@
+## 1.527.0 — 2026-12-30 (#662)
+
+**A fixed set of emails to measure the email rules**
+
+- 65 invented emails, deceptive and ordinary, say with every change of the rules what it gains and what it breaks. Nothing changes in the analysis yet: it is the base for the next versions.
+
 ## 1.525.0 — 2026-12-30 (#661)
 
 **A script that hides what it runs no longer looks clean**
