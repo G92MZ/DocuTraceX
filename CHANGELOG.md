@@ -1,4 +1,4 @@
-## 1.534.0 — 2026-12-30 (#670)
+## 1.535.0 — 2026-12-30 (#670)
 
 **Trusted senders: fewer inconclusive emails from suppliers and clients**
 
@@ -6,13 +6,29 @@
 - They count only when the message is authenticated (DMARC, or DKIM of their own domain). If it is not, the verdict says that somebody is using a name of your list.
 - The list hides nothing: every signal weighs the same, and a bank account, a salary, gift cards, a request to keep it quiet or a link to another site still leaves the message inconclusive.
 
-## 1.533.0 — 2026-12-30 (#668)
+## 1.534.0 — 2026-12-30 (#668)
 
 **Phone scams: a false charge and a number to call**
 
 - A phone number at the end of a sentence ("call 900 000 000.") is now read, so these scams no longer slip through.
 - An ordinary renewal or invoice that gives a help line is no longer taken for one: the charge has to be already made and the call be the way to stop it, or the message be about a product these scams always use.
 - A real payment or signature service (PayPal, DocuSign…) that carries a note with a false charge and a phone number is flagged too.
+
+## 1.531.0 — 2026-12-30 (#667)
+
+**Java malware opened layer by layer**
+
+- The strings that **Allatori** hides in a JAR are decrypted, and the program a Java loader carries under AES or DES is opened with the key found in the JAR itself. Both go to Nested.
+- The settings of **STRRAT** and of **jRAT / Adwind / QRat** are read: servers, ports, campaign and names.
+- A JAR with a serialized Java object inside no longer breaks its analysis.
+
+## 1.530.1 — 2026-12-30 (#665)
+
+**AutoIt loaders opened to the end, and DarkGate 6 read**
+
+- Compiled **AutoIt** scripts that were not opened now are: the ones with a lot of filler before them, with made-up dates, or bigger than 10 MB.
+- The program that **DarkGate** hides after its script is opened (Nested), and its settings are read: servers, port, campaign and key.
+- An **Inno Setup** installer that carries an AutoIt script is opened as the installer it is, with all its files, and not only as the script.
 
 ## 1.530.0 — 2026-12-30 (#666)
 
@@ -484,6 +500,7 @@
 - AutoIt loaders: the program they carry as encrypted text is opened with the key that the script has, and scripts that hide their strings behind `Call` and negative numbers are read.
 - Files named as Office documents are analysed as what they are: a script, a piece of a program.
 - Self-extracting 7-Zip and RAR files with a signature or other data at the end are opened too, and what they run is said.
+
 ## 1.475.0 — 2026-12-24 (#602)
 
 **Loaders that looked like ordinary programs are recognised**

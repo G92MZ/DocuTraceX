@@ -3,8 +3,8 @@ import logging
 from .utils import AutoItVersion, BitStream, ByteStream
 from .huffman import HuffmanBitStream, JB01_HUFF_LITERAL_LENSTART, JB01_MINMATCHLEN
 
-# 10 megabytes
-MAX_SCRIPT_SIZE = 10 * 10 ** 6
+# DocuTraceX: 128 megabytes (it was 10, and there are bigger ones, full of filler)
+MAX_SCRIPT_SIZE = 128 * 10 ** 6
 
 
 EA05_LITERAL = 0
