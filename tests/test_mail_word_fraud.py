@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 import time
 from pathlib import Path
@@ -55,6 +56,37 @@ def test_bank_details_that_do_not_change(tmp_path: Path) -> None:
     for text in ("Forma de pago: transferencia. IBAN ES00 0000 0000 0000 0000 0000, SWIFT XXXXESMM.", "La cuenta bancaria no cambia.",
                  "Avisame si algun empleado ha cambiado de cuenta.", "Hemos actualizado las condiciones de tu cuenta."):
         assert "bec_bank_details_change" not in _rules(tmp_path, "Suministros <a@supplier.example>", "Factura", text), text
+
+
+@pytest.mark.parametrize("text", ["Call 808-555-0142.", "Call +1 (808) 555-0142.", "Llame al 900 000 000.", "Tel. 910 000 000, gracias", "(call 808-555-0142)"])
+def test_a_phone_at_the_end_of_a_sentence_is_read(tmp_path: Path, text: str) -> None:
+    assert _run(tmp_path, msg("A <a@shop.example>", "Hi", text))["engine"]["facts"]["body"]["phones"]
+
+
+@pytest.mark.parametrize("text", ["Version 10.20.30.40.", "See 2026-12-30.", "Total 1.250.000,50 EUR"])
+def test_what_is_no_phone(tmp_path: Path, text: str) -> None:
+    assert not _run(tmp_path, msg("A <a@shop.example>", "Hi", text))["engine"]["facts"]["body"]["phones"]
+
+
+def test_free_webmail_is_no_known_company(tmp_path: Path) -> None:
+    assert _run(tmp_path, msg("Netflix <info@netflix.com>", "Hi", "Hi"))["engine"]["facts"]["sender"]["known"]
+    for dom in ("gmail.com", "outlook.com", "icloud.com"):
+        assert not _run(tmp_path, msg(f"A <a@{dom}>", "Hi", "Hi"))["engine"]["facts"]["sender"]["known"], dom
+
+
+def test_a_brand_in_cherokee_letters_and_invisible_marks() -> None:
+    from docutracex import brandlist
+    assert brandlist.plain("\U000e0139\u13b7icrosof\U000e0139t Bill Services") == "microsoft bill services"
+
+
+def test_every_documented_sender_fact_is_there(tmp_path: Path) -> None:
+    """A fact that goes missing silences its rules without an error."""
+    from docutracex import mailengine
+    listed = mailengine.__doc__.replace("\n", " ").split("sender.{", 1)[1].split("}", 1)[0]
+    names = [n.strip() for n in re.sub(r"\([^)]*\)", "", listed).split(",")]
+    got = _run(tmp_path, msg("IT Service Desk <a@shop.example>", "Hi", "Hi"))["engine"]["facts"]["sender"]
+    assert len(names) > 15 and [n for n in names if n not in got] == []
+    assert got["it_desk"]
 
 
 def test_sample(tmp_path: Path) -> None:

@@ -832,7 +832,7 @@ Each needs the call and something else beside it: a second call, a text or a dec
 | `raw_socket` | low | T1095 | Raw TCP / UDP connection |
 | `websocket` | low | T1071.001 | WebSocket channel |
 
-### E-mail engine: `rules/email/core.yml` (89)
+### E-mail engine: `rules/email/core.yml` (90)
 
 Their score adds to the verdict of the message.
 
@@ -843,7 +843,8 @@ Their score adds to the verdict of the message.
 | `bec_bank_details_change` | high | 35 | T1566, T1657 | It announces new bank details for the payments (invoice / BEC fraud) |
 | `bec_payroll_change` | high | 35 | T1566, T1657 | Asks to pay somebody's salary into another account (payroll diversion) |
 | `brand_impersonation_link` | high | 22 | T1566.002, T1684.001 | It says it is a brand or public body, and neither its domain nor its links are the brand's |
-| `callback_phishing` | high | 35 | T1566.004 | Callback phishing (TOAD): fake charge / subscription with a phone number to call |
+| `callback_in_service_note` | high | 35 | T1566.004, T1566.003 | A real payment or signature service carries a note with a false charge and a phone number to call |
+| `callback_phishing` | high | 35 | T1566.004 | Callback phishing (TOAD): a charge you did not make and a phone number to call |
 | `extortion_demand` | high | 45 | T1566, T1657 | Threatens to publish something or says it hacked the computer, and asks for cryptocurrency (extortion) |
 | `freemail_business_request` | high | 25 | T1566, T1585.002 | Business / payment request from a free webmail address |
 | `gift_card_request` | high | 30 | T1657 | Gift-card purchase request |

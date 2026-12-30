@@ -271,6 +271,43 @@ ORDINARY |= {
 }
 
 
+# --- a phone number to call: false charges, and the ordinary notices that give one ------
+DECEPTIVE |= {
+    "call/subscription charged (en)": msg("Billing Department <billing@garden-tools.example>", "Order GS-88721 confirmed",
+                                          "Your annual protection plan was renewed and 499.99 USD will be charged today. If you did not authorise it, call +1 (808) 555-0142."),
+    "call/subscription charged (es)": msg("Facturación <pedidos@garden-tools.example>", "Pedido confirmado",
+                                          "Se ha renovado su suscripción de antivirus por 399,99 €. Si no reconoce el cargo, llame al 900 000 000."),
+    "call/purchase of bitcoin (en)": msg("Order Team <order@garden-tools.example>", "Purchase receipt",
+                                         "Thank you for your purchase of 0.012 BTC for $689.00. To cancel or request a refund contact us at 808-555-0142."),
+    "call/antivirus renewed (de)": msg("Kundenservice <info@garden-tools.example>", "Ihre Bestellung",
+                                       "Ihr Norton Abonnement wurde für 349,99 EUR verlängert. Zum Stornieren rufen Sie uns an: 0800 000 0000."),
+    "call/plan active, questions by phone (en)": msg("Orders <orders@garden-tools.example>", "Your order confirmation",
+                                                      "Your Norton Ultimate plan is now active. Total paid: $299.00. For any questions contact Norton Billing at 808-555-0142 within 24 hours."),
+    "call/from a webmail address (en)": msg("Support <support.team.8841@gmail.com>", "Invoice 8841",
+                                            "Your Geek Squad subscription renews today, $349.99 has been debited. Call 808-555-0142."),
+    "call/note inside a real payment service (en)": msg("service@paypal.com <service@paypal.com>", "Invoice from Billing Department",
+                                                        "You have an invoice for $599.99. Note from the seller: Norton 360 renewed. If you did not make this payment call +1 808-555-0142.",
+                                                        "https://www.paypal.com/invoice/p/1", "View invoice"),
+}
+ORDINARY |= {
+    "call/renewal in January (es)": msg("Seguros Sol <polizas@insurance.example>", "Renovación de su póliza",
+                                        "Su seguro se renueva el 15 de enero por 210 €. Para cualquier cambio llame al 900 000 000."),
+    "call/invoice with a help line (es)": msg("Aguas del Norte <facturas@water.example>", "Su factura",
+                                              "Su factura de diciembre es de 34,20 €. Atención al cliente: 900 000 000."),
+    "call/shop order (en)": msg("Garden Shop <orders@shop.example>", "Order 118 confirmed",
+                                "Thank you for your order. Total 24.00 GBP. Questions? Call us on 020 0000 0000."),
+    "call/order summary (en)": msg("Garden Shop <orders@shop.example>", "Your order confirmation",
+                                   "Order summary: 2 pots. Total paid: 24.00 GBP. For any questions call us on 020 0000 0000."),
+    "call/appointment (es)": msg("Taller Sol <citas@garage.example>", "Su coche está listo", "Puede recogerlo hoy. El importe es de 180 €. Tel. 910 000 000."),
+    "call/bank security notice (es)": msg("BBVA <avisos@bbva.es>", "Compra con su tarjeta",
+                                          "Compra de 32,00 € en una tienda. Si no la reconoce, llame al 900 000 000."),
+    "call/subscription cancelled (en)": msg("Magazine <subs@magazine.example>", "Your subscription is cancelled",
+                                            "As you asked, your subscription is cancelled. We are on 020 0000 0000 if you need us."),
+    "call/real invoice by a payment service (en)": msg("service@paypal.com <service@paypal.com>", "Invoice from Garden Shop",
+                                                       "You have an invoice for 24.00 GBP from Garden Shop, tel. 020 0000 0000.", "https://www.paypal.com/invoice/p/2", "View invoice"),
+}
+
+
 def verdicts() -> dict[str, dict[str, dict[str, Any]]]:
     from docutracex.parsers import mail, mail_rules
     out: dict[str, dict[str, dict[str, Any]]] = {}

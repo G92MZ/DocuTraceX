@@ -19,7 +19,7 @@ that has to be checked; otherwise it is *inconclusive*, and says why.
 
 Facts (dotted paths): sender.{address, domain, display, freemail, disposable,
 tld_abused, reputation, exec_title, brand_in_display, brand_link_elsewhere,
-brand_in_subject, throwaway_host, no_domain, same_org, known (a company of the lists, verified), it_desk, recipient_org, own_domain, own_lookalike,
+brand_in_subject, throwaway_host, no_domain, same_org, known (a company of the lists, verified), carries_notes, it_desk, recipient_org, own_domain, own_lookalike,
 external_with_own_configured}, reply_to.{address, domain, differs, freemail,
 disposable, reputation, own_lookalike}, auth.{spf, dkim, dmarc, dmarc_fail,
 dmarc_policy, dkim_domain, dkim_aligned_pass, arc_pass, arc_summary,
@@ -49,7 +49,7 @@ RULES_DIR = Path(__file__).parent / "rules" / "email"
 SEVERITIES = ("info", "low", "medium", "high")
 WEAK_SIGNALS = 8          # points raised, whatever was lowered, from which a message is not called clean
 _INVISIBLE = re.compile("[\u034f\u115f\u3164\ufe00-\ufe0e\U000e0100-\U000e01ef​‌‍‎‏‪-‮⁦-⁩﻿­]")
-_PHONE = re.compile(r"(?<![\w/.$€£-])(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?)?\d{2,4}(?:[\s.-]\d{2,4}){1,4}(?![\w/.-])")
+_PHONE = re.compile(r"(?<![\w/.$€£-])(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?)?\d{2,4}(?:[\s.-]\d{2,4}){1,4}(?![\w/-]|\.\w)")
 _IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){3,7}(?:[ ]?[A-Z0-9]{1,4})?\b")
 _PASSWORD = re.compile(r"(?i)\b(?:contrase[nñ]a|password|passwort|kennwort|mot de passe|clave|pwd|pass|code)\b"
                        r"\s*(?:del? (?:archivo|fichero|documento|zip)\s*)?[:=]?\s*[\"'«]?([^\s\"'»<>]{3,40})")
@@ -516,6 +516,10 @@ def _folded(text: str) -> str:
     return "".join(c for c in s if unicodedata.category(c) not in ("Mn", "Me", "Cf"))
 
 
+# services that send, from their own domain, a text written by whoever uses them (an invoice, a document to sign, an invitation)
+_NOTE_SERVICES = {"paypal.com", "docusign.net", "docusign.com", "intuit.com", "quickbooks.com", "squareup.com", "stripe.com", "xero.com", "zoom.us", "dropbox.com", "dropboxsign.com", "hellosign.com",
+                  "adobesign.com", "adobe.com", "google.com", "microsoft.com", "venmo.com", "wise.com", "eventbrite.com", "canva.com", "honeybook.com", "freshbooks.com"}
+
 # hosting where anyone gets a name in a minute, used as the domain of the sender (no company writes from it)
 _THROWAWAY_SENDERS = ("onmicrosoft.com", "firebaseapp.com", "web.app", "workers.dev", "pages.dev", "github.io", "netlify.app", "vercel.app", "azurewebsites.net",
                       "herokuapp.com", "appspot.com", "blogspot.com", "glitch.me", "onrender.com")
@@ -695,8 +699,11 @@ def facts(email: dict[str, Any], mailrules: dict[str, Any], case_root: Path | No
                    "brand_in_display": brand,
                    "brand_link_elsewhere": next((h for h in hosts if brand_known and not mailintel.tracker(h) and not brandlist.belongs(h, *brand_known)), ""),
                    "brand_in_subject": "" if brand else _brand_in_subject(subject, sdom, hosts),
-                   "same_org": same_org, "known": (auth["dmarc"] == "pass" or auth["dkim_aligned_pass"]) and brandlist.known_domain(sdom), "it_desk": bool(not brand and _IT_DESK.search(brandlist.plain(display))),
+                   # free webmail is a well-known company, but anybody writes from it
+                   "same_org": same_org, "known": (auth["dmarc"] == "pass" or auth["dkim_aligned_pass"]) and not mailintel.is_freemail(sdom) and brandlist.known_domain(sdom),
+                   "it_desk": bool(not brand and _IT_DESK.search(brandlist.plain(display))),
                    "recipient_org": "" if same_org else _recipient_org(display, sdom, rcpt_domains),
+                   "carries_notes": _registrable(sdom) in _NOTE_SERVICES and auth["dmarc"] == "pass",
                    "throwaway_host": next((p for p in _THROWAWAY_SENDERS if sdom.endswith("." + p)), ""),
                    "no_domain": bool(display or sender) and not re.fullmatch(r"(?:[\w-]+\.)+[^\W\d_][\w-]+", sdom),
                    "own_domain": bool(own) and any(sdom == d or sdom.endswith("." + d) for d in own),
@@ -862,7 +869,7 @@ def doubts(f: dict[str, Any], legit_bulk: bool) -> list[str]:
     money, data = asks("asks_money"), asks("asks_data")
     if money and not known:
         out.append("it is about money (a payment, an account, an invoice), from outside")
-    if known and money and (f["body"]["phones"] or re.search(r"\+?\(?\d[\d\s().-]{7,16}\d", _get(f, "text.all") or "")):
+    if known and money and f["body"]["phones"]:
         out.append("it is about money and gives a phone number to call: services of well-known companies are used to send these")
     if data and not known:
         out.append("it asks to sign in, to confirm or to give data, from outside")

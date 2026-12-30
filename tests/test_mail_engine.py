@@ -194,6 +194,8 @@ def test_case_stage_payload(tmp_path: Path) -> None:
 @pytest.mark.parametrize("fn, verdict, must", [
     ("bec_freemail_eml", "phishing", {"bec_bank_details_change", "freemail_business_request", "mailto_freemail_in_body"}),
     ("toad_eml", "phishing", {"callback_phishing"}),
+    ("toad_es_eml", "suspicious", {"callback_phishing"}),
+    ("renewal_notice_eml", "inconclusive", set()),
     ("phish_kit_links_eml", "phishing", {"link_recipient_in_url", "link_phishing_kit_path",
                                          "link_unfilled_placeholder", "link_credential_harvest_pattern"}),
     ("newsletter_eml", "clean", {"legit_esp_newsletter"}),
