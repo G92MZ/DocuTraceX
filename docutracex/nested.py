@@ -292,6 +292,9 @@ def _kind(path: Path, name: str) -> str:
         return "onenote"
     if ext in (".msi", ".msp", ".msm", ".exe", ".dll", ".scr", ".sys", ".ocx", ".cpl", ".com"):
         return "binary"
+    from . import invite
+    if ext in invite.EXTS or ext not in contentcheck.SCRIPT_EXT and invite.is_calendar(head64k):
+        return "shortcut"
     if ext in (".js", ".jse", ".mjs", ".cjs", ".vbs", ".vbe", ".wsf", ".hta", ".ps1", ".psm1", ".bat", ".cmd", ".html", ".htm"):
         return "script"   # analysed by the code-language phase (JS sandbox, PowerShell, VBScript, batch)
     try:
@@ -608,6 +611,11 @@ def _scan_node(abs_path: Path, name: str, paths: CasePaths, depth: int, chain: s
             from .parsers import shortcut
             with timed("shortcut"):
                 it = shortcut.analyze_any(abs_path, name)
+            if it.get("_parts"):
+                from . import invite
+                kids += [(Path(f), n) for f, n in invite.carry(it, work / "invitation" / node["sha256"][:12])]
+                ctx = {**ctx, "_lure": True}
+            it.pop("_parts", None)
             mods["shortcut"] = {"module": "shortcut", "items": [it],
                                 "findings": it.get("findings", [])}
             add_findings(it.get("findings"), "shortcut")
@@ -819,7 +827,7 @@ def _scan_node(abs_path: Path, name: str, paths: CasePaths, depth: int, chain: s
                 node.setdefault("code_error", f"qr: {exc}")
             if codes:
                 node["qr"] = codes
-                add_findings(qr.findings(codes, f"the image {name}"), "qr")
+                add_findings(qr.findings(codes, f"the image {name}", bait=bool(ctx.get("_lure"))), "qr")
                 sources_out.append({"module": "qr", "location": f"{this_chain} › QR",
                                     "text": "\n".join(c["text"] for c in codes)})
     elif node["kind"] == "other" and not mods and (node.get("entropy") or 8) < 7.2:

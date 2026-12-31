@@ -568,6 +568,7 @@ def _esp(email: dict[str, Any]) -> dict[str, Any]:
 
 
 def _attachments(email: dict[str, Any], case_root: Path | None) -> dict[str, Any]:
+    from . import invite
     names = [a.get("filename") or "" for a in email.get("attachments") or []]
     enc, svg, ics, archives, images = [], [], [], [], 0
     for a in email.get("attachments") or []:
@@ -602,10 +603,10 @@ def _attachments(email: dict[str, Any], case_root: Path | None) -> dict[str, Any
                                     b"window.location", b"document.write", b"<iframe", b"<embed") if m in low]
                 if hits:
                     svg.append(f"{a.get('filename')}: {', '.join(h.decode() for h in hits[:5])}")
-            if name.endswith(".ics") or data[:15] == b"BEGIN:VCALENDAR":
-                urls = re.findall(rb"https?://[^\s\"'<>\\]+", data[:2_000_000])
+            if name.endswith(".ics") or invite.is_calendar(data[:65536]):
+                urls = invite.own_links(invite.read(data)["links"])
                 if urls:
-                    ics.append(f"{a.get('filename')}: {urls[0].decode('latin-1')[:120]}")
+                    ics.append(f"{a.get('filename')}: {urls[0][:120]}")
     return {"count": len(names), "names": names, "encrypted": enc, "svg_script": svg, "ics_links": ics,
             "archives": archives, "images": images}
 

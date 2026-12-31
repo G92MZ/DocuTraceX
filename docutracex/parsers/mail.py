@@ -366,14 +366,14 @@ def _analyze_eml_body(msg: Message, extracted_dir: Path | None, result: dict[str
             _chain_attached(part, result)
         if part.is_multipart():
             continue
-        if disp == "attachment" or part.get_filename():
+        if disp == "attachment" or part.get_filename() or ctype == "text/calendar":            # an invitation comes as another version of the message
             if len(result["attachments"]) >= _MAX_ATTACH:
                 continue
             try:
                 payload = part.get_payload(decode=True) or b""
             except Exception:  # noqa: BLE001
                 payload = b""
-            _collect_attachment(part.get_filename() or "", payload, extracted_dir, result)
+            _collect_attachment(part.get_filename() or ("invite.ics" if ctype == "text/calendar" else ""), payload, extracted_dir, result)
             _chain_attached_bytes(part.get_filename() or "", payload, result)
             continue
         try:

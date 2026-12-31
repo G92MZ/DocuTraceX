@@ -177,11 +177,65 @@ def _account_access(links: list[str], text: str, res: dict[str, Any]) -> None:
 
 # --- HTML body ---------------------------------------------------------------------
 
+def _tame(html: str) -> str:
+    """A page of thousands of tags that never close is not a page: it is there to keep whoever reads it busy. Of each run of them only the
+    start is kept; any other page stays as it is."""
+    if html.count("<") <= 200:
+        return html
+    parts = html.split(">")
+    for i, p in enumerate(parts):
+        if len(p) > 5000 and p.count("<") > 200 and p.count("<") * len(p) > 5_000_000:
+            parts[i] = p[:5000]
+    return ">".join(parts)
+
+
+_UNSEEN = {"script": re.compile(r"(?i)</script\b[^>]{0,200}>"), "style": re.compile(r"(?i)</style\b[^>]{0,200}>")}
+
+
+def _visible(html: str) -> str:
+    """The text a reader sees: without the scripts, the styles and the tags."""
+    kept, at = [], 0
+    for m in re.finditer(r"(?i)<(script|style)\b", html):
+        if m.start() < at:
+            continue
+        end = _UNSEEN[m[1].lower()].search(html, m.end())
+        if not end:
+            break
+        kept.append(html[at:m.start()])
+        at = end.end()
+    return re.sub(r"<[^>]+>", " ", " ".join([*kept, html[at:]]))
+
+
+def _script_blocks(html: str, low: str) -> tuple[list[str], list[str]]:
+    """The code between the script tags, and the addresses of the ones that come from outside; one pass, whatever the page has."""
+    if len(low) != len(html):                                   # a few letters change their length in lower case
+        low = re.sub(r"(?i)</?script", lambda m: m[0].lower(), html)
+    inline, outside, at = [], [], 0
+    while (start := low.find("<script", at)) >= 0:
+        close = html.find(">", start)
+        if close < 0:
+            break
+        at = start + 7
+        if re.match(r"\w", low[at:at + 1]):
+            continue
+        src = re.search(r"(?i)\bsrc\s{0,20}=\s{0,20}[\"']?([^\"'\s>]+)", html[start:min(close + 1, start + 20_000)])
+        if src:
+            outside.append(src[1])
+        at = close + 1
+        end = low.find("</script", at)
+        if end < 0:
+            break
+        inline.append(html[at:end])
+        at = end + 8
+    return inline, outside
+
+
 def analyze_html(html: str, location: str = "body", commands: list[str] | None = None) -> list[dict[str, Any]]:
     """Phishing / smuggling patterns in an HTML document (body or attachment)."""
     out: list[dict[str, Any]] = []
     if not html:
         return out
+    html = _tame(html)
     low = html.lower()
     web = not re.match(r"(?i)body|attachment", location)              # a page looked at on its own, not something that came by mail
     for m in re.finditer(r"<form\b[^>]*>", html, re.IGNORECASE):
@@ -207,8 +261,7 @@ def analyze_html(html: str, location: str = "body", commands: list[str] | None =
         out.append(_finding("meta_refresh_redirect", "medium",
                             "Meta refresh redirects the reader" + (f" to {url.group(1)}" if url else ""),
                             location, m.group(0)[:300]))
-    scripts = re.findall(r"<script\b[^>]*>(.*?)</script>", html, re.IGNORECASE | re.DOTALL)
-    ext_scripts = re.findall(r"<script\b[^>]*\bsrc\s*=\s*[\"']?([^\"'\s>]+)", html, re.IGNORECASE)
+    scripts, ext_scripts = _script_blocks(html, low)
     if scripts or ext_scripts:
         out.append(_finding("html_script", "info" if web else "medium",
                             f"{len(scripts)} inline script(s), {len(ext_scripts)} external script(s) in HTML",
@@ -251,7 +304,26 @@ def analyze_html(html: str, location: str = "body", commands: list[str] | None =
                             location, hidden[0][:300]))
     out += _html_surface(html, low, location, commands)
     out += _svg(html, location)
+    if not location.startswith("body"):                              # the message itself is looked at with its links
+        out += _device_page(html, location)
     return out
+
+
+def _device_page(html: str, location: str) -> list[dict[str, Any]]:
+    """A page that sends the reader to type a code on the real sign-in page for devices. A manual that explains it is long and copies nothing."""
+    from html import unescape
+    links = list(dict.fromkeys(re.findall(r"(?i)https?://[^\s\"'<>\\)]{4,400}", unescape(html[:2_000_000]).replace("\\/", "/"))))
+    if not any(_DEVICE_PAGE.match(u) for u in links):
+        return []
+    seen = " ".join(unescape(_visible(html[:2_000_000])).split())
+    copies = re.search(r"(?i)clipboard|execCommand\(\s*[\"']copy", html)
+    if len(seen) > (12_000 if copies else 2500):
+        return []
+    res: dict[str, Any] = {"findings": []}
+    _account_access([u for u in links if _DEVICE_PAGE.match(u)][:1], seen, res)
+    if not _DEVICE_CODE.search(seen) and not copies:
+        return []
+    return [{**f, "location": location} for f in res["findings"]]
 
 
 _SVG_START = re.compile(r"(?i)\s{0,200}(?:\ufeff)?(?:<\?xml[^>]{0,300}>|<!doctype svg[^>]{0,600}>|<!--[^>]{0,2000}-->|\s){0,12}<svg\b")
@@ -265,7 +337,7 @@ def _svg(html: str, location: str) -> list[dict[str, Any]]:
     if not _SVG_START.match(html[:8192]):
         return []
     does = []
-    code = " ".join(re.findall(r"(?is)<script\b[^>]*>(.*?)</script\b[^>]*>", html))
+    code = " ".join(_script_blocks(html, html.lower())[0])
     if (jump := _JS_REDIRECT.search(code)) or (jump := re.search(r"(?i)\bon(?:load|click|begin)\s*=\s*[\"'][^\"']{0,2000}location", html)):
         does.append(("takes the reader to another page", jump.group(0)))
     if (frame := _SVG_FRAME.search(html)) and (acts := _SVG_ACTS.search(html, frame.start())):
@@ -307,7 +379,7 @@ _HREF_ENTITY = re.compile(r"href\s*=\s*[\"']?[^\"'>]*(?:&#x?[0-9a-fA-F]{2,6};){3
 
 def _html_surface(html: str, low: str, location: str, commands: list[str] | None = None) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
-    scripts = "\n".join(re.findall(r"<script\b[^>]*>(.*?)</script>", html, re.IGNORECASE | re.DOTALL))
+    scripts = "\n".join(_script_blocks(html, low)[0])
     handlers = "\n".join(re.findall(r"\bon(?:load|error|click|mouseover|focus|submit)\s*=\s*[\"']([^\"']{1,400})",
                                     html, re.IGNORECASE))
     code = scripts + "\n" + handlers
@@ -366,7 +438,7 @@ def _html_surface(html: str, low: str, location: str, commands: list[str] | None
         out.append(_finding("html_entity_obfuscation", "medium",
                             "Text or links written as runs of HTML character entities (hides words and URLs from filters)",
                             location, ent.group(0)[:200]))
-    text = " ".join(_htmlmod.unescape(re.sub(r"(?is)<(script|style)\b.*?</\1>|<[^>]+>", " ", html)).split())
+    text = " ".join(_htmlmod.unescape(_visible(html)).split())
     out += [{**_finding(f["rule"], f["severity"], f["detail"], location, f["evidence"]), "attack": f["attack"]} for f in lure.read(text, html, commands)]
     if has_pw:
         shown = re.search(r"(?i)(?<![\w\"'=(/])https://(?:accounts\.google\.com|login\.(?:microsoftonline|live|yahoo)\.com|appleid\.apple\.com|"

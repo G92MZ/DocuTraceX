@@ -40,7 +40,7 @@ const FORMATS = [
     exts: [".js", ".jse", ".vbs", ".vbe", ".ps1", ".psm1", ".bat", ".cmd", ".hta", ".wsf", ".sct", ".html", ".svg", ".mht", ".py", ".pyc"],
     title: "JavaScript, VBScript, PowerShell, batch, HTA/WSF/HTML and Python (.py/.pyc: decompiled/disassembled): deobfuscated and scanned for malicious behaviour" },
   { name: "Shortcuts", color: "#2aa198", glyph: "LNK",
-    exts: [".lnk", ".url", ".website", ".rdp", ".library-ms", ".settingcontent-ms", ".appinstaller", ".iqy"],
+    exts: [".lnk", ".url", ".website", ".rdp", ".library-ms", ".settingcontent-ms", ".appinstaller", ".iqy", ".ics"],
     title: "Windows shortcuts: target, arguments and metadata parsed; the launched command runs through the scripting engine (LOLBins, hidden windows, UNC icon NTLM leaks, remote-file URLs). Also the small files that act like one: Remote Desktop, Explorer libraries and searches, themes, app installers, Excel web queries" },
   { name: "Java", color: "#e76f51", glyph: "JAR",
     exts: [".jar", ".war", ".ear", ".class", ".jsp"],
@@ -3050,6 +3050,7 @@ function paneArchive(arc) {
     : `<p class="hint-line">No entries extracted.</p>`);
 }
 
+const calendarOnly = (scm) => (scm.items || []).every((it) => it.label === "Calendar invitation");
 function paneShortcut(scm) {
   const parts = (scm.items || []).map((it) => {
     let rows;
@@ -3074,7 +3075,9 @@ function paneShortcut(scm) {
     return `<div class="sub-item"><div class="hint-line">${escapeHtml(it.kind === "lnk" ? "Shell Link (.lnk)" : it.kind === "bait" ? it.label : "Internet shortcut (.url)")}</div>
       ${rows}${err}${fingerprintsTable(it.fingerprints, "lnk fingerprint")}${netFindingsList(it.findings || [])}</div>`;
   }).join("");
-  return `<p class="hint-line">Windows shortcut — target and metadata parsed; the launched command is run through the scripting engine.</p>${parts}`;
+  const said = calendarOnly(scm) ? "Calendar invitation — read line by line without opening it. The HTML, the pictures and the files it carries are in Nested."
+    : "Windows shortcut — target and metadata parsed; the launched command is run through the scripting engine.";
+  return `<p class="hint-line">${said}</p>${parts}`;
 }
 
 // FLOSS / capa (Binary tab): one status line each, so a missing result always
@@ -5030,7 +5033,7 @@ async function openComponents(analysisId, keepTab, viewId) {
     }
     const scm = mods.shortcut;
     if (scm && (scm.items || []).length) {
-      sections.push({ id: "shortcut", label: `Shortcut (${scm.items.length})`, html: paneShortcut(scm) });
+      sections.push({ id: "shortcut", label: `${calendarOnly(scm) ? "Invitation" : "Shortcut"} (${scm.items.length})`, html: paneShortcut(scm) });
     }
     const msim = mods.msi;
     if (msim && (msim.items || []).length) {

@@ -124,6 +124,41 @@ def _extract_embedded(path: Path, extracted_dir: Path | None, result: dict[str, 
             continue
 
 
+def _hidden_text(data: bytes, extracted_dir: Path | None, result: dict[str, Any]) -> None:
+    """A program or a script that the PDF carries and no reader shows: after its end, or as Base64 text that a script looks for by a mark.
+    The PDF opens as an ordinary one, and the shortcut that brought it takes the rest."""
+    from .. import media, stego
+    last = data.rfind(b"%%EOF")
+    tail = data[last + 5:] if last >= 0 else b""
+    got: tuple[str, bytes, str] | None = None
+    if len(tail) >= 32:
+        body = tail.lstrip(b"\0\r\n\t ")
+        for how, out in stego._decodings(body, []):
+            kind = stego.identify(out)
+            if kind and kind[0] not in ("script", "pdf"):
+                got = (f"after its end: {how}", out[:kind[1]], kind[0])
+                break
+        script = None if got else media.as_script(body)
+        if script:
+            got = ("after its end", script[1], script[0])
+        got = got or next(((f"after its end: {how}", out, kind) for how, out, kind in media.marked(tail, [])), None)
+    if not got:
+        plain = _STREAMS.sub(b"stream\n", data[:32 * 1024 * 1024])                 # between its objects
+        got = next(((how, out, kind) for how, out, kind in media.marked(plain, []) if kind not in ("pdf", "gz")), None)
+    if not got:
+        return
+    how, payload, kind = got
+    entry = {"filename": f"hidden.{kind}", "size_bytes": len(payload), "sha256": hashlib.sha256(payload).hexdigest(), "origin": how}
+    if extracted_dir is not None:
+        folder = extracted_dir / "pdf_embedded"
+        folder.mkdir(parents=True, exist_ok=True)
+        dest = folder / f"{len(result['embedded']):02d}_hidden.{kind}"
+        dest.write_bytes(payload)
+        entry["stored_path"] = dest.relative_to(extracted_dir.parent).as_posix()
+    result["embedded"].append(entry)
+    result["findings"].append(_finding("pdf_hidden_payload", "high", f"It carries a {'script' if kind in ('ps1', 'js', 'py', 'sh', 'bat', 'php', 'hta', 'html', 'txt') else 'file'} ({kind}) that a PDF reader does not show, {how}"))
+
+
 def _unescape_pdf_string(raw: bytes) -> str:
     s = raw.decode("latin-1", "replace")
     for a, b in (("\\n", "\n"), ("\\r", "\r"), ("\\t", "\t"),
@@ -286,6 +321,7 @@ def analyze(original_path: Path, extracted_dir: Path | None = None) -> dict[str,
     if risky or packed:
         result["findings"].append(_finding("embedded_program", "high" if risky else "medium",
             f"carries a {'program, script or document with macros' if risky else 'compressed file'}: {', '.join((risky or packed)[:6])}"))
+    _hidden_text(data, extracted_dir, result)
     _extract_text(original_path, result)
 
     result["counts"] = {"findings": len(result["findings"])}

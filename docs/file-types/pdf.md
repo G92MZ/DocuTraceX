@@ -46,5 +46,8 @@ to a login page. DocuTraceX reads every object without rendering or running anyt
 
     ![JavaScript of sample.pdf](../assets/shots/pdf/javascript.webp){ .shot }
 
+A **program or a script that no reader shows** — after the end of the file, as it is, XOR-ed or in Base64 behind a mark, or as Base64
+between its objects — is taken out as `hidden.…` and analysed in **Nested** (*pdf_hidden_payload*, high).
+
 The **Metadata** and **Text** tabs give the document information, XMP and the extracted text
 (lure wording, data hidden after the end of the file).
