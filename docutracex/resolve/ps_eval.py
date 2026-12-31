@@ -28,6 +28,7 @@ from typing import Any, Callable
 
 from . import arith
 from . import transforms as T
+from .ps_objects import _COLLECTION, Objects, PSEnum
 from .ps_parse import parse
 from .sinks import Sinks
 from .value import Value
@@ -40,6 +41,9 @@ MAX_FOREVER = 3               # iterations of a loop whose condition is a consta
 MAX_RERUNS = 5000             # times one short piece of code handed to Invoke-Expression & co. is evaluated
 MAX_DEPTH = 12                # code evaluated inline (Invoke-Expression of Invoke-Expression…)
 MAX_CALL_DEPTH = 64
+MAX_ARRAYS = 1 << 29           # bytes of all the arrays the C# of a script asks for
+MAX_KDF = 4_000_000           # hash blocks for all the keys one script derives
+_HASHES = ("md5", "sha1", "sha256", "sha384", "sha512")
 
 
 # --- values with a recipe --------------------------------------------------------------
@@ -171,10 +175,11 @@ def label(v: Any, fallback: str = "") -> str:
 
 # --- control flow -----------------------------------------------------------------------
 class _Break(Exception):
-    pass
+    def __init__(self, label: str | None = None) -> None:
+        self.label = label               # of the loop it leaves (``break outer``); None: the closest
 
 
-class _Continue(Exception):
+class _Continue(_Break):
     pass
 
 
@@ -185,8 +190,9 @@ class _Return(Exception):
 
 
 class _Throw(Exception):
-    def __init__(self, value: Any) -> None:
+    def __init__(self, value: Any, written: bool = False) -> None:
         self.value = value
+        self.written = written           # by a ``throw`` of the script, not something that failed here
 
 
 class _Exit(Exception):
@@ -256,7 +262,7 @@ _ACCEL = {
     "security.cryptography.des": "des", "security.cryptography.descryptoserviceprovider": "des",
     "security.cryptography.tripledes": "3des", "security.cryptography.tripledescryptoserviceprovider": "3des",
     "security.cryptography.cryptostream": "cryptostream", "security.cryptography.rfc2898derivebytes": "pbkdf2",
-    "security.cryptography.passwordderivebytes": "pbkdf2",
+    "security.cryptography.passwordderivebytes": "pbkdf1",
     "security.cryptography.sha256": "sha256", "security.cryptography.sha256managed": "sha256",
     "security.cryptography.sha256cryptoserviceprovider": "sha256", "security.cryptography.md5": "md5",
     "security.cryptography.md5cryptoserviceprovider": "md5", "security.cryptography.sha1": "sha1",
@@ -269,8 +275,7 @@ _ACCEL = {
     "net.httpwebrequest": "webrequest", "net.servicepointmanager": "servicepointmanager",
     "runtime.interopservices.marshal": "marshal", "management.automation.pscredential": "pscredential",
     "pscredential": "pscredential", "security.securestring": "securestring",
-    "collections.arraylist": "arraylist", "collections.generic.list[byte]": "arraylist",
-    "collections.generic.list[object]": "arraylist", "collections.generic.list[string]": "arraylist",
+    "collections.arraylist": "arraylist",
     "linq.enumerable": "linq", "bitconverter": "bitconverter", "text.stringbuilder": "stringbuilder",
     "guid": "guid", "uri": "uri", "datetime": "datetime", "diagnostics.process": "process",
     "diagnostics.processstartinfo": "processstartinfo", "activator": "activator",
@@ -303,7 +308,7 @@ CMDLETS = [
     "Get-Date", "Expand-Archive", "Compress-Archive", "Import-Module", "Get-ChildItem", "Set-Location",
     "Get-Location", "Unblock-File", "Clear-Host", "Read-Host", "Format-List", "Format-Table", "Tee-Object",
     "Get-Member", "Get-Host", "Get-Culture", "Get-ExecutionPolicy", "Set-ExecutionPolicy", "Wait-Job",
-    "Receive-Job", "Get-Service", "Start-Service", "Stop-Service", "Restart-Computer", "Stop-Computer",
+    "Receive-Job", "Start-ThreadJob", "Select-String", "Invoke-CimMethod", "Get-Service", "Start-Service", "Stop-Service", "Restart-Computer", "Stop-Computer",
 ]
 _CMDLET_LOWER = {c.lower(): c for c in CMDLETS}
 ALIASES = {
@@ -321,7 +326,8 @@ ALIASES = {
     "gcim": "Get-CimInstance", "gci": "Get-ChildItem", "dir": "Get-ChildItem", "ls": "Get-ChildItem",
     "cd": "Set-Location", "sl": "Set-Location", "pwd": "Get-Location", "gl": "Get-Location", "cls": "Clear-Host",
     "fl": "Format-List", "ft": "Format-Table", "tee": "Tee-Object", "gm": "Get-Member", "ipmo": "Import-Module",
-    "sajb": "Start-Job", "gsv": "Get-Service", "sasv": "Start-Service", "spsv": "Stop-Service", "rvpa": "Resolve-Path",
+    "sajb": "Start-Job", "rcjb": "Receive-Job", "wjb": "Wait-Job", "sls": "Select-String", "icim": "Invoke-CimMethod",
+    "iwmi": "Invoke-WmiMethod", "gsv": "Get-Service", "sasv": "Start-Service", "spsv": "Stop-Service", "rvpa": "Resolve-Path",
 }
 
 ENV = {
@@ -372,7 +378,7 @@ class _Still:
         return same
 
 
-class Interp:
+class Interp(Objects):
     def __init__(self, sinks: Sinks, source: str = "") -> None:
         self.sinks = sinks
         self.source = source
@@ -382,6 +388,12 @@ class Interp:
         if argv.PARENTS.get():         # analysed as a stage: $args name the sample above it (resolve.argv)
             self.scopes[0]["args"] = PSList([argv.path_of(i) for i in range(len(argv.PARENTS.get()))])
         self.functions: dict[str, tuple] = {}
+        self.classes: dict[str, Any] = {}            # classes and enums of the script, and of its C#
+        self.usings: list[str] = []                  # using namespace …
+        self.label: str | None = None                # of the loop about to start
+        self.jobs: dict[str, Any] = {}
+        self.kdf_left = MAX_KDF
+        self.array_left = MAX_ARRAYS
         self.clipboard: str | None = None              # what the command line that starts the script put there
         self.aliases: dict[str, str] = {}
         self.steps = 0
@@ -540,10 +552,21 @@ class Interp:
         for st in body:
             try:
                 self.statement(st, out)
+            except _Throw as t:
+                trap = self.handler([(x[2], x[3]) for x in body if x[0] == "trap"], t.value)
+                if trap is None:
+                    raise
+                self.set("_", self.error_record(t.value))
+                try:
+                    self.emit_all(out, self.block(trap))
+                except _Continue:
+                    pass
+                except _Break:
+                    raise t from None
             except _Return as r:
                 r.partial = out + r.partial
                 raise
-            except (_Break, _Continue, _Exit, _Throw, Limit):
+            except (_Break, _Exit, Limit):
                 raise
             except RecursionError:
                 raise _Throw("recursion")
@@ -562,10 +585,34 @@ class Interp:
         else:
             out.append(v)
 
-    def statement(self, st: tuple, out: list) -> None:
+    def handler(self, choices: list, value: Any) -> list | None:
+        """The ``catch`` / ``trap`` an error goes to: by the type it names, then the one that takes anything. An error
+        made here has no type known: the first one written is followed."""
+        if not choices:
+            return None
+        if isinstance(value, Obj) and value.kind == "exception":
+            lineage = [value.props.get("type", "").lower().rsplit(".", 1)[-1], "exception", "systemexception", "runtimeexception"]
+            for types, body in choices:
+                if any(t.lower().rsplit(".", 1)[-1] in lineage for t in types):
+                    return body
+            return next((body for types, body in choices if not types), None)
+        return next((body for types, body in choices if not types), choices[0][1])
+
+    def error_record(self, value: Any) -> Any:
+        """``$_`` in a catch: ``$_.Exception.Message`` is where some scripts keep the next part of their code."""
+        if isinstance(value, Obj) and value.kind in ("errorrecord", "instance"):
+            return value
+        exc = value if isinstance(value, Obj) and value.kind == "exception" else \
+            Obj("exception", props={"message": value if isinstance(value, str) else self.text(value), "type": "RuntimeException"})
+        rec_ = Obj("errorrecord", props={"exception": exc, "targetobject": value})
+        self.scopes[0]["error"] = PSList([rec_])
+        return rec_
+
+    def statement(self, st: tuple, out: list) -> None:  # noqa: C901
         self.tick()
         k = st[0]
         line = st[1]
+        label, self.label = self.label, None
         if k == "expr":
             v = self.eval(st[2], pipe_out=True)
             if st[2][0] in ("command", "pipe") and isinstance(v, _Silent):
@@ -577,6 +624,37 @@ class Interp:
             self.assign(st[2], st[3], self.rhs(st[4]), line, st[4])
         elif k == "function":
             self.functions[str(st[2]).lower()] = (st[2], st[3], st[4])
+        elif k == "label":
+            self.label = st[2]
+            self.statement(st[3], out)
+        elif k == "class":
+            self.define_class(st)
+        elif k == "enum":
+            self.define_enum(st[2], st[3])
+        elif k == "using":
+            if len(self.usings) < 100:
+                self.usings.append(st[2])
+        elif k == "trap":
+            pass
+        elif k == "csdo":
+            self.eval(st[2])
+        elif k == "csblock":
+            for inner in st[2]:
+                self.statement(inner, out)
+        elif k == "csset":
+            self.set(st[2], self.eval(st[3]))
+        elif k == "csswitch":
+            subj = self.eval(st[2])
+            hit = next((body for keys, body in st[3] if any(x is not None and self.cs_binary("==", subj, self.eval(x), None) is True for x in keys)),
+                       None)
+            if hit is None:
+                hit = next((body for keys, body in st[3] if None in keys), [])
+            try:
+                self.block(hit)
+            except _Continue:
+                raise
+            except _Break:
+                pass
         elif k == "param":
             pass
         elif k == "if":
@@ -594,7 +672,7 @@ class Interp:
             if st[3]:
                 self.emit_all(out, self.block(st[3]))
         elif k == "while":
-            self.loop(out, st[2], st[3], line)
+            self.loop(out, st[2], st[3], line, label)
         elif k == "do":
             body, cond, until = st[2], st[3], st[4]
             n = 0
@@ -604,16 +682,15 @@ class Interp:
                 n += 1
                 try:
                     self.emit_all(out, self.block(body))
-                except _Break:
-                    break
-                except _Continue:
-                    pass
+                except _Break as b:
+                    if self.leaves(b, label):
+                        break
                 c = self.truth(self.eval(cond))
                 if c is None or (c if until else not c) or n >= cap or still(n):
                     break
         elif k == "for":
             if st[2]:
-                self.statement(st[2] if st[2][0] in ("assign", "expr") else ("expr", line, st[2]), [])
+                self.statement(st[2] if st[2][0] in ("assign", "expr", "csblock") else ("expr", line, st[2]), [])
             n = 0
             cap = self._loop_cap(st[3], [*st[5], *([st[4]] if st[4] else [])])
             still = _Still(self)
@@ -629,12 +706,11 @@ class Interp:
                     break
                 try:
                     self.emit_all(out, self.block(st[5]))
-                except _Break:
-                    break
-                except _Continue:
-                    pass
+                except _Break as b:
+                    if self.leaves(b, label):
+                        break
                 if st[4]:
-                    self.statement(st[4] if st[4][0] in ("assign", "expr") else ("expr", line, st[4]), [])
+                    self.statement(st[4] if st[4][0] in ("assign", "expr", "csblock") else ("expr", line, st[4]), [])
         elif k == "foreach":
             seq = self.eval(st[3])
             n = 0
@@ -645,59 +721,72 @@ class Interp:
                 self.set(st[2], item)
                 try:
                     self.emit_all(out, self.block(st[4]))
-                except _Break:
-                    break
-                except _Continue:
-                    pass
+                except _Break as b:
+                    if self.leaves(b, label):
+                        break
         elif k == "switch":
             subj = self.eval(st[2])
-            for item in self.iterate(subj) if isinstance(subj, list) else [subj]:
-                self.set("_", item)
-                matched = False
-                for key, body in st[3]:
-                    if key is None:
-                        continue
-                    kv = self.eval(key) if key[0] != "sblock" else None
-                    hit = (self.truth(self.run_sb(ScriptBlock(key[2]), [item], dollar_=item)) if key[0] == "sblock"
-                           else self.text(kv).lower() == self.text(item).lower())
-                    if hit:
-                        matched = True
-                        try:
-                            self.emit_all(out, self.block(body))
-                        except _Break:
-                            return
-                if not matched:
-                    for key, body in st[3]:
-                        if key is None:
-                            self.emit_all(out, self.block(body))
+            try:
+                for item in self.iterate(subj) if isinstance(subj, list) else [subj]:
+                    self.set("_", item)
+                    self.switch_item(st, item, out, label)
+            except _Break as b:
+                self.leaves(b, label)
         elif k == "try":
             try:
                 self.emit_all(out, self.block(st[2]))
             except _Throw as t:
-                if st[3]:
-                    self.set("_", t.value)
-                    try:
-                        self.emit_all(out, self.block(st[3][0]))
-                    except _Throw:
-                        if not st[4]:
-                            raise
+                handler = self.handler(st[3], t.value)
+                if handler is None:
+                    if t.written or st[3]:
+                        raise
+                    return                                   # try … finally over something that failed here: go on
+                self.set("_", self.error_record(t.value))
+                self.emit_all(out, self.block(handler))
             finally:
                 if st[4]:
                     self.block(st[4])
         elif k == "return":
             raise _Return(self.eval(st[2]) if st[2] is not None else None)
         elif k == "throw":
-            raise _Throw(self.eval(st[2]) if st[2] is not None else "ScriptHalted")
+            raise _Throw(self.eval(st[2]) if st[2] is not None else "ScriptHalted", written=True)
         elif k == "exit":
             raise _Exit()
         elif k == "break":
-            raise _Break()
+            raise _Break(st[2])
         elif k == "continue":
-            raise _Continue()
+            raise _Continue(st[2])
         elif k == "block":
             self.emit_all(out, self.block(st[2]))
         elif k == "unknown":
             self.errors.append(f"line {line}: not parsed ({st[2]})"[:300])
+
+    def switch_item(self, st: tuple, item: Any, out: list, label: str | None) -> None:
+        flags = st[4]
+        cased = "casesensitive" in flags
+        matched = False
+        try:
+            for key, body in st[3]:
+                if key is None:
+                    continue
+                if key[0] == "sblock":
+                    hit = self.truth(self.run_sb(ScriptBlock(key[2]), [item], dollar_=item))
+                elif "regex" in flags:
+                    hit = self.binop("cmatch" if cased else "match", item, self.eval(key))
+                elif "wildcard" in flags:
+                    hit = self.binop("clike" if cased else "like", item, self.eval(key))
+                else:
+                    kv = self.eval(key)
+                    hit = self.text(kv) == self.text(item) if cased else self.text(kv).lower() == self.text(item).lower()
+                if hit is True:
+                    matched = True
+                    self.emit_all(out, self.block(body))
+            if not matched:
+                for key, body in st[3]:
+                    if key is None:
+                        self.emit_all(out, self.block(body))
+        except _Continue as c:                          # on with the next value
+            self.leaves(c, label)
 
     def emit_all(self, out: list, items: list) -> None:
         out.extend(items)
@@ -716,7 +805,14 @@ class Interp:
             return MAX_LOOP if _leaves(body) else MAX_FOREVER
         return MAX_LOOP
 
-    def loop(self, out: list, cond: Any, body: list, line: int) -> None:
+    @staticmethod
+    def leaves(b: _Break, label: str | None) -> bool:
+        """``break`` or ``continue`` caught by a loop: whether it ends the loop. One that names another loop goes on up."""
+        if b.label and b.label != label:
+            raise b
+        return not isinstance(b, _Continue)
+
+    def loop(self, out: list, cond: Any, body: list, line: int, label: str | None = None) -> None:
         n = 0
         cap = self._loop_cap(cond, body)
         still = _Still(self)
@@ -731,10 +827,9 @@ class Interp:
                 return
             try:
                 self.emit_all(out, self.block(body))
-            except _Break:
-                return
-            except _Continue:
-                continue
+            except _Break as b:
+                if self.leaves(b, label):
+                    return
 
     def rhs(self, node: Any) -> Any:
         if node[0] == "stmtexpr":
@@ -757,9 +852,19 @@ class Interp:
             lhs = lhs[3]
         if op != "=":
             cur = self.eval(lhs)
-            v = self.binop({"+=": "+", "-=": "-", "*=": "*", "/=": "/", "%=": "%"}[op], cur, v)
+            if op == "??=":
+                if cur is not None:
+                    return
+            else:
+                v = self.binop({"+=": "+", "-=": "-", "*=": "*", "/=": "/", "%=": "%"}[op], cur, v)
+        if lhs[0] == "targets":                              # $a, $b = 1, 2, 3: the last one takes the rest
+            vals = list(self.iterate(v)) if not isinstance(v, Unk) else [v] * len(lhs[2])
+            for i, one in enumerate(lhs[2]):
+                more = vals[i:] if i == len(lhs[2]) - 1 else vals[i:i + 1]
+                self.assign(one, "=", more[0] if len(more) == 1 else (PSList(more) if more else None), line)
+            return
         if cast:
-            v = self.cast(cast, v)
+            v = self.cast(self.typename(cast), v)
         if lhs[0] == "var":
             name = lhs[2]
             if isinstance(v, str) and not rec(v) and len(v) >= 8:
@@ -836,7 +941,18 @@ class Interp:
         if k == "var":
             return self.get(n[2], n[1])
         if k == "type":
-            return TypeRef(n[2])
+            return TypeRef(self.typename(n[2]))
+        if k == "ternary":
+            c = self.truth(self.eval(n[2]))
+            if c is None:                                    # not computable: the one with something in it
+                yes, no = self.eval(n[3]), self.eval(n[4])
+                return yes if not isinstance(yes, Unk) and yes else no
+            return self.eval(n[3] if c else n[4])
+        if k == "coalesce":
+            left = self.eval(n[2])
+            return self.eval(n[3]) if left is None else left
+        if k[:2] == "cs":
+            return self.cs_eval(k, n)
         if k == "paren":
             v = self.eval(n[2]) if n[2][0] != "stmtexpr" else self.rhs(n[2])
             return v.value if isinstance(v, _Silent) else v
@@ -887,7 +1003,7 @@ class Interp:
                 raise Limit("range too long")
             return PSList(range(a, b + 1) if b >= a else range(a, b - 1, -1))
         if k == "cast":
-            return self.cast(n[2], self.eval(n[3]))
+            return self.cast(self.typename(n[2]), self.eval(n[3]))
         if k == "index":
             return self.index(self.eval(n[2]), self.eval(n[3]))
         if k == "member":
@@ -1006,6 +1122,8 @@ class Interp:
             return v
         if isinstance(v, bool):
             return "True" if v else "False"
+        if isinstance(v, PSEnum):
+            return v.name
         if isinstance(v, (int, float)):
             return str(v)
         if isinstance(v, (RBytes, bytearray, bytes)):
@@ -1028,6 +1146,15 @@ class Interp:
                 return "System.Security.SecureString"
             if v.kind == "match":
                 return self.text(v.props.get("value"))
+            if v.kind == "matchinfo":
+                return self.text(v.props.get("line"))
+            if v.kind == "errorrecord":
+                return self.text(v.props["exception"])
+            if v.kind == "exception":
+                return self.text(v.props.get("message"))
+            if v.kind == "instance":
+                known, got = self.class_call(v.cls, v, "ToString", [], None)
+                return got if known and isinstance(got, str) else v.cls.name
             return f"System.{v.kind}"
         return str(v)
 
@@ -1177,6 +1304,9 @@ class Interp:
             if isinstance(a, list) and not isinstance(a, RBytes) and len(a) <= MAX_LOOP:
                 return tag(PSList(self.binop(op, x, b, node) for x in a), rec(a))
             src = self.text(a)
+            if isinstance(repl, ScriptBlock):                 # PowerShell 6+: -replace 'x', { … $_ … }
+                out = self.replace_by(self.text(pat), repl, src, flags, True)
+                return tag(out, rec(a)) if rec(a) else out
             try:
                 out = re.sub(_net_regex(self.text(pat)), _net_repl(self.text(repl)), src, flags=flags)
             except re.error:
@@ -1194,6 +1324,11 @@ class Interp:
         if op in ("like", "ilike", "clike", "notlike"):
             r = fnmatch.fnmatch(self.text(a).lower(), self.text(b).lower()) if op != "clike" else fnmatch.fnmatchcase(self.text(a), self.text(b))
             return r if op != "notlike" else not r
+        if op in ("cnotmatch", "cnotlike", "cnotcontains", "cnotin"):
+            got = self.binop("c" + op[4:], a, b, node)
+            return PSList(x for x in self.iterate(a) if x not in got) if isinstance(got, list) else not got
+        if op in ("match", "imatch", "cmatch", "notmatch", "like", "ilike", "clike", "notlike") and isinstance(a, list) and not isinstance(a, RBytes):
+            return PSList(x for x in a if self.binop(op, x, b) is True)                   # a list: the ones that match
         if op in ("match", "imatch", "cmatch", "notmatch"):
             try:
                 m = re.search(_net_regex(self.text(b)), self.text(a), 0 if op == "cmatch" else re.I)
@@ -1205,9 +1340,9 @@ class Interp:
         if op in ("contains", "icontains", "ccontains", "notcontains"):
             r = any(self.equal(x, b, op == "ccontains") for x in self.iterate(a))
             return r if op != "notcontains" else not r
-        if op in ("in", "notin"):
-            r = any(self.equal(b2, a, False) for b2 in self.iterate(b))
-            return r if op == "in" else not r
+        if op in ("in", "notin", "cin"):
+            r = any(self.equal(b2, a, op == "cin") for b2 in self.iterate(b))
+            return r if op != "notin" else not r
         if op in ("is", "isnot"):
             r = self.is_type(a, b)
             return r if op == "is" else not r
@@ -1238,6 +1373,8 @@ class Interp:
         return self.text(a).lower(), self.text(b).lower()
 
     def equal(self, a: Any, b: Any, case: bool = False) -> bool:
+        if isinstance(a, PSEnum) and isinstance(b, str):
+            return a.name.lower() == b.strip().lower()
         if a is None or b is None:                      # 0, "" and $false are not $null
             return a is None and b is None
         if isinstance(a, (int, float)) and not isinstance(a, bool):
@@ -1252,6 +1389,10 @@ class Interp:
 
     def is_type(self, a: Any, b: Any) -> bool:
         t = norm_type(b.name if isinstance(b, TypeRef) else self.text(b))
+        if isinstance(a, Obj) and a.kind == "instance":
+            return any(c.name.lower() == t.rsplit(".", 1)[-1] for c in self.lineage(a.cls))
+        if isinstance(a, PSEnum):
+            return a.cls.lower() == t
         return {"string": isinstance(a, str), "int": isinstance(a, int) and not isinstance(a, bool),
                 "byte[]": isinstance(a, (RBytes, bytearray)), "array": isinstance(a, list),
                 "object[]": isinstance(a, list), "bool": isinstance(a, bool),
@@ -1268,6 +1409,10 @@ class Interp:
             v = items[i] if i < len(items) else ""
             spec = m.group(3) or ""
             width = int(m.group(2)) if m.group(2) else 0
+            if abs(width) > T.MAX_OUT:
+                raise Limit("value too large")
+            if spec[1:].isdigit() and int(spec[1:]) > 99:        # .NET takes two digits at most
+                spec = spec[0] + "99"
             s = self.text(v)
             if spec:
                 c = spec[0].upper()
@@ -1355,13 +1500,28 @@ class Interp:
     def set_member(self, t: Any, name: str, v: Any) -> None:
         if isinstance(t, dict):
             t[name.lower()] = v
+        elif isinstance(t, TypeRef):
+            if c := self.find_class(t.name):
+                self.set_static(c, name, v)
         elif isinstance(t, Obj):
+            if t.kind == "instance":
+                owner = next((c for c in self.lineage(t.cls) if name.lower() in c.props), None)
+                setter = self._pick(self.lineage(t.cls), f"set_{name}", [v], False) if owner is None or owner.cs else None
+                if setter and setter[1][2] is not None:
+                    self._run_method(setter[0], t, setter[1], [v])
+                    return
+                if owner is not None and not owner.cs:
+                    v = self._typed(owner.props[name.lower()][1], v)
             t.props[name.lower()] = v
 
     def static_member(self, t: Any, name: str, node: Any) -> Any:
         n = name.lower()
         if not isinstance(t, TypeRef):
             return self.get_member(t, name)
+        if c := self.find_class(t.name):
+            known, got = self.class_static(c, name)
+            if known:
+                return got
         k = t.key
         if k == "text.encoding":
             enc = {"utf8": "utf-8", "unicode": "utf-16-le", "ascii": "ascii", "default": "latin-1",
@@ -1377,6 +1537,8 @@ class Interp:
             return Obj("appdomain")
         if k == "intptr" and n == "size":
             return 8
+        if k == "intptr" and n == "zero":
+            return 0
         if k == "math" and n == "pi":
             return 3.141592653589793
         if k == "string" and n == "empty":
@@ -1389,8 +1551,21 @@ class Interp:
         return RStr(name)
 
     def obj_member(self, o: Obj, n: str) -> Any:  # noqa: C901
+        if o.kind == "instance":
+            getter = self._pick(self.lineage(o.cls), f"get_{n}", [], False) if o.cls.cs else None
+            if getter and getter[1][2] is not None:
+                return self._run_method(getter[0], o, getter[1], [])
+            return o.props[n] if n in o.props else self.get_member(o.net, n) if o.net is not None else None
+        if o.kind == "xml":
+            return self.xml_member(o, n)
         if n in o.props:
             return o.props[n]
+        if o.kind == "powershell" and n in ("commands", "streams"):
+            return o
+        if o.kind == "runspace":
+            return o
+        if o.kind == "match" and n == "groups":
+            return PSList([o.props.get("value")])
         if o.kind == "memorystream":
             return {"length": len(o.data), "position": o.pos, "canread": True, "canwrite": True}.get(n)
         if o.kind == "executioncontext":
@@ -1421,12 +1596,18 @@ class Interp:
             v = v.value
         if isinstance(v, Unk):
             return v
+        if c := self.find_class(tname):
+            return self.class_cast(c, v)
         t = norm_type(tname)
         r = rec(v)
+        if t in ("xml", "xml.xmldocument") and v is not None:
+            return self.xml(v)
+        if t in ("wmiclass", "management.managementclass"):
+            return Obj("wmiclass", name=self.text(v))
         if t in ("string",):
             return tag(self.text(v), r) if r else self.text(v)
         if t in ("int", "long"):
-            if isinstance(v, str) and len(v) == 1:
+            if isinstance(v, str) and len(v) == 1 and (isinstance(v, PSChar) or not v.isdigit()):      # [int]'7' is 7, [int][char]'7' is 55
                 return ord(v)
             return _Wide(self.num(v)) if t == "long" else self.num(v)
         if t == "byte":
@@ -1522,6 +1703,14 @@ class Interp:
         if n == "getmethod" and args and not isinstance(args[0], Unk) and node and not node[5]:
             return Obj("typemethod", type=t, name=self.text(args[0]))
         args = _mirrors(args)
+        own = self.find_class(t.name)
+        if own and n == "new":
+            return self.new_instance(own, args, line) if own.enum is None else self.enum_value(own, 0)
+        if own:
+            before = len(self.sinks.stages), len(self.sinks.downloads)
+            known, got = self.class_call(own, None, name, args, line)
+            if known and (got is not None and not isinstance(got, Unk) or (len(self.sinks.stages), len(self.sinks.downloads)) != before):
+                return got
         for src in self.__dict__.get("_csharp") or []:     # a class compiled by Add-Type, handed bytes
             if not re.search(rf"\bclass\s+{re.escape(t.name.split('.')[-1])}\b", src):
                 continue
@@ -1723,7 +1912,9 @@ class Interp:
                 i = self.num(args[1]) if len(args) > 1 else 0
                 return int.from_bytes(b[i:i + 4], "little", signed=n == "toint32")
             if n == "getbytes":
-                return RBytes(self.num(args[0]).to_bytes(4, "little", signed=True))
+                x = self.num(args[0])
+                size = 4 if -(1 << 31) <= x < 1 << 32 and not isinstance(x, _Wide) else 8
+                return RBytes((x & ((1 << size * 8) - 1)).to_bytes(size, "little"))
         if k == "marshal":
             if n in ("securestringtobstr", "securestringtoglobalallocunicode", "securestringtocotaskmemunicode"):
                 return args[0]
@@ -1746,6 +1937,9 @@ class Interp:
             t2 = args[0]
             return self.new_object(t2.name if isinstance(t2, TypeRef) else self.text(t2), args[1:], node)
         if k == "regex":
+            if n == "replace" and len(args) >= 3 and isinstance(args[2], ScriptBlock):
+                ic = len(args) > 3 and "ignorecase" in self.text(args[3]).lower()
+                return step(args[0], "", self.replace_by(self.text(args[1]), args[2], self.text(args[0]), re.I if ic else 0, False))
             if n == "replace" and len(args) >= 3:
                 return self.binop("replace", args[0], PSList([args[1], args[2]]))
             if n == "split" and len(args) >= 2:
@@ -1783,6 +1977,12 @@ class Interp:
             return Unk("the date on the victim's machine")
         if n == "new":
             return self.new_object(t.name, args, node)
+        if own and known:
+            return got
+        if k in ("powershell", "management.automation.powershell") and n == "create":
+            return Obj("powershell")
+        if k.rsplit(".", 1)[-1] == "runspacefactory" and n.startswith("create"):
+            return Obj("runspace")
         if k in ("process",) and n == "start":
             return self.start_process(args, line)
         if k == "enum":
@@ -1791,8 +1991,18 @@ class Interp:
 
     # -- .NET: objects -------------------------------------------------------------------------
     def new_object(self, tname: str, args: list, node: Any) -> Any:  # noqa: C901
+        tname = self.typename(tname)
+        if own := self.find_class(tname):
+            return self.new_instance(own, args, node[1] if node else None)
         k = norm_type(tname)
         line = node[1] if node else None
+        if k == "xml.xmldocument":
+            return Obj("xml", node=None, root=None)
+        if k.endswith("exception") and "[" not in k:
+            return Obj("exception", props={"message": args[0] if args else "", "type": tname,
+                                           "innerexception": args[1] if len(args) > 1 else None})
+        if _COLLECTION.match(k):
+            return self.collection(k, args)
         if len(args) == 1 and isinstance(args[0], list) and not isinstance(args[0], RBytes) and k in ("io.memorystream",):
             args = list(args[0])                  # New-Object IO.MemoryStream(,$bytes)
         if k == "io.memorystream":
@@ -1813,8 +2023,14 @@ class Interp:
             return Obj("cryptostream", target=args[0] if args else None, transform=args[1] if len(args) > 1 else None,
                        mode=self.text(args[2]) if len(args) > 2 else "Read", buf=RBytes(), recipe=rec(args[0]) if args else ())
         if k == "pbkdf2":
-            return Obj("pbkdf2", pw=args[0] if args else "", salt=args[1] if len(args) > 1 else b"",
-                       it=self.num(args[2]) if len(args) > 2 and not isinstance(args[2], str) else 1000)
+            names = [self.text(a).lower().rsplit(".", 1)[-1] for a in args[2:] if isinstance(a, str)]
+            return Obj("pbkdf2", pw=args[0] if args else "", salt=args[1] if len(args) > 1 else b"", at=0,
+                       it=self.num(args[2]) if len(args) > 2 and not isinstance(args[2], str) else 1000,
+                       alg=next((x for x in names if x in _HASHES), "sha1"))
+        if k == "pbkdf1":                                    # PasswordDeriveBytes(password, salt[, hash, rounds])
+            return Obj("pbkdf1", pw=args[0] if args else "", salt=args[1] if len(args) > 1 else b"", count=0, base=None, extra=None,
+                       it=next((self.num(a) for a in args[2:] if isinstance(a, int) and not isinstance(a, bool)), 100),
+                       alg=next((x for x in (self.text(a).lower() for a in args[2:] if isinstance(a, str)) if x in _HASHES), "sha1"))
         if k in ("sha256", "md5", "sha1", "sha384", "sha512"):
             return Obj("hash", alg=k, props={})
         if k in ("hmacsha256", "hmacsha1", "hmacsha384", "hmacsha512", "hmacmd5"):    # HMAC, its key set or given
@@ -1838,6 +2054,8 @@ class Interp:
         if k == "processstartinfo":
             return Obj("processstartinfo", props={"filename": self.text(args[0]) if args else "",
                                                   "arguments": self.text(args[1]) if len(args) > 1 else ""})
+        if k == "process":
+            return Obj("process", props={"startinfo": Obj("processstartinfo", props={"filename": "", "arguments": ""})})
         if k == "hashtable":
             return {}
         if k == "string":
@@ -1980,6 +2198,15 @@ class Interp:
                     return s[self.num(args[0])]
             except IndexError:
                 return None
+        if isinstance(o, list) and getattr(o, "head", "") in ("stack", "queue") and n in ("push", "pop", "peek", "enqueue", "dequeue"):
+            if n in ("push", "enqueue"):
+                o.append(args[0])
+                return None
+            if not o:
+                raise _Throw("the collection is empty")
+            return o[-1 if o.head == "stack" else 0] if n == "peek" else o.pop(-1 if o.head == "stack" else 0)
+        if isinstance(o, list) and getattr(o, "elem", "") == "byte" and n == "toarray":
+            return self.as_bytes(o)
         if isinstance(o, (RBytes, bytearray, list)):
             if n in ("clone", "toarray"):
                 return tag(type(o)(o) if isinstance(o, (RBytes, bytearray)) else PSList(o), rec(o))
@@ -1987,7 +2214,10 @@ class Interp:
                 o.append(args[0] if not isinstance(o, (RBytes, bytearray)) else self.num(args[0]) & 0xFF)
                 return len(o) - 1
             if n == "addrange":
-                o.extend(self.iterate(args[0]))
+                more = self.iterate(args[0])
+                if len(o) + len(more) > MAX_ITEMS:
+                    raise Limit("list too large")
+                o.extend(more)
                 return None
             if n == "contains":
                 return any(self.equal(x, args[0]) for x in o)
@@ -2049,7 +2279,7 @@ class Interp:
         if isinstance(o, (int, float)) and n == "tostring":
             if args:
                 spec = self.text(args[0])
-                if spec[:1] in ("X", "x"):
+                if spec[:1] in ("X", "x") and len(spec) <= 3:
                     return format(self.num(o), spec[0]).zfill(int(spec[1:]) if spec[1:].isdigit() else 0)
             return self.text(o)
         if isinstance(o, list) and 0 < len(o) <= 5000 and all(isinstance(x, (str, Obj)) for x in o):     # each one's method
@@ -2060,6 +2290,28 @@ class Interp:
     def obj_method(self, o: Obj, n: str, name: str, args: list, node: Any, line: int | None) -> Any:  # noqa: C901
         args = _mirrors(args)
         k = o.kind
+        if k == "powershell":
+            return self.ps_method(o, n, args, line)
+        if k == "runspace":
+            if n == "setvariable" and len(args) > 1:         # SessionStateProxy.SetVariable('x', $x)
+                self.scopes[0][self.text(args[0]).lower()] = args[1]
+            return None
+        if k == "asyncresult":
+            return True
+        if k == "instance":
+            known, got = self.class_call(o.cls, o, name, args, line)
+            if known:
+                return got
+            if o.net is not None:
+                return self.call_method(o.net, name, args, node)
+            if n == "gettype":
+                return TypeRef(o.cls.name)
+            if n == "tostring":
+                return o.cls.name
+        if k == "xml":
+            return self.xml_method(o, n, args)
+        if k == "wmiclass":
+            return self.wmi_create(o.name, name, args, {}, line)
         if k in ("encoding",):
             if n == "getstring":
                 b = args[0]
@@ -2198,12 +2450,21 @@ class Interp:
                 return tag(RBytes(T.digest(o.alg, bytes(self.as_bytes(d)))), ())
             if n in ("dispose", "clear"):
                 return None
-        if k == "pbkdf2" and n == "getbytes":
+        if k in ("pbkdf2", "pbkdf1") and n == "getbytes":
             pw, salt = o.pw, o.salt
             if isinstance(pw, Unk) or isinstance(salt, Unk):
                 return Unk("a key derived from something not in the script")
-            out = T.pbkdf2(bytes(self.as_bytes(pw)) if not isinstance(pw, str) else pw.encode(), bytes(self.as_bytes(salt)) if not isinstance(salt, str) else salt.encode(), o.it, self.num(args[0]))
-            return tag(RBytes(out), (f"pbkdf2({label(pw, 'password')}, {o.it})",))
+            if isinstance(salt, int):
+                return Unk("a key derived with a random salt")
+            it = self.num(o.props.get("iterationcount", o.it))
+            raw = [v.encode() if isinstance(v, str) else bytes(self.as_bytes(v)) for v in (pw, salt)]
+            out = (self.derive if k == "pbkdf2" else self.derive_old)(o, raw[0], raw[1], it, self.num(args[0]))
+            return tag(RBytes(out), (f"{k}({label(pw, 'password')}, {it}{', ' + o.alg if o.alg != 'sha1' else ''})",))
+        if k in ("pbkdf2", "pbkdf1") and n == "reset":
+            o.at, o.count, o.base, o.extra = 0, 0, None, None
+            return None
+        if k == "process" and n == "start":
+            return self.start_process([o.props["startinfo"]], line)
         if k == "webclient":
             if n in ("downloadstring", "downloaddata", "downloadfile", "openread", "downloadstringtaskasync",
                      "downloaddatataskasync", "getstringasync", "getbytearrayasync", "uploadstring", "uploaddata",
@@ -2264,6 +2525,8 @@ class Interp:
         if k == "com":
             return self.com_call(o, n, name, args, line)
         if k == "regex":
+            if n == "replace" and len(args) > 1 and isinstance(args[1], ScriptBlock):
+                return step(args[0], "", self.replace_by(o.pattern, args[1], self.text(args[0]), 0, False))
             if n == "replace":
                 return self.binop("replace", args[0], PSList([o.pattern, args[1] if len(args) > 1 else ""]))
             if n == "split":
@@ -2279,6 +2542,78 @@ class Interp:
         if n in ("dispose", "close", "clear", "flush"):
             return None
         return Unk(f"{name}() of a {k}")
+
+    def spend(self, cost: int) -> None:
+        """Hash blocks for a key: what one script may spend on all of them is bounded, not each call on its own."""
+        self.kdf_left -= max(0, cost)
+        if self.kdf_left < 0:
+            raise Limit("too much key derivation")
+
+    def derive(self, o: Obj, pw: bytes, salt: bytes, rounds: int, size: int) -> bytes:
+        """Rfc2898DeriveBytes: each call goes on where the last one stopped (the key, then the IV)."""
+        if rounds < 1 or not 0 < size <= 1 << 16:
+            raise _Throw("key derivation out of range")
+        end = o.at + size
+        self.spend((end // hashlib.new(o.alg).digest_size + 1) * rounds + (len(pw) + len(salt)) // 64)
+        out = hashlib.pbkdf2_hmac(o.alg, pw, salt, rounds, end)[o.at:]
+        o.at = end
+        return out
+
+    def derive_old(self, o: Obj, pw: bytes, salt: bytes, rounds: int, size: int) -> bytes:
+        """PasswordDeriveBytes: PBKDF1, stretched past one hash the way .NET does it (its odd reuse of leftovers too)."""
+        if rounds < 1 or not 0 < size <= 1 << 14:
+            raise _Throw("key derivation out of range")
+        self.spend(rounds + size // 16 + (len(pw) + len(salt)) // 64)
+
+        def digest(data: bytes) -> bytes:
+            return hashlib.new(o.alg, data, usedforsecurity=False).digest()
+        head = b""
+        if o.base is None:
+            o.base = digest(pw + salt)
+            for _ in range(1, rounds - 1):
+                o.base = digest(o.base)
+        elif o.extra is not None:
+            data, used = o.extra
+            left = len(data) - used
+            if left >= size:
+                o.extra = (data, used + size) if left > size else None
+                return data[used:used + size]
+            head, o.extra = data[left:left + left], None
+        made = b""
+        while len(made) < size - len(head):
+            if o.count > 999:
+                raise _Throw("too many bytes asked for")
+            made += digest((str(o.count).encode() if o.count else b"") + o.base)
+            o.count += 1
+        if len(made) + len(head) > size:
+            o.extra = (made, size - len(head))
+        return (head + made)[:size]
+
+    def start_process(self, args: list, line: int | None) -> Any:
+        """``[Diagnostics.Process]::Start(…)``: a file with its arguments, or a ProcessStartInfo."""
+        first = args[0] if args else ""
+        parts = [first.props.get("filename", ""), first.props.get("arguments", "")] if isinstance(first, Obj) and \
+            first.kind == "processstartinfo" else args[:2]
+        bad = next((p for p in parts if isinstance(p, Unk)), None)
+        cmd = " ".join(self.text(p) for p in parts).strip()
+        if bad is not None:
+            self.sinks.unresolved_(f"Process.Start {cmd}".strip(), bad.why, "what it starts is computed from something not in the script", line)
+        if cmd:
+            self.sinks.step(line, f"Process.Start {cmd[:200]}", Value.of(cmd))
+            self.external(cmd, line, next((rec(p) for p in parts if rec(p)), ()))
+        return Obj("process", props={"startinfo": first, "id": 4242, "hasexited": True})
+
+    def wmi_create(self, cls: str, method: str, args: list, named: dict, line: int | None) -> Any:
+        """``([wmiclass]'Win32_Process').Create('cmd …')``, ``Invoke-CimMethod … Create``: a process started through WMI."""
+        cmd = next((v for k, v in named.items() if str(k).lower() == "commandline"), args[0] if args else "")
+        if cls.strip().lower().rsplit(":", 1)[-1] != "win32_process" or method.lower() != "create":
+            return Unk(f"the result of {method} of the WMI class {cls}")
+        if isinstance(cmd, Unk):
+            self.sinks.unresolved_(f"{cls}.Create", cmd.why, "the command it starts through WMI is computed from something not in the script", line)
+        else:
+            self.sinks.step(line, f"Win32_Process.Create {self.text(cmd)[:200]}", self.to_value(cmd))
+            self.external(self.text(cmd), line, rec(cmd))
+        return {"returnvalue": 0, "processid": 4242}
 
     def _stream_write(self, dst: Any, data: Any) -> None:
         if isinstance(dst, Obj) and dst.kind == "memorystream":
@@ -2493,7 +2828,13 @@ class Interp:
         i = 0
         while i < len(arg_nodes):
             a = arg_nodes[i]
-            if a[0] == "param":
+            if a[0] == "splat":
+                held = self.get(a[2])
+                if isinstance(held, dict):
+                    args += [("named", str(key), _SWITCH if v is True else v) for key, v in held.items() if v is not False]
+                elif held is not None:
+                    args += [("pos", v) for v in (self.iterate(held) if not isinstance(held, Unk) else [held])]
+            elif a[0] == "param":
                 val = self.eval(a[3]) if a[3] is not None else _SWITCH
                 args.append(("named", a[2], val))
             else:
@@ -2520,7 +2861,7 @@ class Interp:
             return self.invoke_command(target, args, line, n, piped)
         return Unk("a command not known")
 
-    def _args(self, args: list, spec: list[str]) -> tuple[dict[str, Any], list]:
+    def _args(self, args: list, spec: list[str], switches: set[str] | frozenset = frozenset()) -> tuple[dict[str, Any], list]:
         """Named arguments matched to ``spec`` (prefixes allowed) and the positional ones."""
         named: dict[str, Any] = {}
         pos: list = []
@@ -2532,7 +2873,7 @@ class Interp:
                 key = a[1].lower()
                 full = next((s for s in spec if s.lower() == key), None) or next((s for s in spec if s.lower().startswith(key)), key)
                 val = a[2]
-                if val is _SWITCH and idx + 1 < len(args) and args[idx + 1][0] == "pos" and full.lower() not in _SWITCHES:
+                if val is _SWITCH and idx + 1 < len(args) and args[idx + 1][0] == "pos" and full.lower() not in _SWITCHES and full.lower() not in switches:
                     val = args[idx + 1][1]
                     idx += 1
                 named[full.lower()] = val
@@ -2581,16 +2922,34 @@ class Interp:
                                            "ExpandProperty", "Property", "Encoding", "Method", "Body", "Headers",
                                            "UseBasicParsing", "WindowStyle", "NoNewWindow", "Wait", "PassThru",
                                            "ErrorAction", "Definition", "Language", "ReferencedAssemblies",
-                                           "PropertyType", "Verb", "Credential", "Argument", "RunAs32"])
+                                           "PropertyType", "Verb", "Credential", "Argument", "RunAs32", "Parallel",
+                                           "ThrottleLimit", "Pattern", "AllMatches", "SimpleMatch", "CaseSensitive", "ClassName", "MethodName",
+                                           "Arguments", "Namespace", "Class", "UsingNamespace"])
             if low == "invoke-expression":
                 code = named.get("command", pos[0] if pos else piped)
                 return self.run_code(code, named_as or "Invoke-Expression", line)
-            if low == "start-job":
+            if low in ("start-job", "start-threadjob"):
                 sb = named.get("scriptblock", pos[0] if pos else None)
                 al = named.get("argumentlist", named.get("argument"))
                 if isinstance(sb, ScriptBlock):
-                    return self.run_sb(sb, list(self.iterate(al)) if isinstance(al, list) and not isinstance(al, RBytes) else ([al] if al is not None else []), line=line)
+                    got = self.run_sb(sb, list(self.iterate(al)) if isinstance(al, list) and not isinstance(al, RBytes) else ([al] if al is not None else []), line=line)
+                    if "name" in named and len(self.jobs) < 1000:
+                        self.jobs[self.text(named["name"]).lower()] = got
+                    return got
                 return _Silent(None)
+            if low == "receive-job":                          # a job's output is what its block gave
+                what = named.get("job", pos[0] if pos else piped)
+                return self.jobs.get(self.text(named["name"]).lower()) if "name" in named else what
+            if low == "wait-job":
+                return pos[0] if pos else piped
+            if low == "select-string":
+                return self.select_string(named, pos, piped)
+            if low in ("invoke-cimmethod", "invoke-wmimethod"):
+                cls = named.get("classname", named.get("class", pos[0] if pos else ""))
+                method = named.get("methodname", named.get("name", pos[1] if len(pos) > 1 else ""))
+                given = named.get("arguments", named.get("argumentlist"))
+                return self.wmi_create(self.text(cls), self.text(method), list(self.iterate(given)) if not isinstance(given, dict) else [],
+                                       given if isinstance(given, dict) else {}, line)
             if low == "invoke-command":
                 sb = named.get("scriptblock", pos[0] if pos else None)
                 return self.run_sb(sb, list(self.iterate(named.get("argumentlist"))), line=line) if isinstance(sb, ScriptBlock) else self.run_code(sb, "Invoke-Command", line)
@@ -2604,9 +2963,12 @@ class Interp:
             if low == "out-null":
                 return _Silent(None)
             if low == "out-string":
+                if isinstance(piped, list) and not isinstance(piped, RBytes) and len(piped) > 1:       # one line each
+                    return tag("".join(self.text(x) + "\r\n" for x in piped), rec(piped)) if "nonewline" not in named else \
+                        tag("".join(self.text(x) for x in piped), rec(piped))
                 return self.text(piped)
             if low in ("start-sleep", "set-strictmode", "clear-host", "set-executionpolicy", "import-module",
-                       "set-location", "unblock-file", "wait-job", "format-list", "format-table"):
+                       "set-location", "unblock-file", "format-list", "format-table"):
                 return _Silent(None)
             if low == "get-process":
                 return PSList()              # nothing runs in the analysis: no process is found
@@ -2675,6 +3037,13 @@ class Interp:
                     self.__dict__.setdefault("_csharp", []).append(self.text(code))
                     self.sinks._add(__import__("docutracex.resolve.sinks", fromlist=["Stage"]).Stage(
                         "write", "Add-Type (C# source)", self.text(code).encode("utf-8"), rec(code) + ("→ Add-Type (C#)",), "add-type.cs", line))
+                    lang = self.text(named.get("language", "csharp")).lower()
+                    if lang.startswith(("csharp", "c#")):
+                        inside = "memberdefinition" in named
+                        cname = self.text(named.get("name", "")) if inside else ""
+                        found = self.define_csharp(self.text(code), line or 1, self.text(named.get("namespace", "")) if inside else "", cname)
+                        if found and "passthru" in named:
+                            return TypeRef(found[0]) if len(found) == 1 else PSList([TypeRef(x) for x in found])
                 return _Silent(None)
             if low in ("convertto-securestring",):
                 s = named.get("string", pos[0] if pos else piped)
@@ -2690,7 +3059,7 @@ class Interp:
             if low == "get-clipboard" and self.clipboard is not None:
                 return self.clipboard
             if low in ("foreach-object",):
-                sb = named.get("process", pos[0] if pos else None)
+                sb = named.get("process", named.get("parallel", pos[0] if pos else None))
                 out: list = []
                 first, last, blocks = named.get("begin"), named.get("end"), [x for x in pos if isinstance(x, ScriptBlock)]
                 if len(blocks) > 1 and "process" not in named:       # % {begin} {process} … {end}
@@ -2808,10 +3177,10 @@ class Interp:
     def invoke_body(self, fname: str, params: list, body: list, args: list, piped: Any) -> Any:
         scope: dict[str, Any] = {}
         spec = [p[0] for p in params]
-        named, pos = self._args(args, spec)
+        named, pos = self._args(args, spec, {p[0].lower() for p in params if norm_type(p[1] or "").endswith(("switch", "switchparameter"))})
         pi = 0
         bound_inputs = []
-        for pname, ptype, default in params:
+        for pname, ptype, default, takes_pipe in params:
             key = pname.lower()
             if key in named:
                 v = named[key]
@@ -2819,13 +3188,15 @@ class Interp:
             elif pi < len(pos):
                 v = pos[pi]
                 pi += 1
+            elif takes_pipe and piped is not None:
+                v = piped[-1] if isinstance(piped, list) and piped and not isinstance(piped, RBytes) else piped
             elif default is not None:
                 v = self.eval(default)
             else:
                 v = None
             if ptype and v is not None and not isinstance(v, Unk):
                 try:
-                    v = self.cast(ptype, v)
+                    v = self.cast(self.typename(ptype), v)
                 except _Throw:
                     pass
             if isinstance(v, str) and not rec(v) and len(v) >= 16:
@@ -2835,9 +3206,11 @@ class Interp:
         scope["args"] = PSList(pos[pi:])
         scope["_"] = piped
         scope["input"] = piped
+        scope["psboundparameters"] = {p[0].lower(): scope[p[0].lower()] for p in params if scope[p[0].lower()] is not None}
         self.scopes.append(scope)
         try:
-            out = self.block(body)
+            phases = [st for st in body if st[0] == "block" and len(st) > 3]
+            out = self.phases(phases, [p for p in params if p[3] and p[0].lower() not in named], scope, piped) if phases else self.block(body)
         except _Return as r:
             out = list(r.partial)
             self.emit(out, r.value)
@@ -2847,6 +3220,28 @@ class Interp:
         result = out[0] if len(out) == 1 else (PSList(out) if out else None)
         if isinstance(result, _Silent):
             result = result.value
+        return self.named_result(fname, bound_inputs, result)
+
+    def phases(self, blocks: list, piped_params: list, scope: dict, piped: Any) -> list:
+        """``begin { } process { } end { }``: the middle one once for each value piped."""
+        out: list = []
+        for want in ("begin", "process", "end"):
+            for st in blocks:
+                if st[3] != want:
+                    continue
+                if want != "process" or piped is None:
+                    out += self.block(st[2])
+                    continue
+                for item in self.iterate(piped):
+                    self.tick()
+                    scope["_"] = scope["psitem"] = item
+                    for name, ptype, _, _ in piped_params:
+                        v = item.get(name.lower(), item) if isinstance(item, dict) else item
+                        scope[name.lower()] = self._typed(ptype, v)
+                    out += self.block(st[2])
+        return out
+
+    def named_result(self, fname: str, bound_inputs: list, result: Any) -> Any:
         # the function's work as one recipe step when its own operations were not named (a XOR loop)
         if isinstance(result, (str, RBytes, bytearray, list)) and result is not None:
             ins = [(nm, v) for nm, v in bound_inputs if isinstance(v, (str, RBytes, bytearray, list)) and v is not None and len(v) >= 8]

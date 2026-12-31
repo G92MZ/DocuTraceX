@@ -1,3 +1,12 @@
+## 1.539.0 — 2026-12-31 (#673)
+
+**PowerShell written today is followed to the end, and the C# inside it too**
+
+- Scripts with **classes, enums, runspaces** (`[powershell]::Create()`), `switch -regex`, options passed as `@params`, `? :`, `??`, `ForEach-Object -Parallel`, pipeline functions or `trap` are now read. Before, one of these hid what came after it.
+- The **C# that a script compiles with `Add-Type`** is followed: what it decrypts, downloads, starts or injects shows up like the rest of the script. Nothing is compiled or run.
+- Fixed: `[Diagnostics.Process]::Start` was not reported, and a key and an IV taken from the same password came out wrong, so that payload stayed encrypted.
+- Processes started through **WMI / CIM** (`Win32_Process.Create`) are reported with their command.
+
 ## 1.538.0 — 2026-12-31 (#672)
 
 **.NET loaders opened to the program they carry**
