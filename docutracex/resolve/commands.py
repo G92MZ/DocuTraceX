@@ -21,6 +21,7 @@ import re
 import shlex
 
 from . import transforms as T
+from . import runtimes
 from .sinks import Sinks
 from .value import Value
 
@@ -94,6 +95,8 @@ def launch(sinks: Sinks, cmd: str, recipe: tuple[str, ...] = (), line: int | Non
         elif not e and not re.search(r"(?i)\s-f(?:ile)?\s", cmd[:200]) and (code := ps_inline(cmd)):
             _stage(sinks, code, recipe, "powershell", line, ".ps1")
             return True
+    if runtimes.command(sinks, cmd, recipe, line):
+        return True
     m = _MSHTA.search(cmd)
     if m:
         arg = _unquote(m.group(1)).rstrip("\"'")

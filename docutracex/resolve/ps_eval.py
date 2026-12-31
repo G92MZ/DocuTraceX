@@ -542,6 +542,9 @@ class Interp(Objects):
             if n.startswith(p):
                 n = n[len(p):]
         if n.startswith("env:"):
+            if n.lower() == "env:node_options" and isinstance(value, str):
+                from . import runtimes
+                runtimes.node_options(self.sinks, value, rec(value), None)
             self.scopes[0][n] = value
             return
         scope[n] = value

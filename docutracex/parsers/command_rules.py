@@ -273,6 +273,8 @@ RULES: list[tuple[str, str, str, str, str, str]] = [
      r"ray[ -]?id|security check)"),
     ("cmd_filefix", "high", "T1204.004", "run", "command that ends in the path of a document, the only part the address bar of the Explorer shows (FileFix)",
      r"\b(?:powershell|pwsh|mshta|cmd(?:\.exe)?\s+/c|msiexec|curl|rundll32|conhost)\b[^\n]{1,3000}?(?:#|;|&)\s*(?:rem\s+)?[\"']?(?:[A-Z]:\\|\\\\)[^\n\"'|<>*?]{3,240}\.(?:docx?|xlsx?|pptx?|pdf|txt|csv|zip|msg)[\"' \t]*$"),
+    ("cmd_node_options", "high", "T1574", "persist", "makes every program of Node load a code that is in the address itself or in a loose file (NODE_OPTIONS)",
+     rf"\bNODE_OPTIONS\b[^\n]{{0,40}}?(?:=|,|\s)\s*[\"'`]?[^\n]{{0,200}}?--(?:import|require|loader|experimental-loader)[\s=]+[\"']?(?:data:|https?:|{_LOOSE}|/tmp/|/var/tmp/|/dev/shm/)"),
     ("cmd_driver", "medium", "T1543.003", "evade", "installs a kernel driver (a vulnerable one turns off security products)",
      r"\bsc(?:\.exe)?[\"']*\s+create\b[^\n]{0,200}\btype\s*=\s*[\"']?kernel|\bpnputil(?:\.exe)?\b[^\n]{0,20}[/-](?:add-driver|i\b)"),
 

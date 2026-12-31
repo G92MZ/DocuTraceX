@@ -20,12 +20,14 @@ Bounded: steps, time, loop iterations and inline nesting.
 from __future__ import annotations
 
 import ast
+import collections
 import hashlib
 import re
 import time
 from typing import Any, Callable
 
 from . import arith
+from . import py_objects as O
 from . import transforms as T
 from .sinks import Sinks
 from .value import Value
@@ -110,7 +112,11 @@ class _Return(Exception):
 
 
 class _Raise(Exception):
-    pass
+    """An error of the script. ``kind``: its type; ``value``: the object raised; ``raised``: the script did it, with ``raise``."""
+
+    def __init__(self, text: str = "", kind: str = "", value: Any = None, raised: bool = False) -> None:
+        super().__init__(text)
+        self.kind, self.value, self.raised = kind, value, raised
 
 
 class Limit(Exception):
@@ -118,8 +124,14 @@ class Limit(Exception):
 
 
 class Func:
-    def __init__(self, name: str, args: ast.arguments, body: Any, closure: dict, lam: bool = False) -> None:
-        self.name, self.args, self.body, self.closure, self.lam = name, args, body, closure, lam
+    """A function of the script: ``chain`` = the scopes it sees, ``owner`` = the class it is written in."""
+
+    def __init__(self, name: str, args: ast.arguments, body: Any, chain: list, lam: bool = False) -> None:
+        self.name, self.args, self.body, self.chain, self.lam = name, args, body, chain, lam
+        self.owner: Any = None
+        self.defaults: list = []
+        self.kw_defaults: list = []
+        self.gen = O.has_yield(body)
 
 
 class Builtin:
@@ -158,12 +170,13 @@ ENV_MACHINE = {"USERNAME": "the victim's user name", "COMPUTERNAME": "the victim
                "USERDOMAIN": "the victim's domain", "USER": "the victim's user name"}
 
 
-class Interp:
+class Interp(O.Objects):
     def __init__(self, sinks: Sinks, source: str) -> None:
         self.sinks = sinks
         self.source = source
         self.g: dict[str, Any] = {}
         self.scopes: list[dict[str, Any]] = [self.g]
+        self.frames: list[tuple[Any, Any]] = []        # (class, self) of the methods being walked
         self.steps = 0
         self.t0 = time.monotonic()
         self.depth = 0
@@ -204,7 +217,7 @@ class Interp:
             except (_Return, _Break, _Continue, Limit, SystemExit):
                 raise
             except RecursionError:
-                raise _Raise("recursion") from None
+                raise _Raise("recursion", "RecursionError") from None
             except _Raise:
                 if top:
                     self.errors.append(f"line {getattr(st, 'lineno', '?')}: raises")
@@ -214,7 +227,7 @@ class Interp:
                 self.errors.append(f"line {getattr(st, 'lineno', '?')}: {type(exc).__name__}: {exc}"[:300])
                 if top:
                     continue
-                raise _Raise(str(exc)) from exc
+                raise _Raise(str(exc), type(exc).__name__) from exc
 
     # -- names ------------------------------------------------------------------------------
     def get(self, name: str) -> Any:
@@ -240,7 +253,24 @@ class Interp:
             self.sinks.step(line, f"{name} =", self.to_value(v))
         if isinstance(v, (str, bytes, bytearray, list)) and len(v) >= 40:
             self.tracked[name] = v
-        self.scopes[-1][name] = v
+        self.where(name)[name] = v
+
+    def where(self, name: str, walrus: bool = False) -> dict[str, Any]:
+        """The scope a name is written in: ``global``, ``nonlocal``, or the one being walked."""
+        sc = self.scopes[-1]
+        if name in getattr(sc, "glob", ()):
+            return self.g
+        if name in getattr(sc, "nonl", ()):
+            return next((s for s in reversed(self.scopes[:-1]) if name in s), sc)
+        if walrus:                                       # := inside a comprehension writes outside of it
+            return next((s for s in reversed(self.scopes) if getattr(s, "kind", "") != "comp"), sc)
+        return sc
+
+    def function(self, name: str, args: ast.arguments, body: Any, lam: bool = False) -> Func:
+        f = Func(name, args, body, self.chain(), lam)
+        f.defaults = [self.eval(d) for d in args.defaults]
+        f.kw_defaults = [self.eval(d) if d is not None else None for d in args.kw_defaults]
+        return f
 
     # -- statements ---------------------------------------------------------------------------
     def stmt(self, st: ast.stmt) -> None:  # noqa: C901
@@ -253,6 +283,8 @@ class Interp:
             for t in st.targets:
                 self.assign(t, v, line)
         elif isinstance(st, ast.AnnAssign):
+            if isinstance(st.target, ast.Name) and getattr(self.scopes[-1], "kind", "") == "class":
+                self.scopes[-1].fields.append(st.target.id)
             if st.value is not None:
                 self.assign(st.target, self.eval(st.value), line)
         elif isinstance(st, ast.AugAssign):
@@ -260,9 +292,10 @@ class Interp:
             v = self.binop(st.op, cur, self.eval(st.value))
             self.assign(st.target, v, line, aug=st)
         elif isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            self.scopes[-1][st.name] = Func(st.name, st.args, st.body, dict(self.scopes[-1]) if len(self.scopes) > 1 else {})
+            f = self.function(st.name, st.args, st.body)
+            self.where(st.name)[st.name] = self.decorated(f, st.decorator_list, line) if st.decorator_list else f
         elif isinstance(st, ast.ClassDef):
-            self.scopes[-1][st.name] = Obj("class", name=st.name)
+            self.where(st.name)[st.name] = self.class_def(st)
         elif isinstance(st, ast.Return):
             raise _Return(self.eval(st.value) if st.value is not None else None)
         elif isinstance(st, ast.If):
@@ -277,7 +310,7 @@ class Interp:
                 self.block(st.body)
             else:
                 self.block(st.orelse)
-        elif isinstance(st, ast.For):
+        elif isinstance(st, (ast.For, ast.AsyncFor)):
             seq = self.eval(st.iter)
             n = 0
             for item in self.iterate(seq):
@@ -313,22 +346,25 @@ class Interp:
         elif isinstance(st, ast.Try) or type(st).__name__ == "TryStar":
             try:
                 self.block(st.body)
-            except _Raise:
-                if st.handlers:
-                    h = st.handlers[0]
-                    if h.name:
-                        self.scopes[-1][h.name] = Obj("exception")
-                    self.block(h.body)
+            except _Raise as e:
+                h = self.handler(st, e)
+                if h is None:
+                    raise
+                self.block(h.body)
             else:
                 self.block(st.orelse)
             finally:
                 self.block(st.finalbody)
         elif isinstance(st, (ast.With, ast.AsyncWith)):
-            for item in st.items:
-                v = self.eval(item.context_expr)
-                if item.optional_vars is not None:
-                    self.assign(item.optional_vars, v, line)
-            self.block(st.body)
+            leave = [self.enter(item, line) for item in st.items]
+            try:
+                self.block(st.body)
+            except _Raise as e:
+                if not any([x(e) for x in reversed(leave)]):
+                    raise
+            else:
+                for x in reversed(leave):
+                    x(None)
         elif isinstance(st, ast.Import):
             for a in st.names:
                 mod = Module(a.name)
@@ -344,11 +380,27 @@ class Interp:
         elif isinstance(st, ast.Continue):
             raise _Continue()
         elif isinstance(st, ast.Raise):
-            raise _Raise("raise")
-        elif isinstance(st, (ast.Pass, ast.Global, ast.Nonlocal, ast.Assert, ast.Delete)):
+            self.raise_(st)
+        elif isinstance(st, ast.Global):
+            if isinstance(self.scopes[-1], O.Scope):
+                self.scopes[-1].glob.update(st.names)
+        elif isinstance(st, ast.Nonlocal):
+            if isinstance(self.scopes[-1], O.Scope):
+                self.scopes[-1].nonl.update(st.names)
+        elif isinstance(st, (ast.Pass, ast.Assert, ast.Delete)):
             pass
         elif isinstance(st, ast.Match):
-            pass
+            self.match_stmt(st)
+
+    def raise_(self, st: ast.Raise) -> None:
+        v = self.eval(st.exc) if st.exc is not None else None
+        if isinstance(v, O.Cls):
+            v = self.make(v, [], {}, getattr(st, "lineno", None))
+        if isinstance(v, Builtin):                       # raise ValueError
+            raise _Raise("", v.name, None, True)
+        if isinstance(v, O.Inst):
+            raise _Raise(str(v), v.cls.name, v, True)
+        raise _Raise(str(getattr(v, "text", "raise")), str(getattr(v, "type", "")), v, bool(getattr(v, "type", "")))
 
     def assign(self, t: ast.expr, v: Any, line: int | None, aug: Any = None) -> None:
         if isinstance(t, ast.Name):
@@ -360,7 +412,9 @@ class Interp:
         elif isinstance(t, ast.Subscript):
             target = self.eval(t.value)
             idx = self.eval(t.slice)
-            if isinstance(target, (bytearray, list, dict)):
+            if isinstance(target, O.Inst):
+                target[idx] = v
+            elif isinstance(target, (bytearray, list, dict)):
                 if isinstance(target, bytearray):
                     target[idx] = v & 0xFF if isinstance(v, int) else v
                     if isinstance(target, RByteArray) and not target.inplace:
@@ -369,7 +423,9 @@ class Interp:
                     target[idx] = v
         elif isinstance(t, ast.Attribute):
             o = self.eval(t.value)
-            if isinstance(o, Obj):
+            if isinstance(o, (O.Inst, O.Cls)):
+                self.put_member(o, t.attr, v)
+            elif isinstance(o, Obj):
                 setattr(o, t.attr, v)
         elif isinstance(t, ast.Starred):
             self.assign(t.value, v, line)
@@ -477,7 +533,7 @@ class Interp:
         if isinstance(n, ast.Call):
             return self.call(n)
         if isinstance(n, ast.Lambda):
-            return Func("<lambda>", n.args, n.body, dict(self.scopes[-1]) if len(self.scopes) > 1 else {}, lam=True)
+            return self.function("<lambda>", n.args, n.body, lam=True)
         if isinstance(n, (ast.ListComp, ast.GeneratorExp, ast.SetComp)):
             out = self.comp(n.generators, lambda: self.eval(n.elt))
             if isinstance(n, ast.SetComp):
@@ -494,7 +550,7 @@ class Interp:
             return self.eval(n.value)
         if isinstance(n, ast.NamedExpr):
             v = self.eval(n.value)
-            self.assign(n.target, v, getattr(n, "lineno", None))
+            self.where(n.target.id, walrus=True)[n.target.id] = v
             return v
         if isinstance(n, ast.Await):
             return self.eval(n.value)
@@ -528,7 +584,7 @@ class Interp:
 
     def comp(self, gens: list, elt: Callable[[], Any]) -> list:
         out: list = []
-        self.scopes.append({})
+        self.scopes = [*self.scopes, O.Scope(kind="comp")]
         try:
             def rec_gen(i: int) -> None:
                 if i == len(gens):
@@ -542,7 +598,7 @@ class Interp:
                         rec_gen(i + 1)
             rec_gen(0)
         finally:
-            self.scopes.pop()
+            self.scopes = self.scopes[:-1]
         return out
 
     def truth(self, v: Any) -> bool | None:
@@ -558,6 +614,10 @@ class Interp:
             return []
         if isinstance(v, (Obj, Module, Func, Builtin)):
             return []
+        if isinstance(v, O.Inst):
+            return iter(v)
+        if hasattr(v, "__next__"):                       # one at a time: it may have no end
+            return v
         if isinstance(v, dict):
             return list(v)
         try:
@@ -612,6 +672,14 @@ class Interp:
                 from . import argv          # analysed as a stage: argv[1:] name the sample above it
                 return ["script.py"] + [argv.path_of(i) for i in range(len(argv.PARENTS.get()))]
             return Module(full)
+        if isinstance(o, (O.Inst, O.Cls, O.Super)):
+            return self.member(o, name)
+        if isinstance(o, (O.EnumInt, O.EnumStr)) and name in ("name", "value"):
+            return getattr(o, name)
+        if isinstance(o, tuple) and name in getattr(o, "_fields", ()):
+            return getattr(o, name)
+        if isinstance(o, Func) and name in ("__name__", "__qualname__"):
+            return o.name
         if isinstance(o, Builtin):
             f = getattr(o, name, None)
             return Builtin(f"{o.name}.{name}", f) if callable(f) else Unk(f"{o.name}.{name}")
@@ -619,7 +687,7 @@ class Interp:
             if hasattr(o, name):
                 return getattr(o, name)
             return Obj("method", owner=o, name=name)
-        if isinstance(o, (str, bytes, bytearray, list, dict, int, tuple, set)):
+        if isinstance(o, (str, bytes, bytearray, list, dict, int, tuple, set, collections.deque)) or hasattr(o, "__next__"):
             return Obj("pymethod", owner=o, name=name)
         if isinstance(o, CodeObj):
             return Obj("method", owner=o, name=name)
@@ -639,11 +707,25 @@ class Interp:
 
     def invoke(self, fn: Any, args: list, kw: dict, line: int | None, node: Any = None) -> Any:  # noqa: C901
         if isinstance(fn, Unk):
+            # parser.add_argument(…) of a library's object is an ordinary call; it is said when it is given something worked out
+            if isinstance(getattr(node, "func", None), ast.Attribute) and re.match(r"the result of |\w+ of ", fn.why) \
+                    and not any(rec(x) for x in (*args, *kw.values())):
+                return Unk(fn.why)
             self.sinks.unresolved_(self._span(line) or "call", fn.why,
                                    "the function called is computed from something not in the script", line)
             return Unk(f"the result of a call whose target depends on {fn.why}")
         if isinstance(fn, Func):
             return self.call_func(fn, args, kw)
+        if isinstance(fn, O.Bound):
+            return self.invoke(fn.fn, [fn.me, *args], kw, line, node)
+        if isinstance(fn, O.Cls):
+            return self.make(fn, args, kw, line)
+        if isinstance(fn, O.Inst):
+            return self.invoke(self.member(fn, "__call__"), args, kw, line, node)
+        if isinstance(fn, O.Static):
+            return self.invoke(fn.fn, args, kw, line, node)
+        if isinstance(fn, type) and hasattr(fn, "_fields"):
+            return fn(*args, **kw)
         if isinstance(fn, Builtin):
             return fn.fn(*args, **kw) if fn.name not in ("exec", "eval", "compile") else fn.fn(*args, _line=line, **kw)
         if isinstance(fn, Module):
@@ -652,8 +734,6 @@ class Interp:
             return self.py_method(fn.owner, fn.name, args, kw, line)
         if isinstance(fn, Obj) and fn.kind == "method":
             return self.obj_method(fn.owner, fn.name, args, kw, line)
-        if isinstance(fn, Obj) and fn.kind == "class":
-            return Obj("instance", cls=fn.name)
         return Unk(f"a call of {type(fn).__name__}")
 
     def call_func(self, f: Func, args: list, kw: dict) -> Any:
@@ -661,10 +741,11 @@ class Interp:
         if self.call_depth > MAX_CALL_DEPTH:
             self.call_depth -= 1
             raise _Raise("recursion")
-        scope: dict[str, Any] = dict(f.closure)
+        scope: dict[str, Any] = O.Scope()
+        kw = dict(kw)
         a = f.args
         names = [x.arg for x in a.posonlyargs + a.args]
-        defaults = [self.eval(d) for d in a.defaults]
+        defaults = f.defaults
         for i, nm in enumerate(names):
             if i < len(args):
                 scope[nm] = args[i]
@@ -675,12 +756,16 @@ class Interp:
                 scope[nm] = defaults[di] if 0 <= di < len(defaults) else None
         if a.vararg:
             scope[a.vararg.arg] = tuple(args[len(names):])
-        for x, d in zip(a.kwonlyargs, a.kw_defaults):
-            scope[x.arg] = kw.pop(x.arg, self.eval(d) if d is not None else None)
+        for x, d in zip(a.kwonlyargs, f.kw_defaults):
+            scope[x.arg] = kw.pop(x.arg, d)
         if a.kwarg:
             scope[a.kwarg.arg] = dict(kw)
         inputs = [(nm, scope[nm]) for nm in names if isinstance(scope.get(nm), (str, bytes, bytearray)) and len(scope[nm]) >= 8]
-        self.scopes.append(scope)
+        if f.gen:
+            self.call_depth -= 1
+            return self.generator(f, scope)
+        saved, self.scopes = self.scopes, [*f.chain, scope]
+        self.frames.append((f.owner, args[0] if args else None))
         try:
             if f.lam:
                 result = self.eval(f.body)
@@ -691,7 +776,8 @@ class Interp:
                 except _Return as r:
                     result = r.value
         finally:
-            self.scopes.pop()
+            self.scopes = saved
+            self.frames.pop()
             self.call_depth -= 1
         if isinstance(result, (str, bytes, bytearray)) and inputs and f.name != "<lambda>":
             main = max(inputs, key=lambda x: len(x[1]))
@@ -711,6 +797,9 @@ class Interp:
             if n in ("builtins.exec", "exec"):
                 return self._exec(u, "exec", line)
             return Unk(u.why)
+        got = self.library(name, args, kw, line)
+        if got is not O._NONE:
+            return got
         if n.startswith("base64."):
             if last in ("b64decode", "standard_b64decode", "decodebytes", "decodestring", "urlsafe_b64decode"):
                 return step(a0, "base64", RBytes(T.b64decode(a0, urlsafe=True if "urlsafe" in last else None)))
@@ -856,6 +945,8 @@ class Interp:
         if isinstance(o, CodeObj):
             return None
         k = getattr(o, "kind", "")
+        if k in ("thread", "executor", "future"):
+            return self.thread_method(o, name, args, kw, line)
         if k == "pycipher" and name in ("decrypt", "decrypt_and_verify"):
             data = args[0] if args else b""
             if isinstance(data, Unk) or isinstance(o.key, Unk):
@@ -1033,9 +1124,9 @@ class Interp:
             "iter": iter, "next": next, "hasattr": lambda o, n: True, "setattr": lambda *a: None, "id": id, "hash": hash,
             "format": format, "slice": slice, "frozenset": frozenset, "object": object, "callable": lambda x: True,
             "globals": lambda: self.g, "locals": lambda: self.scopes[-1], "vars": lambda *a: self.scopes[-1],
-            "input": lambda *a: Unk("what the user types"),
+            "complex": complex, "dir": lambda *a: [], "input": lambda *a: Unk("what the user types"),
         }
-        out: dict[str, Any] = {k: b(k, v) for k, v in bfn.items()}
+        out: dict[str, Any] = {k: b(k, v) for k, v in {**bfn, **self.more_builtins()}.items()}
         out["exec"] = b("exec", lambda code, *a, _line=None, **k: self._exec(code, "exec", _line))
         out["eval"] = b("eval", lambda code, *a, _line=None, **k: self._exec(code, "eval", _line, want=True))
         out["compile"] = b("compile", lambda code, *a, _line=None, **k: CodeObj(code if isinstance(code, str) else (T.as_text(bytes(code)) if isinstance(code, (bytes, bytearray)) else None), None, rec(code) + ("compile",)))

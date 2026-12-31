@@ -40,6 +40,7 @@ import urllib.parse
 from typing import Any, Callable
 
 from . import commands
+from . import runtimes
 from . import arith
 from . import js_modern as M
 from . import net_com
@@ -473,6 +474,7 @@ class Interp:  # noqa: PLR0904
         self.opened: list[tuple[str, tuple[str, ...]]] = []     # scripts it opens in the Script Editor of macOS
         self.elements: dict[str, str] = {}                      # id → text, of the page it is in
         self.by_id: dict[str, Host] = {}
+        self.env_host: Host | None = None
         self.selected: Any = None                               # what execCommand("copy") would copy
         self.builtins = self._builtins()
 
@@ -2464,6 +2466,8 @@ class Interp:  # noqa: PLR0904
         B["alert"] = B["confirm"] = B["prompt"] = nat("alert", lambda t, a, n: UNDEF)
         B["require"] = nat("require", lambda t, a, n: self.require(to_str(a0(a))))
         B["process"] = Host("process")
+        B["Bun"] = Host("Bun")
+        B["Deno"] = Host("Deno")
         B["Buffer"] = Host("Buffer")
         B["CryptoJS"] = Host("CryptoJS")
         B["pako"] = Host("pako")
@@ -2757,6 +2761,8 @@ class Interp:  # noqa: PLR0904
             return Host("zlib")
         if name == "vm":
             return Host("vm")
+        if name == "bun":
+            return self.builtins["Bun"]
         if name == "module":
             return self.builtins["Module"]
         if name == "crypto":
@@ -2792,6 +2798,8 @@ class Interp:  # noqa: PLR0904
             return Host("Dictionary", d={})
         if p == "vbscript.regexp":
             return Host("VBRegExp")
+        if p.startswith("winmgmts") and p.rsplit(":", 1)[-1] in ("win32_process", "win32_processstartup"):      # a class, by its path
+            return Host("WMIClass", name=p.rsplit(":", 1)[-1])
         if p.startswith("winmgmts") or p.startswith("wbemscripting"):
             return Host("WMI")
         if p.startswith("msscriptcontrol.scriptcontrol"):
@@ -3032,7 +3040,28 @@ class Interp:  # noqa: PLR0904
                         return rx if isinstance(rx, Unk) else a[0]
                     return bool(rx.search(to_str(a[0]) if a else ""))
                 return mth(test)
+            if kl == "execute":
+                def find(a: list, n: Any) -> Any:
+                    rx = compiled()
+                    if isinstance(rx, Unk) or (a and isinstance(a[0], Unk)):
+                        return rx if isinstance(rx, Unk) else a[0]
+                    src, out = a[0] if a else "", JSArr()
+                    for m in rx.finditer(to_str(src)):
+                        self.tick()
+                        out.append(Host("Match", value=tag(m.group(0), rec(src)), subs=JSArr([tag(g or "", rec(src)) for g in m.groups()]), at=m.start()))
+                        if not truthy(prop("global", False)) or len(out) >= MAX_LOOP:
+                            break
+                    return Host("Matches", items=out)
+                return mth(find)
             return mth(lambda a, n: UNDEF)
+        if kind == "Matches":
+            if kl in ("count", "length"):
+                return len(h.st["items"])
+            if kl == "item":
+                return mth(lambda a, n: h.st["items"][int(to_num(a[0]))] if a and 0 <= to_num(a[0]) < len(h.st["items"]) else UNDEF)
+            return UNDEF
+        if kind == "Match":
+            return {"value": h.st["value"], "firstindex": h.st["at"], "length": len(h.st["value"]), "submatches": h.st["subs"]}.get(kl, UNDEF)
         if kind == "Dictionary":
             if kl in ("add", "item"):
                 def add(a: list, n: Any) -> Any:
@@ -3153,7 +3182,9 @@ class Interp:  # noqa: PLR0904
             return mth(lambda a, n: Unk("the current date", quiet=True))
         if kind == "process":
             if k == "env":
-                return Host("env")
+                return self.process_env()
+            if k in ("execPath", "argv0"):
+                return "node"
             if k == "platform":
                 return "win32"
             if k == "argv":
@@ -3203,10 +3234,16 @@ class Interp:  # noqa: PLR0904
             if k in ("exec", "execSync", "spawn", "spawnSync", "execFile", "execFileSync", "fork"):
                 def run(a: list, n: Any) -> Any:
                     cmd = a[0] if a else ""
+                    env = next((x.get("env") for x in a[1:] if isinstance(x, dict) and isinstance(x.get("env"), dict)), None)
+                    if env is not None:
+                        runtimes.node_options(self.sinks, env.get("NODE_OPTIONS"), rec(env.get("NODE_OPTIONS")), self.line(n))
                     if len(a) > 1 and isinstance(a[1], list) and k.startswith(("spawn", "execFile")):
                         if isinstance(cmd, Unk):
                             return self.launch(cmd, f"child_process.{k}", n)
-                        cmd = " ".join([to_str(cmd)] + [to_str(x) for x in a[1]])
+                        words = [to_str(cmd)] + [to_str(x) for x in a[1]]
+                        if runtimes.argv(self.sinks, words, next((rec(x) for x in a[1] if rec(x)), ()), self.line(n)):
+                            return Unk("the output of a command")
+                        cmd = " ".join(words)
                     self.launch(cmd, f"child_process.{k}", n)
                     back = a[-1] if len(a) > 1 and isinstance(a[-1], (JSFunc, Native)) else None
                     if back is not None:                 # exec(command, (error, output) => …)
@@ -3373,6 +3410,8 @@ class Interp:  # noqa: PLR0904
             return mth(lambda a, n: Unk("a WMI call on the victim's machine"))
         if kind == "COM" and kl == "installproduct" and str(h.st.get("progid")).lower().startswith("windowsinstaller."):
             return mth(self.install_msi)
+        if kind in runtimes.KINDS:
+            return runtimes.host_get(self, h, k, mth)
         if kind in M.KINDS:
             return M.host_get(self, h, k, mth, node)
         if kind.startswith("Net"):
@@ -3423,7 +3462,15 @@ class Interp:  # noqa: PLR0904
             return
         if h.kind == "document" and kl == "cookie":
             return
+        if h.kind == "env" and k.upper() == "NODE_OPTIONS":
+            runtimes.node_options(self.sinks, v, rec(v), line)
         h.props[k] = v
+
+    def process_env(self) -> Host:
+        """``process.env``: the same one each time, with what the script writes in it."""
+        if self.env_host is None:
+            self.env_host = Host("env")
+        return self.env_host
 
     def doc_get(self, h: Host, k: str, mth: Callable[..., Any]) -> Any:
         if k in ("write", "writeln"):

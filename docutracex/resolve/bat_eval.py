@@ -25,6 +25,7 @@ import time
 from typing import Any
 
 from . import commands
+from . import runtimes
 from . import arith
 from . import transforms as T
 from .sinks import Sinks
@@ -366,9 +367,12 @@ class Interp:
             # a pipe: what the left side prints goes to the right side's input
             if i + 1 < len(parts) and parts[i + 1][1] == "|":
                 left_out = self.command(cmd, ln, args, capture=True)
-                right = parts[i + 1][0]
-                self.pipe(left_out, right, ln, args)
-                i += 2
+                i += 1
+                while i + 1 < len(parts) and parts[i + 1][1] == "|":            # type x | findstr y | more +1 | powershell -
+                    left_out = self._filter(parts[i][0], left_out if isinstance(left_out, str) else None, args)
+                    i += 1
+                self.pipe(left_out, parts[i][0], ln, args)
+                i += 1
                 continue
             r = self.command(cmd, ln, args)
             last_ok = r is not False
@@ -394,11 +398,119 @@ class Interp:
             return
         if data and w in ("powershell", "pwsh") and self._ps_given(r, ln, data):
             return
+        if data and w in _FILTERS:
+            cut, out_path, append, _in = self._redirects(r)
+            out = self._filter(cut, data, args)
+            if out_path and out:
+                self.store(self.expand(out_path, args, delayed=True), out, append, (), f"{w} (piped)")
+            return
         if data and w in ("cmd",):
             for ln2 in data.splitlines():
                 self.commands(self.expand(ln2, args), ln, args)
             return
         self.command(right, ln, args)
+
+    # -- what a command prints -----------------------------------------------------------------------
+    def _filter(self, cmd: str, data: str | None, args: list[str]) -> str | None:
+        """What ``findstr`` / ``find`` / ``more`` / ``sort`` print of what they are given (``data``: their input, or the file they name)."""
+        cmd = self.expand(_strip_carets(cmd.strip().lstrip("@")), args, delayed=True)
+        w = self._word(cmd)
+        if w not in _FILTERS:
+            return None
+        words = [x.replace('"', "") if x[:1] == "/" else x for x in re.findall(r'(?:"[^"]*"|[^\s"])+', cmd)[1:]]
+        options = [x for x in words if x[:1] == "/"]
+        others = [x.strip('"') for x in words if x[:1] != "/"]
+        flags = {c for x in options if x[1:2].lower() not in ("c", "g", "f", "d", "a") for c in x[1:].lower()}
+        if w == "more":
+            skip = next((int(x[1:]) for x in others if re.fullmatch(r"\+\d{1,7}", x)), 0)
+            data = data if data is not None else self.read(next((x for x in others if x[:1] != "+"), ""))
+            return None if data is None else "\n".join(data.replace("\r\n", "\n").split("\n")[skip:])
+        if w == "sort":
+            data = data if data is not None else self.read(others[0]) if others else None
+            return None if data is None else "\n".join(sorted(data.replace("\r\n", "\n").split("\n"), key=str.lower, reverse="r" in flags))
+        given = [x[3:] for x in options if x[:3].lower() == "/c:"]
+        if not given:
+            if not others:
+                return None
+            given = [others[0]] if w == "find" else others[0].split()
+            others = others[1:]
+        if data is None:
+            got = [t for f in others[:20] if (t := self.read(f)) is not None]
+            if not got:
+                return None
+            data = "\n".join(got)
+        if len(data) > 32 << 20 or len(given) > 200:
+            raise Limit("findstr")
+        plain = w == "find" or "l" in flags or (any(x[:3].lower() == "/c:" for x in options) and "r" not in flags) \
+            or ("r" not in flags and not any(re.search(r"[.*^$\[\]\\]", g) for g in given))
+        try:
+            fold = "i" in flags
+            words_ = [g.lower() if fold else g for g in given]
+            rx = [] if plain else [_Findstr(g, flags) for g in given]
+        except re.error:
+            return None
+        out = []
+        for n, line in enumerate(data.replace("\r\n", "\n").split("\n"), 1):
+            self.tick()
+            if plain:
+                here = line.lower() if fold else line
+                hit = any(here == g if "x" in flags or ("b" in flags and "e" in flags) else here.startswith(g) if "b" in flags else here.endswith(g) if "e" in flags else g in here for g in words_)
+            else:
+                self.steps += len(line) >> 6
+                hit = any(x.search(line) for x in rx)
+            if hit != ("v" in flags):
+                out.append(f"{n}:{line}" if "n" in flags else line)
+        return "\n".join(out)
+
+    def output_of(self, cmd: str, args: list[str]) -> str | None:
+        """What a command inside ``for /f ('…')`` prints, when it only reads what this script has: its own file, one it wrote, its variables."""
+        parts = _split_top(_strip_carets(cmd) if "^" in cmd else cmd)
+        data: str | None = None
+        for n, (one, sep) in enumerate(parts[:12]):
+            one = one.strip()
+            if n and sep != "|":
+                return None
+            w = self._word(one)
+            if w in _FILTERS:
+                data = self._filter(one, data, args)
+            elif w in ("type", "echo", "echo.") and not n:
+                got = self.command(one, 0, args, capture=True)
+                data = got if isinstance(got, str) else None
+            elif w == "set" and not n:                                          # set PRE: the variables that start so
+                name = one.split(None, 1)[1].strip().strip('"').lower() if " " in one else ""
+                data = "\n".join(f"{k}={v}" for k, v in sorted(self.env.items()) if k.startswith(name) and isinstance(v, str)) if "=" not in name else None
+            elif w == "cmd" and not n and (m := _CMD_C.search(one)):
+                data = self.output_of(m.group(1).strip().strip('"'), args)
+            else:
+                return None
+            if data is None:
+                return None
+        return data
+
+    def _ps_self(self, cmd: str, ln: int) -> bool:
+        """``powershell … ReadAllLines('%~f0') …``: PowerShell takes its code out of this same file. It is followed here, where the file is."""
+        code = commands.ps_inline(cmd) if SCRIPT_PATH.lower() in cmd.lower() else ""
+        if not code:
+            return False
+        from . import argv
+        from .ps_eval import Interp as PS
+        tok = argv.PARENTS.set((("script.bat", self.source), *argv.PARENTS.get()))
+        try:
+            it = PS(Sinks("powershell"), re.sub("(?i)" + re.escape(SCRIPT_PATH), lambda _m: argv.path_of(0), code))
+            it.run(it.source)
+        except RecursionError:
+            return False
+        finally:
+            argv.PARENTS.reset(tok)
+        found = [s for s in it.sinks.stages if s.depth == 0]
+        for s in found:
+            s.recipe = ("batch line", "PowerShell reads this same file (%~f0)", *s.recipe)
+            s.ext = s.ext or (".ps1" if s.kind == "exec" else "")
+            self.sinks._add(s)
+        for d in it.sinks.downloads:
+            if d not in self.sinks.downloads:
+                self.sinks.downloads.append(d)
+        return bool(found)
 
     def _ps_given(self, cmd: str, ln: int, stdin: str | None = None) -> bool:
         """``set x=<code>&& powershell iex $env:x``, ``echo <code>| powershell iex $input``, ``… | clip && powershell …``: the
@@ -507,6 +619,14 @@ class Interp:
             if kept is not None:
                 self.store(out_path, kept, append, (), "findstr /v")
             return True
+        elif w in ("find", "findstr", "sort") and (capture or out_path):
+            out = self._filter(cmd, self.read(in_path) if in_path else None, args)
+            if out is None:
+                return True
+            if out_path:
+                named = [a.strip('"') for a in self._args(rest) if a[:1] != "/"]
+                self.store(out_path, out, append, self._rec(named[-1]) if named else (), w)
+                return True
         elif w in ("setlocal", "endlocal", "title", "color", "cls", "chcp", "pause", "timeout", "ping", "mode",
                    "prompt", "verify", "rem", "pushd", "popd", "cd", "chdir", "md", "mkdir", "attrib", "taskkill",
                    "tasklist", "choice", "shift", "ver", "vol", "netsh", "sc", "schtasks", "net", "whoami", "ipconfig",
@@ -584,6 +704,8 @@ class Interp:
         else:
             if w in ("powershell", "pwsh") and self._ps_given(cmd, ln):
                 return True
+            if w in ("powershell", "pwsh"):
+                self._ps_self(cmd, ln)
             if not self._launch(cmd, ln):
                 self.run_file(cmd, w, ln, launch=False)
             return True
@@ -686,6 +808,8 @@ class Interp:
             if not any("cmd's limit" in e for e in self.errors):
                 self.errors.append(f"line {ln}: a value over {MAX_VAR} characters (cmd's limit) is not set")
             return
+        if name == "node_options":
+            runtimes.node_options(self.sinks, val, (), ln)
         if val:
             self.env[name] = val
         else:
@@ -825,7 +949,7 @@ class Interp:
         sw = (m.group(1) or "").lower()
         opts = (m.group(2) or "").strip('"')
         var = m.group(3)
-        src = m.group(4).strip()
+        src = self.expand(m.group(4).strip(), args, delayed=True)
         body = m.group(5).strip()
         if body.startswith("(") and body.endswith(")"):
             body = body[1:-1]
@@ -882,11 +1006,20 @@ class Interp:
         return [chr(ord(var) + i) for i in range(max(1, n))]
 
     def _for_f(self, src: str, opts: str, var: str) -> list | None:
-        if src.startswith("'") or src.startswith("`"):
+        back = "usebackq" in opts.lower()                   # `command`, 'text', "file"
+        if back and src.startswith("'"):
+            src = '"' + src.strip("'") + '"'
+            back = False
+        got = self.output_of(src[1:].rstrip()[:-1], []) if src[:1] in "'`" and len(src) > 2 else None
+        if got is not None:
+            src, text = "", got
+        elif src.startswith("'") or src.startswith("`"):
             # a command's output: only the machine knows it
             self.env_for_unknown = True
             return [[unk(f"the output of {src.strip(chr(39) + '`')[:80]}")] * 8]
-        if src.startswith('"'):
+        if got is not None:
+            pass
+        elif src.startswith('"') and not back:
             text = src.strip('"')
         else:
             data = self.read(src.strip('"'))
@@ -912,11 +1045,11 @@ class Interp:
                         want += list(range(int(a), int(b) + 1))
                     elif part == "*":
                         rest = True
-                    elif part:
-                        want.append(int(part))
+                    elif part.rstrip("*").isdigit():
+                        want.append(int(part.rstrip("*")))
                 vals = [toks[i - 1] if i - 1 < len(toks) else "" for i in want]
                 if rest or tm.group(1).endswith("*"):
-                    vals.append(" ".join(toks[max(want or [0]):]))
+                    vals.append(_after(line, delims, max(want or [0])))
                 out.append(vals)
             else:
                 out.append([toks[0] if toks else ""])
@@ -1143,6 +1276,83 @@ class Interp:
             sink = "writes" + (f" and runs ({f['run'][:80]})" if f.get("run") else "")
             v = Value("str", d, tuple(f["recipe"])) if isinstance(d, str) else Value("bytes", d, tuple(f["recipe"]))
             self.sinks.write(v, f["path"], sink, None)
+
+
+_FILTERS = {"findstr", "find", "more", "sort"}
+
+
+class _Findstr:
+    """A regular expression of findstr (only . * ^ $ [class] \\< \\> and \\x), matched in a time that grows with the line and never
+    with the ways of matching it: ``.*.*.*x`` over a long line would not end with an ordinary one."""
+
+    def __init__(self, p: str, flags: set[str]) -> None:
+        self.atoms: list[tuple[Any, bool]] = []                # (what a letter must be, repeated)
+        i = 0
+        self.start = "b" in flags or "x" in flags
+        self.end = "e" in flags or "x" in flags
+        fold = re.I if "i" in flags else 0
+        if p[:1] == "^":
+            self.start, i = True, 1
+        while i < len(p) and len(self.atoms) < 200:
+            c = p[i]
+            i += 1
+            if c == "$" and i == len(p):
+                self.end = True
+                break
+            if c == "\\" and i < len(p):
+                c, i = p[i], i + 1
+                if c in "<>":                                   # the edge of a word: not looked at
+                    continue
+                rx = re.escape(c)
+            elif c == "[" and (close := p.find("]", i + 1)) > 0:
+                rx = "[" + p[i:close].replace("\\", "\\\\").replace("[", "\\[") + "]"
+                i = close + 1
+            else:
+                rx = "." if c == "." else re.escape(c)
+            star = p[i:i + 1] == "*"
+            i += star
+            if not (star and self.atoms and self.atoms[-1][1] and self.atoms[-1][0].pattern == rx):
+                self.atoms.append((re.compile(rx, fold), star))
+        self.first = None if sum(s for _, s in self.atoms) > 1 else re.compile(
+            ("^" if self.start else "") + "".join(a.pattern + ("*" if s else "") for a, s in self.atoms) + ("$" if self.end else ""), fold)
+
+    def search(self, line: str) -> bool:
+        if self.first is not None:
+            return bool(self.first.search(line))
+        last = len(self.atoms)
+
+        def reach(k: int) -> int:                               # past the ones that may be absent
+            bits = 1 << k
+            while k < last and self.atoms[k][1]:
+                k += 1
+                bits |= 1 << k
+            return bits
+        ahead = [reach(k) for k in range(last + 1)]
+        now = ahead[0]
+        if now >> last & 1 and (not self.end or not line):
+            return True
+        for c in line[:8191]:                                   # findstr cuts a line there
+            after = 0
+            for k in range(last):
+                if now >> k & 1 and self.atoms[k][0].match(c):
+                    after |= ahead[k] if self.atoms[k][1] else ahead[k + 1]
+            now = after if self.start else after | ahead[0]
+            if now >> last & 1 and not self.end:
+                return True
+        return bool(now >> last & 1)
+
+
+def _after(line: str, delims: str, n: int) -> str:
+    """The rest of a line after its first ``n`` tokens, with its separators as they are (``tokens=1*``)."""
+    i = 0
+    for k in range(n + 1):
+        while i < len(line) and line[i] in delims:
+            i += 1
+        if k == n:
+            break
+        while i < len(line) and line[i] not in delims:
+            i += 1
+    return line[i:]
 
 
 # the batch pipes itself into PowerShell, which runs the lines from N on (a PowerShell script appended to the .bat)
