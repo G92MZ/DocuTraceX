@@ -25,6 +25,7 @@ import time
 from typing import Any
 
 from . import commands
+from . import runtimes
 from . import arith
 from . import transforms as T
 from .js_eval import rec, tag
@@ -41,7 +42,7 @@ MAX_OUT = 64 * 1024 * 1024
 
 _SHELLS = {"sh", "bash", "dash", "zsh", "ash", "ksh", "busybox"}
 _INTERP = {"python": ".py", "python2": ".py", "python3": ".py", "perl": ".pl", "php": ".php", "ruby": ".rb",
-           "node": ".js", "nodejs": ".js", "lua": ".lua", "pwsh": ".ps1", "powershell": ".ps1"}
+           "node": ".js", "nodejs": ".js", "bun": ".js", "deno": ".js", "lua": ".lua", "pwsh": ".ps1", "powershell": ".ps1"}
 
 
 def looks_like_shell(text: str) -> bool:
@@ -565,6 +566,8 @@ class Interp:
                 if "=" in w.text and not w.text.startswith("-"):
                     k, _, v = w.text.partition("=")
                     self.vars[k] = Unk(w.unk) if w.unk else (tag(v, w.recipe) if w.recipe else v)
+                    if k == "NODE_OPTIONS" and not w.unk:
+                        runtimes.node_options(self.sinks, v, w.recipe, self.line)
             return b""
         if name == "unset":
             for x in a:
@@ -647,8 +650,11 @@ class Interp:
             return Unk("the output of osascript")
         if name in _INTERP:
             ext = _INTERP[name]
+            if name in ("node", "nodejs", "bun", "deno") and not any(w.unk for w in args) and runtimes.argv(
+                    self.sinks, [name, *(w.text for w in args)], next((w.recipe for w in args if w.recipe), ()), self.line):
+                return Unk(f"the output of {name}")
             flag = {"python": "-c", "python2": "-c", "python3": "-c", "perl": "-e", "php": "-r", "ruby": "-e",
-                    "node": "-e", "nodejs": "-e", "lua": "-e", "pwsh": "-c", "powershell": "-c"}[name]
+                    "node": "-e", "nodejs": "-e", "bun": "-e", "deno": "eval", "lua": "-e", "pwsh": "-c", "powershell": "-c"}[name]
             if flag in a or (name == "perl" and "-E" in a):
                 i = a.index(flag) if flag in a else a.index("-E")
                 if i + 1 < len(a):

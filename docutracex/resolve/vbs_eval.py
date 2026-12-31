@@ -100,6 +100,38 @@ class Ref:
         self.proc = proc
 
 
+class VBClass:
+    """``Class … End Class``: its fields and, by name, what each member is (``call``, ``get``, ``let``)."""
+
+    def __init__(self, name: str, body: list, src: str) -> None:
+        self.name, self.src = name, src
+        self.fields = [s for s in body if s[0] in ("dim", "const", "redim")]
+        self.members: dict[str, dict[str, Proc]] = {}
+        self.default = ""
+        for s in body:
+            if s[0] == "proc":
+                _, _line, pname, params, code, is_func, kind, default = s
+                kind = {"get": "get", "let": "let", "set": "let"}.get(kind, "call")
+                self.members.setdefault(str(pname).lower(), {})[kind] = Proc(pname, params, code, is_func, src)
+                if default:
+                    self.default = str(pname).lower()
+
+    def get(self, low: str) -> Proc | None:
+        m = self.members.get(low, {})
+        return m.get("call") or m.get("get")
+
+
+class VBObj:
+    """An object of a class of the script."""
+
+    def __init__(self, cls: VBClass) -> None:
+        self.cls = cls
+        self.vars: dict[str, Any] = {}
+
+    def __repr__(self) -> str:
+        return f"[{self.cls.name}]"
+
+
 class _Exit(Exception):
     def __init__(self, kind: str) -> None:
         self.kind = kind
@@ -279,9 +311,11 @@ class Parser:
         w = tok.low
         if w in ("public", "private") and self.is_id("function", "sub", "const", "property", "default", k=1):
             self.next()
-            if self.is_id("default"):
+            default = self.is_id("default")
+            if default:
                 self.next()
-            return self.statement()
+            st = self.statement()
+            return (*st[:-1], True) if default and st and st[0] == "proc" else st
         if w in ("dim", "public", "private", "static"):
             self.next()
             return ("dim", line, self.dim_list())
@@ -549,8 +583,9 @@ class Parser:
         tok = self.next()
         line = tok.line
         kind = tok.low
+        what = ""
         if kind == "property":
-            self.next()                                   # Get / Let / Set
+            what = self.next().low                        # Get / Let / Set
         name = self.next().val
         params = []
         if self.eat_op("("):
@@ -584,7 +619,7 @@ class Parser:
         self.eat_id("end")
         self.next() if self.peek().kind == "id" else None
         del start
-        return ("proc", line, name, params, body, kind in ("function", "property"))
+        return ("proc", line, name, params, body, kind in ("function", "property"), what, False)
 
     # expressions: Imp < Eqv < Xor < Or < And < Not < comparison < & < + - < Mod < \\ < * / < unary - < ^
     def expr(self) -> Any:
@@ -798,13 +833,14 @@ def is_numeric(v: Any) -> bool:
 
 
 class Scope:
-    __slots__ = ("vars", "parent", "proc", "resume")
+    __slots__ = ("vars", "parent", "proc", "resume", "me")
 
     def __init__(self, parent: "Scope | None" = None, proc: Proc | None = None) -> None:
         self.vars: dict[str, Any] = {}
         self.parent = parent
         self.proc = proc
         self.resume = False
+        self.me: VBObj | None = None                      # the object whose method this is
 
 
 # --- the interpreter -------------------------------------------------------------------------------
@@ -815,6 +851,7 @@ class Interp:  # noqa: PLR0904
         self.top_source = source
         self.g = Scope()
         self.procs: dict[str, Proc] = {}
+        self.classes: dict[str, VBClass] = {}
         self.steps = 0
         self.t0 = time.monotonic()
         self.depth = 0
@@ -860,10 +897,10 @@ class Interp:  # noqa: PLR0904
     def hoist(self, stmts: list) -> None:
         for st in stmts:
             if st[0] == "proc":
-                _, _line, name, params, body, is_func = st
+                _, _line, name, params, body, is_func = st[:6]
                 self.procs[str(name).lower()] = Proc(name, params, body, is_func, self.source)
             elif st[0] == "class":
-                self.hoist([s for s in st[3] if s[0] == "proc"])
+                self.classes[str(st[2]).lower()] = VBClass(st[2], st[3], self.source)
 
     def text_of(self, line: int | None) -> str:
         lines = self.source.splitlines()
@@ -1312,6 +1349,8 @@ class Interp:  # noqa: PLR0904
     def find_scope(self, low: str, sc: Scope) -> Scope | None:
         if low in sc.vars:
             return sc
+        if sc.me is not None and low in sc.me.vars:
+            return sc.me                                  # type: ignore[return-value]  (a field of the object: it has ``vars`` too)
         if low in self.g.vars:
             return self.g
         return None
@@ -1373,6 +1412,11 @@ class Interp:  # noqa: PLR0904
                 if isinstance(owner, J.Host):
                     self.com_set_default(owner, idx, v)
                     return
+            if base[0] in ("member", "withmember"):                       # o.Prop(k) = v: a Property Let with an index
+                owner = self.eval(base[1], sc) if base[0] == "member" else (self.with_stack[-1] if self.with_stack else EMPTY)
+                if isinstance(owner, VBObj) and "let" in owner.cls.members.get(base[-1].lower(), {}):
+                    self.method(owner, owner.cls.members[base[-1].lower()]["let"], [*idx, v], line)
+                    return
             obj = self.eval(base, sc)
             if isinstance(obj, list):
                 self.set_index(obj, idx, v)
@@ -1412,7 +1456,13 @@ class Interp:  # noqa: PLR0904
             a = a[n]
 
     def put(self, obj: Any, name: str, v: Any, line: int | None) -> None:
-        if isinstance(obj, J.Host):
+        if isinstance(obj, VBObj):
+            let = obj.cls.members.get(name.lower(), {}).get("let")
+            if let is not None:
+                self.method(obj, let, [v], line)
+            else:
+                obj.vars[name.lower()] = v
+        elif isinstance(obj, J.Host):
             self.com.host_set(obj, name, v, line)
         elif isinstance(obj, dict):
             obj[name.lower()] = v
@@ -1446,8 +1496,14 @@ class Interp:  # noqa: PLR0904
             low = name.lower()
             # a variable: an array index or a COM object's default member
             s = self.find_scope(low, sc)
-            if s is not None and low not in self.procs:
+            if low == "me" and sc.me is not None:
+                return sc.me
+            if sc.me is not None and (s is None or s is self.g) and (own := sc.me.cls.get(low)) is not None:
+                return self.method(sc.me, own, self.eval_args(args, sc), line)
+            if s is not None and (low not in self.procs or s is sc.me):
                 v = s.vars[low]
+                if isinstance(v, VBObj) and args:
+                    return self.vb_default(v, self.eval_args(args, sc), line)
                 if isinstance(v, list) and args:
                     return self.index(v, self.eval_args(args, sc))
                 if isinstance(v, (bytes, bytearray)) and args:
@@ -1509,6 +1565,8 @@ class Interp:  # noqa: PLR0904
                 return base["__call__"](vals)
             if isinstance(base, J.Host):
                 return self.com_default(base, vals, line)
+            if isinstance(base, VBObj):
+                return self.vb_default(base, vals, line)
             return base
         if k == "paren":
             return self.eval(callee[1], sc)
@@ -1529,7 +1587,42 @@ class Interp:  # noqa: PLR0904
                 self.loaded.add(id(v))
                 self.sinks.load(Value("bytes", raw, rec(v)), f"{name} (Declare'd API)", line=line)
 
+    def new(self, name: str, line: int | None) -> Any:
+        """``New X``: a class of the script, or VBScript's own ``RegExp``."""
+        c = self.classes.get(name.lower())
+        if c is None:
+            return self.com.com("VBScript.RegExp", None) if name.lower() == "regexp" else {"__class__": name}
+        o = VBObj(c)
+        sc = Scope()
+        for f in c.fields:
+            self.stmt(f, sc)
+        o.vars = sc.vars
+        if "class_initialize" in c.members:
+            self.method(o, c.members["class_initialize"]["call"], [], line)
+        return o
+
+    def method(self, o: VBObj, p: Proc, vals: list, line: int | None) -> Any:
+        return self.call_proc(p, [("val", v) for v in vals], self.g, line, o)
+
+    def vb_default(self, o: VBObj, vals: list, line: int | None) -> Any:
+        p = o.cls.get(o.cls.default) if o.cls.default else None
+        if p is None:
+            raise VBError(f"Object doesn't support this property or method: '{o.cls.name}'")
+        return self.method(o, p, vals, line)
+
     def member_call(self, obj: Any, name: str, vals: list, line: int | None) -> Any:
+        if isinstance(obj, VBObj):
+            low = name.lower()
+            p = obj.cls.get(low)
+            if p is not None:
+                return self.method(obj, p, vals, line)
+            if low not in obj.vars:
+                raise VBError(f"Object doesn't support this property or method: '{name}'")
+            v = obj.vars[low]
+            if not vals:
+                return v
+            return self.index(v, vals) if isinstance(v, list) else self.vb_default(v, vals, line) if isinstance(v, VBObj) else \
+                self.com_default(v, vals, line) if isinstance(v, J.Host) else v
         if isinstance(obj, J.Host):
             m = self.com.host_get(obj, name, None)
             if isinstance(m, (J.Native, J.JSFunc)):
@@ -1557,6 +1650,10 @@ class Interp:  # noqa: PLR0904
             return h.st["d"].get(vb_str(vals[0]) if vals else "", EMPTY)
         if h.kind == "EnvBlock":
             return self.from_js(self.com.env(vb_str(vals[0]) if vals else ""))
+        if h.kind == "Matches" and vals:
+            return self.index(VArr(h.st["items"]), vals[:1])
+        if h.kind == "Match":
+            return h.st["value"]
         return EMPTY
 
     def to_js(self, v: Any) -> Any:
@@ -1591,10 +1688,11 @@ class Interp:  # noqa: PLR0904
             a = a[n]
         return a
 
-    def call_proc(self, p: Proc, args: list, sc: Scope, line: int | None) -> Any:
+    def call_proc(self, p: Proc, args: list, sc: Scope, line: int | None, me: VBObj | None = None) -> Any:
         if self.call_depth >= MAX_CALL_DEPTH:
             raise VBError("Out of stack space")
         new = Scope(None, p)
+        new.me = me
         byref: list[tuple[str, tuple]] = []
         for i, (pname, byval, default) in enumerate(p.params):
             low = pname.lower()
@@ -1631,7 +1729,7 @@ class Interp:  # noqa: PLR0904
             return e[1]
         if k == "str":
             return e[1]
-        if k == "const":
+        if k in ("const", "val"):
             return e[1]
         if k == "paren":
             return self.eval(e[1], sc)
@@ -1665,7 +1763,7 @@ class Interp:  # noqa: PLR0904
                 return not v
             return ~vb_int(v)
         if k == "new":
-            return {"__class__": e[1]}
+            return self.new(e[1], self._line_of(e))
         if k == "missing":
             return EMPTY
         raise VBError(f"{k} not followed")
@@ -1766,7 +1864,7 @@ class Interp:  # noqa: PLR0904
         if isinstance(v, J.Host):
             if v.kind == "Dictionary":
                 return list(v.st["d"].keys())
-            if v.kind in ("Enumerator",):
+            if v.kind in ("Enumerator", "Matches"):
                 return list(v.st.get("items", []))
             return []
         if isinstance(v, Unk):

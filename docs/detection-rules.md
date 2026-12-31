@@ -218,7 +218,7 @@ Languages run through their own deobfuscator first: JS cascade (multi-pass decod
 | `java_objectinput` | low | T1190 | — | reads serialised objects |
 | `java_reflection` | low | T1620 | — | reflection (Class.forName / setAccessible) |
 
-### Windows commands (72)
+### Windows commands (73)
 
 Looked for in every script language that can start a command, in the scripts of other languages and in the strings of programs.
 
@@ -247,6 +247,7 @@ Looked for in every script language that can start a command, in the scripts of 
 | `cmd_lsass_dump` | high | T1003.001 | credential theft | dumps the memory of LSASS (passwords and hashes) |
 | `cmd_messenger_api` | high | T1567.004 | exfiltration | talks to a Telegram bot or a Discord webhook |
 | `cmd_network_provider` | high | T1556.008 | credential theft | adds a network provider: it receives the passwords typed at sign-in |
+| `cmd_node_options` | high | T1574 | persistence | makes every program of Node load a code that is in the address itself or in a loose file (NODE_OPTIONS) |
 | `cmd_ntds` | high | T1003.003 | credential theft | takes the Active Directory database (ntds.dit) |
 | `cmd_ps_payload` | high | T1059.001 | execution | starts PowerShell with a hidden window, an encoded command or a download |
 | `cmd_ransom_note` | high | T1486 | damage | leaves a ransom note |

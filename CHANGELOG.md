@@ -1,3 +1,12 @@
+## 1.544.0 — 2026-12-31 (#678)
+
+**Python, VBScript and batch followed to the end, and Node, Bun and Deno**
+
+- **Python**: classes, generators, decorators, `match`, context managers, `dataclass`, `Enum`, `itertools` and threads are followed. A loader written that way was lost almost always.
+- **VBScript** follows its classes and what a `RegExp` finds. **Batch** follows `findstr`, `find` and pipes inside `for /f`, and a PowerShell that takes its code out of the same `.bat`.
+- **Node, Bun and Deno**: the code left in `NODE_OPTIONS`, the one given in the command line (`node -e`, `bun -e`, `deno eval`) and what `Bun` and `Deno` run or write go to **Nested**.
+- Fewer false alarms: ordinary calls to a library in Python are no longer listed as calls that could not be resolved.
+
 ## 1.543.0 — 2026-12-31 (#677)
 
 **ClickFix from its address, and more kinds of text to paste**
