@@ -193,7 +193,7 @@ def sweep(paths: Any, original: Path, tree: list[dict[str, Any]],
     out_dir = paths.extracted_dir / DIRNAME
     found: dict[str, dict[str, Any]] = {}
 
-    def add(label: str, where: str, how: str, payload: bytes, kind: str, severity: str) -> None:
+    def add(label: str, where: str, how: str, payload: bytes, kind: str, severity: str, said: tuple[str, str] | None = None) -> None:
         sha = hashlib.sha256(payload).hexdigest()
         if sha in allsh or sha in found:
             return
@@ -210,6 +210,8 @@ def sweep(paths: Any, original: Path, tree: list[dict[str, Any]],
                                    "detail": f"{kind.upper()} stored as it is in {where} ({len(payload)} bytes)"
                                              + (" — normal for a signed installer / bootstrapper" if severity == "info" else ""),
                                    "evidence": how, "attack": "T1027.009"} if stored else
+                                  {"tool": "donut", "rule": said[0], "severity": severity, "detail": f"{said[1]} ({len(payload)} bytes)",
+                                   "evidence": how, "attack": "T1620"} if said else
                                   {"tool": "stego", "rule": "stego:payload", "severity": severity,
                                    "detail": f"{kind.upper()} hidden in {where} ({len(payload)} bytes)",
                                    "evidence": how, "attack": "T1027.003"})}
@@ -322,6 +324,39 @@ def sweep(paths: Any, original: Path, tree: list[dict[str, Any]],
                         f"code ({keys_shown})", clear["data"], "dll" if _is_dll(clear["data"]) else "exe", "high")
         except Exception as exc:  # noqa: BLE001  (a damaged PE)
             log.debug("hidden: sealed %s: %s", name, exc)
+    # 6. Donut (any program made into code that loads itself), on its own or under a key that goes right before it
+    from .resolve import donut, keybeside
+
+    def donuts(raw: bytes, label: str, where: str, steps: str = "") -> bool:
+        got = donut.find(raw)
+        for n, box in enumerate(got, 1):
+            how = (f"{steps}; " if steps else "") + f"Donut at {box['offset']:#x} (Chaskey, its key is inside)"
+            against = f"; it turns off {', '.join(box['against'])}" if box["against"] else ""
+            started = "".join(f", {k} {box[k]}" for k in ("class", "method", "arguments") if box.get(k))
+            if box.get("data"):
+                kind = box["ext"] if box["data"][:2] != b"MZ" else "dll" if _is_dll(box["data"]) else "exe"
+                add(f"{label}.donut{n}", where, how + (f", {box['packed']}" if box["packed"] else ""), box["data"], kind, "high",
+                    ("donut:payload", f"Donut in {where}: code that loads a {box['kind']} in memory, without a file{started}{against}"))
+            if box["url"] or started:
+                add(f"{label}.donut{n}.settings", where, how, donut.settings(box).encode(), "txt", "high",
+                    ("donut:settings", f"Settings of a Donut in {where}" + (f": it downloads what it runs from {box['url']}" if box["url"] else started)
+                     + against))
+        return bool(got)
+
+    def raw_of(p: Path) -> bytes:
+        try:
+            return p.read_bytes() if 0x400 <= p.stat().st_size <= MAX_SIZE else b""
+        except OSError:
+            return b""
+    for p in [original, *files]:
+        raw = raw_of(p)
+        if raw:
+            donuts(raw, p.stem, f"the file {p.name}")
+    for name, data in pes:
+        for n, box in enumerate(keybeside.find(data), 1):
+            where, how = f"the data of {name}, at {box['offset']:#x}", f"{box['how']} ({box['key']})"
+            if not donuts(box["data"], Path(name).stem, where, how) and (got := stego.identify(box["data"])):
+                add(f"{Path(name).stem}.aes{n}", where, how, box["data"][:got[1]], got[0], "high")
     return list(found.values())
 
 

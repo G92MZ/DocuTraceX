@@ -111,5 +111,13 @@ analysed.
 Resources (`RT_RCDATA`, bitmaps, icons) are extracted; files hidden in them — Base64, XOR,
 in the pixels of an image — become nested children. So do the programs a native loader seals next to their key:
 under a repeating XOR key that their own zero padding gives away, as arrays of numbers, one half byte per byte
-(ChaCha20-Poly1305 with an Argon2id key), as a false certificate, or with their sections encrypted. .NET and Go binaries get their own tabs:
+(ChaCha20-Poly1305 with an Argon2id key), as a false certificate, with their sections encrypted, or under AES-CBC with the key
+right before the data.
+
+**Donut** (the tool that turns any program into code that loads itself in memory) is opened wherever it is: in a file of its
+own, inside a program or a script that starts it, or under one of the keys above. The program it carries becomes a nested
+child, and its settings a text: the class, method and arguments it is started with, the address when it downloads it, and
+whether it turns off AMSI, WLDP or ETW. Nothing is run: its key goes inside it.
+
+.NET and Go binaries get their own tabs:
 see [.NET](dotnet.md) and [Go](go.md).

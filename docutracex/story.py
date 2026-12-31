@@ -39,14 +39,14 @@ _CLAUSES: tuple[tuple[re.Pattern[str], str], ...] = tuple((re.compile(rx), text)
     (r"html_smuggling", "builds a file inside the browser and saves it"),
     (r"html_credential_form|html_exfil\w*|html_typed\w*|html_victim\w*|html_identity\w*", "shows a page that takes what the reader types"),
     (r"html_payment_form", "asks for the card or a payment"),
-    (r"embedded_(?:pe|program|ole)\w*|payload_malicious\w*|stego:payload|lnk_appended\w*|package_object", "carries another program or file inside"),
+    (r"embedded_(?:pe|program|ole)\w*|payload_malicious\w*|stego:payload|donut:\w+|lnk_appended\w*|package_object", "carries another program or file inside"),
 ))
 # What a program does, by rule, told in this order. It is what it carries or is able to do: nobody has run it.
 _PROGRAM: tuple[tuple[re.Pattern[str], str], ...] = tuple((re.compile(rx), text) for rx, text in (
     (r"pe_signature_lost", "was changed after being signed"),
     (r"pe_unpacked", "was packed (it was opened here)"),
     (r"pe_packed|pe_protector|pe_code_virtualised|pe_code_obfuscated|pe_packer_section|lief_elf_packed|dotnet:(?:obfuscator|reactor|babel|confuser_constants)|go:(?:garble|random_names)|pe_nonsense_text|pe_bloated", "hides its code"),
-    (r"dotnet:(?:resource_\w+|bitmap_payload|packed_payload)|pe_embedded_pe|pe_encrypted_resource|lief_overlay_encrypted|stego:payload|pyinstaller_bundled_files|embedded_(?:pe|program)\w*", "carries another program or data hidden inside"),
+    (r"dotnet:(?:resource_\w+|bitmap_payload|packed_payload)|pe_embedded_pe|pe_encrypted_resource|lief_overlay_encrypted|stego:payload|donut:\w+|pyinstaller_bundled_files|embedded_(?:pe|program)\w*", "carries another program or data hidden inside"),
     (r"pyinstaller_\w+", "is a Python script turned into a program"), (r"ahk_script", "is an AutoHotkey script turned into a program"),
     (r"(?:msi_)?dll_sideloading|lief_forwarded_exports", "makes a legitimate program load its own library"),
     (r"msi_decoy_installer", "installs a real program so that the user sees what they expect"), (r"msi_runs_from_user_folder", "starts programs from the temporary folder"), (r"msi_embedded_interpreter", "brings an interpreter to run its own script"),
