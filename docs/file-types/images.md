@@ -1,17 +1,26 @@
-# Images
+# Images, sounds and videos
 
-Every image that reaches a case — the file itself, an attachment, an archive entry, a resource,
-Office or PDF media — is checked for a **hidden file**:
+Every image, sound (WAV, MP3…) or video (MP4, AVI…) that reaches a case — the file itself, an
+attachment, an archive entry, a resource, Office or PDF media — is checked for a **hidden file or
+script**:
 
-- data **appended after the end** of the image (after PNG's `IEND`, JPEG's `FFD9`, a GIF
-  trailer or a BMP's declared size), as it is or XOR-ed;
-- data **in the pixels**: bytes read by rows or columns in every channel order, and the low
-  bits (LSB) — as they are, after a length, Base64, compressed, XOR-ed, or encrypted with the
-  keys of the .NET assembly that carries the image, and with the key **recovered** from the
-  structure of the file when it is not anywhere.
+- **after the end** (after PNG's `IEND`, JPEG's `FFD9`, a GIF trailer, the declared size of a BMP,
+  WEBP, ICO or WAV, the last box of an MP4), as it is or XOR-ed;
+- **in what a viewer skips**: the text chunks of a PNG, the comment and the EXIF of a JPEG, the
+  comments of a GIF, private blocks, the `free` / `uuid` boxes of an MP4, the ID3 tag of an MP3;
+- **between two marks**, anywhere in the file: Base64 or hexadecimal, also backwards or with a
+  symbol in place of a letter;
+- **in the pixels**: bytes read by rows or columns in every channel order or in one channel alone,
+  and the low bits (LSB) — as they are, after a length, Base64, compressed, XOR-ed, or encrypted
+  with the keys of the .NET assembly or the script that goes with the image, and with the key
+  **recovered** from the structure of the file when it is not anywhere. Each size of an icon is
+  read, and the lowest bit of the samples of a WAV;
+- **as a script** among the data, which a tolerant program finds and runs (`mshta` with an `.mp4`,
+  PHP in a `.jpg`).
 
-Only a well-formed file is kept (PE, ELF, ZIP, PDF, script…), cut to its real size, and it is
-analysed as a nested child.
+Only a well-formed file (PE, ELF, ZIP, PDF…) or a script that does something is kept, cut to its
+real size, and it is analysed as a nested child. The frames of a video are not decoded: data drawn
+in them is not read.
 
 ![A PE appended to a logo, XOR-ed](../assets/shots/images/appended.webp){ .shot }
 

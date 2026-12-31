@@ -33,6 +33,12 @@ email — gets an **HTML** tab: what the victim would see, and where what they t
       (`applescript:`) gives its script too, and a page that sends to a real Microsoft sign-in and
       asks for the address it ends in is **ConsentFix**. The line of a normal installer
       (`curl … | sh`) is at most a medium finding by itself.
+    - **What it keeps in its own elements**: the scripts are followed with the page at hand, so an
+      address or a file written in a hidden element, an attribute, a template or as ordinary words
+      comes out, also when several scripts put it together. The page of an `<iframe srcdoc>` or of a
+      `data:` address goes to **Nested** and is analysed on its own.
+    - **An SVG that behaves as a page** — its script goes to another address, or it has a form or a
+      page inside (`foreignObject`) — is a finding: a drawing has no need to.
     - **Findings**: the email engine's HTML phishing rules (credential and payment forms, forms
       that post elsewhere or by email, exfiltration to chat bots and webhooks, smuggling,
       obfuscation, URI schemes…) on any page, plus: the victim's address prefilled, typed data

@@ -1,3 +1,12 @@
+## 1.545.0 — 2026-12-31 (#679)
+
+**Files hidden in pictures, sounds and videos, and SVG and HTML pages that keep the trick in their own elements**
+
+- Pictures, WAV, MP4 and MP3 files are searched for what a viewer skips: after the end, in the texts, comments and EXIF, in the extra blocks, and in Base64 or hexadecimal between two marks (also backwards or with a symbol in place of a letter). A script hidden there comes out too.
+- The pixels are also read one channel at a time, icons at each size, and the low bits of a WAV. The key can come from the script next to the picture.
+- A page or an SVG that keeps its address or its file in its own text and attributes is followed: elements, templates, `data:` addresses, an iframe with its page inside, and several scripts that work together.
+- New finding for an SVG that behaves as a web page (goes to another address, or has a form or a page inside).
+
 ## 1.544.0 — 2026-12-31 (#678)
 
 **Python, VBScript and batch followed to the end, and Node, Bun and Deno**

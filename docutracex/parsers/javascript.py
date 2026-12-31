@@ -18,6 +18,7 @@ layers and records what the script would do. Nothing touches the host.
 from __future__ import annotations
 
 import base64
+import functools
 import hashlib
 import math
 import re
@@ -162,7 +163,7 @@ def _from_file(path: Path, rel: str, force_script: bool = False,
         return []
     if ext in (".mht", ".mhtml"):
         html = decode_mht(raw)
-        items = [{"kind": "mht", "code": code, "origin": rel, "location": f"file:{rel}"}
+        items = [{"kind": "mht", "code": code, "origin": rel, "location": f"file:{rel}", "markup": html}
                  for code in scripts_from_html(html)]
         return items
     text = text_override if text_override is not None else raw.decode("utf-8", "replace")
@@ -190,7 +191,7 @@ def _from_file(path: Path, rel: str, force_script: bool = False,
                 items.append({"kind": "wsf-jscript", "code": re.sub(r"^\s*<!\[CDATA\[|\]\]>\s*$", "", code.strip())})
     else:
         for code in scripts_from_html(text, ext == ".svg"):
-            items.append({"kind": "hta" if ext == ".hta" else ("svg" if ext == ".svg" else "html"), "code": code})
+            items.append({"kind": "hta" if ext == ".hta" else ("svg" if ext == ".svg" else "html"), "code": code, "markup": text})
     for it in items:
         it["origin"] = rel
         it["location"] = f"file:{rel}"
@@ -260,7 +261,8 @@ def collect(original: Path, extracted_dir: Path, modules: dict[str, Any],
                               "location": f"pdf:obj#{j.get('object')}"})
     email = modules.get("email") or {}
     for i, code in enumerate(scripts_from_html(email.get("html_source_sample") or "")):
-        items.append({"kind": "html", "code": code, "origin": "email HTML body", "location": f"body:script#{i + 1}"})
+        items.append({"kind": "html", "code": code, "origin": "email HTML body", "location": f"body:script#{i + 1}",
+                      "markup": email.get("html_source_sample") or ""})
     olevba = ((modules.get("oletools") or {}).get("tools") or {}).get("olevba") or {}
     for code in _vba_jscript(olevba.get("modules") or []):
         items.append({"kind": "vba-jscript", "code": code, "origin": "JScript inside VBA (ScriptControl)",
@@ -434,6 +436,7 @@ def _sandbox_findings(sb: dict[str, Any], loc: str, out: list[dict[str, Any]]) -
 
 # What makes a script worth evaluating: something that runs, decodes, writes or downloads (a page's
 # own UI code and libraries are left to the rest of the analysis).
+_MAX_TOGETHER = 1024 * 1024
 _RESOLVE_WORTH = re.compile(
     r"\beval\b|\bFunction\s*\(|ActiveXObject|WScript|\batob\b|fromCharCode|unescape|document\.write|"
     r"CryptoJS|pako\.|require\s*\(|XMLHttpRequest|\bfetch\s*\(|setTimeout\s*\(\s*['\"`]|\\x[0-9a-f]{2}|"
@@ -463,15 +466,43 @@ def _sandbox_seen(sb: dict[str, Any]) -> dict[str, Any] | None:
     return {"tool": "V8 (STPyV8)", "events": ev[:60]}
 
 
-def _resolve(code: str, loc: str, alt: str | None) -> dict[str, Any] | None:
+@functools.lru_cache(maxsize=8)
+def _page_of(markup: str) -> Any:
+    from ..resolve import page_tree
+    return page_tree.Page(markup)
+
+
+def _resolve(code: str, loc: str, alt: str | None, markup: str = "") -> dict[str, Any] | None:
     from ..resolve import js_eval, report
     from . import js_deobf
     if not code or not (_RESOLVE_WORTH.search(code[:2_000_000])
                         or {"jsfuck", "aaencode", "jjencode"} & set(js_deobf.detect_schemes(code))):   # only symbols: no name to find
         return None
-    return report.run(js_eval.resolve, code, loc, "js", alt)
+    if not markup:
+        return report.run(js_eval.resolve, code, loc, "js", alt)
+    page = _page_of(markup)
+    return report.run(lambda c, at: js_eval.resolve(c, at, page=page), code, loc, "js", alt)
 
 
+
+
+def _together(items: list[tuple[int, dict[str, Any]]], res: dict[str, Any]) -> None:
+    """The scripts of a page share what they define: when none of them gives anything on its own, they are followed as one."""
+    pages: dict[str, list[dict[str, Any]]] = {}
+    for _i, it in items:
+        if it.get("markup"):
+            pages.setdefault(it["location"].split(":script#")[0], []).append(it)
+    for loc, blocks in list(pages.items())[:10]:
+        mine = [s for s in res["scripts"] if s["location"].split(":script#")[0] == loc]
+        if not 2 <= len(blocks) <= 40 or sum(len(b["code"]) for b in blocks) > _MAX_TOGETHER or not mine \
+                or any((s.get("resolution") or {}).get("downloads") or s.get("decoded_stages") for s in mine):
+            continue
+        got = _resolve("\n;\n".join(b["code"] for b in blocks), loc, None, blocks[0]["markup"])
+        if got and (got["stages"] or got["summary"].get("downloads")):
+            mine[-1]["decoded_stages"] = got["stages"]
+            mine[-1]["resolution"] = got["summary"]
+            mine[-1]["note"] = ((mine[-1].get("note") or "") + (" · " if mine[-1].get("note") else "") + f"followed together with the {len(blocks)} scripts of its page")
+            res["findings"].extend(got["findings"])
 
 
 def _compare_wsh(boxjs_events: list[dict[str, Any]], sandbox_log: list[dict[str, Any]]) -> dict[str, list[str]]:
@@ -519,7 +550,7 @@ def analyze(original: Path, extracted_dir: Path, modules: dict[str, Any],
 
         # static resolution: the script's values and operations followed (never run) to what it
         # runs, writes, loads or downloads — the hidden stages go to Nested with their recipe
-        resolved = _resolve(full, loc, deob_full if changed else None)
+        resolved = _resolve(full, loc, deob_full if changed else None, it.get("markup") or "")
         hits = static_hits(code)
         mets = metrics(orig_code)          # how obfuscated the ORIGINAL was
         mets_deob = metrics(code) if changed else None
@@ -661,6 +692,7 @@ def analyze(original: Path, extracted_dir: Path, modules: dict[str, Any],
     for i in sorted(results):
         res["scripts"].extend(results[i][0])
         res["findings"].extend(results[i][1])
+    _together(items, res)
     res["counts"] = {"findings": len(res["findings"]), "scripts": len(res["scripts"])}
     if res["findings"]:
         res["status"] = "ok_with_findings"

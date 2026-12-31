@@ -696,7 +696,7 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | `vscode_starts_alone` | info | T1176.002 | It starts by itself every time VS Code opens (…) |
 | `pypi_setup_code` | varies | T1059.006 | … runs by itself when the package is installed and …, from its own … step |
 
-### E-mail and the HTML it brings (52)
+### E-mail and the HTML it brings (53)
 
 | Rule | Severity | ATT&CK | What it says |
 |---|---|---|---|
@@ -718,6 +718,7 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | `html_smuggling` | high / medium | — | HTML smuggling: script builds a file in the browser and triggers its download / a script builds a file in the browser and offers it (web applications export this way) |
 | `not_ole` | high | — | Not a valid OLE/.msg container |
 | `oauth_consent_link` | high / medium | — | asks for access to the account for an application of … (…) |
+| `svg_acts_as_page` | high | — | a picture (SVG) that …: a drawing has no need to |
 | `date_header_mismatch` | medium | — | Date header is more than a day away from the first Received hop |
 | `display_name_spoof` | medium | — | From display-name shows … but address is … |
 | `dkim_length_limit` | medium | — | DKIM l= tag: only the first … body bytes are signed (content can be appended) |

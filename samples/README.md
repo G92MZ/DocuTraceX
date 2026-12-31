@@ -584,6 +584,11 @@ RAR, gzip, PDF, OLE, shebang / PowerShell script), cut to its real size.
 | --- | --- |
 | `archives/sample_stego_invoice.zip` | `factura_scan.png` (noise-like picture) hides an inert ELF in the low bit of R, G, B (*LSB1 RGB, MSB first*): **Nested** → the PNG has the child `factura_scan.pixels.elf` and the finding *ELF hidden in the pixels of the image* (high, T1027.003); the ELF's string `cdn-update.example.net` reaches the IOCs. `leeme.txt` is plain. |
 | `images/sample_logo_appended.png` | a real 48×24 logo with an inert PE **appended after `IEND`**, XOR-ed with `0x5c`: child `…hidden.exe` (*appended after the image end (offset …): XOR 0x5c*). Same check after a JPEG `FFD9`, a GIF trailer or a BMP's declared size. |
+| `images/sample_photo_marks.jpg` | An ordinary photo with an inert program after it, in Base64 **between two marks**, written **backwards** and with `#` for each `A`. Expected: child `….hidden.exe`, **stego:payload** (high). |
+| `images/sample_photo_note.png` | A photo whose compressed "Comment" text (`zTXt`) is a PowerShell line (inert). Expected: child `….hidden.ps1` and the address `https://factura-sync.example.net/estado.txt`. |
+| `images/sample_photo_channel.png` | An inert program in the **blue** bytes of the pixels, after its length; red and green are noise. Expected: child `….hidden.exe` (*blue channel: length LE*). |
+| `images/sample_meeting.mp4` | A video (without frames) with an **HTA among its data**, as `mshta` would find it. Expected: child `….hidden.hta`, its command and its address. |
+| `archives/sample_photo_key.zip` | A script and a picture: the pixels hold an inert program under a 24-letter key that **only the script has**. Expected: child `….hidden.exe`, with the key in its origin. |
 | `windows-pe/sample_rcdata_loader.exe` | native PE (no .NET): `RT_RCDATA/CFG` holds a **Base64**-encoded inert PE and `RT_RCDATA/LOGO` is a BMP with an inert ELF in its pixels → two children, `…RT_RCDATA_CFG.exe` and `…RT_RCDATA_LOGO.elf`, finding *hidden in the resource …* (`RT_BITMAP` is rebuilt as a BMP file first). |
 
 The sweep also looks at **every image the case extracted** even when it is not a
@@ -637,6 +642,9 @@ Needs Chromium (provisioned for the network checks).
 | `html/sample_phish_loader.html` | The same page as `document.write(atob("…"))` in an empty page: *loader page*, **recovered layer 1 (base64 literal)**, and the preview / QR / victim of the recovered page. |
 | `html/sample_qr_drawn.svg` | A QR made of `<rect>` elements (no image): read from the preview (`/qr/svg`). |
 | `html/sample_svg_script.svg` | An SVG "invoice" whose script, in a **CDATA** section, takes the reader to another page, its address under a XOR (inert). Expected: **javascript_resolved_download** (high) with `https://facturas-portal.example.net/acceso?id=2026-0205`. |
+| `html/sample_svg_voicemail.svg` | An SVG "voice message" that keeps its address as **ordinary words in an attribute**; the script turns them into it. Expected: **svg_acts_as_page** (high) and `https://facturas-portal.example.net/voz?id=2026-0205`. |
+| `html/sample_svg_frame.svg` | An SVG with a page in Base64 inside (`foreignObject` + `iframe`), whose script goes to the same address. Expected: **svg_acts_as_page** and the inner page in **Nested**. |
+| `html/sample_smuggling_dom.html` | HTML smuggling with the file in pieces in **hidden elements**, put together by two scripts. Expected: the ZIP and its `factura_2026_0187.txt` in **Nested**. |
 
 ## .NET assemblies (Components → .NET)
 
