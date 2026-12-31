@@ -566,16 +566,32 @@ _FORMBOOK = bytes.fromhex("4d5a4552e8000000005883e8098bc883c03c8b0003c183c028030
 
 
 def formbook(data: bytes) -> dict[str, Any] | None:
-    """The program itself, out of its loaders: recognised by its shape. Its servers are only decrypted while it runs."""
+    """The program itself, out of its loaders: recognised by its shape. Its servers are under several layers that only its own
+    code takes off: that code is run on an emulated CPU if the owner allows it (Settings → Decryption by emulation)."""
     if not data.startswith(_FORMBOOK) or len(data) < 0x400:
         return None
     pe = struct.unpack_from("<I", data, 0x3C)[0]
     if data[pe:pe + 4] != b"PE\0\0" or struct.unpack_from("<H", data, pe + 6)[0] != 1:
         return None
+    from ..emulation import formbook as emulated
+    got = emulated.servers(data)
+    shape = "a DOS header that is code and jumps to the entry point, one encrypted section, no imports"
+    if got["server"]:
+        host = re.split(r"[/:]", got["server"])[0]
+        n = len(got["decoys"])
+        return {"family": "Formbook / XLoader", "kind": "stealer", "confidence": "high",
+                "method": "its own decryption routines, on an emulated CPU (no Windows, no files, no network)",
+                "summary": {"C2": [got["server"]], **({"Decoys": f"{n} more names in a list of its own: it also contacts some of them, to hide the real one"} if n else {}),
+                            "Recognised by": shape},
+                "c2": [host], "fields": {"server": got["server"], "decoys": ", ".join(got["decoys"])}}
+    left = got["why"] or {"program": "its functions are not where they are expected: another version",
+                          "functions": f"{got['functions'][0]} of its {got['functions'][1]} encrypted functions opened, not the ones that hold them",
+                          "texts": "the list was found, not its keys"}.get(got["stage"], "this version decrypts itself in another way")
     return {"family": "Formbook / XLoader", "kind": "indicators", "method": "the shape of the program: one section, no imports, code in its DOS header",
             "confidence": "high", "summary": {
-                "Recognised by": "a DOS header that is code and jumps to the entry point, one encrypted section, no imports",
-                "Servers": "not in clear: it decrypts them while it runs, the real one among dozens of decoys"},
+                "Recognised by": shape,
+                "Servers": "not in clear, the real one is among dozens of decoys. Not read: "
+                           + (left if not got["why"] else f"decryption by emulation did not run ({got['why']})")},
             "c2": [], "fields": {}}
 
 

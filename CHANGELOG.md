@@ -1,3 +1,11 @@
+## 1.540.0 — 2026-12-31 (#674)
+
+**The real server of Formbook, among its 64 decoys**
+
+- A Formbook / XLoader out of its loaders now gives its **real server** in the C2 tab, with the 64 decoy names in a list of their own: they belong to others, so they are never counted as C2.
+- It needs **Settings → Isolation → Decryption by emulation**, which is off by default. For this family only, parts of the code it decrypts are run too, piece by piece, on an emulated CPU with no Windows, files or network.
+- It takes about a minute for each program (3 at most) and works with the versions seen since 2024. When a server is not read, the tab says why.
+
 ## 1.539.0 — 2026-12-31 (#673)
 
 **PowerShell written today is followed to the end, and the C# inside it too**

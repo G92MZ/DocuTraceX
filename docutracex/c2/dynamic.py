@@ -40,9 +40,9 @@ TODO = ("Run it in an isolated sandbox (network simulated or captured: FakeNet-N
 
 FAMILY_TIPS = {
     "formbook": "Formbook / XLoader contacts its real C2 among many decoy domains: the traffic alone does not "
-                "say which one is real; a configuration extractor run on a memory dump does.",
+                "say which one is real; turn on Settings → Decryption by emulation to read it from the program.",
     "xloader": "Formbook / XLoader contacts its real C2 among many decoy domains: the traffic alone does not "
-               "say which one is real; a configuration extractor run on a memory dump does.",
+               "say which one is real; turn on Settings → Decryption by emulation to read it from the program.",
     "vidar": "Vidar reads its C2 from a dead drop (a Telegram channel or a Steam profile): let that request "
              "out, or open the dead drop, to see the C2.",
     "lumma": "Lumma tries its C2 list in order and falls back to a Steam / Telegram dead drop.",
