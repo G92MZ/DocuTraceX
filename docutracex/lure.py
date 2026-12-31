@@ -43,7 +43,7 @@ _DECOY = re.compile(r"(?is)" + _RUNNER + r"\b.{0,8000}(?:#|\brem\b|&&?\s*echo|<!
 _FALSE_PATH = re.compile(r"(?is)" + _RUNNER + r"\b.{1,8000}?(?:#|;|&|\|)\s*(?:rem\s+)?[\"']?(?:[A-Z]:\\|\\\\)[^\n\"'|<>*?]{3,240}\.(?:docx?|xlsx?|pptx?|pdf|txt|csv|zip|msg)\b[\"'\s]*$")
 _PADDED = re.compile(r"(?i)" + _RUNNER + r"\b[^\n]{1,8000}?[ \t\u00a0]{40,}\S")
 # what installers do too: it depends on the page around it
-_INSTALLER = re.compile(r"(?i)\b(?:curl|wget)\b[^\n]{0,400}\|\s*(?:sudo\s+)?(?:\w+=\S+\s+)*(?:ba|z|da)?sh\b|\b(?:ba|z)?sh\s+-c\s+[\"']?\$\(\s*(?:curl|wget)\b|"
+_INSTALLER = re.compile(r"(?i)\b(?:curl|wget)\b[^\n]{0,400}\|\s*(?:sudo\s+)?(?:\w{1,40}=[^\s=]{0,200}\s{1,5}){0,5}(?:ba|z|da)?sh\b|\b(?:ba|z)?sh\s+-c\s+[\"']?\$\(\s*(?:curl|wget)\b|"
                         r"\b(?:irm|iwr|Invoke-RestMethod|Invoke-WebRequest)\b[^\n]{0,300}\|\s*(?:iex|Invoke-Expression)\b|\b(?:iex|Invoke-Expression)\b[^\n]{0,100}\b(?:irm|iwr|Invoke-WebRequest|Invoke-RestMethod)\b")
 _BAD_RX = tuple((why, re.compile("(?i)" + rx)) for why, rx in _BAD)
 

