@@ -18,8 +18,12 @@ encryption. "Sign in with Google" on a shop is not taken for a copy of Google, a
 A file served by the address is judged by its own analysis. The rules are listed in
 [Detection rules](../detection-rules.md).
 
+**ClickFix by its address.** What a page gives the reader to paste, or opens in the Script Editor of a Mac, is worked out from its
+code and analysed in **Nested**, as with a page that you upload. When the command is in a script of another address, that script is
+not downloaded and the command does not come out: the instructions of the page are still recognised.
+
 The page's scripts never run, and nothing else is downloaded.
 
 !!! tip "Practise safely"
     `python scripts/phish_lab.py` starts a local phishing-kit simulator; analyse
-    `email/phish_lab.eml` from the samples and press **Check** on its link.
+    `email/phish_lab.eml` from the samples and press **Check** on its link. Paste `http://127.0.0.1:8808/share/` for a FileFix.

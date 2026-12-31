@@ -81,7 +81,7 @@ _AS_LINK = re.compile(r"(?i)applescript:(?://|%2f%2f)[^\"'<>\s`]{1,200000}")
 
 def applescript(url: str) -> str:
     """The script that an ``applescript://com.apple.scripteditor?action=new&script=…`` link leaves written in the Script Editor."""
-    if not re.match(r"(?i)\s*applescript:", url):
+    if url.lstrip()[:12].lower() != "applescript:":
         return ""
     query = url.split("?", 1)[1] if "?" in url else ""
     for part in query.split("&"):
@@ -203,7 +203,7 @@ class _Ids(HTMLParser):
         for k, v in a.items():
             if k.startswith("data-") and 8 <= len(v) <= MAX_COMMAND and len(self.values) < 400:
                 self.values.append(v)
-            elif k in ("href", "action", "src") and re.match(r"(?i)\s*applescript:", v) and len(self.links) < MAX_ITEMS:
+            elif k in ("href", "action", "src") and v.lstrip()[:12].lower() == "applescript:" and len(self.links) < MAX_ITEMS:
                 self.links.append(v)
         if tag not in self.VOID and len(self.open) < 400:
             self.open.append((tag, name))
