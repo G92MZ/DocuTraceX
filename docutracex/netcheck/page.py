@@ -167,6 +167,7 @@ def _same_site(a: str, b: str) -> bool:
 
 
 def findings(info: dict[str, Any], final_url: str, loc: str) -> list[dict[str, Any]]:
+    from .. import lure
     from ..parsers import mail_rules
 
     out: list[dict[str, Any]] = []
@@ -204,7 +205,12 @@ def findings(info: dict[str, Any], final_url: str, loc: str) -> list[dict[str, A
         # tag: gmzpt
         if ext:
             add("web_external_iframe", "low", f"{len(ext)} iframe(s) loading other hosts", "\n".join(ext[:5]))
-    for r in mail_rules.analyze_html(info.get("_html", ""), loc):
+    got = info.get("_lure") or {"commands": [], "scripts": []}
+    seen = set()
+    for r in lure.findings(got, loc) + mail_rules.analyze_html(info.get("_html", ""), loc, got["commands"]):
+        if (r["rule"], r["detail"]) in seen:
+            continue
+        seen.add((r["rule"], r["detail"]))
         if r["rule"] in ("html_credential_form", "html_script"):
             continue  # covered by web_credential_form / every web page has scripts
         r = dict(r)

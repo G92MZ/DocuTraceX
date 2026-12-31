@@ -445,6 +445,14 @@ if (pasteForm) pasteForm.addEventListener("submit", async (e) => {
     const p = m.pasted || {};
     status.textContent = `Queued as ${p.label}${p.decoded ? `, decoded from ${p.decoded}` : ""}: ${m.original.filename} (see Cases).` +
       (p.guessed ? " Wrong kind? Pick it and analyse again." : "");
+    if (p.url) {                    // an address: nothing has visited it, and nothing does until this button is pressed
+      const go = document.createElement("button");
+      go.type = "button";
+      go.className = "btn btn-ghost btn-sm";
+      go.textContent = "Check it (visits the page through your proxy)";
+      go.addEventListener("click", () => runNetCheck(m.analysis_id, { kind: "url", target: p.url }, go));
+      status.append(" Nothing has visited it. ", go);
+    }
     box.value = "";
     loadCases();
     startTaskPoller();
@@ -7910,6 +7918,9 @@ function netViewHtml(analysisId, v, title, rec, isDesktop) {
     h += `<div style="margin-top:8px"><button class="btn btn-ghost btn-sm" type="button" data-preview="${escapeHtml(v.preview_path)}">Safe preview</button>
       ${v.html_path ? fileActions(v.html_path) : ""}<div class="net-preview-box"></div></div>`;
   }
+  (v.copied || []).forEach((x) => {
+    h += `<p class="hint-line"><b>The page gives this to paste or run</b> (${x.size} bytes, analysed in Nested) ${fileActions(x.path)}</p><pre class="text-sample">${escapeHtml(x.text)}</pre>`;
+  });
   if (v.download) h += `<p class="hint-line"><b>File served:</b> ${escapeHtml(v.download.filename)} (${v.download.size} bytes) ${fileActions(v.download.path)}</p>`;
   return h + `</div>`;
 }

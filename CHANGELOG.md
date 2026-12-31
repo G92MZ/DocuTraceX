@@ -1,3 +1,11 @@
+## 1.543.0 — 2026-12-31 (#677)
+
+**ClickFix from its address, and more kinds of text to paste**
+
+- **Check** on the address of a ClickFix page now gives the command it makes the reader paste, analysed in **Nested**, as when you upload the page.
+- In **New analysis → paste a text**, a **web address** offers to check it with one button (nothing visits it before), also when it is written as `hxxps://facturas[.]example`.
+- An `applescript:` link pasted as a text gives the script it carries, and an AppleScript is recognised as such.
+
 ## 1.542.0 — 2026-12-31 (#676)
 
 **ClickFix in all its forms: FileFix, TerminalFix, macOS and ConsentFix**

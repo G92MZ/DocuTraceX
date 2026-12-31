@@ -116,8 +116,10 @@ A command someone was told to paste in the Run box, a PowerShell line from an al
 of base64 do not need a file: open **Or paste a text** in **New analysis**, paste it and press **Analyze the text**. It is kept as a
 file and analysed like any other; nothing is run.
 
-- **Automatic** works out what it is (Windows command, PowerShell, VBScript, JavaScript, Python, Linux or macOS command, PHP, HTML,
+- **Automatic** works out what it is (Windows command, PowerShell, VBScript, JavaScript, Python, Linux or macOS command, AppleScript, PHP, HTML,
   e-mail headers) and says so. If it is wrong, choose the kind and analyse it again.
+- A **web address** (also written as `hxxps://facturas[.]example`) offers to check it: nothing visits it until you press the button.
+- An `applescript:` link gives the script that it opens in the Script Editor of a Mac.
 - A block of **base64** or **hexadecimal** is decoded first: the case is about what was inside.
 - **Ctrl + V** anywhere in the page does the same. With a copied file or a **screenshot** (a QR code, for example) it fills the
   file box instead.

@@ -326,3 +326,19 @@ def test_unresolved_domain_is_not_visited(tmp_path: Path, monkeypatch: pytest.Mo
     # k: gmzpt
     rec = netcheck.check_domain(None, "gone.example.org", None)
     assert "views" not in rec
+
+
+def test_a_page_of_filefix_gives_its_command(lab: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from docutracex import netcheck
+    from docutracex.storage import CasePaths, read_json
+
+    monkeypatch.setattr(netcheck, "_shot", lambda *a, **k: {"ok": False, "error": "skipped in tests"})
+    root = _case(tmp_path)
+    netcheck.run(root, {"kind": "url", "target": f"{lab}/share/"})
+    c = read_json(CasePaths(root.name, cases_dir=root.parent).subresult("netcheck"))["checks"][0]
+    rules = {f["rule"]: f["severity"] for f in c["findings"]}
+    assert rules["web_filefix"] == rules["web_copied_command"] == rules["cmd_filefix"] == "high" and "web_file_download" not in rules
+    assert [f["rule"] for f in c["findings"]].count("web_copied_command") == 1
+    assert "factura-sync.example.net" in c["views"]["desktop"]["copied"][0]["text"]
+    (node,) = c["nested"]["tree"]                                   # the same in both visits: once
+    assert node["filename"] == "copied_by_the_page_1.bat"

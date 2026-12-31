@@ -165,6 +165,22 @@ def _rel(paths: CasePaths, p: Path) -> str:
     return p.relative_to(paths.root).as_posix()
 
 
+def _copied(paths: CasePaths, workdir: Path, name: str, html: str, view: dict[str, Any], downloads: list[dict[str, Any]]) -> dict[str, Any]:
+    """What the page gives the reader to paste or opens on a Mac (ClickFix): each one is a file of the check, analysed as the script it is."""
+    from .. import lure
+
+    got = lure.page(html)
+    for n, st in enumerate(got["stages"], 1):
+        raw = st["text"].encode("utf-8", "replace")
+        dest = workdir / f"{name}_paste{n}{st['ext']}"
+        dest.write_bytes(raw)
+        item = {"filename": f"{'opened' if st['sink'].startswith('applescript') else 'copied'}_by_the_page_{n}{st['ext']}", "path": _rel(paths, dest), "size": len(raw),
+                "sha256": hashlib.sha256(raw).hexdigest(), "content_type": "text/plain", "url": view.get("final_url") or "", "copied": True}
+        downloads.append(item)
+        view.setdefault("copied", []).append({"text": st["text"][:4000], "path": item["path"], "size": item["size"]})
+    return got
+
+
 def _view(paths: CasePaths, workdir: Path, name: str, res: dict[str, Any], loc: str,
           shot: bool) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
     """Analyse one fetched response. Returns (view summary, findings, downloads)."""
@@ -190,6 +206,7 @@ def _view(paths: CasePaths, workdir: Path, name: str, res: dict[str, Any], loc: 
         info["_html"] = html
         view["page"] = {k: v for k, v in info.items() if k != "_html"}
         view["page"]["brands"] = page.brands(info, final)
+        info["_lure"] = _copied(paths, workdir, name, html, view, downloads)
         findings += page.findings(info, final, loc)
         scripts, sf = page.scripts_analysis(info, loc)
         view["scripts"] = scripts
@@ -283,6 +300,8 @@ def _downloads_nested(paths: CasePaths, downloads: list[dict[str, Any]], loc: st
     res.pop("timings", None)        # per-child timings are for the Tasks tab, not the check record
     out = []
     for d in downloads:
+        if d.get("copied"):                         # the page's own findings say it
+            continue
         runs = _RUNS.search(d["filename"])          # what is inside is judged by its own analysis, below
         out.append({"tool": "netcheck", "rule": "web_file_download", "severity": "medium" if runs else "low",
                     "detail": f"The URL serves a file: {d['filename']} ({d['size']} bytes)", "location": loc,

@@ -16,8 +16,8 @@ MAX_CHARS = 8 * 1024 * 1024
 # kind → (extension, what the page calls it)
 KINDS: dict[str, tuple[str, str]] = {
     "batch": (".bat", "Windows command / batch"), "powershell": (".ps1", "PowerShell"), "vbscript": (".vbs", "VBScript"),
-    "javascript": (".js", "JavaScript"), "python": (".py", "Python"), "shell": (".sh", "Linux / macOS command"), "php": (".php", "PHP"),
-    "html": (".html", "HTML"), "email": (".eml", "E-mail headers or source"), "text": (".txt", "Plain text"),
+    "javascript": (".js", "JavaScript"), "python": (".py", "Python"), "shell": (".sh", "Linux / macOS command"), "applescript": (".applescript", "AppleScript (macOS)"), "php": (".php", "PHP"),
+    "html": (".html", "HTML"), "email": (".eml", "E-mail headers or source"), "url": (".txt", "Web address"), "text": (".txt", "Plain text"),
 }
 _HEADER = re.compile(r"^(?:Received|From|To|Subject|Date|Message-ID|Return-Path|DKIM-Signature|Authentication-Results|MIME-Version|Delivered-To|Reply-To|"
                      r"Content-Type|ARC-[\w-]+|X-[\w-]+):", re.I | re.M)
@@ -47,6 +47,17 @@ class PasteError(ValueError):
     """There is nothing to analyse, or too much."""
 
 
+_APPLE = re.compile(r"(?i)(?:(?:tell\s+app(?:lication)?\s+[\"']|do\s+shell\s+script\s+[\"'(]|on\s+run\b|use\s+(?:AppleScript|scripting\s+additions)\b)|"
+                    r"set\s+\w{1,80}\s+to\s+(?:\(?do\s+shell\s+script|[\"'].{0,4000}\n[\s\S]{0,20000}\bdo\s+shell\s+script))")
+
+
+def address(text: str) -> str:
+    """The web address that a text is, and nothing else; also written so that nobody opens it (``hxxps://facturas[.]example``)."""
+    s = text.strip().strip("<>\"'")
+    s = re.sub(r"(?i)^h(?:xx|tt|\*\*)p(s?)(?:\[:\]|:)//", r"http\1://", s).replace("[.]", ".").replace("(.)", ".").replace("[dot]", ".")
+    return s if re.fullmatch(r"(?i)https?://[^\s/\"'<>|;`]{1,253}(?:[/?#][^\s\"'<>|`]{0,6000})?", s) else ""
+
+
 def guess(text: str) -> str:
     """What a text is: one of ``KINDS``."""
     head = text.lstrip("\ufeff \t\r\n\v\f")[:_LOOK]
@@ -54,6 +65,10 @@ def guess(text: str) -> str:
         return "html"
     if head.startswith("<?php"):
         return "php"
+    if len(text) < 8000 and address(text):
+        return "url"
+    if _APPLE.match(head):
+        return "applescript"
     first = head.split("\n", 1)[0][:4000]
     if re.match(r"[A-Za-z][\w-]{0,80}:\s", first) or first.startswith("From "):
         top = re.split(r"\r?\n\r?\n", head, maxsplit=1)[0]
@@ -120,18 +135,26 @@ def to_file(text: str, kind: str = "auto", name: str = "") -> dict[str, Any]:
     info: dict[str, Any] = {"kind": kind, "guessed": kind == "auto"}
     data, ext = text.encode("utf-8", "replace"), ""
     if kind == "auto":
-        got = _decode(text)
+        from .lure import applescript
+        script = applescript(text.strip().strip("<>\"'"))
+        got = ("an applescript: link", script.encode("utf-8", "replace")) if script else _decode(text)
+        if script:
+            info["kind"] = "applescript"
         if got:
             what, raw = got
             inner = _readable(raw)
             ext = next((e for sign, e in _MAGIC if raw.startswith(sign)), "")
-            if ext or inner is not None:
+            if script:
+                info["decoded"], data = what, raw
+            elif ext or inner is not None:
                 info["decoded"] = what
                 data = raw if ext else (inner or "").encode("utf-8")
                 info["kind"] = "file" if ext else guess(inner or "")
         if "decoded" not in info:
             info["kind"] = guess(text)
     ext = ext or KINDS[info["kind"]][0]
+    if info["kind"] == "url" and (link := address(text)):
+        info["url"] = link                             # nothing visits it: the page offers to
     info["label"] = f"file ({ext})" if info["kind"] == "file" else KINDS[info["kind"]][1]
     base = re.sub(r"[\x00-\x1f\\/:*?\"<>|]+", "_", name).strip(" .")[:120] or "pasted"
     return {"name": base if base.lower().endswith(ext) else base + ext, "data": data, "info": info}

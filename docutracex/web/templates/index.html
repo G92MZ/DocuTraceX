@@ -95,7 +95,7 @@
           <span id="upload-status" class="status"></span>
         </form>
         <details id="paste-box" class="paste-box">
-          <summary>Or paste a text: a command, a script, the headers of an e-mail, a block of base64</summary>
+          <summary>Or paste a text: a command, a web address, a script, the headers of an e-mail, a block of base64</summary>
           <form id="paste-form" autocomplete="off">
             <textarea id="paste-text" rows="8" spellcheck="false" aria-label="Text to analyse"
                       placeholder="Paste it here. It is kept as a file and analysed; nothing is run."></textarea>
@@ -110,9 +110,11 @@
               <option value="javascript">JavaScript</option>
               <option value="python">Python</option>
               <option value="shell">Linux / macOS command</option>
+              <option value="applescript">AppleScript (macOS)</option>
               <option value="php">PHP</option>
               <option value="html">HTML</option>
               <option value="email">E-mail headers or source</option>
+              <option value="url">Web address</option>
               <option value="text">Plain text</option>
               </select>
               <input type="text" id="paste-name" class="paste-name" maxlength="120" placeholder="Name (optional)" aria-label="Name of the case">
