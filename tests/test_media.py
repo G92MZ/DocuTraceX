@@ -132,7 +132,7 @@ def test_a_drawing_is_not_a_page() -> None:
                  '<script>document.querySelectorAll("path").forEach(p=>p.onmouseover=()=>p.setAttribute("fill","red"))</script>',
                  '<animate attributeName="opacity" from="0" to="1"/><animate attributeName="href" values="#a;#b"/>'):
         assert not [f for f in mail_rules.analyze_html(svg % body, "a.svg") if f["rule"] == "svg_acts_as_page"], body
-    for body in ('<foreignObject><form action="https://portal.example/x"><input type="password"/></form></foreignObject>',
+    for body in ('<script>location.href=u</script >', '<foreignObject><form action="https://portal.example/x"><input type="password"/></form></foreignObject>',
                  '<a><set attributeName="href" to="https://portal.example/x"/><text>Listen</text></a>', '<script>window.location.href=u</script>'):
         assert [f for f in mail_rules.analyze_html(svg % body, "a.svg") if f["rule"] == "svg_acts_as_page"], body
     assert not [f for f in mail_rules.analyze_html(f"<html>{svg % '<script>location.href=u</script>'}</html>", "a.html") if f["rule"] == "svg_acts_as_page"]

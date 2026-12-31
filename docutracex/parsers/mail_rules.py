@@ -265,7 +265,7 @@ def _svg(html: str, location: str) -> list[dict[str, Any]]:
     if not _SVG_START.match(html[:8192]):
         return []
     does = []
-    code = " ".join(re.findall(r"(?is)<script\b[^>]*>(.*?)</script>", html))
+    code = " ".join(re.findall(r"(?is)<script\b[^>]*>(.*?)</script\b[^>]*>", html))
     if (jump := _JS_REDIRECT.search(code)) or (jump := re.search(r"(?i)\bon(?:load|click|begin)\s*=\s*[\"'][^\"']{0,2000}location", html)):
         does.append(("takes the reader to another page", jump.group(0)))
     if (frame := _SVG_FRAME.search(html)) and (acts := _SVG_ACTS.search(html, frame.start())):
