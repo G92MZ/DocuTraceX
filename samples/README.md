@@ -568,6 +568,10 @@ Inert packages of the kinds developers install, each with what the **Package** t
 | `packages/sample_firefox.xpi` | Firefox, with nothing serious: one site and no background program. To compare |
 | `packages/sample_wheel.whl` | PyPI wheel: a `.pth` that runs code when Python starts, and a module that is not the one of its `RECORD` |
 | `packages/sample_sdist.tar.gz` | PyPI source: a `setup.py` that downloads, decodes and runs text when it is installed |
+| `packages/sample_npm_gyp.tgz` | npm package **without install scripts**: `binding.gyp` has nothing to compile and is only there to run `index.js`. Expected: **npm_gyp_command** (high) |
+| `packages/sample_wheel_startup.whl` | PyPI wheel: a `.pth` that only loads a module, which downloads text and runs it, and a program written **in the description** between two marks. Expected: **pypi_start_code** and **devpkg_text_payload** (high), and `METADATA.payload.py` in Nested |
+| `packages/sample_repo_interview.zip` | Repository of a "technical test": a VS Code task runs a **"font"** when the folder is opened, `postcss.config.mjs` has code after 400 spaces, and a batch file rewrites commits. Expected: **repo_runs_on_open**, **repo_code_out_of_sight** and **repo_rewrites_history** (high), and the font in Nested as JavaScript |
+| `packages/sample_repo_assistant.zip` | Repository that uses the **AI assistant**: a hook at the start of the session, a tool that downloads and runs, a rule that asks to keep quiet, and a workflow that sends the secrets. Expected: **repo_ai_hook**, **repo_ai_instructions** and **repo_workflow_secrets** (high), **repo_ai_traffic** (medium) |
 
 ## Images with a hidden file (any image of a case)
 

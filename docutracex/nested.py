@@ -292,7 +292,7 @@ def _kind(path: Path, name: str) -> str:
         return "onenote"
     if ext in (".msi", ".msp", ".msm", ".exe", ".dll", ".scr", ".sys", ".ocx", ".cpl", ".com"):
         return "binary"
-    if ext in (".js", ".jse", ".vbs", ".vbe", ".wsf", ".hta", ".ps1", ".psm1", ".bat", ".cmd", ".html", ".htm"):
+    if ext in (".js", ".jse", ".mjs", ".cjs", ".vbs", ".vbe", ".wsf", ".hta", ".ps1", ".psm1", ".bat", ".cmd", ".html", ".htm"):
         return "script"   # analysed by the code-language phase (JS sandbox, PowerShell, VBScript, batch)
     try:
         with path.open("rb") as fh:
@@ -504,6 +504,9 @@ def _scan_node(abs_path: Path, name: str, paths: CasePaths, depth: int, chain: s
             add_findings(macplist.findings(ents, f"nested:{this_chain}"), "archive")
             from . import devpkg
             pkg = devpkg.read(ents, f"nested:{this_chain}", data[:1 << 20])
+            for fp, fn, org in devpkg.carry(pkg, work / "package" / node["sha256"][:12]):
+                kids.append((Path(fp), fn))
+                origins[fp] = org
             if pkg:                           # an extension or a package: its manifest, and its libraries only looked at
                 mods["devpkg"] = pkg
                 add_findings(pkg["findings"], "devpkg")

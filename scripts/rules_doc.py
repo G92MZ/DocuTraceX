@@ -22,7 +22,7 @@ F_BEGIN, F_END = "<!-- files:begin (python scripts/rules_doc.py) -->", "<!-- fil
 FILES = [("PDF", ["pdf", "pdf_tools", "pdf_rules"]), ("Office documents", ["office", "office_rules", "ole_legacy", "vba_tools", "oletools_suite", "embedscan"]), ("RTF", ["rtf"]), ("OneNote", ["onenote"]),
          ("Shortcuts and the files that act like one", ["shortcut", "bait_files"]), ("Installers (MSI)", ["msi"]),
          ("Windows programs", ["pe", "pe_rules"]), ("Structure of programs (PE, ELF, Mach-O) with LIEF", ["lief_info"]),
-         ("Web pages", ["../htmlpage"]), ("Extensions and packages for developers", ["../devpkg"]), ("E-mail and the HTML it brings", ["mail", "mail_rules"]),
+         ("Web pages", ["../htmlpage"]), ("Extensions, packages and repositories for developers", ["../devpkg", "../autostart"]), ("E-mail and the HTML it brings", ["mail", "mail_rules"]),
          (".NET programs", ["../dotnet/__init__"]), ("Go programs", ["../golang/__init__"]), ("Network checks (only when you ask for one)", ["../netcheck/page", "../netcheck/domain", "../netcheck/ipinfo", "../netcheck/__init__"])]
 _SEVERITIES = ("high", "medium", "low", "info")
 

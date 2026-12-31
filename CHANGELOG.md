@@ -1,3 +1,12 @@
+## 1.546.0 — 2026-12-31 (#680)
+
+**Packages and repositories: what runs by itself, wherever it is hidden**
+
+- npm packages without install scripts that run a command through `binding.gyp`, scripts that call other scripts, and programs that bring Bun or ask a blockchain what to do.
+- Python packages whose `.pth` only loads a module, build programs in `pyproject.toml`, modules loaded on import, and programs written in the description of the package.
+- Source code repositories: VS Code tasks that start when the folder is opened, hooks and tools of AI assistants (Claude, Gemini, Cursor, Codex), dev containers, Git hooks, builds, workflows that take the secrets, and code after hundreds of spaces.
+- A "font" or a description that is really a program is analysed as the script it is.
+
 ## 1.545.0 — 2026-12-31 (#679)
 
 **Files hidden in pictures, sounds and videos, and SVG and HTML pages that keep the trick in their own elements**
