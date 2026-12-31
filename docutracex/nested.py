@@ -759,7 +759,7 @@ def _scan_node(abs_path: Path, name: str, paths: CasePaths, depth: int, chain: s
 
     # A file hidden in the pixels of an image child (any image: archive member,
     # attachment, resource…) becomes its child — only a well-formed file is kept.
-    if depth < MAX_DEPTH and stego_is_image(data):
+    if depth < MAX_DEPTH and stego_is_carrier(data):
         try:
             got = stego_child(data, name, work / "stego" / node["sha256"][:12],
                               skip=ctx.get("_pending_shas") or set())
@@ -948,12 +948,17 @@ def stego_is_image(data: bytes) -> bool:
     return stego.is_image(data)
 
 
+def stego_is_carrier(data: bytes) -> bool:
+    from . import stego
+    return stego.is_carrier(data)
+
+
 def stego_child(data: bytes, name: str, out_dir: Path, keys: list[Any] | None = None,
                 skip: set[str] | None = None) -> dict[str, Any] | None:
     """Decode an image and write the file hidden in its pixels, if any:
     {path, filename, origin, recipe, how, kind, size, finding}; ``duplicate``
     when that file (by SHA-256) is in ``skip`` (already a child of the case)."""
-    from . import stego
+    from . import media, stego
     got = stego.extract(data, keys)
     if not got:
         return None
@@ -961,13 +966,14 @@ def stego_child(data: bytes, name: str, out_dir: Path, keys: list[Any] | None = 
     if skip and hashlib.sha256(payload).hexdigest() in skip:
         return {"duplicate": True, "how": how, "kind": kind, "size": len(payload)}
     out_dir.mkdir(parents=True, exist_ok=True)
-    fname = f"{Path(name).stem or 'image'}.pixels.{kind}"
+    pixels, what = how.startswith("pixels"), media.kind(data)
+    fname = f"{Path(name).stem or 'image'}.{'pixels' if pixels else 'hidden'}.{kind}"
     out = out_dir / fname
     out.write_bytes(payload)
-    return {"path": str(out), "filename": fname, "origin": f"hidden in the pixels of {name} ({how})",
+    return {"path": str(out), "filename": fname, "origin": f"hidden in {'the pixels of ' if pixels else ''}{name} ({how})",
             "recipe": ["stego", how], "how": how, "kind": kind, "size": len(payload),
             "finding": {"tool": "stego", "rule": "stego:payload", "severity": "high",
-                        "detail": f"{kind.upper()} hidden in the pixels of the image {name} ({len(payload)} bytes)",
+                        "detail": f"{kind.upper()} hidden in {'the pixels of ' if pixels else ''}the {what} {name} ({len(payload)} bytes)",
                         "evidence": how, "attack": "T1027.003"}}
 
 

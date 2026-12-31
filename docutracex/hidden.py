@@ -46,6 +46,7 @@ def case_keys(paths: Any) -> list[Any]:
         for x in r.get("resources") or []:
             out += [e.get("value") for e in x.get("entries") or [] if e.get("type") == "string"]
         out += r.get("strings") or []
+    out += _script_keys(paths)
     seen: set[str] = set()
     keys = []
     for k in out:
@@ -53,6 +54,30 @@ def case_keys(paths: Any) -> list[Any]:
             seen.add(k)
             keys.append(k)
     return keys[:MAX_KEYS]
+
+
+_KEY_NEAR = re.compile(r"""(?i)(?:key|clave|pass|pwd|xor|aes|secret|iv)\w{0,20}["']?\s{0,4}(?:=|:|,|\()\s{0,4}(?:b|\[\w.:\]]{0,60}\()?["']([^"'\r\n]{4,64})["']""")
+_SCRIPTS = (".ps1", ".js", ".vbs", ".py", ".bat", ".cmd", ".hta", ".html", ".wsf", ".au3", ".sh", ".jse", ".vbe", ".mjs", ".cjs")
+
+
+def _script_keys(paths: Any) -> list[str]:
+    """What the scripts of the case call a key or a password: the one next to a picture says how to read it."""
+    out: list[str] = []
+    n = 0
+    for folder in (getattr(paths, "original_dir", None), paths.extracted_dir):
+        if folder is None or not folder.is_dir():
+            continue
+        for p in sorted(folder.rglob("*")):
+            try:
+                if p.suffix.lower() not in _SCRIPTS or not p.is_file() or p.stat().st_size > 1024 * 1024:
+                    continue
+                n += 1
+                out += [m[1] for m in _KEY_NEAR.finditer(p.read_text("utf-8", "replace"))][:20]
+            except OSError:
+                continue
+            if n >= 60 or len(out) >= 80:
+                return out[:80]
+    return out
 
 
 def _nested_shas(tree: list[dict[str, Any]]) -> tuple[set[str], set[str]]:
@@ -165,7 +190,7 @@ def _signed(pe: bytes) -> bool:
 
 def _try(data: bytes, keys: list[Any]) -> tuple[str, bytes, str] | None:
     from . import stego
-    if stego.is_image(data):
+    if stego.is_carrier(data):
         return stego.extract(data, keys)
     got = stego.identify(data)                           # a file stored as it is in a resource
     if got:
@@ -182,7 +207,7 @@ def sweep(paths: Any, original: Path, tree: list[dict[str, Any]],
     """Children ({path, filename, origin, recipe, source, finding}) for the files
     hidden in the case's images and PE resources. ``pending`` = children already
     queued for the nested scan (their files are not reported twice)."""
-    from . import stego
+    from . import media, stego
     keys = case_keys(paths)
     allsh, done = _nested_shas(tree)
     for it in pending or []:
@@ -225,14 +250,16 @@ def sweep(paths: Any, original: Path, tree: list[dict[str, Any]],
             if p.is_file() and DIRNAME not in p.relative_to(paths.extracted_dir).parts[:1]:
                 files.append(p)
     pes: list[tuple[str, bytes]] = []
+    carriers: list[tuple[str, str, bytes]] = []
     try:
         od = original.read_bytes()
         if od[:2] == b"MZ":
             pes.append((original.name, od))
-        elif stego.is_image(od) and hashlib.sha256(od).hexdigest() not in done:
+        elif stego.is_carrier(od) and hashlib.sha256(od).hexdigest() not in done:
+            carriers.append((original.stem, original.name, od))
             got = stego.extract(od, keys)
             if got:
-                add(f"{original.stem}.hidden", f"the image {original.name}", got[0], got[1], got[2], "high")
+                add(f"{original.stem}.hidden", f"the {media.kind(od)} {original.name}", got[0], got[1], got[2], "high")
     except OSError:
         pass
     for p in files:
@@ -244,14 +271,16 @@ def sweep(paths: Any, original: Path, tree: list[dict[str, Any]],
             if head[:2] == b"MZ" and len(pes) < MAX_PES:
                 pes.append((p.name, p.read_bytes()))
                 continue
-            if not stego.is_image(head):
+            if not stego.is_carrier(head):
                 continue
             data = p.read_bytes()
+            if stego.is_image(head) and len(carriers) < MAX_DATA:
+                carriers.append((p.stem, p.name, data))
             if hashlib.sha256(data).hexdigest() in done:
                 continue
             got = stego.extract(data, keys)
             if got:
-                add(f"{p.stem}.hidden", f"the image {p.name}", got[0], got[1], got[2], "high")
+                add(f"{p.stem}.hidden", f"the {media.kind(data)} {p.name}", got[0], got[1], got[2], "high")
         except OSError:
             continue
     # 2. native resources of every PE of the case
@@ -352,6 +381,10 @@ def sweep(paths: Any, original: Path, tree: list[dict[str, Any]],
         raw = raw_of(p)
         if raw:
             donuts(raw, p.stem, f"the file {p.name}")
+    for stem, name, data in carriers:
+        for order, raw in stego.code(data):
+            if donuts(raw, stem, f"the image {name}", order):
+                break
     for name, data in pes:
         for n, box in enumerate(keybeside.find(data), 1):
             where, how = f"the data of {name}, at {box['offset']:#x}", f"{box['how']} ({box['key']})"

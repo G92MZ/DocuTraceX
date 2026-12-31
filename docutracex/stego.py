@@ -6,8 +6,9 @@ the ways loaders write them —
 
 * **byte streams**: by rows or by columns, channels RGB / BGR / RGBA / ARGB /
   BGRA (one byte per channel);
-* **LSB**: the 1 or 2 low bits of R, G, B (and A), by rows or columns, packed
-  most- or least-significant bit first;
+* **one channel** alone (red, green, blue, alpha, or the greys);
+* **LSB**: the 1 or 2 low bits of R, G, B (and A), or of one channel, by rows or
+  columns, packed most- or least-significant bit first;
 
 — then each stream is tried as it is, after a 4-byte length prefix (LE / BE),
 as Base64 text, compressed (zlib / gzip / raw deflate), XOR-ed with the single
@@ -143,6 +144,8 @@ def _byte_orders(major: str, raw: bytes) -> Iterable[tuple[str, bytes]]:
         for j, c in enumerate(idx):
             out[j::len(idx)] = raw[c::4]
         yield f"{major}, {name} bytes", bytes(out)
+    for j, c in enumerate(("red", "green", "blue", "alpha")):
+        yield f"{major}, {c} channel", raw[j::4]
 
 
 def _streams(img: Any) -> Iterable[tuple[str, bytes]]:
@@ -158,9 +161,12 @@ def _streams(img: Any) -> Iterable[tuple[str, bytes]]:
         if np is None:
             continue
         a = np.frombuffer(raw, dtype=np.uint8).reshape(-1, 4)
-        for chans, cl in (((0, 1, 2), "RGB"), ((0, 1, 2, 3), "RGBA")):
+        for chans, cl, depths in (((0, 1, 2), "RGB", (1, 2)), ((0, 1, 2, 3), "RGBA", (1, 2)), ((2, 1, 0), "BGR", (1,)), ((0,), "red", (1,)),
+                                  ((1,), "green", (1,)), ((2,), "blue", (1,)), ((3,), "alpha", (1,))):
             sub = a[:, chans].reshape(-1)
-            for nb in (1, 2):
+            if len(chans) == 1 and (sub == sub[:1]).all():       # an empty channel (no transparency)
+                continue
+            for nb in depths:
                 bits = np.unpackbits(sub[:, None], axis=1)[:, 8 - nb:].reshape(-1)
                 for order in ("big", "little"):
                     packed = np.packbits(bits[:len(bits) // 8 * 8], bitorder=order).tobytes()
@@ -362,28 +368,70 @@ def trailing(image: bytes, strings: list[Any] | None = None) -> tuple[str, bytes
     return None
 
 
-def extract(image: bytes, strings: list[Any] | None = None) -> tuple[str, bytes, str] | None:
-    """(how, payload, kind) of the first file hidden in the image — appended
-    after its end, or in its pixels — or None."""
-    got = trailing(image, strings)
-    if got:
-        return got
+def is_carrier(data: bytes) -> bool:
+    """An image, a sound or a video: a file that can carry another one without showing it."""
+    from . import media
+    return bool(media.kind(data))
+
+
+def _pictures(image: bytes) -> Iterable[tuple[str, Any]]:
+    """(label, picture) decoded: one, or each size of an icon."""
+    if not is_image(image):
+        return
     try:
         from PIL import Image
         img = Image.open(io.BytesIO(image))
         if img.width * img.height > MAX_PIXELS:
-            return None
-        img.load()
+            return
+        sizes = sorted(img.info.get("sizes") or [], reverse=True)[:8] if img.format == "ICO" else []
+        for size in sizes:
+            one = Image.open(io.BytesIO(image))
+            one.size = size
+            one.load()
+            yield f"the {size[0]}x{size[1]} icon, ", one
+        if not sizes:
+            img.load()
+            yield "", img
     except Exception:  # noqa: BLE001  (not an image Pillow can read)
-        return None
+        return
+
+
+def code(image: bytes) -> Iterable[tuple[str, bytes]]:
+    """(order, bytes) of the readings of the pixels that start as a Donut does."""
+    if image.startswith(b"\xff\xd8"):
+        return
+    from .resolve import donut
+    for label, img in _pictures(image):
+        w, h = img.size                                          # its first bytes tell: only then is the whole picture read
+        heads = {order for major, box in (("rows", (0, 0, w, min(h, 512 // w + 1))), ("columns", (0, 0, min(w, 512 // h + 1), h)))
+                 for order, s in _streams(img.crop(box)) if order.startswith(major) and donut._START.search(s[:64])}
+        for order, s in _streams(img) if heads else ():
+            if order in heads:
+                yield f"pixels by {label}{order}", s
+
+
+def extract(image: bytes, strings: list[Any] | None = None) -> tuple[str, bytes, str] | None:
+    """(how, payload, kind) of the first file hidden in an image, a sound or a video —
+    after its end, in its texts and blocks, or in its pixels — or None."""
+    from . import media
+    got = (trailing(image, strings) if is_image(image) else None) or media.find(image, strings)
+    if got:
+        return got
     keys = _keys(list(strings or []))
-    lossy = (img.format or "").upper() in ("JPEG", "WEBP")
-    for order, s in _streams(img):
-        if lossy and not order.startswith("rows, RGB bytes"):
-            continue                        # lossy compression destroys hidden bits: one cheap try
-        for how, out in _decodings(s, keys):
-            got = identify(out)
-            if got:
-                kind, n = got
-                return f"pixels by {order}: {how}", out[:n], kind
+    lossy = image.startswith(b"\xff\xd8") or image[8:16] == b"WEBPVP8 "
+    for label, img in _pictures(image):
+        for order, s in _streams(img):
+            if lossy and not order.startswith("rows, RGB bytes"):
+                continue                    # lossy compression destroys hidden bits: one cheap try
+            for how, out in _decodings(s, keys):
+                found = identify(out)
+                if found:
+                    kind, n = found
+                    return f"pixels by {label}{order}: {how}", out[:n], kind
+                text = media.as_script(out)
+                if text:
+                    return f"pixels by {label}{order}: {how}", text[1], text[0]
+            text = media.as_script(s)
+            if text:
+                return f"pixels by {label}{order}: plain", text[1], text[0]
     return None

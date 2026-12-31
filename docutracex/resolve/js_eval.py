@@ -44,11 +44,13 @@ from . import runtimes
 from . import arith
 from . import js_modern as M
 from . import net_com
+from . import page_tree
 from . import transforms as T
 from .sinks import Sinks
 from .value import Value
 
 MAX_STEPS = 60_000_000   # bounded by MAX_SECONDS; script-written decoders (base85 of a payload) need more
+MAX_ADDRESS = 1024 * 1024
 MAX_SECONDS = 30.0
 MAX_LOOP = 3_000_000
 LOOP_STEPS = 1_500_000       # one loop's share: a longer one (a busy loop) is left to an emulator
@@ -222,6 +224,15 @@ def rec(v: Any) -> tuple[str, ...]:
     return getattr(v, "recipe", ()) or ()
 
 
+def _address_text(h: Host) -> str:
+    """The address of a ``new URL(…)``, with the parameters the script put in it."""
+    u, asked = h.st["parts"], h.st["asked"]
+    return urllib.parse.urlunsplit((u.scheme, u.netloc, u.path, urllib.parse.urlencode(asked) if h.st["touched"] else u.query, u.fragment))
+
+
+_MANY = {"querySelectorAll": "", "getElementsByTagName": "tag", "getElementsByClassName": "class", "getElementsByName": "name"}
+
+
 def tag(v: Any, recipe: tuple[str, ...]) -> Any:
     if type(v) is str:
         v = JSStr(v)
@@ -344,6 +355,8 @@ def to_str(v: Any) -> str:
             return v.st["data"].hex()
         if v.kind == "RegExp":
             return f"/{v.st['source'] or '(?:)'}/{v.st['flags']}"
+        if v.kind == "URL":
+            return _address_text(v)
         if v.kind == "Error":
             return f"Error: {v.st.get('message', '')}"
         return f"[object {v.kind}]"
@@ -474,6 +487,8 @@ class Interp:  # noqa: PLR0904
         self.opened: list[tuple[str, tuple[str, ...]]] = []     # scripts it opens in the Script Editor of macOS
         self.elements: dict[str, str] = {}                      # id → text, of the page it is in
         self.by_id: dict[str, Host] = {}
+        self.page: page_tree.Page | None = None                 # the page itself, when it is known
+        self.by_node: dict[int, Host] = {}
         self.env_host: Host | None = None
         self.selected: Any = None                               # what execCommand("copy") would copy
         self.builtins = self._builtins()
@@ -1154,6 +1169,10 @@ class Interp:  # noqa: PLR0904
             return
         s = scope.find(name)
         fs = s if s is not None else self.gscope
+        if name == "location" and s is None:                                # location = "…": the page goes there
+            if not isinstance(v, Unk) and (rec(v) or re.match(r"(?i)\s*[a-z][\w+.-]*:|//", to_str(v)[:200])):
+                self.host_set(self.builtins["location"], "href", v, line)
+            return
         if fs is self.gscope and isinstance(v, JSFunc) and name.startswith("on") and name.islower():         # onload = …
             self.later([v])
         fs.vars[name] = v
@@ -2455,6 +2474,9 @@ class Interp:  # noqa: PLR0904
         B["console"] = Host("console")
         B["localStorage"] = Host("storage", d={})
         B["sessionStorage"] = Host("storage", d={})
+        B["URL"] = nat("URL", lambda t, a, n: Unk("new URL", quiet=True), lambda a, n: self.address(a))
+        B["URL"].props["createObjectURL"] = nat("URL.createObjectURL", lambda t, a, n: self.blob_address(a0(a), n))
+        B["URL"].props["revokeObjectURL"] = nat("URL.revokeObjectURL", lambda t, a, n: UNDEF)
         B["fetch"] = nat("fetch", lambda t, a, n: self.fetch(a, n))
         B["setTimeout"] = nat("setTimeout", lambda t, a, n: self.timer(a, n, "setTimeout"))
         B["setInterval"] = nat("setInterval", lambda t, a, n: self.timer(a, n, "setInterval"))
@@ -2641,15 +2663,88 @@ class Interp:  # noqa: PLR0904
                 pass
         return 1
 
+    def address(self, a: list) -> Any:
+        """``new URL(address, base)``."""
+        if not a or any(isinstance(x, Unk) for x in a[:2]):
+            return next((x for x in a[:2] if isinstance(x, Unk)), UNDEF)
+        text = to_str(a[0])[:MAX_ADDRESS]
+        try:
+            if len(a) > 1 and a[1] is not UNDEF:
+                text = urllib.parse.urljoin(to_str(a[1])[:MAX_ADDRESS], text)
+            parts = urllib.parse.urlsplit(text)
+        except ValueError:
+            return Unk("an address that is not valid", quiet=True)
+        return Host("URL", parts=parts, asked=urllib.parse.parse_qsl(parts.query, keep_blank_values=True, max_num_fields=2000) if parts.query.count("&") < 1999 else [],
+                    touched=False, recipe=rec(a[0]) or (rec(a[1]) if len(a) > 1 else ()))
+
+    def address_get(self, h: Host, k: str, mth: Callable[..., Any]) -> Any:
+        u = h.st["parts"]
+        if k in ("toString", "toJSON", "valueOf"):
+            return mth(lambda a, n: tag(_address_text(h), h.recipe))
+        if k == "searchParams":
+            return Host("URLSearch", url=h)
+        got = {"href": _address_text(h), "protocol": u.scheme + ":", "host": u.netloc, "hostname": u.netloc.split(":")[0], "pathname": u.path,
+               "hash": f"#{u.fragment}" if u.fragment else "", "search": f"?{u.query}" if u.query else "", "origin": f"{u.scheme}://{u.netloc}"}.get(k)
+        return UNDEF if got is None else tag(got, h.recipe)
+
+    def asked_get(self, h: Host, k: str, mth: Callable[..., Any]) -> Any:
+        url = h.st["url"]
+
+        def call(a: list, n: Any) -> Any:
+            asked, name = url.st["asked"], to_str(a[0]) if a else ""
+            if k in ("set", "append") and len(a) > 1 and len(asked) < 2000:
+                old = [x for x in asked if k == "append" or x[0] != name]
+                url.st["asked"], url.st["touched"] = [*old, (name, to_str(a[1])[:MAX_ADDRESS])], True
+                url.recipe = url.recipe or rec(a[1])
+                return UNDEF
+            if k == "delete":
+                url.st["asked"], url.st["touched"] = [x for x in asked if x[0] != name], True
+                return UNDEF
+            if k == "has":
+                return any(x[0] == name for x in asked)
+            if k == "get":
+                return next((x[1] for x in asked if x[0] == name), None)
+            return urllib.parse.urlencode(asked) if k == "toString" else UNDEF
+        return mth(call)
+
+    def blob_address(self, blob: Any, node: Any) -> Any:
+        """``URL.createObjectURL``: what the page puts together to open or to save is a stage."""
+        if isinstance(blob, Host) and blob.kind == "Blob" and not isinstance(blob.st.get("data"), Unk):
+            data = bytes(blob.st.get("data") or b"")
+            recipe = rec(blob.st.get("data"))
+            if T.magic(data) or recipe:
+                self.held((blob.st.get("mime") or "", data), recipe, "URL.createObjectURL", self.line(node))
+        return Unk("a file put together in the page", quiet=True)
+
     def fetch(self, a: list, node: Any) -> Any:
         url = a[0] if a else UNDEF
-        if isinstance(url, str) and not rec(url) and not re.match(r"(?i)[a-z][\w+.-]*:|//|\\\\", url):
+        held = page_tree.data_address(url) if isinstance(url, str) and url[:5].lower() == "data:" else None
+        if held:                                                # nothing is asked for: the content is in the address
+            data = tag(JSBytes(held[1]), rec(url) + ("data: address",))
+            if T.magic(held[1]):
+                self.held(held, rec(url), "fetch", self.line(node))
+            return Host("Promise", value=Host("Response", why="", body=data, mime=held[0]))
+        if isinstance(url, str) and all(x.startswith(("literal", "replace(")) for x in rec(url)) and not re.match(r"(?i)[a-z][\w+.-]*:|//|\\\\", url):
             self.sinks.step(self.line(node), "asks its own site for", Value("str", str(url)[:300], ()))      # a relative address
         elif not (isinstance(url, Unk) and url.quiet):
             self.download(url, "fetch", "returns it to the script", self.line(node))
         why = f"the content downloaded from {to_str(url) if not isinstance(url, Unk) else url.why}"
         resp = Host("Response", why=why)
         return Host("Promise", value=resp)
+
+    def held(self, got: tuple[str, bytes], recipe: tuple[str, ...], via: str, line: int | None) -> None:
+        """The page or the file in a ``data:`` address the script opens."""
+        mime, raw = got
+        text = raw.decode("utf-8", "replace") if b"<" in raw[:4096] else ""
+        ext = page_tree.page_ext(mime, text) if text else ""
+        if ext:
+            self.sinks.exec_(Value("str", text, recipe or ("data: address",)), via, line)
+            if self.sinks.stages:
+                self.sinks.stages[-1].ext = ext
+        elif T.magic(raw):
+            self.sinks.write(Value("bytes", raw, recipe or ("data: address",)), "", via, line)
+        elif recipe and "javascript" in mime:                    # the code of a worker
+            self.sinks.exec_(Value("str", raw.decode("utf-8", "replace"), recipe), via, line)
 
     def copy(self, v: Any, line: int | None) -> None:
         """What goes to the clipboard: a stage when nobody would write an honest instruction like it."""
@@ -2673,6 +2768,10 @@ class Interp:  # noqa: PLR0904
     def script_editor(self, url: Any, via: str, line: int | None) -> bool:
         """An ``applescript:`` address: it opens the Script Editor of macOS with the script already written."""
         from .. import lure
+        at = page_tree.data_address(url) if isinstance(url, str) and url[:5].lower() == "data:" else None
+        if at:
+            self.held(at, rec(url), via, line)
+            return True
         script = lure.applescript(to_str(url)) if not isinstance(url, Unk) else ""
         if not script:
             return False
@@ -2685,6 +2784,8 @@ class Interp:  # noqa: PLR0904
 
     def element(self, name: str) -> Any:
         """The element of the page with an id: the same one each time, with the text it has there."""
+        if self.page is not None and name in self.page.ids:
+            return self.of_node(self.page.ids[name])
         if name not in self.by_id:
             if len(self.by_id) >= 1000:
                 return Host("Elem", tag=name)
@@ -2693,6 +2794,24 @@ class Interp:  # noqa: PLR0904
                 e.st["text"] = self.elements[name]
         return self.by_id[name]
 
+    def of_node(self, n: page_tree.Node) -> Host:
+        """The object of an element of the page, the same one each time, with its attributes and its text."""
+        h = self.by_node.get(id(n))
+        if h is None:
+            h = self.by_node[id(n)] = Host("Elem", tag=n.tag, node=n)
+            text = self.elements.get(n.attrs.get("id", "")) or n.text()
+            if text:
+                h.st["text"] = text
+        return h
+
+    def chosen(self, selector: Any, under: Any = None, how: str = "") -> JSArr | None:
+        """The elements of the page a selector, a tag, a class or a name chooses; None when the page is not known."""
+        if self.page is None or isinstance(selector, Unk):
+            return None
+        s = to_str(selector)
+        s = f'[name="{s}"]' if how == "name" else "".join(f".{c}" for c in s.split()) if how == "class" else s
+        return JSArr(self.of_node(n) for n in self.page.select(s, under.st.get("node") if isinstance(under, Host) else None))
+
     def shown(self, e: Any) -> Any:
         """The text of an element."""
         if not isinstance(e, Host):
@@ -2700,6 +2819,10 @@ class Interp:  # noqa: PLR0904
         return next((e.props[k] for k in ("value", "textContent", "innerText", "innerHTML") if k in e.props), e.st.get("text", UNDEF))
 
     def download(self, url: Any, method: str, use: str, line: int | None, dest: str = "") -> None:
+        held = page_tree.data_address(url) if isinstance(url, str) and url[:5].lower() == "data:" else None
+        if held:
+            self.held(held, rec(url), method, line)
+            return
         if not isinstance(url, Unk) and to_str(url)[:12].lower().startswith("applescript:") and self.script_editor(url, method, line):
             return
         if isinstance(url, Unk):
@@ -2954,8 +3077,19 @@ class Interp:  # noqa: PLR0904
             return UNDEF
         if kind == "HTTP":
             return self.http_get(h, k, kl, mth)
+        if kind == "URL":
+            return self.address_get(h, k, mth)
+        if kind == "URLSearch":
+            return self.asked_get(h, k, mth)
         if kind == "Response":
             why = h.st["why"]
+            body = h.st.get("body")
+            if body is not None:
+                if k in ("text", "json", "arrayBuffer", "blob", "bytes"):
+                    text = tag(bytes(body).decode("utf-8", "replace"), rec(body)) if k in ("text", "json") else ""
+                    return mth(lambda a, n: Host("Promise", value=self.builtins["JSON"].props["parse"].fn(UNDEF, [text], n) if k == "json" else text if k == "text"
+                                                 else Host("Blob", data=body, mime=h.st["mime"]) if k == "blob" else body))
+                return {"ok": True, "status": 200, "url": ""}.get(k, UNDEF)
             if k in ("text", "json", "arrayBuffer", "blob"):
                 return mth(lambda a, n: Host("Promise", value=Unk(why)))
             return Unk(why)
@@ -3489,9 +3623,14 @@ class Interp:  # noqa: PLR0904
             return mth(w)
         if k == "location":
             return self.builtins["location"]
+        if k in _MANY and self.page is not None:
+            return mth(lambda a, n: self.chosen(a[0] if a else "", None, _MANY[k]) or JSArr())
         if k in ("getElementById", "querySelector"):
             def one(a: list, n: Any) -> Any:
                 name = to_str(a[0]) if a and not isinstance(a[0], Unk) else ""
+                found = self.chosen(name) if k == "querySelector" else None
+                if found:
+                    return found[0]
                 if k == "querySelector" and not re.fullmatch(r"#[\w-]+", name):
                     return Host("Elem", tag=name)
                 return self.element(name.lstrip("#"))
@@ -3516,6 +3655,42 @@ class Interp:  # noqa: PLR0904
             return Unk(f"document.{k} (the page)")
         return Unk(f"document.{k}", quiet=True)
 
+    def node_get(self, h: Host, node: page_tree.Node, k: str, mth: Callable[..., Any]) -> Any:
+        """What an element that is written in the page says of itself, or None."""
+        if k in ("getAttribute", "getAttributeNS"):
+            def attr(a: list, n: Any) -> Any:
+                name = to_str(a[-1]) if a else ""
+                return h.props[name] if name in h.props else node.attrs.get(name.lower())
+            return mth(attr)
+        if k == "hasAttribute":
+            return mth(lambda a, n: bool(a) and (to_str(a[0]).lower() in node.attrs or to_str(a[0]) in h.props))
+        if k == "dataset":
+            v = h.props[k] = JSObj({re.sub(r"-([a-z])", lambda m: m[1].upper(), x[5:]): y for x, y in node.attrs.items() if x.startswith("data-")})
+            return v
+        if k in ("content", "href", "src", "id", "name", "title", "alt", "value", "action", "className", "placeholder") and (
+                "class" if k == "className" else k) in node.attrs:
+            return node.attrs["class" if k == "className" else k]
+        if k == "content" and node.tag == "template":
+            return h
+        if k in ("children", "childNodes"):
+            return JSArr(self.of_node(x) for x in node.nodes()[:2000])
+        if k in ("firstChild", "firstElementChild", "lastChild", "lastElementChild", "parentNode", "parentElement"):
+            near = node.up if k.startswith("parent") else (node.nodes()[0 if k.startswith("first") else -1] if node.nodes() else None)
+            return self.of_node(near) if near is not None and near.tag else Host("Elem", tag="", **({"text": h.st["text"]} if h.st.get("text") else {}))
+        if k in ("nextElementSibling", "previousElementSibling") and node.up is not None:
+            row = node.up.nodes()
+            i = row.index(node) + (1 if k.startswith("next") else -1)
+            return self.of_node(row[i]) if 0 <= i < len(row) else None
+        if k in ("tagName", "nodeName"):
+            return node.tag.upper()
+        if k in ("data", "nodeValue"):
+            return h.st.get("text")
+        if k in _MANY:
+            return mth(lambda a, n: self.chosen(a[0] if a else "", h, _MANY[k]) or JSArr())
+        if k == "querySelector":
+            return mth(lambda a, n: next(iter(self.chosen(a[0] if a else "", h) or ()), None))
+        return None
+
     def elem_get(self, h: Host, k: str, mth: Callable[..., Any]) -> Any:
         """An element of the page: enough for the code that builds one to go on. A script or a frame whose address was
         decoded is a download; one written as it is, what every page does, is a step."""
@@ -3536,11 +3711,16 @@ class Interp:  # noqa: PLR0904
             return a[0] if a else UNDEF
         if k in h.props:
             return h.props[k]
+        node = h.st.get("node")
+        if node is not None:
+            got = self.node_get(h, node, k, mth)
+            if got is not None:
+                return got
         if k in ("select", "setSelectionRange", "focus"):
             return mth(lambda a, n: setattr(self, "selected", h) or UNDEF)
         if k == "click":
             return mth(lambda a, n: self.script_editor(h.props.get("href", ""), "a link clicked by the script", self.line(n)) and UNDEF or UNDEF)
-        if k in ("value", "innerText", "textContent", "innerHTML") and h.st.get("text"):
+        if k in ("value", "innerText", "textContent", "innerHTML", "data", "nodeValue") and h.st.get("text"):
             return h.st["text"]
         if k in ("appendChild", "append", "prepend", "insertBefore", "replaceChild", "insertAdjacentElement", "replaceWith", "before", "after"):
             return mth(add)
@@ -4339,9 +4519,9 @@ def _method(self: Interp, o: Any, name: str) -> Any:
 Interp.method = _method  # type: ignore[method-assign]
 
 
-def resolve(code: str, location: str = "javascript", elements: dict[str, str] | None = None) -> Sinks:
+def resolve(code: str, location: str = "javascript", elements: dict[str, str] | None = None, page: page_tree.Page | None = None) -> Sinks:
     """Evaluate a JavaScript / JScript script statically; its stages, downloads, unresolved calls and trace. ``elements``: the texts,
-    by id, of the page it is in."""
+    by id, of the page it is in; ``page``: its whole tree."""
     s = Sinks("javascript")
     code = code.lstrip("\ufeff")
     try:
@@ -4352,6 +4532,7 @@ def resolve(code: str, location: str = "javascript", elements: dict[str, str] | 
         return s
     it = Interp(s, code)
     it.elements = elements or {}
+    it.page = page
     try:
         it.run(code)
     except RecursionError:

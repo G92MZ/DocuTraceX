@@ -261,7 +261,7 @@ def page(markup: str) -> dict[str, Any]:
 def _follow(markup: str, texts: dict[str, str]) -> tuple[list[tuple[str, tuple[str, ...]]], list[tuple[str, tuple[str, ...]]]]:
     """The scripts of the page together, as the browser has them, with its handlers called and its elements' texts at hand."""
     from .parsers import javascript
-    from .resolve import js_eval
+    from .resolve import js_eval, page_tree
     blocks = [m[1] for m in javascript._SCRIPT_TAG.findall(markup) if m[1].strip() and not re.search(r"(?i)type\s*=\s*[\"']?(?:application/(?:ld\+)?json|text/template|importmap)", m[0])]
     calls = [_html.unescape(h[1:-1]) for h in javascript._HANDLER.findall(markup)] + [_html.unescape(x) for x in javascript._JS_LINK.findall(markup)]
     clicks = [f"document.addEventListener('click', function(event) {{ {c}\n }});" for c in dict.fromkeys(calls)][:MAX_ITEMS]
@@ -271,7 +271,7 @@ def _follow(markup: str, texts: dict[str, str]) -> tuple[list[tuple[str, tuple[s
     ways = [whole] if len(blocks) < 2 else [whole, *("\n;\n".join([b, *clicks]) for b in blocks[:20] if re.search(r"(?i)clipboard|execCommand|applescript", b))]
     for code in ways:                                                     # a block with an error must not hide the others
         try:
-            s = js_eval.resolve(code, "page", elements=texts)
+            s = js_eval.resolve(code, "page", elements=texts, page=page_tree.Page(markup))
         except Exception:  # noqa: BLE001  (an extra: the rest of the analysis stands)
             continue
         copied, opened = getattr(s, "copied", []), getattr(s, "opened", [])

@@ -385,8 +385,10 @@ def analyze(path: Path, out_dir: Path, case_root: Path, location: str, *, run_ru
     pasted = lure.page(markup)
     if not pasted["stages"] and layers:
         pasted = lure.page(shown)
-    if pasted["stages"]:                         # what it gives the reader to paste is analysed on its own, in Nested
-        res["scripts"] = [{"location": location, "decoded_stages": pasted["stages"]}]
+    from .resolve import page_tree
+    inner = [st for m in [markup, *(x["markup"] for x in layers)][:4] for st in page_tree.inside(page_tree.Page(m))]
+    if pasted["stages"] or inner:                # what it gives the reader to paste, and the pages it holds, are analysed on their own, in Nested
+        res["scripts"] = [{"location": location, "decoded_stages": pasted["stages"] + inner}]
     if pasted["commands"]:
         res["copies"] = [c[:2000] for c in pasted["commands"]]
     found: list[dict[str, Any]] = [{**f, "tool": "html"} for f in lure.findings(pasted, location)]

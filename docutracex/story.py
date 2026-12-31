@@ -30,6 +30,7 @@ _CLAUSES: tuple[tuple[re.Pattern[str], str], ...] = tuple((re.compile(rx), text)
     (r"(?:msi_)?dll_sideloading", "makes a legitimate program load its own library"),
     (r"msi_decoy_installer|embedded_interpreter\w*|npm_command_hijack|vscode_theme\w*", "passes itself off as something harmless"),
     (r"enable_content_lure", "asks the reader to enable the macros"),
+    (r"svg_acts_as_page", "is a picture that behaves as a web page"),
     (r"html_consentfix", "asks for the address of a real sign-in, which opens the account"), (r"html_applescript_link", "opens a script ready to run on a Mac"),
     (r"\w*(?:click|file)fix|html_copied_command", "tells the reader to paste a command and run it"),
     (r"pdf_click_lure|pdf_page_is_a_link|phishing_lure_layout", "asks the reader to click on it"),

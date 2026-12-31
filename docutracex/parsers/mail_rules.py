@@ -250,7 +250,32 @@ def analyze_html(html: str, location: str = "body", commands: list[str] | None =
                             f"{len(hidden)} element(s) with zero-size/hidden/invisible text (filter evasion)",
                             location, hidden[0][:300]))
     out += _html_surface(html, low, location, commands)
+    out += _svg(html, location)
     return out
+
+
+_SVG_START = re.compile(r"(?i)\s{0,200}(?:\ufeff)?(?:<\?xml[^>]{0,300}>|<!doctype svg[^>]{0,600}>|<!--[^>]{0,2000}-->|\s){0,12}<svg\b")
+_SVG_FRAME = re.compile(r"(?i)<foreignObject\b")
+_SVG_ACTS = re.compile(r"(?i)<(form|iframe|input)\b|http-equiv\s*=\s*[\"']?refresh")
+_SVG_MOVES = re.compile(r"(?i)<(?:set|animate)\b[^>]{0,400}attributeName\s*=\s*[\"'](?:xlink:)?href[\"'][^>]{0,2000}")
+
+
+def _svg(html: str, location: str) -> list[dict[str, Any]]:
+    """A picture that behaves as a page: it opens in the browser, with its scripts, its forms and its frames."""
+    if not _SVG_START.match(html[:8192]):
+        return []
+    does = []
+    code = " ".join(re.findall(r"(?is)<script\b[^>]*>(.*?)</script>", html))
+    if (jump := _JS_REDIRECT.search(code)) or (jump := re.search(r"(?i)\bon(?:load|click|begin)\s*=\s*[\"'][^\"']{0,2000}location", html)):
+        does.append(("takes the reader to another page", jump.group(0)))
+    if (frame := _SVG_FRAME.search(html)) and (acts := _SVG_ACTS.search(html, frame.start())):
+        does.append(("has a page inside with a form" if (acts.group(1) or "").lower() in ("form", "input") else "has another page inside", acts.group(0)))
+    if (moves := _SVG_MOVES.search(html)) and re.search(r"(?i)https?:|javascript:|data:", moves.group(0)):
+        does.append(("changes the address of its own link", moves.group(0)))
+    if not does:
+        return []
+    return [{**_finding("svg_acts_as_page", "high", f"a picture (SVG) that {' and '.join(w for w, _ in does)}: a drawing has no need to",
+                        location, " · ".join(e[:200] for _, e in does)), "attack": "T1027.017"}]
 
 
 # --- HTML surface: forms, scripts, frames, obfuscation, URI schemes -----------------------
