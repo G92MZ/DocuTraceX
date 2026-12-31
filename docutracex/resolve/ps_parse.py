@@ -23,9 +23,11 @@ OPERATORS = {
     "and", "or", "xor", "not", "band", "bor", "bxor", "bnot", "shl", "shr", "join", "split", "isplit", "csplit",
     "replace", "ireplace", "creplace", "f", "eq", "ne", "gt", "ge", "lt", "le", "ieq", "ine", "igt", "ige", "ilt",
     "ile", "ceq", "cne", "cgt", "cge", "clt", "cle", "like", "notlike", "ilike", "clike", "match", "notmatch",
-    "imatch", "cmatch", "contains", "notcontains", "icontains", "ccontains", "in", "notin", "is", "isnot", "as",
+    "imatch", "cmatch", "cnotmatch", "cnotlike", "cnotcontains", "cin", "cnotin", "contains", "notcontains", "icontains", "ccontains", "in", "notin", "is", "isnot", "as",
 }
 CMP_OPS = OPERATORS - {"and", "or", "xor", "not", "band", "bor", "bxor", "bnot", "shl", "shr", "f"}
+# the spellings that change nothing: -inotmatch is -notmatch
+_SAME_OP = {"i" + x: x for x in ("notmatch", "notlike", "notcontains", "in", "notin")}
 BIT_OPS = {"band", "bor", "bxor", "shl", "shr"}
 
 
@@ -48,19 +50,22 @@ _BLOCK_COMMENT = re.compile(r"<#.*?#>", re.S)
 _NL = re.compile(r"\r?\n|\r")
 _HERE = re.compile(r"@(['\"])[ \t]*\r?\n(.*?)\r?\n[ \t]*\1@", re.S)
 _VAR = re.compile(r"\$(?:\{(?P<b>(?:`.|[^}`])+)\}|(?P<n>(?:[A-Za-z_][\w]*:)?[A-Za-z_\d?^$][\w]*|[?^$_]))")
-_NUM = re.compile(r"(?:0[xX][0-9A-Fa-f]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?:[lL]|[dD])?(?:[kK][bB]|[mM][bB]|[gG][bB])?(?![\w])")
+_REDIRECT = re.compile(r"([1-6*])?>{1,2}(&[12])?")
+_SPLAT = re.compile(r"@((?:[A-Za-z_]\w*:)?[A-Za-z_]\w*)")
+_NUM = re.compile(r"(?:0[xX][0-9A-Fa-f]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?:[uU]?[lLyYsS]|[uUnN]|[dD])?(?:[kK][bB]|[mM][bB]|[gG][bB])?(?![\w])")
 _NUMLIST = re.compile(r"(?:-?(?:0[xX][0-9A-Fa-f]+|\d{1,10})\s*,\s*(?:`?\r?\n\s*)?){31,}-?(?:0[xX][0-9A-Fa-f]+|\d{1,10})(?![\w.])")
 _ATTRIBUTE = re.compile(r"\[\s*(?:Parameter|Validate\w*|Alias|Allow\w*|CmdletBinding|OutputType|SupportsWildcards|"
                         r"PSDefaultValue|Diagnostics\.CodeAnalysis\.\w+|System\.\w+Attribute)\s*\((?:[^()]|\([^()]*\))*\)\s*\]",
                         re.I)
+_FROM_PIPE = re.compile(r"(?i)ValueFromPipeline(?:ByPropertyName)?\b(?!\s*=\s*\$false)")
 _TYPE = re.compile(r"\[\s*([A-Za-z_][\w.`]*(?:\s*\[(?:[\w.,\s]|\[(?:[\w.,\s]|\[[\w.,\s]*\])*\])*\])*)\s*\]")
 _MEMBER = re.compile(r"[A-Za-z_\u0080-\uffff](?:`?\w)*")
 _WORD = re.compile(r"[A-Za-z_\u0080-\uffff](?:`(?=[\w-])|[\w\-\u0080-\uffff])*(?:\.[A-Za-z]\w*)*|[?%]")
 _PATH_CMD = re.compile(r"(?:\.{1,2}[\\/]|~[\\/]|[A-Za-z]:[\\/]|\\\\[\w.-]+\\)[^\s;|&(){}\"'`,<>$]+")   # a file run by its path, unquoted
 _DASHWORD = re.compile(r"-([A-Za-z][\w]*)(:)?")
-_PUNCT = ("+=", "-=", "*=", "/=", "%=", "++", "--", "..", "::", "$(", "@(", "@{", "&&", "||", "2>&1", "2>", ">>",
+_PUNCT = ("??=", "??", "?.", "+=", "-=", "*=", "/=", "%=", "++", "--", "..", "::", "$(", "@(", "@{", "&&", "||", "2>&1", "2>", ">>",
           "=", "+", "-", "*", "/", "%", "(", ")", "{", "}", "[", "]", ",", ";", ".", "|", "&", "!", ">", "<", "@")
-_KEYWORDS_BEFORE_VALUE = {"return", "throw", "exit", "in", "else", "elseif", "if", "while", "foreach", "switch", "until"}
+_KEYWORDS_BEFORE_VALUE = {"static", "hidden", "catch", "trap", "return", "throw", "exit", "in", "else", "elseif", "if", "while", "foreach", "switch", "until"}
 _VALUE_END = {"VAR", "STR", "XSTR", "NUM", "NUMLIST", "TYPE"}
 
 
@@ -85,7 +90,7 @@ def _num_value(t: str) -> int | float:
     for suf, m in (("kb", 1024), ("mb", 1024 ** 2), ("gb", 1024 ** 3)):
         if s.endswith(suf):
             s, mult = s[:-2], m
-    s = s.rstrip("l" if s.startswith("0x") else "ld")             # (the d of 0x4d is a digit)
+    s = s.rstrip("luysn" if s.startswith("0x") else "ldusyn")             # (the d of 0x4d is a digit)
     v: int | float = int(s, 16) if s.startswith("0x") else (float(s) if any(c in s for c in ".e") and not s.startswith("0x") else int(s))
     return v * mult
 
@@ -125,6 +130,10 @@ def tokenize(code: str) -> list[Tok]:
                 line += m.group(0).count("\n")
                 i, sp = m.end(), False
                 continue
+        if c == "@" and sp and (m := _SPLAT.match(code, i)):          # @params: a splatted variable
+            out.append(Tok("SPLAT", m.group(1), line, sp, i))
+            i, sp = m.end(), False
+            continue
         if c == "'" or c in "\u2018\u2019":
             j = i + 1
             buf = []
@@ -174,6 +183,10 @@ def tokenize(code: str) -> list[Tok]:
                 out.append(Tok("VAR", re.sub(r"`(.)", r"\1", m.group("b")) if m.group("b") else m.group("n"), line, sp, i))
                 i, sp = m.end(), False
                 continue
+        if (sp or c == ">") and (m := _REDIRECT.match(code, i)):
+            out.append(Tok("PUNCT", "2>&1" if m.group(2) else m.group(0) if m.group(0) in (">", ">>") else "2>", line, sp, i))
+            i, sp = m.end(), True
+            continue
         if c.isdigit() or (c == "-" and i + 1 < n and code[i + 1].isdigit() and (
                 not out or out[-1].kind in ("OP", "NL")
                 or (out[-1].kind == "PUNCT" and out[-1].value in ("(", ",", "=", "@(", "[", "..", "+", "*", "/", "%", "{", ";")))):
@@ -202,6 +215,8 @@ def tokenize(code: str) -> list[Tok]:
             if not value_before:
                 m = _ATTRIBUTE.match(code, i)
                 if m:                                   # [Parameter(Mandatory)]: says nothing about values
+                    if _FROM_PIPE.search(m.group(0)):   # …but for this one: the parameter takes what is piped
+                        out.append(Tok("ATTR", "pipeline", line, sp, i))
                     line += m.group(0).count("\n")
                     i, sp = m.end(), True
                     continue
@@ -214,6 +229,7 @@ def tokenize(code: str) -> list[Tok]:
             m = _DASHWORD.match(code, i) if c == "-" else _DASHWORD.match("-" + code[i + 1:], 0)
             if m:
                 w = m.group(1).lower()
+                w = _SAME_OP.get(w, w)
                 end = i + len(m.group(0)) - (0 if c == "-" else 0)
                 if w in OPERATORS:
                     out.append(Tok("OP", w, line, sp, i))
@@ -256,8 +272,14 @@ def tokenize(code: str) -> list[Tok]:
 
 
 # --- parser ---------------------------------------------------------------------------
-_ASSIGN = {"=", "+=", "-=", "*=", "/=", "%="}
+_ASSIGN = {"??=", "=", "+=", "-=", "*=", "/=", "%="}
 _STMT_END = {";", "}", ")"}
+_LOOPS = ("foreach", "for", "while", "do", "switch")
+_VALUE_STMTS = ("if", "switch", "foreach", "for", "while", "do", "try")
+MAX_MEMBERS = 5000                   # of one class: more is not a class
+
+
+_USING = re.compile(r"(?i)using\s+namespace\s+([\w.]+)")
 
 
 class Parser:
@@ -361,19 +383,35 @@ class Parser:
     def statement(self) -> Any:
         t = self.cur
         line = t.line
+        if self.is_("PUNCT", ":") and self.is_("WORD", None, self.peek()) and not self.peek().sp:      # :outer foreach (…)
+            self.i += 2
+            self.skip_newlines_only()
+            return ("label", line, str(self.t[self.i - 1].value).lower() if self.t[self.i - 1].kind == "WORD" else "", self.statement())
+        if self.is_("PUNCT", "[") and self.is_("WORD", None, self.peek()):          # [Some.Attribute(…)] over what follows
+            self._skip_brackets()
+            return None
+        if (t.kind == "WORD" and t.value.lower() in ("class", "enum") and self.peek().kind == "WORD"
+                and self._opens_class(self.i + 2)):
+            return self.class_stmt() if t.value.lower() == "class" else self.enum_stmt()
         if t.kind == "WORD" and t.value.lower() in KEYWORDS and not self.is_("PUNCT", "-", self.peek()):
             kw = t.value.lower()
             if kw in ("function", "filter"):
                 self.i += 1
                 name = self.cur.value
                 self.i += 1
+                if self.is_("PUNCT", ":") and self.peek().kind == "WORD":           # function global:x
+                    name = self.peek().value
+                    self.i += 2
                 params = []
                 if self.is_("PUNCT", "("):
                     self.i += 1
                     params = self.param_list(")")
                 body = self.block()
                 params = params or self._body_params(body)
-                return ("function", line, str(name), params, [s for s in body if s[0] != "param"])
+                body = [s for s in body if s[0] != "param"]
+                if kw == "filter" and not any(s[0] == "block" for s in body):
+                    body = [("block", line, body, "process")]
+                return ("function", line, str(name), params, body)
             if kw == "param":
                 self.i += 1
                 self.skip_newlines_only()
@@ -384,7 +422,7 @@ class Parser:
             if kw == "while":
                 self.i += 1
                 self.eat("PUNCT", "(")
-                cond = self.pipeline()
+                cond = self.condition()
                 self.skip_newlines_only()
                 self.eat("PUNCT", ")")
                 return ("while", line, cond, self.block())
@@ -396,7 +434,7 @@ class Parser:
                 if not until:
                     self.eat("WORD", "while")
                 self.eat("PUNCT", "(")
-                cond = self.pipeline()
+                cond = self.condition()
                 self.eat("PUNCT", ")")
                 return ("do", line, body, cond, until)
             if kw == "for":
@@ -426,9 +464,8 @@ class Parser:
                 while True:
                     self.skip_newlines_only()
                     if self.accept("WORD", "catch"):
-                        while self.cur.kind == "TYPE" or self.is_("PUNCT", ","):
-                            self.i += 1
-                        catches.append(self.block())
+                        types = self._types()
+                        catches.append((types, self.block()))
                     elif self.accept("WORD", "finally"):
                         fin = self.block()
                     else:
@@ -436,26 +473,142 @@ class Parser:
                 return ("try", line, body, catches, fin)
             if kw == "trap":
                 self.i += 1
-                if self.cur.kind == "TYPE":
-                    self.i += 1
-                self.block()
-                return None
+                types = self._types()
+                return ("trap", line, types, self.block())
             if kw in ("return", "throw", "exit"):
                 self.i += 1
                 val = None if self.cur.kind in ("NL", "EOF") or self.is_("PUNCT", tuple(_STMT_END)) else self.pipeline()
                 return (kw, line, val)
             if kw in ("break", "continue"):
                 self.i += 1
-                if self.cur.kind == "WORD" and not self.cur.sp is False:
-                    pass
-                return (kw, line)
+                label = None
+                if self.cur.kind == "WORD" and self.cur.sp and self.cur.value.lower() not in KEYWORDS:
+                    label = self.cur.value.lower()
+                    self.i += 1
+                return (kw, line, label)
             if kw in ("begin", "process", "end") and self.is_("PUNCT", "{", self.peek()):
                 self.i += 1
-                return ("block", line, self.block())
-            if kw in ("using", "class", "dynamicparam"):
+                return ("block", line, self.block(), kw)
+            if kw == "using":
+                m = _USING.match(self.code, t.pos)
+                self._recover()
+                return ("using", line, m.group(1)) if m else None
+            if kw in ("class", "dynamicparam"):
                 self._recover()
                 return None
         return self.pipeline_stmt()
+
+    def _types(self) -> list[str]:
+        """The types of a ``catch`` / ``trap``: ``[IO.IOException], [Net.WebException]``."""
+        out = []
+        while self.cur.kind == "TYPE" or self.is_("PUNCT", ","):
+            if self.cur.kind == "TYPE":
+                out.append(self.cur.value)
+            self.i += 1
+            self.skip_newlines_only()
+        return out
+
+    # -- classes and enums ----------------------------------------------------------------------
+    def _opens_class(self, j: int) -> bool:
+        while j < len(self.t) and self.t[j].kind == "NL":
+            j += 1
+        return j < len(self.t) and self.t[j].kind == "PUNCT" and self.t[j].value in ("{", ":")
+
+    def _skip_brackets(self) -> None:
+        """An attribute the tokenizer kept in pieces: ``[DllImport("x.dll")]``."""
+        depth = 0
+        while self.cur.kind != "EOF":
+            if self.is_("PUNCT", "["):
+                depth += 1
+            elif self.is_("PUNCT", "]"):
+                depth -= 1
+                if depth <= 0:
+                    self.i += 1
+                    return
+            self.i += 1
+
+    def class_stmt(self) -> Any:
+        """``("class", line, name, bases, members)``; a member is ``("prop", name, type, default, static)`` or
+        ``("method", name, params, body, static, base arguments)``."""
+        line = self.cur.line
+        self.i += 1
+        name = str(self.eat("WORD").value)
+        bases: list[str] = []
+        self.skip_newlines_only()
+        if self.accept("PUNCT", ":"):
+            while self.cur.kind not in ("EOF",) and not self.is_("PUNCT", "{"):
+                if self.cur.kind == "WORD":
+                    word = str(self.cur.value)
+                    self.i += 1
+                    while self.is_("PUNCT", ".") and self.peek().kind == "WORD":     # System.IO.Stream
+                        word += "." + str(self.peek().value)
+                        self.i += 2
+                    bases.append(word)
+                    continue
+                self.i += 1
+        self.eat("PUNCT", "{")
+        members: list = []
+        while True:
+            self.skip_nl()
+            if self.accept("PUNCT", "}"):
+                break
+            if self.cur.kind == "EOF" or len(members) > MAX_MEMBERS:
+                raise ParseError(f"line {line}: the class {name} does not end")
+            static, typ = False, None
+            while True:
+                self.skip_newlines_only()
+                if self.is_("WORD", ("static", "hidden")):
+                    static = static or self.is_("WORD", "static")
+                    self.i += 1
+                elif self.cur.kind == "TYPE":
+                    typ = self.cur.value
+                    self.i += 1
+                elif self.cur.kind == "ATTR":
+                    self.i += 1
+                elif self.is_("PUNCT", "["):
+                    self._skip_brackets()
+                else:
+                    break
+            if self.cur.kind == "VAR":
+                var = str(self.eat("VAR").value)
+                default = None
+                if self.accept("PUNCT", "="):
+                    self.skip_newlines_only()
+                    default = self._rhs()
+                members.append(("prop", var, typ, default, static))
+            elif self.cur.kind == "WORD" and self.is_("PUNCT", "(", self.peek()):
+                mname = str(self.cur.value)
+                self.i += 2
+                params = self.param_list(")")
+                self.skip_newlines_only()
+                base = None
+                if self.accept("PUNCT", ":"):
+                    self.skip_newlines_only()
+                    self.eat("WORD", "base")
+                    base = self.call_args()
+                members.append(("method", mname, params, self.block(), static, base))
+            else:
+                raise ParseError(f"line {self.cur.line}: a member of {name} expected, found {self.cur.value!r}")
+        return ("class", line, name, bases, members)
+
+    def enum_stmt(self) -> Any:
+        line = self.cur.line
+        self.i += 1
+        name = str(self.eat("WORD").value)
+        self.skip_newlines_only()
+        if self.accept("PUNCT", ":"):
+            self.i += 1
+            self.skip_newlines_only()
+        self.eat("PUNCT", "{")
+        items: list = []
+        while True:
+            self.skip_nl()
+            if self.accept("PUNCT", "}"):
+                return ("enum", line, name, items)
+            if len(items) > MAX_MEMBERS:
+                raise ParseError(f"line {line}: the enum {name} does not end")
+            item = str(self.eat("WORD").value)
+            items.append((item, self.pipeline() if self.accept("PUNCT", "=") else None))
 
     def _body_params(self, body: list) -> list:
         for s in body:
@@ -469,8 +622,17 @@ class Parser:
             self.skip_nl()
             if self.accept("PUNCT", close):
                 break
-            typ = None
-            while self.cur.kind == "TYPE":
+            typ, piped = None, False
+            while self.cur.kind in ("TYPE", "ATTR") or self.is_("PUNCT", "["):
+                if self.cur.kind == "PUNCT":
+                    self._skip_brackets()
+                    self.skip_newlines_only()
+                    continue
+                if self.cur.kind == "ATTR":
+                    piped = True
+                    self.i += 1
+                    self.skip_newlines_only()
+                    continue
                 v = self.cur.value
                 self.i += 1
                 if self.is_("PUNCT", "("):                      # [Parameter(Mandatory)]
@@ -484,7 +646,7 @@ class Parser:
                 default = None
                 if self.accept("PUNCT", "="):
                     default = self.expr(no_comma=True)
-                params.append((name, typ, default))
+                params.append((name, typ, default, piped))
             elif self.cur.kind == "EOF":
                 break
             elif not self.accept("PUNCT", ","):
@@ -503,12 +665,17 @@ class Parser:
                     return
             self.i += 1
 
+    def condition(self) -> Any:
+        """What an ``if`` / ``while`` looks at: also an assignment, ``if ($x = Get-It) { … }``."""
+        self.skip_newlines_only()
+        return self._paren_inner()
+
     def if_stmt(self) -> Any:
         line = self.cur.line
         self.i += 1
         branches = []
         self.eat("PUNCT", "(")
-        cond = self.pipeline()
+        cond = self.condition()
         self.skip_newlines_only()
         self.eat("PUNCT", ")")
         branches.append((cond, self.block()))
@@ -518,7 +685,7 @@ class Parser:
             self.skip_newlines_only()
             if self.accept("WORD", "elseif"):
                 self.eat("PUNCT", "(")
-                c = self.pipeline()
+                c = self.condition()
                 self.skip_newlines_only()
                 self.eat("PUNCT", ")")
                 branches.append((c, self.block()))
@@ -533,11 +700,19 @@ class Parser:
     def switch_stmt(self) -> Any:
         line = self.cur.line
         self.i += 1
+        flags = set()
         while self.cur.kind == "PARAM":
+            flags.add(self.cur.value.lower())
             self.i += 1
-        self.eat("PUNCT", "(")
-        subj = self.pipeline()
-        self.eat("PUNCT", ")")
+        if "file" in flags and not self.is_("PUNCT", "("):           # switch -File <path> { … }
+            subj: Any = ("command", line, ("str", line, "Get-Content"), [self.cmd_arg()], None)
+        else:
+            self.eat("PUNCT", "(")
+            subj = self.pipeline()
+            self.skip_newlines_only()
+            self.eat("PUNCT", ")")
+            if "file" in flags:
+                subj = ("command", line, ("str", line, "Get-Content"), [subj], None)
         self.skip_newlines_only()
         self.eat("PUNCT", "{")
         cases = []
@@ -554,7 +729,7 @@ class Parser:
             else:
                 key = self.primary_or_word()
             cases.append((key, self.block()))
-        return ("switch", line, subj, cases)
+        return ("switch", line, subj, cases, frozenset(flags))
 
     def pipeline_stmt(self) -> Any:
         line = self.cur.line
@@ -563,6 +738,12 @@ class Parser:
         if (self.cur.kind in ("VAR", "TYPE") or self.is_("PUNCT", ("[", "("))) and self._assign_ahead():
             try:
                 lhs = self.expr(no_comma=True, lvalue=True)
+                if self.is_("PUNCT", ",") and _is_lvalue(lhs):               # $a, $b = …
+                    targets = [lhs]
+                    while self.accept("PUNCT", ","):
+                        self.skip_newlines_only()
+                        targets.append(self.expr(no_comma=True, lvalue=True))
+                    lhs = ("targets", line, targets) if all(_is_lvalue(x) for x in targets) else None
             except ParseError:
                 lhs = None
             if lhs is not None and self.cur.kind == "PUNCT" and self.cur.value in _ASSIGN and _is_lvalue(lhs):
@@ -603,7 +784,7 @@ class Parser:
 
     def _rhs(self) -> Any:
         t = self.cur
-        if t.kind == "WORD" and t.value.lower() in ("if", "switch", "foreach", "for", "while", "do", "try"):
+        if t.kind == "WORD" and t.value.lower() in _VALUE_STMTS:
             return ("stmtexpr", t.line, self.statement())
         if (t.kind == "VAR" or t.kind == "TYPE") and self._assign_ahead():
             save = self.i
@@ -618,9 +799,31 @@ class Parser:
             self.i = save
         return self.pipeline()
 
+    def _redirected(self) -> None:
+        """``2>&1``, ``2>$null``: the errors go somewhere else, the value is the same."""
+        while self.is_("PUNCT", ("2>", "2>&1")):
+            to_file = self.cur.value == "2>"
+            self.i += 1
+            if to_file and self.cur.kind in ("WORD", "STR", "XSTR", "VAR", "NUM"):
+                self.cmd_atom()
+
+    def _saved(self, parts: list) -> None:
+        """``… > file``: what ``| Out-File file`` does."""
+        self._redirected()
+        while self.is_("PUNCT", (">", ">>")):
+            line = self.cur.line
+            self.i += 1
+            if self.cur.kind in ("NL", "EOF") or self.is_("PUNCT", (";", ")", "}")):
+                return
+            to = self.cmd_atom()
+            if to != ("var", to[1], "null"):
+                parts.append(("command", line, ("str", line, "Out-File"), [to], None))
+            self._redirected()
+
     def pipeline(self) -> Any:
         line = self.cur.line
         parts = [self.pipe_element()]
+        self._saved(parts)
         while True:
             save = self.i
             self.skip_newlines_only()
@@ -628,13 +831,10 @@ class Parser:
                 self.skip_newlines_only()
                 # after a pipe, foreach is ForEach-Object and not the statement
                 parts.append(self.command() if self.cur.kind == "WORD" and self.cur.value.lower() == "foreach" else self.pipe_element())
+                self._saved(parts)
             else:
                 self.i = save
                 break
-        while self.is_("PUNCT", (">", ">>", "2>", "2>&1")):          # redirections: dropped
-            self.i += 1
-            if self.cur.kind in ("WORD", "STR", "XSTR", "VAR"):
-                self.i += 1
         if self.is_("PUNCT", ("&&", "||")):
             op = self.cur.value
             self.i += 1
@@ -668,11 +868,20 @@ class Parser:
         else:
             name = ("str", line, self.cur.value)
             self.i += 1
+            if name[2].lower() in ("global", "script", "local", "private") and self.is_("PUNCT", ":") and not self.cur.sp and \
+                    self.peek().kind == "WORD" and not self.peek().sp:
+                name = ("str", line, self.peek().value)
+                self.i += 2
         args: list = []
         while True:
+            self._redirected()
             c = self.cur
-            if c.kind in ("NL", "EOF") or (c.kind == "PUNCT" and c.value in (";", "|", ")", "}", "&&", "||", ">", ">>", "2>", "2>&1")):
+            if c.kind in ("NL", "EOF") or (c.kind == "PUNCT" and c.value in (";", "|", ")", "}", "&&", "||", ">", ">>")):
                 break
+            if c.kind == "SPLAT":
+                self.i += 1
+                args.append(("splat", c.line, c.value))
+                continue
             if c.kind == "PARAM":
                 self.i += 1
                 pname = c.value
@@ -692,7 +901,7 @@ class Parser:
 
     def _glued_tail(self, j: int) -> bool:
         t = self.t[j] if j < len(self.t) else None
-        return bool(t and not t.sp and (t.kind in ("WORD", "NUM") or (t.kind == "PUNCT" and t.value in ("\\", "/", ".", ":", "-"))
+        return bool(t and not t.sp and (t.kind in ("WORD", "NUM") or (t.kind == "PUNCT" and t.value in ("\\", "/", ".", "..", ":", "-"))
                                        and t.kind != "EOF"))
 
     def cmd_arg(self) -> Any:
@@ -705,7 +914,7 @@ class Parser:
             items.append(self.cmd_atom())
         return items[0] if len(items) == 1 else ("array", line, items)
 
-    _GLUE = (".", ":", "\\", "/", "-", "=", "*", "?", "@", "%", "+", "~", "!", "[", "]")
+    _GLUE = ("??", "?.", "..", "--", ".", ":", "\\", "/", "-", "=", "*", "?", "@", "%", "+", "~", "!", "[", "]")
 
     def cmd_atom(self) -> Any:
         c = self.cur
@@ -727,8 +936,9 @@ class Parser:
                 (self.peek().sp or self.peek().kind in ("NL", "EOF") or (self.peek().kind == "PUNCT" and self.peek().value in (";", "|", ")", "}"))):
             self.i += 1                                    # a lone symbol as an argument ("sv x -")
             return ("str", c.line, c.value)
-        if c.kind == "WORD" or (c.kind == "PUNCT" and c.value in ("*", "?", ".", "\\", "/", "~") and not self.peek().sp
-                                 and self.peek().kind in ("WORD", "PUNCT", "NUM")):
+        if c.kind == "WORD" or (c.kind == "NUM" and self.is_("PUNCT", ".", self.peek()) and not self.peek().sp) or (
+                c.kind == "PUNCT" and c.value in ("*", "?", ".", "..", "--", "\\", "/", "~") and (
+                not self.peek().sp and self.peek().kind in ("WORD", "PUNCT", "NUM", "PARAM") or c.value == "..")):
             # a bare word, possibly glued to more (a path: C:\x\y.exe, a URL)
             j = self.i
             parts = []
@@ -740,6 +950,10 @@ class Parser:
                     parts.append(str(t.value))
                     j += 1
                     continue
+                if t.kind in ("PARAM", "OP") and j > self.i:                    # *-Item, --no-cache
+                    parts.append(f"-{t.value}")
+                    j += 1
+                    continue
                 break
             self.i = j
             return ("str", c.line, "".join(parts).replace("`", ""))
@@ -749,7 +963,17 @@ class Parser:
 
     # -- expressions --------------------------------------------------------------------------
     def expr(self, no_comma: bool = False, lvalue: bool = False) -> Any:
-        return self.logical(no_comma)
+        cond = self.logical(no_comma)
+        if not self.is_("PUNCT", "?") or not self.cur.sp:
+            return cond
+        line = self.cur.line                                     # PowerShell 7: <condition> ? <yes> : <no>
+        self.i += 1
+        self.skip_newlines_only()
+        yes = self.expr(no_comma=True)
+        self.skip_newlines_only()
+        self.eat("PUNCT", ":")
+        self.skip_newlines_only()
+        return ("ternary", line, cond, yes, self.expr(no_comma=no_comma))
 
     def logical(self, nc: bool) -> Any:
         left = self.comparison(nc)
@@ -772,13 +996,22 @@ class Parser:
         return left
 
     def bitwise(self, nc: bool) -> Any:
-        left = self.additive(nc)
+        left = self.coalesce(nc)
         while self.cur.kind == "OP" and self.cur.value in BIT_OPS:
             op = self.cur.value
             line = self.cur.line
             self.i += 1
             self.skip_newlines_only()
-            left = ("bin", line, op, left, self.additive(nc))
+            left = ("bin", line, op, left, self.coalesce(nc))
+        return left
+
+    def coalesce(self, nc: bool) -> Any:
+        left = self.additive(nc)
+        while self.is_("PUNCT", "??"):
+            line = self.cur.line
+            self.i += 1
+            self.skip_newlines_only()
+            left = ("coalesce", line, left, self.additive(nc))
         return left
 
     def additive(self, nc: bool) -> Any:
@@ -854,7 +1087,8 @@ class Parser:
         return ("array", line, items)
 
     def unary_split(self) -> Any:
-        if self.cur.kind == "OP" and self.cur.value in ("split", "join") and (not self.t[self.i - 1:self.i] or self.t[self.i - 1].kind in ("PUNCT", "OP", "NL")):
+        if self.cur.kind == "OP" and self.cur.value in ("split", "join") and (not self.t[self.i - 1:self.i] or self.t[self.i - 1].kind in ("PUNCT", "OP", "NL") or
+                                                                                 self.is_("WORD", ("return", "throw", "in"), self.t[self.i - 1])):
             op = self.cur.value
             line = self.cur.line
             self.i += 1
@@ -864,7 +1098,7 @@ class Parser:
     def cast(self) -> Any:
         if self.cur.kind == "TYPE" and not self.is_("PUNCT", ("::", "."), self.peek()):
             nxt = self.peek()
-            if nxt.kind in ("VAR", "STR", "XSTR", "NUM", "NUMLIST", "TYPE") or (nxt.kind == "PUNCT" and nxt.value in ("(", "@(", "$(", "@{", "-", "[")):
+            if nxt.kind in ("VAR", "STR", "XSTR", "NUM", "NUMLIST", "TYPE") or (nxt.kind == "PUNCT" and nxt.value in ("(", "@(", "$(", "@{", "{", "-", "[")):
                 t = self.cur
                 self.i += 1
                 return ("cast", t.line, t.value, self.cast())
@@ -874,11 +1108,14 @@ class Parser:
         node = self.primary()
         while True:
             c = self.cur
-            if c.kind == "PUNCT" and c.value in (".", "::") and not c.sp:
+            if c.kind == "PUNCT" and c.value in (".", "::", "?.") and not c.sp:
                 static = c.value == "::"
                 self.i += 1
                 if self.cur.kind == "WORD":
                     member: Any = ("str", self.cur.line, self.cur.value)
+                    self.i += 1
+                elif self.cur.kind == "NUM":                                         # $Matches.1
+                    member = ("str", self.cur.line, str(self.cur.value))
                     self.i += 1
                 elif self.cur.kind in ("STR", "XSTR", "VAR"):
                     member = self.primary()
@@ -886,13 +1123,20 @@ class Parser:
                     self.i += 1
                     member = self.pipeline()
                     self.eat("PUNCT", ")")
+                elif self.is_("PUNCT", "$("):
+                    member = self.primary()
                 else:
                     raise ParseError(f"line {c.line}: member name expected")
                 if self.is_("PUNCT", "(") and not self.cur.sp:
                     args = self.call_args()
                     node = ("call", c.line, node, member, args, static)
+                elif self.is_("PUNCT", "{") and not self.cur.sp:                    # $x.ForEach{ … }
+                    node = ("call", c.line, node, member, [self.primary()], static)
                 else:
                     node = ("member", c.line, node, member, static)
+                continue
+            if c.kind == "PUNCT" and c.value == "?" and not c.sp and self.is_("PUNCT", "[", self.peek()) and not self.peek().sp:
+                self.i += 1                                      # ${a}?[0]
                 continue
             if c.kind == "PUNCT" and c.value == "[" and not c.sp:
                 self.i += 1
@@ -989,7 +1233,7 @@ class Parser:
     def _paren_inner(self) -> Any:
         # (statement) — an assignment in parentheses yields its value
         t = self.cur
-        if t.kind == "WORD" and t.value.lower() in ("if", "switch", "foreach", "for", "while", "do", "try"):
+        if t.kind == "WORD" and t.value.lower() in _VALUE_STMTS:
             return ("stmtexpr", t.line, self.statement())
         st = self.pipeline_stmt()
         return st[2] if st[0] == "expr" else ("stmtexpr", st[1], st)
@@ -1004,15 +1248,18 @@ class Parser:
                 key: Any = ("str", self.cur.line, str(self.cur.value))
                 self.i += 1
             else:
-                key = self.primary()
+                key = self.postfix()
             self.eat("PUNCT", "=")
             self.skip_newlines_only()
-            items.append((key, self.pipeline_stmt()))
+            if self.is_("WORD", _VALUE_STMTS):                          # key = if (…) { … } else { … }
+                items.append((key, ("expr", self.cur.line, ("stmtexpr", self.cur.line, self.statement()))))
+            else:
+                items.append((key, self.pipeline_stmt()))
         return ("hash", line, items)
 
 
 def _is_lvalue(n: Any) -> bool:
-    return n[0] in ("var", "index", "member") or (n[0] == "cast" and _is_lvalue(n[3]))
+    return n[0] in ("var", "index", "member", "targets") or (n[0] == "cast" and _is_lvalue(n[3]))
 
 
 def parse(code: str) -> list:
