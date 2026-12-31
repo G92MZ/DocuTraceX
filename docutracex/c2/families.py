@@ -381,10 +381,11 @@ FAMILIES: list[dict[str, Any]] = [
         "what": "Stealer sold as a service since 2016 (XLoader since 2020, also for macOS): passwords, cookies, what is typed and "
                 "screenshots; it can also download and start other programs.",
         "arrives": "Phishing with an \"order\" or an \"invoice\", behind a .NET or NSIS loader that starts it inside a program of Windows.",
-        "reads": ["that it is Formbook, once it is out of its loaders"],
+        "reads": ["that it is Formbook, once it is out of its loaders",
+                  "the real server and the list of decoys, if decryption by emulation is turned on (Settings, Isolation)"],
         "next": "Look in the proxy and the DNS for a computer that asks for dozens of unrelated domains with the same short path: the real "
                 "server is one of them. Change the passwords kept in the browsers of that computer.",
-        "limits": "Its servers are not read: it decrypts them in several layers while it runs, mixed with decoys.",
+        "limits": "The servers are read in the versions seen since 2024; it takes about a minute. The names of the decoys belong to others.",
     },
     {
         "id": "plugx",

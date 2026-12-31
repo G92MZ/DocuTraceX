@@ -905,6 +905,8 @@
             <p class="hint-line">Some programs carry their real code or their strings encrypted. This runs <b>only the routine that decrypts
               them</b>, on an emulated CPU: no Windows, no files, no network, in a process with limits and always inside the container. What
               it decrypts is never run: it goes to Nested. It adds up to 40 seconds for each program.</p>
+            <p class="hint-line"><b>One exception, Formbook / XLoader</b>: the code that decrypts its servers is itself encrypted, so parts of what
+              it decrypts are run too, one by one, on the same empty CPU. It takes about a minute, 3 at most.</p>
             <div class="settings-grid">
               <label>Emulate decryption routines<select id="emu-on" data-admin-only>
                 <option value="off">Off</option>

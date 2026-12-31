@@ -260,6 +260,12 @@ Isolation → Decryption by emulation** (off by default) runs that routine, and 
   Windows it **only runs inside the container**: with the isolation off, or not working, nothing is emulated and the case
   says so.
 
+**One exception: Formbook / XLoader.** The code that decrypts its servers is itself encrypted, function by function, so here
+parts of what was decrypted **are** run: its first instructions, the small function that opens the others and the ones that
+build its texts and keys, each on its own. The CPU is the same and as empty: a made-up process, one call that hands over
+memory of the emulator, nothing else, and on Windows only inside the container. The keys are then tried in Python. It takes
+about a minute (3 at most) and gives the real server and the list of decoys in the **C2** tab.
+
 What was decrypted (a program, code or text) goes to **Nested** and is analysed like any other file. It is not a sandbox:
 what needs an API to decrypt, or a key that comes from outside, does not come out this way.
 
