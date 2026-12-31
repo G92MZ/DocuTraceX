@@ -207,6 +207,14 @@ def test_the_samples(engine, make, want: str) -> None:  # noqa: ANN001
     assert f"https://factura-sync.example.net/{want}" in _said(engine.resolve(make().decode()))
 
 
+def _peak() -> int:
+    """The most memory used so far, in KiB (0 on Windows, which does not say it this way)."""
+    if sys.platform == "win32":
+        return 0
+    import resource
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+
+
 @pytest.mark.parametrize("code", [
     "def g():\n    while True: yield 1\nexec(bytes(g()))",
     "import itertools\nx = list(itertools.count())",
@@ -223,11 +231,10 @@ def test_the_samples(engine, make, want: str) -> None:  # noqa: ANN001
     "class M(type): pass\n" + "".join(f"class C{i}({'M' if not i else f'C{i - 1}'}): pass\n" for i in range(400)) + "C399()",
 ])
 def test_python_made_to_hurt(code: str) -> None:
-    import resource
     t = time.monotonic()
-    before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    before = _peak()
     py_eval.resolve(code)
-    assert time.monotonic() - t < 70 and resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before < 3 << 20      # KiB: 3 GB
+    assert time.monotonic() - t < 70 and _peak() - before < 3 << 20      # KiB: 3 GB
 
 
 def test_other_scripts_made_to_hurt() -> None:
