@@ -1,3 +1,12 @@
+## 1.541.0 — 2026-12-31 (#675)
+
+**Donut is opened, and what it carries is analysed**
+
+- **Donut** turns any program into code that loads itself in memory, and many loaders of today use it. Now it is opened wherever it is: in a file of its own, inside a program or a script, or under a key. The program inside goes to **Nested**.
+- Its settings are shown too: the class, method and arguments it starts, the address when it downloads the program, and whether it turns off AMSI, WLDP or ETW.
+- Programs that keep a payload under **AES with the key right before it** are opened as well.
+- Nothing is run for any of this: the keys are inside the files.
+
 ## 1.540.0 — 2026-12-31 (#674)
 
 **The real server of Formbook, among its 64 decoys**

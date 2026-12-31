@@ -45,7 +45,7 @@ _ORDER = {b: n for n, (b, _t) in enumerate(BEHAVIOURS)}
 _SEV = {"high": 0, "medium": 1, "low": 2, "info": 3}
 
 # by the source: the ones that say one thing only
-_SOURCES = {"manual": "manual", "yara": "known", "ml": "known", "c2": "known", "rmm": "remote", "stego": "carry", "polyglot": "disguise",
+_SOURCES = {"manual": "manual", "yara": "known", "ml": "known", "c2": "known", "rmm": "remote", "stego": "carry", "donut": "carry", "polyglot": "disguise",
             "domainsim": "disguise", "content": "disguise", "debloat": "hide", "qr": "phish"}
 
 # by the rule (the first that fits): the ones that name no technique, or whose technique says something wider than the rule
