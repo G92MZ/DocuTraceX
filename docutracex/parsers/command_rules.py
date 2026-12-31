@@ -271,6 +271,8 @@ RULES: list[tuple[str, str, str, str, str, str]] = [
      r"(?:powershell|pwsh|mshta|cmd(?:\.exe)?\s+/c|msiexec|curl|rundll32|wscript|conhost)\b[^\n]{0,1500}(?:#|\brem\b|&&?\s*echo|<!--|::)\s*"
      r"[^\n]{0,60}(?:not a robot|no soy un robot|re?-?captcha|human verif\w*|verif\w+ (?:id|code|hash|complete)|cloudflare|"
      r"ray[ -]?id|security check)"),
+    ("cmd_filefix", "high", "T1204.004", "run", "command that ends in the path of a document, the only part the address bar of the Explorer shows (FileFix)",
+     r"\b(?:powershell|pwsh|mshta|cmd(?:\.exe)?\s+/c|msiexec|curl|rundll32|conhost)\b[^\n]{1,3000}?(?:#|;|&)\s*(?:rem\s+)?[\"']?(?:[A-Z]:\\|\\\\)[^\n\"'|<>*?]{3,240}\.(?:docx?|xlsx?|pptx?|pdf|txt|csv|zip|msg)[\"' \t]*$"),
     ("cmd_driver", "medium", "T1543.003", "evade", "installs a kernel driver (a vulnerable one turns off security products)",
      r"\bsc(?:\.exe)?[\"']*\s+create\b[^\n]{0,200}\btype\s*=\s*[\"']?kernel|\bpnputil(?:\.exe)?\b[^\n]{0,20}[/-](?:add-driver|i\b)"),
 

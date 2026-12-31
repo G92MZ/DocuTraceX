@@ -381,12 +381,20 @@ def analyze(path: Path, out_dir: Path, case_root: Path, location: str, *, run_ru
     res["layers"] = [{"how": x["how"], "size": len(x["markup"]), "sample": x["markup"][:1500]} for x in layers]
     victims = _victims(markup + "\n" + shown, st)
     res["victims"] = victims
-    found: list[dict[str, Any]] = []
+    from . import lure
+    pasted = lure.page(markup)
+    if not pasted["stages"] and layers:
+        pasted = lure.page(shown)
+    if pasted["stages"]:                         # what it gives the reader to paste is analysed on its own, in Nested
+        res["scripts"] = [{"location": location, "decoded_stages": pasted["stages"]}]
+    if pasted["commands"]:
+        res["copies"] = [c[:2000] for c in pasted["commands"]]
+    found: list[dict[str, Any]] = [{**f, "tool": "html"} for f in lure.findings(pasted, location)]
     if run_rules:
         from .parsers import mail_rules
-        seen = set()
+        seen = {(f["rule"], f["detail"]) for f in found}
         for i, m in enumerate([markup] + [x["markup"] for x in layers]):
-            for f in mail_rules.analyze_html(m, location if not i else f"{location} (recovered layer {i})"):
+            for f in mail_rules.analyze_html(m, location if not i else f"{location} (recovered layer {i})", pasted["commands"]):
                 key = (f["rule"], f["detail"])
                 if key not in seen:
                     seen.add(key)

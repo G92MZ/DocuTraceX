@@ -437,7 +437,7 @@ def _sandbox_findings(sb: dict[str, Any], loc: str, out: list[dict[str, Any]]) -
 _RESOLVE_WORTH = re.compile(
     r"\beval\b|\bFunction\s*\(|ActiveXObject|WScript|\batob\b|fromCharCode|unescape|document\.write|"
     r"CryptoJS|pako\.|require\s*\(|XMLHttpRequest|\bfetch\s*\(|setTimeout\s*\(\s*['\"`]|\\x[0-9a-f]{2}|"
-    r"\\u[0-9a-f]{4}|constructor|Uint8Array|Buffer\.from|location\s*[.=]|GetObject|_0x[0-9a-f]{4}", re.I)
+    r"\\u[0-9a-f]{4}|constructor|Uint8Array|Buffer\.from|location\s*[.=]|clipboard|execCommand|applescript:|GetObject|_0x[0-9a-f]{4}", re.I)
 
 
 def _sandbox_seen(sb: dict[str, Any]) -> dict[str, Any] | None:

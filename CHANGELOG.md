@@ -1,3 +1,12 @@
+## 1.542.0 — 2026-12-31 (#676)
+
+**ClickFix in all its forms: FileFix, TerminalFix, macOS and ConsentFix**
+
+- The command that a page gives the reader to paste is **worked out and analysed on its own in Nested**, even when the page builds it from pieces, and the case says why it is bad: hidden window, encoded text, the path of a false document at the end…
+- **FileFix** (the address bar of the File Explorer), **TerminalFix** (Windows + X) and **ConsentFix** (it asks for the address of a real Microsoft sign-in) are named. The instructions are also read in French, German, Italian and Portuguese.
+- On **macOS**, the links that open the Script Editor with a script already written were not seen at all: now the script comes out and is followed to what it downloads.
+- Fewer false alarms: the documentation of a tool with a button to copy its installer no longer gives a high finding for that alone.
+
 ## 1.541.0 — 2026-12-31 (#675)
 
 **Donut is opened, and what it carries is analysed**

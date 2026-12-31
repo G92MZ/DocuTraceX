@@ -35,7 +35,7 @@ _STEPS: list[tuple[str, str, str, str, tuple[str, ...]]] = [
      ("Credential Access", "Collection", "T1598")),
     ("damage", "Damages the system", "damages the system", r"ransom|shadow|wipe|vssadmin|kill_services", ("Impact",)),
     ("lure", "Pretends to be something else", "pretends to be something else",
-     r"lookalike|brand|masquerad|double_ext|spoof|email_verdict|clickfix|bitb|phish|lure|victim_prefilled|device_code|homoglyph|rtlo|signature_invalid",
+     r"lookalike|brand|masquerad|double_ext|spoof|email_verdict|clickfix|filefix|consentfix|applescript_link|copied_command|bitb|phish|lure|victim_prefilled|device_code|homoglyph|rtlo|signature_invalid",
      ("Initial Access", "Reconnaissance", "Resource Development", "T1036", "T1553")),
     ("look", "Looks around the computer", "looks around the computer", r"discovery|enum", ("Discovery",)),
     ("hide", "Hides what it does", "hides what it does", r"obfus|encoded|packed|protector|reactor|garble|hidden|tls_callback|entrypoint|hex_|nonsense|random_names|signature_lost", ("Stealth", "Defense Impairment", "T1027")),

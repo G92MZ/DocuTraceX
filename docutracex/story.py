@@ -30,7 +30,8 @@ _CLAUSES: tuple[tuple[re.Pattern[str], str], ...] = tuple((re.compile(rx), text)
     (r"(?:msi_)?dll_sideloading", "makes a legitimate program load its own library"),
     (r"msi_decoy_installer|embedded_interpreter\w*|npm_command_hijack|vscode_theme\w*", "passes itself off as something harmless"),
     (r"enable_content_lure", "asks the reader to enable the macros"),
-    (r"\w*clickfix", "tells the reader to paste a command and run it"),
+    (r"html_consentfix", "asks for the address of a real sign-in, which opens the account"), (r"html_applescript_link", "opens a script ready to run on a Mac"),
+    (r"\w*(?:click|file)fix|html_copied_command", "tells the reader to paste a command and run it"),
     (r"pdf_click_lure|pdf_page_is_a_link|phishing_lure_layout", "asks the reader to click on it"),
     (r"equation_editor", "attacks the Equation Editor of Word when opened"),
     (r"pdf_known_cve|pdf_js_exploit\w*|js_heap_spray", "attacks the PDF reader when opened"),
@@ -59,7 +60,7 @@ _PROGRAM: tuple[tuple[re.Pattern[str], str], ...] = tuple((re.compile(rx), text)
     (r"pe_spy_imports", "can record the keyboard"), (r"lief_manifest_autoelevate", "asks for administrator rights without a warning")))
 _COMMAND = re.compile(r"carries a command: ([^·(]{4,120})")            # the text of a rule about a command inside a program
 _ORDERS = {"cmd_task_loose": "schedules a task that runs a script or a file from a user folder", "cmd_service_loose": "installs a service that runs a script or a file from a user folder", "cmd_bits_job": "leaves a BITS job that runs a program",
-           "cmd_clickfix": "is written to be pasted by the user", "sh_cron": "schedules a job", "sh_service": "installs something that starts by itself", "sh_miner": "mines cryptocurrency"}       # the ones that do not start with a verb
+           "cmd_clickfix": "is written to be pasted by the user", "cmd_filefix": "is written to be pasted by the user", "sh_cron": "schedules a job", "sh_service": "installs something that starts by itself", "sh_miner": "mines cryptocurrency"}       # the ones that do not start with a verb
 _CHANNELS = ("SMTP", "FTP", "Telegram", "Discord", "HTTP")               # only the name: the setting itself may be a password or a token
 # What the family readers call a family → what it is
 _FAMILY_KIND = {"rat": "a program to control the computer from outside", "beacon": "a program to control the computer from outside", "stealer": "a stealer: it takes passwords and data", "loader": "a loader: it brings another program",
@@ -73,7 +74,7 @@ _LURES: tuple[tuple[str, str], ...] = (
     ("bec_availability_probe", "asks if the reader is there for a task, and not to be called"), ("bec_channel_move", "asks for a phone number or to go on in WhatsApp"),
     ("advance_fee_fraud", "promises an inheritance or a donation"), ("extortion_demand", "threatens the reader and asks for cryptocurrency"),
     ("prize_lure", "says the reader has won something"), ("gambling_crypto_lure", "offers a casino bonus or crypto coins"), ("callback_phishing", "asks to call a phone number"),
-    ("device_code_phishing", "asks to type a code on a real sign-in page"), ("html_clickfix", "tells the reader to paste a command and run it"),
+    ("device_code_phishing", "asks to type a code on a real sign-in page"), ("html_clickfix", "tells the reader to paste a command and run it"), ("html_filefix", "tells the reader to paste a command in the File Explorer"), ("html_applescript_link", "opens a script ready to run on a Mac"), ("html_consentfix", "asks for the address of a real sign-in, which opens the account"),
     ("password_protected_attachment", "gives the password of its attachment, so that filters cannot open it"), ("calendar_invite_links", "brings a calendar invitation with links"),
     ("rmm:mention", "offers a remote-access tool"), ("mailto_freemail_in_body", "asks to answer to a free e-mail account"))
 

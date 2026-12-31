@@ -16,7 +16,7 @@ Languages run through their own deobfuscator first: JS cascade (multi-pass decod
 
 <!-- rules:begin (python scripts/rules_doc.py) -->
 
-### JavaScript (36)
+### JavaScript (37)
 
 | Rule | Severity | ATT&CK | Step | Behaviour |
 |---|---|---|---|---|
@@ -36,6 +36,7 @@ Languages run through their own deobfuscator first: JS cascade (multi-pass decod
 | `wsh_script_moniker` | high | T1218 | execution | runs a remote scriptlet (script: moniker) |
 | `js_activex` | medium | T1059.007 | — | creates COM objects (ActiveXObject / WScript.CreateObject) |
 | `js_child_process` | medium | T1059.007 | execution | starts programs from Node.js (child_process) |
+| `js_copies_installer` | medium | T1204.004 | execution | copies to the clipboard a command that downloads a script and runs it: installers do it, and ClickFix too |
 | `js_devtools` | medium | T1622 | defence evasion | stops the page from being inspected (F12, right button, debugger loop) |
 | `js_download` | medium | T1105 | download | network request with a Windows object (XMLHTTP / WinHttp) |
 | `js_file_write` | medium | T1105 | file drop | writes files (ADODB.Stream / FileSystemObject) |
@@ -217,7 +218,7 @@ Languages run through their own deobfuscator first: JS cascade (multi-pass decod
 | `java_objectinput` | low | T1190 | — | reads serialised objects |
 | `java_reflection` | low | T1620 | — | reflection (Class.forName / setAccessible) |
 
-### Windows commands (71)
+### Windows commands (72)
 
 Looked for in every script language that can start a command, in the scripts of other languages and in the strings of programs.
 
@@ -236,6 +237,7 @@ Looked for in every script language that can start a command, in the scripts of 
 | `cmd_decode` | high | T1140 | decoding | decodes a file with certutil |
 | `cmd_defender_off` | high | T1685 | defence evasion | turns off or excludes from the antivirus |
 | `cmd_exfil` | high | T1567 | exfiltration | sends files out (curl upload, rclone, scripted FTP) |
+| `cmd_filefix` | high | T1204.004 | execution | command that ends in the path of a document, the only part the address bar of the Explorer shows (FileFix) |
 | `cmd_firewall_off` | high | T1686.003 | defence evasion | turns the firewall off |
 | `cmd_hidden_user` | high | T1564.002 | defence evasion | hides an account from the sign-in screen |
 | `cmd_kerberoast` | high | T1558.003 | credential theft | asks for service tickets to crack them (Kerberoasting) |
@@ -693,7 +695,7 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | `vscode_starts_alone` | info | T1176.002 | It starts by itself every time VS Code opens (…) |
 | `pypi_setup_code` | varies | T1059.006 | … runs by itself when the package is installed and …, from its own … step |
 
-### E-mail and the HTML it brings (53)
+### E-mail and the HTML it brings (52)
 
 | Rule | Severity | ATT&CK | What it says |
 |---|---|---|---|
@@ -705,7 +707,6 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | `email_verdict` | high / medium / info | — | Email verdict: … (score …) |
 | `filename_spoofing` | high | — | Attachment '…' contains Unicode direction/invisible characters that can disguise its real extension |
 | `homoglyph_domain` | high | — | Domain mixes look-alike characters from several scripts: … |
-| `html_clickfix` | high | — | tells the reader to open the Run box or a console and paste something (ClickFix) |
 | `html_credential_form` | high / medium | — | HTML form asking for a password posted to … |
 | `html_dangerous_uri` | high | — | Link / form with a URI scheme that opens a local program or a file share (search-ms, ms-msdt, ms-appinstaller, Office ofe\|, file://, UNC…) |
 | `html_disguised_password` | high | — | a text box that hides what is typed without saying it is a password (so that filters do not see a sign-in form) |

@@ -20,7 +20,8 @@ verdict:                 # score thresholds (upper bound, exclusive)
   malicious_requires: [payload_implant_configuration, payload_malicious_content, html_smuggling,
                        dangerous_attachment, double_extension, filename_spoofing, svg_active_content,
                        link_bad_reputation, sender_bad_reputation, reply_to_bad_reputation, link_direct_download,
-                       ms_classified_malware, html_exfil_script, html_dangerous_uri, html_payment_form, html_clickfix]
+                       ms_classified_malware, html_exfil_script, html_dangerous_uri, html_payment_form, html_clickfix,
+                       html_filefix, html_applescript_link, html_consentfix]
 
 # weight of the findings the built-in checks raise (default: by severity)
 weights:
@@ -67,6 +68,9 @@ weights:
     html_entity_obfuscation: 10
     html_search_form: 2
     html_clickfix: 45
+    html_filefix: 45
+    html_applescript_link: 45
+    html_consentfix: 45
     device_code_phishing: 45
     oauth_consent_link: 25
     html_fake_address_bar: 40

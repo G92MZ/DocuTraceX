@@ -357,8 +357,11 @@ _COMBOS: list[tuple[str, set[str], str, str, str, str, int, list[str]]] = [
       r"[A-Za-z0-9+/]{200,}|(?:0x[0-9a-f]{1,2},\s*){40}|(?:\d{1,3},\s*){60}|\bdata:application/|(?:[0-9a-f]{2}){150}"]),
     ("js_clickfix", {JS}, "high", "T1204.004", "run", "copies a command to the clipboard for the user to paste (ClickFix)", 0,
      [r"clipboard\.writeText|execCommand\s*\(\s*['\"]copy|clipboardData\.setData|ClipboardItem\s*\(",
-      r"\bpowershell\b|\bmshta\b|\bcmd(?:\.exe)?\s*/c|\bmsiexec\b[^\n]{0,40}/|\bcurl(?:\.exe)?\s+-|\brundll32\b|\bosascript\b|\bbash\s+-c|\|\s*(?:ba|z)?sh\b|"
-      r"\bfinger(?:\.exe)?\s+\S+@"]),
+      r"\b(?:powershell|pwsh)(?:\.exe)?\b[^\n]{0,400}(?:\s[-/](?:w\w*\s+[\\\"']*(?:h|1)|e(?:nc?|c)?\w*\s+[\\\"']*[\w+/=]{16})|Download(?:String|File)|FromBase64String|-nop\b)|\bmshta\b|"
+      r"\bcmd(?:\.exe)?\s*/c|\bmsiexec\b[^\n]{0,40}/|\brundll32\b|\bosascript\b|\bbase64\s+(?:-d|-D|--decode)\b|\bxattr\s+-|\bfinger(?:\.exe)?\s+\S+@"]),
+    ("js_copies_installer", {JS}, "medium", "T1204.004", "run", "copies to the clipboard a command that downloads a script and runs it: installers do it, and ClickFix too", 0,
+     [r"clipboard\.writeText|execCommand\s*\(\s*['\"]copy|clipboardData\.setData|ClipboardItem\s*\(",
+      r"\b(?:curl|wget)\b[^\n]{0,300}\|\s*(?:sudo\s+)?(?:ba|z)?sh\b|\b(?:ba|z)?sh\s+-c\s+[\\\"']*\$\(\s*curl\b|\b(?:irm|iwr|Invoke-RestMethod|Invoke-WebRequest)\b[^\n]{0,300}\|\s*(?:iex|Invoke-Expression)\b"]),
     ("js_credential_exfil", {JS}, "high", "T1056.003", "exfil", "takes what is typed as a password and sends it itself", 400,
      [r"(?:password|passwd|contrase\w+|passcode|clave)\w*['\"\])]*\s*(?:\)\s*)?\.(?:value|val\s*\()|\bFormData\s*\([^\n]{0,200}password",
       r"(?<![.\w])fetch\s*\(|XMLHttpRequest|\$\.(?:post|ajax)|\baxios\b|sendBeacon"]),
@@ -419,7 +422,7 @@ _PART_WORDS = {p.pattern: litscan.words(p.pattern) for c in _COMBINED for p in c
 # Lines that are only a comment say nothing about what the script does (they do hold the bait of a pasted command).
 _COMMENT = {PS: re.compile(r"\s*#(?!>)"), PY: re.compile(r"\s*#"), VBS: re.compile(r"\s*(?:'|rem\s)", re.IGNORECASE),
             GEN: re.compile(r"\s*#(?!!)"), BAT: re.compile(r"\s*@?(?:rem\s|::)", re.IGNORECASE)}
-_IN_COMMENTS = {"cmd_clickfix"}
+_IN_COMMENTS = {"cmd_clickfix", "cmd_filefix"}
 _IMPLIES = {"cmd_task_loose": "cmd_task", "cmd_service_loose": "cmd_service"}
 _ENCODED_MIN = 96
 _ENCODED_RUN = re.compile(r"[A-Za-z0-9+/]{96,}={0,2}|[0-9A-Fa-f]{96,}")
@@ -452,6 +455,9 @@ def _together(code: str, parts: list[re.Pattern], near: int) -> int:
         if all(rx.search(around) for rx in parts[1:]):
             return m.start()
     return -1
+
+
+_RUNS_HERE = re.compile(r"ActiveXObject|WScript|child_process|doShellScript|\beval\s*\(|Function\s*\(\s*['\"a-z]")
 
 
 def scan(code: str, lang: str) -> list[dict[str, Any]]:
@@ -514,6 +520,12 @@ def scan(code: str, lang: str) -> list[dict[str, Any]]:
             if where >= 0:
                 add(rid, sev, attack, label, (code.count("\n", 0, where) + 1 if rid == "js_html_smuggling" and len(lines) > 1
                                               else min(bisect.bisect_right(starts, where), len(lines))))
+    # a page that copies the line of an installer does not run it: it is said once, and not as if the script did it
+    names = {h["rule"] for h in hits}
+    if lang == JS and "js_copies_installer" in names and "js_clickfix" not in names and not _RUNS_HERE.search(text):
+        for h in hits:
+            if h["rule"] in ("cmd_ps_payload", "sh_download_run"):
+                h["severity"] = "medium"
     # "creates a task" says nothing new next to "creates a task that runs a file from the temporary folder"
     said = {(_IMPLIES[h["rule"]], h["line_no"]) for h in hits if h["rule"] in _IMPLIES}
     return sorted((h for h in hits if (h["rule"], h["line_no"]) not in said), key=lambda h: (h["line_no"], h["rule"]))
