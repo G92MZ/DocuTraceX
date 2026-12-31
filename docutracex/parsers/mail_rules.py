@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlparse
 
-from .. import quiet, toolrun, urlwrap
+from .. import lure, quiet, toolrun, urlwrap
 from ..logging_config import get_logger
 from .didier import didier_dir
 from . import mail as _mail_mod
@@ -177,7 +177,7 @@ def _account_access(links: list[str], text: str, res: dict[str, Any]) -> None:
 
 # --- HTML body ---------------------------------------------------------------------
 
-def analyze_html(html: str, location: str = "body") -> list[dict[str, Any]]:
+def analyze_html(html: str, location: str = "body", commands: list[str] | None = None) -> list[dict[str, Any]]:
     """Phishing / smuggling patterns in an HTML document (body or attachment)."""
     out: list[dict[str, Any]] = []
     if not html:
@@ -249,7 +249,7 @@ def analyze_html(html: str, location: str = "body") -> list[dict[str, Any]]:
         out.append(_finding("hidden_text", "low",
                             f"{len(hidden)} element(s) with zero-size/hidden/invisible text (filter evasion)",
                             location, hidden[0][:300]))
-    out += _html_surface(html, low, location)
+    out += _html_surface(html, low, location, commands)
     return out
 
 
@@ -276,21 +276,11 @@ _BAD_SCHEMES = re.compile(
     r"ms-(?:word|excel|powerpoint|visio|access|project|publisher):(?:ofe|ofv|nft)\||"
     r"file:(?://)?|\\\\[\w.-]+\\|shell:|itms-services:|mk:@MSITStore|ms-its:|"
     r"vbscript:|jar:|ldap:)[^\"'\s>]{0,160}", re.IGNORECASE)
-# what a page of ClickFix asks for: at least two of the steps, one of them opening something that runs commands
-_CLICKFIX_STEPS = (
-    ("run", r"(?i)\b(?:press|hold|pulse|presione|mantenga|appuyez|dr[uü]cken|premi)\b.{0,60}(?:\bwin(?:dows)?\b.{0,25}\bR\b|⊞.{0,10}\bR\b)|"
-            r"(?i:\bwin(?:dows)?(?:\s+key)?\s*\+\s*[rx]\b)|(?i:\b(?:run|ejecutar)\s+(?:dialog|window|box|command)\b)".replace("(?i:", "(?:")),
-    ("terminal", r"(?i)\bopen\s+(?:the\s+)?(?:terminal|powershell|command prompt|spotlight)\b|\babr[ae]\s+(?:la\s+|el\s+)?(?:terminal|powershell|s[ií]mbolo del sistema)\b|"
-                 r"(?:⌘|\bcmd|\bcommand)\s*\+\s*space\b"),
-    ("paste", r"(?i)\bctrl\s*\+\s*v\b|(?:⌘|\bcommand)\s*\+\s*v\b|\b(?:paste|pegue|pega|pegar|collez|einf[uü]gen)\b.{0,60}\b(?:enter|intro|code|command|c[oó]digo|comando|return)\b"),
-    ("human", r"(?i)verify\s+(?:that\s+)?you\s+are\s+(?:a\s+)?human|i.?m not a robot|no soy un robot|human verification|verificaci[oó]n humana|"
-              r"(?:fix|solve|solucionar)\s+(?:the|this|it|el)?\s*(?:issue|problem|problema|error)|complete (?:these|the) (?:verification )?steps"),
-)
 _ENTITY_RUN = re.compile(r"(?:&#x?[0-9a-fA-F]{2,6};){8,}")
 _HREF_ENTITY = re.compile(r"href\s*=\s*[\"']?[^\"'>]*(?:&#x?[0-9a-fA-F]{2,6};){3,}", re.IGNORECASE)
 
 
-def _html_surface(html: str, low: str, location: str) -> list[dict[str, Any]]:
+def _html_surface(html: str, low: str, location: str, commands: list[str] | None = None) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     scripts = "\n".join(re.findall(r"<script\b[^>]*>(.*?)</script>", html, re.IGNORECASE | re.DOTALL))
     handlers = "\n".join(re.findall(r"\bon(?:load|error|click|mouseover|focus|submit)\s*=\s*[\"']([^\"']{1,400})",
@@ -352,10 +342,7 @@ def _html_surface(html: str, low: str, location: str) -> list[dict[str, Any]]:
                             "Text or links written as runs of HTML character entities (hides words and URLs from filters)",
                             location, ent.group(0)[:200]))
     text = " ".join(_htmlmod.unescape(re.sub(r"(?is)<(script|style)\b.*?</\1>|<[^>]+>", " ", html)).split())
-    steps = [n for n, rx in _CLICKFIX_STEPS if re.search(rx, text)]
-    if len(steps) >= 2 and ("run" in steps or "terminal" in steps):
-        out.append(_finding("html_clickfix", "high", "tells the reader to open the Run box or a console and paste something (ClickFix)", location,
-                            next(m[0] for n, rx in _CLICKFIX_STEPS if n == steps[0] for m in [re.search(rx, text)] if m)[:200]))
+    out += [{**_finding(f["rule"], f["severity"], f["detail"], location, f["evidence"]), "attack": f["attack"]} for f in lure.read(text, html, commands)]
     if has_pw:
         shown = re.search(r"(?i)(?<![\w\"'=(/])https://(?:accounts\.google\.com|login\.(?:microsoftonline|live|yahoo)\.com|appleid\.apple\.com|"
                           r"(?:www\.)?(?:facebook|paypal|dropbox|docusign|linkedin)\.com)/", text)

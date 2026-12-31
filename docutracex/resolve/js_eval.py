@@ -469,6 +469,11 @@ class Interp:  # noqa: PLR0904
         self.streams: list[Host] = []
         self.handlers: list[JSFunc] = []              # functions left for later: an event, a library that calls them back
         self.glob = Host("global")
+        self.copied: list[tuple[str, tuple[str, ...]]] = []     # what it puts in the clipboard
+        self.opened: list[tuple[str, tuple[str, ...]]] = []     # scripts it opens in the Script Editor of macOS
+        self.elements: dict[str, str] = {}                      # id → text, of the page it is in
+        self.by_id: dict[str, Host] = {}
+        self.selected: Any = None                               # what execCommand("copy") would copy
         self.builtins = self._builtins()
 
     # -- running ------------------------------------------------------------------------------
@@ -1575,6 +1580,8 @@ class Interp:  # noqa: PLR0904
 
     def get(self, o: Any, k: Any, node: Any = None) -> Any:  # noqa: C901, PLR0911, PLR0912
         if isinstance(o, Unk):
+            if k == "clipboardData":                 # of the event that a handler gets
+                return Host("clipboard")
             return Unk(o.why, o.recipe, o.quiet)
         if isinstance(k, Unk):
             return Unk(k.why, quiet=k.quiet)
@@ -2451,6 +2458,9 @@ class Interp:  # noqa: PLR0904
         B["setInterval"] = nat("setInterval", lambda t, a, n: self.timer(a, n, "setInterval"))
         B["setImmediate"] = nat("setImmediate", lambda t, a, n: self.timer(a, n, "setImmediate"))
         B["clearTimeout"] = B["clearInterval"] = nat("clearTimeout", lambda t, a, n: UNDEF)
+        B["open"] = nat("open", lambda t, a, n: self.script_editor(a0(a), "window.open", self.line(n)) and UNDEF)
+        B["getSelection"] = nat("getSelection", lambda t, a, n: Host("Selection"))
+        B["ClipboardItem"] = nat("ClipboardItem", lambda t, a, n: Host("ClipboardItem", parts=a0(a)), lambda a, n: Host("ClipboardItem", parts=a0(a)))
         B["alert"] = B["confirm"] = B["prompt"] = nat("alert", lambda t, a, n: UNDEF)
         B["require"] = nat("require", lambda t, a, n: self.require(to_str(a0(a))))
         B["process"] = Host("process")
@@ -2637,7 +2647,57 @@ class Interp:  # noqa: PLR0904
         resp = Host("Response", why=why)
         return Host("Promise", value=resp)
 
+    def copy(self, v: Any, line: int | None) -> None:
+        """What goes to the clipboard: a stage when nobody would write an honest instruction like it."""
+        from .. import lure
+        if isinstance(v, Host) and v.kind == "Blob":
+            v = v.st.get("data", "")
+        if isinstance(v, (JSBytes, bytes, bytearray)):
+            v = tag(bytes(v)[:lure.MAX_COMMAND].decode("utf-8", "replace"), rec(v))
+        if isinstance(v, Unk) or v is None or v is UNDEF or len(self.copied) >= 200:
+            return
+        text = to_str(v)[:lure.MAX_COMMAND]
+        if not text.strip():
+            return
+        self.copied.append((text, rec(v)))
+        if lure.judge(text)[0] == "high":
+            before = len(self.sinks.stages)
+            self.sinks.exec_(Value("str", text, rec(v)), "copied for the reader to paste", line)
+            if len(self.sinks.stages) > before:
+                self.sinks.stages[-1].ext = lure.extension(text)
+
+    def script_editor(self, url: Any, via: str, line: int | None) -> bool:
+        """An ``applescript:`` address: it opens the Script Editor of macOS with the script already written."""
+        from .. import lure
+        script = lure.applescript(to_str(url)) if not isinstance(url, Unk) else ""
+        if not script:
+            return False
+        self.opened.append((script, rec(url)))
+        before = len(self.sinks.stages)
+        self.sinks.exec_(Value("str", script, rec(url)), f"{via}: opened in the Script Editor of macOS", line)
+        if len(self.sinks.stages) > before:
+            self.sinks.stages[-1].ext = ".applescript"
+        return True
+
+    def element(self, name: str) -> Any:
+        """The element of the page with an id: the same one each time, with the text it has there."""
+        if name not in self.by_id:
+            if len(self.by_id) >= 1000:
+                return Host("Elem", tag=name)
+            e = self.by_id[name] = Host("Elem", tag=name)
+            if self.elements.get(name):
+                e.st["text"] = self.elements[name]
+        return self.by_id[name]
+
+    def shown(self, e: Any) -> Any:
+        """The text of an element."""
+        if not isinstance(e, Host):
+            return UNDEF
+        return next((e.props[k] for k in ("value", "textContent", "innerText", "innerHTML") if k in e.props), e.st.get("text", UNDEF))
+
     def download(self, url: Any, method: str, use: str, line: int | None, dest: str = "") -> None:
+        if not isinstance(url, Unk) and to_str(url)[:12].lower().startswith("applescript:") and self.script_editor(url, method, line):
+            return
         if isinstance(url, Unk):
             self.sinks.download(Value.unknown(url.why), method, use, line, dest)
         else:
@@ -3013,7 +3073,27 @@ class Interp:  # noqa: PLR0904
         if kind == "navigator":
             if k == "userAgent":
                 return Unk("the victim's browser")
+            if k == "clipboard":
+                return Host("clipboard")
             return Unk(f"navigator.{k}", quiet=True)
+        if kind == "clipboard":
+            if k == "writeText":
+                return mth(lambda a, n: self.copy(a[0] if a else UNDEF, self.line(n)) or Host("Promise", value=UNDEF))
+            if k == "setData":
+                return mth(lambda a, n: (self.copy(a[1], self.line(n)) if len(a) > 1 else None) or UNDEF)
+            if k == "write":
+                def put_items(a: list, n: Any) -> Any:
+                    for it in (a[0] if a and isinstance(a[0], list) else [])[:10]:
+                        parts = it.st.get("parts") if isinstance(it, Host) and it.kind == "ClipboardItem" else None
+                        for v in list(parts.values())[:10] if isinstance(parts, dict) else []:
+                            self.copy(v.st.get("value") if isinstance(v, Host) and v.kind == "Promise" else v, self.line(n))
+                    return Host("Promise", value=UNDEF)
+                return mth(put_items)
+            return Unk(f"clipboard.{k}", quiet=True)
+        if kind in ("Range", "Selection"):
+            if k in ("selectNode", "selectNodeContents", "selectAllChildren"):
+                return mth(lambda a, n: (setattr(self, "selected", a[0]) if a else None) or UNDEF)
+            return mth(lambda a, n: UNDEF)
         if kind == "console":
             return mth(lambda a, n: UNDEF)
         if kind == "storage":
@@ -3362,7 +3442,24 @@ class Interp:  # noqa: PLR0904
             return mth(w)
         if k == "location":
             return self.builtins["location"]
-        if k in ("createElement", "getElementById", "querySelector", "getElementsByTagName", "body", "head",
+        if k in ("getElementById", "querySelector"):
+            def one(a: list, n: Any) -> Any:
+                name = to_str(a[0]) if a and not isinstance(a[0], Unk) else ""
+                if k == "querySelector" and not re.fullmatch(r"#[\w-]+", name):
+                    return Host("Elem", tag=name)
+                return self.element(name.lstrip("#"))
+            return mth(one)
+        if k == "createRange":
+            return mth(lambda a, n: Host("Range"))
+        if k == "getSelection":
+            return mth(lambda a, n: Host("Selection"))
+        if k == "execCommand":
+            def command(a: list, n: Any) -> Any:
+                if a and to_str(a[0]).lower() in ("copy", "cut"):
+                    self.copy(self.shown(self.selected), self.line(n))
+                return True
+            return mth(command)
+        if k in ("createElement", "getElementsByTagName", "body", "head",
                  "documentElement"):
             return mth(lambda a, n: Host("Elem", tag=to_str(a[0]) if a else "")) if k not in ("body", "head", "documentElement") \
                 else Host("Elem", tag=k)
@@ -3392,6 +3489,12 @@ class Interp:  # noqa: PLR0904
             return a[0] if a else UNDEF
         if k in h.props:
             return h.props[k]
+        if k in ("select", "setSelectionRange", "focus"):
+            return mth(lambda a, n: setattr(self, "selected", h) or UNDEF)
+        if k == "click":
+            return mth(lambda a, n: self.script_editor(h.props.get("href", ""), "a link clicked by the script", self.line(n)) and UNDEF or UNDEF)
+        if k in ("value", "innerText", "textContent", "innerHTML") and h.st.get("text"):
+            return h.st["text"]
         if k in ("appendChild", "append", "prepend", "insertBefore", "replaceChild", "insertAdjacentElement", "replaceWith", "before", "after"):
             return mth(add)
         if k in ("setAttribute", "setAttributeNS"):
@@ -4189,8 +4292,9 @@ def _method(self: Interp, o: Any, name: str) -> Any:
 Interp.method = _method  # type: ignore[method-assign]
 
 
-def resolve(code: str, location: str = "javascript") -> Sinks:
-    """Evaluate a JavaScript / JScript script statically; its stages, downloads, unresolved calls and trace."""
+def resolve(code: str, location: str = "javascript", elements: dict[str, str] | None = None) -> Sinks:
+    """Evaluate a JavaScript / JScript script statically; its stages, downloads, unresolved calls and trace. ``elements``: the texts,
+    by id, of the page it is in."""
     s = Sinks("javascript")
     code = code.lstrip("\ufeff")
     try:
@@ -4200,10 +4304,12 @@ def resolve(code: str, location: str = "javascript") -> Sinks:
         s.stats = {}  # type: ignore[attr-defined]
         return s
     it = Interp(s, code)
+    it.elements = elements or {}
     try:
         it.run(code)
     except RecursionError:
         it.errors.append("recursion")
+    s.copied, s.opened = it.copied, it.opened  # type: ignore[attr-defined]
     s.errors = it.errors  # type: ignore[attr-defined]
     s.stats = {"steps": it.steps, "seconds": round(time.monotonic() - it.t0, 2)}  # type: ignore[attr-defined]
     return s

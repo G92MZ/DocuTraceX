@@ -1375,7 +1375,7 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
     # re-analysed by whatever fits them — and recursively by the nested scanner.
     if run_scripting:
         from . import decrypted, nested
-        dmods = {m: read_json(paths.subresult(m)) for m in ("javascript", "powershell", "vbscript", "batch", "python", "script")}
+        dmods = {m: read_json(paths.subresult(m)) for m in ("javascript", "powershell", "vbscript", "batch", "python", "script", "html")}
         # files already in the nested tree (e.g. an attachment whose script is
         # also collected here) are not added again
         known = {((manifest.get("original") or {}).get("hashes") or {}).get("sha256", "")}

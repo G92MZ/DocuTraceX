@@ -53,7 +53,7 @@ _RULES: tuple[tuple[str, re.Pattern[str]], ...] = tuple((b, re.compile(rx)) for 
     ("verdict", r"email_verdict"),
     ("sender", r"(?:spf|dkim|dmarc|arc)_\w+|from_\w+|replyto_\w+|sender_\w+|messageid_\w+|brand_display\w+|executive_\w+|freemail_\w+|"
                r"fake_reply\w*|thread_\w+|ms_(?!spam)\w+|date_header\w*|mass_mailer\w*"),
-    ("lure", r"bec_\w+|callback_\w+|\w*clickfix|enable_content_lure|refund_lure|phishing_wording\w*|recipient_in_\w+|password_in_body|"
+    ("lure", r"bec_\w+|callback_\w+|\w*(?:click|file|consent)fix|html_applescript_link|html_copied_command|enable_content_lure|refund_lure|phishing_wording\w*|recipient_in_\w+|password_in_body|"
              r"password_protected_attachment|mailto_freemail\w*|ms_spam\w*|calendar_\w+"),
     ("phish", r"html_(?:credential|payment|exfil|form|typed|victim|identity|auto_submit|js_redirect|hidden_iframe|dangerous_uri)\w*|link_\w+|url_display\w*|"
               r"credential_lure|device_code\w*|qr_\w+|tracking_pixel|phishing_lure_layout|pdf_(?:click_lure|page_is_a_link|ip_link|opens_link|program_link)|"

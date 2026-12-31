@@ -25,6 +25,14 @@ email — gets an **HTML** tab: what the victim would see, and where what they t
       whether it is one of the **recipients** (made for that person) or not (reused, forwarded).
     - **QR codes drawn with HTML, CSS or SVG** (table cells, `<div>`s, `<rect>`s: there is no
       image to extract) are read from the preview.
+    - **What it makes the reader run** (ClickFix and the ones after it): the command that a button
+      copies is worked out as the browser would (from pieces, Base64, the text of the page), says why
+      no honest instruction is written like that, and goes to **Nested** to be analysed as the script
+      it is. The page is named by where it asks to paste it: the Run box, a terminal, the address bar
+      of the File Explorer (**FileFix**). A link that opens the **Script Editor of macOS**
+      (`applescript:`) gives its script too, and a page that sends to a real Microsoft sign-in and
+      asks for the address it ends in is **ConsentFix**. The line of a normal installer
+      (`curl … | sh`) is at most a medium finding by itself.
     - **Findings**: the email engine's HTML phishing rules (credential and payment forms, forms
       that post elsewhere or by email, exfiltration to chat bots and webhooks, smuggling,
       obfuscation, URI schemes…) on any page, plus: the victim's address prefilled, typed data
