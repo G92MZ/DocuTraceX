@@ -357,6 +357,10 @@ def marked(b: bytes, keys: list[tuple[str, bytes]]) -> Iterator[tuple[str, bytes
                     if hit:
                         yield f"{how}, then {step}", hit[1], hit[0]
                         break
+                else:
+                    packed = deflated(raw, keys)
+                    if packed:
+                        yield f"{how}, then {packed[0]}", packed[1], packed[2]
             x = _HEX.search(text)
             if x:
                 digits = re.match(rb"[0-9a-fA-F]+", text[x.start():]).group(0)      # type: ignore[union-attr]

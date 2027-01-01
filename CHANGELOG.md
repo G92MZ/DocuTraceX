@@ -1,3 +1,12 @@
+## 1.549.0 — 2027-01-01 (#684)
+
+**Ren'Py archives open, and more ways of asking a blockchain**
+
+- The archive of a Ren'Py game (`.rpa`) opens like any other, alone or inside a ZIP: a program or a script hidden in it is analysed in Nested.
+- Ren'Py scripts that start PowerShell, `mshta` and the like are found, and an honest game no longer gives a high finding for the updater that the engine puts in all of them.
+- A page that reads a blockchain with a library (`ethers`, `web3`) or through a public service of Tron, Aptos or Solana, and runs the answer, is a finding too, with the contract.
+- Pictures: programs compressed without a header also come out when they are written as Base64 between two marks.
+
 ## 1.548.0 — 2027-01-01 (#683)
 
 **Loaders in pictures and games, pages that ask a blockchain, and code pushed out of sight**

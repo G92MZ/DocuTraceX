@@ -31,6 +31,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from . import renpy
 from .logging_config import get_logger
 
 log = get_logger(__name__)
@@ -171,6 +172,8 @@ def detect(path: Path) -> dict[str, Any]:
     # Microsoft Cabinet, ISO9660/UDF optical images.
     if head.startswith(b"MSCF"):
         return {"encrypted": False, "kind": "cab", "detail": "Microsoft Cabinet"}
+    if renpy.is_archive(head):
+        return {"encrypted": False, "kind": "rpa", "detail": "archive of a Ren'Py game"}
     if head.startswith(b"xar!"):
         return {"encrypted": False, "kind": "7zip:xar", "detail": "XAR archive (a macOS .pkg installer)"}
     if head.startswith((b"070707", b"070701", b"070702", b"\xc7\x71", b"\x71\xc7")):
@@ -249,7 +252,7 @@ def _try_pdf(path: Path, pw: str, out: Path) -> bool:
 
 
 ARCHIVE_LABEL = {"office": "Office document", "pdf": "PDF", "zip": "ZIP archive", "7z": "7z archive",
-                 "rar": "RAR archive"}
+                 "rar": "RAR archive", "rpa": "Ren'Py archive"}
 
 
 def archive_label(kind: str | None, fallback: str | None) -> str | None:
@@ -972,7 +975,7 @@ def extract_msi(path: Path, out_dir: Path, location: str = "document",
 
 
 _ARCHIVE_EXTRACTORS.update(zip=_zip_extract, **{"7z": _7z_extract}, rar=_rar_extract,
-                           tar=_tar_extract, cab=_cab_extract, iso=_iso_extract)
+                           tar=_tar_extract, cab=_cab_extract, iso=_iso_extract, rpa=renpy.extract)
 _ARCHIVE_EXTRACTORS.update({"7zip:xar": _sevenzip_generic_extract, "7zip:cpio": _sevenzip_generic_extract,
                             "7zip:udf": _sevenzip_generic_extract})
 

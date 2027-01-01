@@ -41,7 +41,7 @@ _CLAUSES: tuple[tuple[re.Pattern[str], str], ...] = tuple((re.compile(rx), text)
     (r"repo_runs_on_open|repo_container_runs", "runs a command when its folder is opened"), (r"repo_ai_hook|repo_ai_instructions", "gives orders to the AI assistant that works in it"),
     (r"repo_git_runs", "runs a command when Git is used in it"), (r"repo_build_runs", "runs a command when it is built or installed"), (r"npm_gyp_command", "runs a command when it is installed, out of the usual place"),
     (r"repo_code_out_of_sight|devpkg_invisible_code", "has code where an editor does not show it"),
-    (r"js_chain_payload", "asks a blockchain what to run"), (r"renpy:loader", "is a game whose script opens and runs another program"),
+    (r"js_chain_\w+", "asks a blockchain what to run"), (r"renpy:loader", "is a game whose script opens and runs another program"),
     (r"html_smuggling", "builds a file inside the browser and saves it"),
     (r"html_credential_form|html_exfil\w*|html_typed\w*|html_victim\w*|html_identity\w*", "shows a page that takes what the reader types"),
     (r"html_payment_form", "asks for the card or a payment"),

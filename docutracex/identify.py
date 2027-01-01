@@ -54,6 +54,7 @@ _EXT_FAMILY: dict[str, str] = {
         ".tar", ".gz", ".tgz", ".bz2", ".tbz2", ".xz", ".txz",  # tar / compressed streams
         ".cab",                                                  # Microsoft Cabinet
         ".iso", ".img", ".udf",                                  # optical / disk images
+        ".rpa",                                                  # the archive of a Ren'Py game (renpy.py)
     )},
     # Scripting files: analysed by the scripting engine (deobfuscation + rules)
     **{e: "scripting" for e in (

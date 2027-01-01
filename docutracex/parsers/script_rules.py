@@ -367,7 +367,11 @@ _COMBOS: list[tuple[str, set[str], str, str, str, str, int, list[str]]] = [
       r"(?<![.\w])fetch\s*\(|XMLHttpRequest|\$\.(?:post|ajax)|\baxios\b|sendBeacon"]),
     ("js_chain_payload", {JS}, "high", "T1102.001", "fetch", "asks a contract of a blockchain for an address or a code, and uses it (EtherHiding)", 2500,
      [r"['\"]eth_call['\"]|\beth_call\s*\(", r"\bdata['\"]?\s*:\s*['\"]0x[0-9a-f]{8}|['\"]0x[0-9a-f]{8}['\"]", r"['\"]0x[0-9a-f]{40}['\"]",
-      r"\.src\s*=|setAttribute\s*\(\s*['\"]src|\beval\s*\(|\bFunction\s*\(|document\.write|\.innerHTML\s*=|insertAdjacentHTML|\blocation(?:\.href)?\s*=|location\.(?:replace|assign)\s*\(|\bimport\s*\(|child_process|clipboard"]),
+      r"\.src\s*=|setAttribute\s*\(\s*['\"]src|\beval\s*\(|\b(?-i:Function)\s*\(|document\.write|\.innerHTML\s*=|insertAdjacentHTML|\blocation(?:\.href)?\s*=|location\.(?:replace|assign)\s*\(|\bimport\s*\(|child_process|clipboard"]),
+    ("js_chain_library", {JS}, "high", "T1102.001", "fetch", "asks a blockchain, with a library or a public service, for an address or a code, and uses it (EtherHiding)", 2500,
+     [r"\b(?:JsonRpcProvider|HttpProvider|Web3)\s*\(\s*['\"`]https?://(?!127\.|localhost)|['\"]getSignaturesForAddress['\"]|\bapi\.trongrid\.io/v1/|\.aptoslabs\.com/v1/accounts/",
+      r"(?<![.\w$])eval\s*\(|\b(?-i:Function)\s*\(\s*(?!['\"`]return this)[\w$'\"`]|createElement\s*\(\s*['\"`]script['\"`]|\bdocument\.write\s*\(|"
+      r"\b(?:window|document|self|top|parent)\.location(?:\.href)?\s{0,20}=(?!\s{0,20}[='\"`])|\blocation\.(?:replace|assign)\s{0,20}\((?!\s{0,20}['\"`])"]),
     ("js_jxa_dropper", {JS}, "high", "T1059.007", "run", "downloads something on a Mac and runs it (JavaScript for Automation)", 0,
      [r"\bObjC\.(?:import|unwrap|bindFunction)\b|\$\.NS[A-Z]\w+|\bApplication\.currentApplication\b",
       r"\bNSURLSession\b|\bNSURLDownload\b|\bNSURLConnection\b|(?:data|string)WithContentsOfURL|initWithContentsOfURL|\bcurl\s",
