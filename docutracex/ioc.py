@@ -620,6 +620,9 @@ def _scan_text(
                 or (match.group("cmd").lower() in _AMBIGUOUS_COMMANDS and not match.group("exe")
                     and re.fullmatch(r"([\"'])[a-z]+\1", args[0], re.I) and len(args) == 1)):
             continue
+        # cut where the carets of cmd start ("cmd /c m^sh^ta …"): the whole line comes from its deobfuscated text
+        if text[match.end():match.end() + 1] == "^" and len(args[-1]) < 4:
+            continue
         # prose, not a command line ("PowerShell deobfuscated before analysis")
         if len(args) >= 2 and all(re.fullmatch(r"[a-z]{3,}", w) for w in args[:4]):
             continue

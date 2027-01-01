@@ -189,3 +189,49 @@ def test_fuzzed_workbooks_never_raise() -> None:
                 xlm_eval.evaluate(book)
                 evaluated += 1
     assert evaluated > 50
+
+
+# --- what the macro starts, and what a VBA one loads -------------------------------------------------------------------------------------
+sys.path.insert(0, str(Path(__file__).parent))
+from test_js_techniques import _analyze, _ms  # noqa: E402
+from test_js_techniques import client  # noqa: E402, F401  (the fixture)
+
+
+def _case(client, name: str, data: bytes) -> tuple[dict[str, str], set[str]]:  # noqa: F811
+    import json
+    _, res = _analyze(client, name, data)
+    found = {f["rule"]: f["severity"] for f in json.loads((res / "findings.json").read_text("utf-8"))["findings"]}
+    return found, {i["value"] for i in json.loads((res / "iocs.json").read_text("utf-8"))["iocs"]}
+
+
+def test_the_command_of_a_macro_is_read_as_cmd_reads_it(client) -> None:  # noqa: F811
+    found, iocs = _case(client, "factura.xlsm", _ms().xlm_carets_xlsm())
+    assert found["xlm_resolved_launch"] == found["batch_resolved_download"] == "high"
+    assert "https://factura-sync.example.net/visor.hta" in iocs and "cmd /c m" not in iocs
+
+
+def test_command_lines() -> None:
+    def call(name: str, *args: str) -> dict:
+        return {"dll": "x", "function": name, "args": list(args), "via": "CALL"}
+    got = xlm_eval.commands({"exec": ["calc"], "calls": [
+        call("ShellExecuteA", "0", "open", "cmd", "/c dir", "0", "0"), call("WinExec", "notepad", "0"), call("CreateProcessA", "0", "ping a", "0"),
+        call("URLDownloadToFileA", "0", "http://a.example", "b"), call("WinExec"), call("ShellExecuteA")]})
+    assert got == ["calc", "cmd /c dir", "notepad", "ping a"] and xlm_eval.commands(None) == []
+
+
+def test_a_macro_that_loads_its_own_dll(client) -> None:  # noqa: F811
+    found, _ = _case(client, "factura.docm", _ms().macro_own_dll_docm())
+    assert found["vba_loads_own_dll"] == "high"
+
+
+@pytest.mark.parametrize(("code", "want"), [
+    ('Declare Function A Lib "kernel32" Alias "AddDllDirectory" (ByVal s As String) As Long\nDeclare Function B Lib "C:\\x\\visor.dll" () As Long', True),
+    ('Private Declare PtrSafe Function SetDllDirectoryW Lib "kernel32" (ByVal s As LongPtr) As Long\nDeclare PtrSafe Sub Go Lib "a" ()', True),
+    ('Declare Function B Lib "Solver32.dll" () As Long\nDeclare Function S Lib "user32" () As Long', False),       # an add-in with its library
+    ('Declare Function SetDllDirectoryA Lib "kernel32" (ByVal s As String) As Long\nDeclare Function S Lib "winspool.drv" () As Long', False),
+    ("Declare Function " * 20_000, False), ('Declare Function A Lib "' * 20_000, False)])
+def test_declared_libraries(code: str, want: bool) -> None:
+    from docutracex.parsers import vba_tools
+    res: dict = {"findings": []}
+    vba_tools._own_library([{"code": code}], res)
+    assert bool(res["findings"]) is want

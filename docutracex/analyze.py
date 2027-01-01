@@ -1338,7 +1338,7 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
         from .parsers import batch, powershell, vbscript
         code_mods = {m: read_json(paths.subresult(m))
                      for m in ("oletools", "vipermonkey", "javascript", "word", "excel",
-                               "powerpoint", "rtf", "email", "shortcut", "msi")}
+                               "powerpoint", "rtf", "email", "shortcut", "msi", "xlmdeobf")}
         code_mods = {k: v for k, v in code_mods.items() if v}
         vbs_res = run("vbscript: extraction · .vbe decode · deobfuscation (XOR loops, Execute) · ViperMonkey emulation",
                       lambda: vbscript.analyze(original, loose, code_mods,

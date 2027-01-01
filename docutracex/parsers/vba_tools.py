@@ -184,6 +184,26 @@ def _pcode_checks(res: dict[str, Any], olevba_modules: list[dict[str, Any]]) -> 
             "vba", f"{pcode_lines} p-code line(s), 0 source lines" + (f"\n{evidence}" if evidence else "")))
 
 
+# the libraries that come with Windows or Office, which any macro may declare; the rest come with the document
+_WINDOWS_LIBS = re.compile(r"(?i)^(?:kernel32|kernelbase|user32|gdi32|gdiplus|advapi32|shell32|shlwapi|ole32|oleaut32|oleacc|olepro32|comdlg32|comctl32|winmm|wininet|winhttp|urlmon|ws2_32|wsock32|"
+                           r"ntdll|psapi|dbghelp|imagehlp|version|mpr|netapi32|secur32|crypt32|bcrypt|ncrypt|cryptui|wintrust|iphlpapi|dnsapi|icmp|setupapi|userenv|wtsapi32|uxtheme|dwmapi|msimg32|imm32|"
+                           r"winspool(?:\.drv)?|hhctrl(?:\.ocx)?|msvbvm\d+|vbe\d*|msvcr\w*|msvcrt|ucrtbase|cabinet|msi|odbc32|odbccp32|mapi32|xlcall32|libc|libobjc|/.*|.*\.dylib)(?:\.dll)?$")
+_DECLARE = re.compile(r"""(?im)^[ \t]*(?:(?:Public|Private)[ \t]+)?Declare[ \t]+(?:PtrSafe[ \t]+)?(?:Function|Sub)[ \t]+(\w+)[ \t]+Lib[ \t]+"([^"\n]{1,260})"(?:[ \t]+Alias[ \t]+"([^"\n]{1,200})")?""")
+_DLL_PLACE = ("setdefaultdlldirectories", "adddlldirectory", "setdlldirectory")
+
+
+def _own_library(modules: list[dict[str, Any]], res: dict[str, Any]) -> None:
+    """A macro that loads a DLL of its own by declaring it: first it tells Windows to look for libraries where it has just left it."""
+    text = "\n".join(str(m.get("code") or "") for m in modules)[:4_000_000]
+    found = list(dict.fromkeys((m[1], m[2], m[3] or "") for m in _DECLARE.finditer(text)))
+    place = [f'{n} = {a or n} ({lib})' for n, lib, a in found if (a or n).lower().rstrip("aw") in _DLL_PLACE]
+    own = [f'{n} ({lib})' for n, lib, a in found if not _WINDOWS_LIBS.match(re.split(r"[\\/]", lib)[-1])]
+    libs = list(dict.fromkeys(lib for _n, lib, _a in found if not _WINDOWS_LIBS.match(re.split(r"[\\/]", lib)[-1])))
+    if place and own:
+        res["findings"].append(_finding("vba_loads_own_dll", "high", f"The macro tells Windows where to look for libraries and calls a DLL "
+                                        f"that is not of Windows ({', '.join(libs[:5])[:200]}): the program it leaves runs inside Office, without starting anything (T1129)", "vba", "\n".join(own[:10] + place)))
+
+
 def _plugin_findings(res: dict[str, Any]) -> None:
     dco = (res["tools"].get("oledump plugin_vba_dco") or {}).get("output", "")
     risky = [ln.strip() for ln in dco.splitlines()
@@ -229,6 +249,7 @@ def analyze(original_path: Path, family: str, vba_present: bool,
             except Exception as exc:  # noqa: BLE001  (never let the reader break the rest)
                 log.warning("own p-code reader failed on %s: %s", name, exc)
             _pcode_checks(res, olevba_modules or [])
+            _own_library(olevba_modules or [], res)
             if oledump.is_file():
                 for plugin in ("plugin_vba_summary.py", "plugin_vba_dco.py",
                                "plugin_vba_routines.py", "plugin_http_heuristics.py"):

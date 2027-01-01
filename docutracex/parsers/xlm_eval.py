@@ -1132,6 +1132,20 @@ def _dedupe(items: Any) -> list[Any]:
     return out
 
 
+def commands(res: dict[str, Any] | None) -> list[str]:
+    """The command lines the macro starts, as written: ``EXEC`` and the Windows functions that launch programs."""
+    out = list((res or {}).get("exec") or [])
+    for c in (res or {}).get("calls") or []:
+        name, args = c["function"].lower(), [str(a) for a in c["args"]]
+        if name.startswith("shellexecute") and len(args) > 2:             # (window, verb, file, parameters, …)
+            out.append(" ".join(a for a in args[2:4] if a and a != "0"))
+        elif name.startswith("winexec") and args:
+            out.append(args[0])
+        elif name.startswith("createprocess") and args:
+            out.append(next((a for a in reversed(args[:2]) if a and a != "0"), ""))
+    return _dedupe(x for x in out if x.strip())[:50]
+
+
 def findings(res: dict[str, Any]) -> list[dict[str, Any]]:
     """Findings from an :func:`evaluate` result."""
     out: list[dict[str, Any]] = []

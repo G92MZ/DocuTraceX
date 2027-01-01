@@ -81,10 +81,22 @@ def _resolve(code: str, loc: str) -> dict[str, Any] | None:
     return report.run(bat_eval.resolve, code, loc, "bat")
 
 
+def _from_macros(modules: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """What the Excel 4.0 macros of the document start: read as cmd.exe reads it, with its carets and its chains."""
+    own = ((modules or {}).get("xlmdeobf") or {}).get("own")
+    if not own:
+        return []
+    from . import xlm_eval
+    lines = xlm_eval.commands(own)
+    return [{"origin": "Excel 4.0 macro", "location": "xlm", "code": "\n".join(lines)[:_MAX_FILE_BYTES]}] if lines else []
+
+
 def analyze(original: Path, extracted_dir: Path, modules: dict[str, Any] | None = None,
             fallback: bool = False, fallback_text: str | None = None) -> dict[str, Any]:
     res: dict[str, Any] = {"module": "batch", "status": "ok", "scripts": [], "findings": []}
-    for i, it in enumerate(collect(original, extracted_dir, fallback=fallback, fallback_text=fallback_text), 1):
+    found = collect(original, extracted_dir, fallback=fallback, fallback_text=fallback_text)
+    found += _from_macros(modules)
+    for i, it in enumerate(found, 1):
         full = it["code"] or ""
         orig_code = full[:_MAX_CODE]
         loc = it["location"]

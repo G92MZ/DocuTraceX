@@ -435,7 +435,7 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | `qr_code` | low | — | … code on page … |
 | `qr_code_url` | varies | — | … code on page … … |
 
-### Office documents (55)
+### Office documents (56)
 
 | Rule | Severity | ATT&CK | What it says |
 |---|---|---|---|
@@ -464,6 +464,7 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | `unc_file_target` | high | — | file of another computer (it sends the user's NTLM hash, or loads what is there) |
 | `vba_hidden_module` | high | — | VBA module(s) hidden from the VBA editor (EvilClippy): … |
 | `vba_hidden_url` | high | — | … URL(s) recovered from obfuscated strings (oledump plugin_http_heuristics) |
+| `vba_loads_own_dll` | high | — | The macro tells Windows where to look for libraries and calls a DLL that is not of Windows (…): the program it leaves runs inside Office, without starting anything (T1129) |
 | `vba_risky_api_declare` | high | — | … Windows API declaration(s) often used by droppers |
 | `vba_source_removed` | high | — | VBA p-code present but the source code is empty (stomped / stripped source, T1564.007)… |
 | `vba_stomping` | high / medium | — | VBA stomping (T1564.007): … line(s) of the compiled code of … are not in its source, and … of the source are not in the compiled code |
