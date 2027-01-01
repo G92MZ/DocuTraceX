@@ -1,3 +1,11 @@
+## 1.550.0 — 2027-01-01 (#685)
+
+**Excel 4.0 macros: the command is followed, and macros that load their own DLL**
+
+- The command that an Excel 4.0 macro starts is read as `cmd` reads it: its carets go, its address reaches the indicators, and the PowerShell or the download in it is followed. It has its own entry in the Batch tab.
+- A macro that loads a DLL of its own inside Office, without starting any program, is a high finding, with the name of the DLL.
+- Indicators: a command cut in the middle by the carets of `cmd` is no longer listed.
+
 ## 1.549.0 — 2027-01-01 (#684)
 
 **Ren'Py archives open, and more ways of asking a blockchain**
