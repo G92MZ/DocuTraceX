@@ -11,12 +11,22 @@ the decoded string), at a time / instruction limit, or on anything unexpected.
 
 Input JSON: {"sections": [[va, hex]], "jobs": [{"entry": va}], "sbts": [va],
 "functions": [va], "max_insn": n}. Output JSON: [{"entry", "value" | "error"}].
+
+Recent versions of Garble rebuild the text inside the function that uses it. For
+those the input has ``"sites": [[call, [start, …]]]`` and ``"text": [low, top]``
+(the addresses of the code): it runs from each start up to the call, and every
+call on the way is skipped as if it had given a piece of fresh memory. One that
+receives a piece of memory and its length, all of it text, is the one that makes
+the string. Output JSON: [[call, hex, runs, at]]: the call the run was for, how many
+of its runs gave that text and the instruction that made it.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import sys
+import time
 
 PAGE = 0x1000
 STACK, STACK_SIZE = 0x7F0000000000, 0x100000
@@ -108,9 +118,109 @@ def _run(sections: list[tuple[int, bytes]], entry: int, sbts: set[int], funcs: s
     return out
 
 
+HEAP, HEAP_SIZE, PIECE = 0x7C0000000000, 0x200000, 0x1000
+MAX_TEXT = 2048
+_OURS = re.compile(rb"1363394\d{8}|0{12}")            # the address of a piece written as a number, or an empty one
+_TEXT = frozenset(range(32, 127)) | {9, 10, 13}
+
+
+def _stops(va: int, data: bytes, low: int, top: int) -> bytes:
+    """The code with every call to another function of the program turned into a stop."""
+    out, at = bytearray(data), data.find(b"\xe8")
+    while 0 <= at <= len(data) - 5:
+        if low <= va + at < top and low <= va + at + 5 + int.from_bytes(data[at + 1:at + 5], "little", signed=True) < top:
+            out[at:at + 5] = b"\xcc\x90\x90\x90\x90"
+            at += 4
+        at = data.find(b"\xe8", at + 1)
+    return bytes(out)
+
+
+def _inline(sections: list[tuple[int, bytes]], sites: list, text: list[int], max_insn: int, seconds: float) -> list:
+    from unicorn import UC_ARCH_X86, UC_HOOK_INTR, UC_MODE_64, Uc, UcError
+    from unicorn import x86_const as x
+    mu = Uc(UC_ARCH_X86, UC_MODE_64)
+    spans: list[list[int]] = []
+    for lo, hi in sorted((va & ~(PAGE - 1), (va + len(data) + PAGE - 1) & ~(PAGE - 1)) for va, data in sections if data):
+        if spans and lo <= spans[-1][1]:
+            spans[-1][1] = max(hi, spans[-1][1])
+        else:
+            spans.append([lo, hi])
+    for lo, hi in spans:
+        mu.mem_map(lo, hi - lo)
+    for va, data in sections:
+        mu.mem_write(va, _stops(va, data, *text))
+    mu.mem_map(STACK, 0x40000)
+    mu.mem_map(GPTR, PAGE)
+    mu.mem_map(HEAP, HEAP_SIZE)
+    used = [0]
+
+    def piece() -> int:
+        used[0] = (used[0] + PIECE) % HEAP_SIZE
+        mu.mem_write(HEAP + used[0], bytes(PIECE))
+        return HEAP + used[0]
+
+    def built(ptr: int, n: int) -> bytes:
+        if 3 <= n <= MAX_TEXT and (STACK <= ptr < STACK + 0x40000 - n or HEAP <= ptr < HEAP + HEAP_SIZE - n):
+            raw = bytes(mu.mem_read(ptr, n))
+            if _TEXT.issuperset(raw) and len(set(raw)) > 1 and not _OURS.search(raw):
+                return raw
+        return b""
+    found: list[tuple[int, bytes]] = []
+
+    def on_intr(uc, number, _user):
+        if number == 3:
+            ptr, n = uc.reg_read(x.UC_X86_REG_RBX), uc.reg_read(x.UC_X86_REG_RCX)
+            raw = built(ptr, n)
+            if raw:                                             # the string is that memory: what the code does next is right
+                found.append((uc.reg_read(x.UC_X86_REG_RIP), raw))
+                uc.reg_write(x.UC_X86_REG_RAX, ptr)
+                uc.reg_write(x.UC_X86_REG_RBX, n)
+                return
+            uc.reg_write(x.UC_X86_REG_RAX, piece())
+            uc.reg_write(x.UC_X86_REG_R11, GPTR + 0x800)         # where the write barrier says to note the pointers
+        else:
+            uc.emu_stop()
+    mu.hook_add(UC_HOOK_INTR, on_intr)
+    zero = [getattr(x, "UC_X86_REG_" + r) for r in ("RBX", "RCX", "RDX", "RSI", "RDI", "R8", "R9", "R10", "R11", "R12", "R13", "R15")]
+    args = [x.UC_X86_REG_RAX, x.UC_X86_REG_RBX, x.UC_X86_REG_RCX]
+    clean = mu.context_save()
+    end = time.monotonic() + seconds
+    out = []
+    for call, starts in sites:
+        votes: dict[tuple[int, bytes], int] = {}
+        for start in starts:
+            if time.monotonic() > end:
+                return out
+            found.clear()
+            mu.context_restore(clean)
+            for reg in zero:
+                mu.reg_write(reg, 0)
+            mu.mem_write(STACK + 0x10000, bytes(0xC000))
+            mu.reg_write(x.UC_X86_REG_RSP, STACK + 0x14000)
+            mu.reg_write(x.UC_X86_REG_RBP, STACK + 0x1A000)
+            mu.reg_write(x.UC_X86_REG_R14, GPTR)
+            mu.reg_write(x.UC_X86_REG_RAX, piece())
+            try:
+                mu.emu_start(start, call, 200_000, max_insn)
+            except UcError:                                     # what it had built before is still good
+                pass
+            else:
+                if mu.reg_read(x.UC_X86_REG_RIP) == call:
+                    a = [mu.reg_read(r) for r in args]
+                    found.append((call, built(a[1], a[2]) or built(a[0], a[1])))
+            for one in dict.fromkeys(found):
+                if one[1]:
+                    votes[one] = votes.get(one, 0) + 1
+        out += [[call, raw.hex(), n, at] for (at, raw), n in votes.items()]
+    return out
+
+
 def main() -> int:
     job = json.loads(sys.stdin.read())
     sections = [(int(va), bytes.fromhex(h)) for va, h in job["sections"]]
+    if "sites" in job:
+        sys.stdout.write(json.dumps(_inline(sections, job["sites"], job["text"], int(job["max_insn"]), float(job["seconds"]))))
+        return 0
     sbts = {int(x) for x in job["sbts"]}
     funcs = {int(x) for x in job["functions"]}
     res = []

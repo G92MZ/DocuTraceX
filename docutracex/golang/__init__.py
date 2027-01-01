@@ -206,6 +206,41 @@ def _code_phase(root: Path, res: dict[str, Any], go: list[dict[str, Any]], raw_d
                 log.warning("Go resources / strings step failed on %s: %s", o.get("label"), exc)
 
 
+TEXTS_TIME = 240.0                     # of the whole case
+MAX_TEXTS = 1500
+
+
+def _texts_phase(res: dict[str, Any], go: list[dict[str, Any]], paths: dict[str, Path]) -> None:
+    """The texts of the author's own functions: the ones that Garble encrypted, rebuilt, and what all of them say."""
+    from ..codeanalysis import case as code_case
+    from ..codeanalysis import garble
+    from . import binfmt, telltales, uses
+    end = time.monotonic() + TEXTS_TIME
+    for o in go:
+        p = paths.get(o.get("sha256") or "")
+        if p is None or o.get("duplicate_of") or o.get("clean_child") or time.monotonic() > end:
+            continue
+        r, loc = o["result"], o.get("label", "")
+        try:
+            data = p.read_bytes()
+            names = code_case.go_names(data, r)
+            module = uses.module_of(r)
+            texts = uses.texts(data, names, telltales.WANTED, module, shortest=True)
+            if (r.get("traits") or {}).get("garble"):
+                hidden = garble.inline(data, binfmt.parse(data), names, module)[:MAX_TEXTS]
+                if hidden:
+                    o["hidden_texts"] = hidden
+                    o["ioc_sources"] = [{"location": f"{loc} › {h['function']} (Garble, rebuilt)", "text": h["value"]} for h in hidden]
+                    res["findings"].append({
+                        "tool": "golang", "rule": "go:hidden_texts", "severity": "info", "location": loc, "attack": "T1027.013",
+                        "detail": f"{len(hidden)} texts that Garble had encrypted, rebuilt without running the program",
+                        "evidence": "; ".join(dict.fromkeys(h["value"][:80] for h in hidden))[:1500]})
+                texts += [{"text": h["value"], "function": h["function"]} for h in hidden]
+            res["findings"] += telltales.read(texts, loc)
+        except Exception as exc:  # noqa: BLE001  (never breaks the case)
+            log.warning("Go texts step failed on %s: %s", loc, exc)
+
+
 def analyze_case(root: Path, original: Path, nested_tree: list[dict[str, Any]]) -> dict[str, Any]:
     from . import detect, goresym
 
@@ -274,6 +309,7 @@ def analyze_case(root: Path, original: Path, nested_tree: list[dict[str, Any]]) 
         res["findings"].extend(_findings(item))
     go = [o for o in res["objects"] if (o.get("result") or {}).get("state") in ("Confirmed", "Likely")]
     _types_phase(root, res, go, raw_dir, paths_by_sha)
+    _texts_phase(res, go, paths_by_sha)
     _code_phase(root, res, go, raw_dir, paths_by_sha)
     for o in res["objects"]:
         (o.get("result") or {}).pop("_pcln", None)        # internal: parser state for the function table

@@ -8327,7 +8327,7 @@ function goSummary(o) {
   const e = (x) => escapeHtml(String(x));
   const traits = [tr.stripped ? "stripped (no DWARF / symbols)" : "", tr.packed ? `packed (${tr.packed.join(", ")})` : "",
     tr.high_entropy_section ? `high entropy ${tr.high_entropy_section.name} (${tr.high_entropy_section.entropy})` : "",
-    tr.garble ? `Garble-style names (${Math.round(tr.garble.random_package_share * 100)}%)` : "",
+    tr.garble ? (tr.garble.random_package_share ? `Garble-style names (${Math.round(tr.garble.random_package_share * 100)}%)` : "built with Garble") : "",
     tr.metadata_altered ? `metadata: ${tr.metadata_altered}` : "", tr.pclntab_missing ? "runtime traces but no pclntab" : ""]
     .filter(Boolean);
   const ev = (r.evidence || []).map((x) => `<tr><td>${e(x.kind)}</td><td>${e(x.detail)}</td>
@@ -8355,6 +8355,10 @@ function goSummary(o) {
           ["Duplicate", o.duplicate_of ? e(`same file as ${o.duplicate_of}`) : ""]])}</div>
         <div>${cxSummaryBox(o.code, o.sha256, "go")}</div>
       </div>
+      ${(o.hidden_texts || []).length ? `<details class="disclose" open><summary>Texts that Garble had encrypted (${o.hidden_texts.length})</summary>
+        <p class="hint-line">Rebuilt without running the program: only the code right before each use, on a simulated processor.</p>
+        <table class="cases"><thead><tr><th>Text</th><th>Function</th><th>Given to</th></tr></thead><tbody>${o.hidden_texts.map((h) => `<tr>
+          <td class="mono">${e(h.value)}</td><td class="mono">${e(h.function)}</td><td class="mono">${e(h.calls || "")}</td></tr>`).join("")}</tbody></table></details>` : ""}
       <details class="disclose"><summary>Identification evidence (${(r.evidence || []).length})</summary>
         <table class="cases"><thead><tr><th>Kind</th><th>Detail</th><th>Offset</th><th>Points</th><th></th></tr></thead><tbody>${ev}</tbody></table></details>
       <details class="disclose"><summary>GoReSym contrast</summary>${grHtml}</details>`;
@@ -9408,7 +9412,7 @@ function c2Help(c2) {
   const fams = (c2 && c2.families) || ["Cobalt Strike", "Metasploit / Meterpreter", "Remcos", "AsyncRAT", "DcRAT", "QuasarRAT",
     "njRAT", "XWorm", "AgentTesla", "NanoCore", "RedLine / META", "Snake Keylogger", "Raccoon Stealer v2", "StealC", "Vidar",
     "Lumma Stealer", "Warzone / AveMaria", "DarkGate", "Brute Ratel C4", "Havoc (Demon)", "Kharon (AdaptixC2)", "Bumblebee", "Pure family", "IceXLoader", "Latrodectus", "GuLoader", "PlugX", "Sliver", "Merlin",
-    "Mythic (Go agent)", "Go implant", "macOS stealers (Atomic / MacSync)", "Discord-webhook grabbers", "RMM / remote access"];
+    "Mythic (Go agent)", "Go implant", "Aurora Stealer", "Titan Stealer", "eCh0raix", "macOS stealers (Atomic / MacSync)", "Discord-webhook grabbers", "RMM / remote access"];
   return `<div class="ml-pane">
     <p class="hint-line">Every object of the case — the original, everything extracted, nested children and decoded or decrypted
       stages — is searched for implant configurations, <b>statically</b>: nothing is executed. Families: ${escapeHtml(fams.join(", "))}.</p>

@@ -219,6 +219,36 @@ def _func_names(data: bytes, h: dict[str, Any]) -> list[str]:
     return names
 
 
+def _disguised(data: bytes, limit: int = 256 * 1024 * 1024) -> dict[str, Any] | None:
+    """The function table of a program built with Garble, which writes a random number in the place of its mark. Its header has the shape of
+    Go 1.18 and later: zeros, the quantum, the size of a pointer, and eight numbers of which five are offsets that grow."""
+    import numpy as np
+    raw = np.frombuffer(data, dtype=np.uint8, count=min(len(data), limit) & ~7)
+    if raw.size < 4096:
+        return None
+    rows = raw.reshape(-1, 8)                                               # (it is aligned to a pointer at least)
+    hits = np.flatnonzero((rows[:, 4] == 0) & (rows[:, 5] == 0) & np.isin(rows[:, 6], (1, 2, 4)) & np.isin(rows[:, 7], (4, 8)) & rows[:, :4].any(axis=1))
+    for off in (hits[:2_000_000] * 8).tolist():
+        ps = data[off + 7]
+        word = "<8Q" if ps == 8 else "<8I"
+        if off + 8 + 8 * ps > len(data):
+            break
+        nfunc, nfiles, text, fname, cu, ftab, pctab, pcln = struct.unpack_from(word, data, off + 8)
+        if not (300 < nfunc < 2_000_000 and 0 < nfiles < nfunc * 4 and 8 + 8 * ps <= fname <= 160 and fname < cu < ftab < pctab < pcln < len(data) - off):
+            continue
+        at = off + pcln                                                     # the functions come one after another
+        try:
+            starts = struct.unpack_from("<128I", data, at)[::2]
+        except struct.error:
+            continue
+        if list(starts) != sorted(set(starts)):
+            continue
+        return {"offset": off, "magic": f"0x{struct.unpack_from('<I', data, off)[0]:08x}", "version_range": "1.18 or later (the mark is replaced, as Garble does)",
+                "quantum": data[off + 6], "ptr_size": ps, "endianness": "little", "text_start": text, "nfunc": nfunc, "nfiles": nfiles,
+                "funcname_offset": fname, "cu_offset": cu, "filetab_offset": ftab, "pctab_offset": pctab, "pcln_offset": pcln, "_en": "<", "disguised": True}
+    return None
+
+
 def pclntab(data: bytes, binf: binfmt.Binary) -> dict[str, Any] | None:
     cands: list[int] = []
     sec = binf.section(*PCLN_SECTIONS)
@@ -247,15 +277,34 @@ def pclntab(data: bytes, binf: binfmt.Binary) -> dict[str, Any] | None:
         h["runtime_functions"] = runtime
         h["has_main_main"] = "main.main" in names
         return h
-    return None
+    h = _disguised(data)
+    if h:
+        names = _func_names(data, h)
+        h.update(section=sec.name if sec and sec.offset == h["offset"] else "", va=binf.off_to_va(h["offset"]), names=names,
+                 runtime_functions=sum(1 for n in names if n.startswith("runtime.")), has_main_main="main.main" in names)
+    return h
 
 
 def function_table(data: bytes, h: dict[str, Any], binf: binfmt.Binary | None = None) -> list[dict[str, Any]]:
-    """[{name, start, end}] from pclntab's functab (Go 1.16+): the own fallback
+    """[{name, start, end}] from pclntab's functab: the own fallback
     when GoReSym is missing or refuses the file. Addresses are virtual."""
-    if "pcln_offset" not in h:
-        return []
     off, ps, en = h["offset"], h["ptr_size"], h.get("_en", "<")
+    if "pcln_offset" not in h:                           # 1.2–1.15: (entry, where its record is) for each function, and the name in the record
+        old = []
+        word = en + ("QQ" if ps == 8 else "II")
+        try:
+            rows = [struct.unpack_from(word, data, off + 8 + ps + 2 * ps * k) for k in range(h["nfunc"] + 1)]
+        except struct.error:
+            return []
+        for (start, rec), (end, _rec) in zip(rows, rows[1:]):
+            try:
+                a = off + struct.unpack_from(en + "i", data, off + rec + ps)[0]
+            except struct.error:
+                continue
+            e = data.find(b"\x00", a, a + 1024)
+            if off < a < len(data) and e > 0:
+                old.append({"name": data[a:e].decode("utf-8", "replace"), "start": start, "end": max(end, start)})
+        return old
     ftab = off + h["pcln_offset"]
     names_at = off + h["funcname_offset"]
     n = h["nfunc"]
@@ -531,6 +580,8 @@ def identify(data: bytes) -> dict[str, Any]:
     g = garble_signs(names)
     if g:
         traits["garble"] = g
+    elif h and h.get("disguised"):
+        traits["garble"] = {"reason": "the mark of its function table is a random number, which is what Garble writes there"}
     traits.update(own_code_signs(names))
     if bi and not bi["valid"]:
         traits["metadata_altered"] = "BuildInfo unreadable"
