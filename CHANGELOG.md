@@ -4,7 +4,7 @@
 
 - A program under **RC4 with its key right before it**, or under AES with a password that is one of the texts the loader keeps as lists of numbers, is opened without running anything and analysed in Nested.
 - .NET loaders: a program kept in a field of their settings (GZip, JSON, base64, bytes in reverse order) comes out, and the assembly that a program brings inside and hands over when Windows asks for it is read too.
-- Large .NET loaders no longer take many minutes: reading their strings has a limit for the whole program.
+- Large .NET loaders are analysed about three times faster, and reading their strings has a time limit for the whole program.
 
 ## 1.551.0 — 2027-01-01 (#686)
 

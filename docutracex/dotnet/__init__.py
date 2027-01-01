@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+import time
 import zlib
 from pathlib import Path
 from typing import Any
@@ -750,6 +751,24 @@ def _hidden(r: dict[str, Any]) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+_SLOW: dict[str, dict[str, Any]] = {}
+SLOW_SECONDS, MAX_SLOW, MAX_SLOW_SIZE = 3.0, 12, 32 * 1024 * 1024
+
+
+def _parse_once(sha: str, data: bytes) -> dict[str, Any]:
+    """:func:`parse`, kept when it was slow: each layer that comes out of a case has all its programs looked at again."""
+    import copy
+    if sha in _SLOW:
+        return copy.deepcopy(_SLOW[sha])
+    t0 = time.monotonic()
+    r = parse(data)
+    if time.monotonic() - t0 >= SLOW_SECONDS and len(data) <= MAX_SLOW_SIZE:
+        while len(_SLOW) >= MAX_SLOW:
+            _SLOW.pop(next(iter(_SLOW)))
+        _SLOW[sha] = copy.deepcopy(r)
+    return r
+
+
 def _remember(key: str, strings: list[str]) -> list[str]:
     if len(_STATIC) > 256:
         _STATIC.clear()
@@ -799,7 +818,7 @@ def analyze_case(root: Path, original: Path, nested_tree: list[dict[str, Any]]) 
             continue
         seen.add(sha)
         try:
-            r = parse(data)
+            r = _parse_once(sha, data)
         except Exception as exc:  # noqa: BLE001  (a malformed assembly never breaks the case)
             log.warning(".NET metadata failed on %s: %s", p.name, exc)
             r = {"error": f"metadata parser: {exc}"[:300]}

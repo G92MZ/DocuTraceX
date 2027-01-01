@@ -73,6 +73,17 @@ def test_the_program_is_asked_for_what_it_brings() -> None:
     assert len(asked) == 1
 
 
+def test_a_slow_program_is_read_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[int] = []
+    monkeypatch.setattr(dotnet, "_SLOW", {})
+    monkeypatch.setattr(dotnet, "SLOW_SECONDS", 0.0)
+    monkeypatch.setattr(dotnet, "parse", lambda _d: calls.append(1) or {"resources": [{"name": "a", "_data": b"x"}]})
+    for _ in range(2):
+        r = dotnet._parse_once("sha", b"MZ")
+        assert r["resources"][0].pop("_data") == b"x"                               # what the caller takes out is still there the next time
+    assert len(calls) == 1
+
+
 def test_texts_and_arrays_of_the_emulator() -> None:
     emu = cilemu.Emu.__new__(cilemu.Emu)
     arr = cilemu.Arr("u1", 5000, "System.Byte")
