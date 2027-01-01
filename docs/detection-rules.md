@@ -16,10 +16,11 @@ Languages run through their own deobfuscator first: JS cascade (multi-pass decod
 
 <!-- rules:begin (python scripts/rules_doc.py) -->
 
-### JavaScript (39)
+### JavaScript (40)
 
 | Rule | Severity | ATT&CK | Step | Behaviour |
 |---|---|---|---|---|
+| `js_chain_library` | high | T1102.001 | download | asks a blockchain, with a library or a public service, for an address or a code, and uses it (EtherHiding) |
 | `js_chain_payload` | high | T1102.001 | download | asks a contract of a blockchain for an address or a code, and uses it (EtherHiding) |
 | `js_clickfix` | high | T1204.004 | execution | copies a command to the clipboard for the user to paste (ClickFix) |
 | `js_credential_exfil` | high | T1056.003 | exfiltration | takes what is typed as a password and sends it itself |

@@ -200,7 +200,7 @@ def _effective_family(manifest: dict[str, Any], subject: Path, unlock_rec: dict[
             return kind
         # Cabinet, tar / gzip / bzip2 / xz and ISO images are recognised by their
         # signature too (extract_archive has their extractors): same archive path.
-        if kind in ("cab", "tar", "iso"):
+        if kind in ("cab", "tar", "iso", "rpa"):
             return "container"
     return family
 

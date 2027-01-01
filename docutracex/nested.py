@@ -286,7 +286,7 @@ def _kind(path: Path, name: str) -> str:
     if ext in (".class", ".jsp", ".jspx", ".jspf"):
         return "java"
     if ext in (".tar", ".gz", ".tgz", ".bz2", ".tbz2", ".xz", ".txz", ".cab", ".iso", ".img", ".udf", ".rar", ".vsix", ".crx", ".xpi", ".whl",
-               ".pkg", ".mpkg", ".xar", ".cpio"):
+               ".pkg", ".mpkg", ".xar", ".cpio", ".rpa"):
         return "archive"
     if ext in (".one", ".onepkg"):
         return "onenote"
@@ -324,6 +324,8 @@ def _kind(path: Path, name: str) -> str:
             pass
         return "ole"
     if head[:6] == b"7z\xbc\xaf\x27\x1c":
+        return "archive"
+    if head[:4] == b"RPA-":               # the archive of a Ren'Py game
         return "archive"
     if head[:7] == b"Rar!\x1a\x07\x00" or head[:8] == b"Rar!\x1a\x07\x01\x00":
         return "archive"  # RAR4 / RAR5 (extracted with 7-Zip)

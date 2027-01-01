@@ -16,6 +16,7 @@ import json
 import pickletools
 import re
 import struct
+import textwrap
 import zipfile
 import zlib
 from pathlib import Path
@@ -30,12 +31,17 @@ MAX_SCRIPTS = 400
 MAX_TEXT = 2 * 1024 * 1024
 MAX_PAYLOAD = 256 * 1024 * 1024
 MAX_SETTINGS = 4096
+MAX_FILES = 20_000                    # of an archive: its index says little and repeats well
+# what a game shows and plays: thousands of files that say nothing
+_MEDIA = {".png": (b"\x89PNG",), ".jpg": (b"\xff\xd8",), ".jpeg": (b"\xff\xd8",), ".webp": (b"RIFF",), ".ogg": (b"OggS",), ".opus": (b"OggS",), ".mp3": (b"ID3", b"\xff\xfb", b"\xff\xf3", b"\xff\xf2"),
+          ".webm": (b"\x1a\x45\xdf\xa3",), ".ttf": (b"\0\1\0\0", b"true"), ".otf": (b"OTTO",), ".avif": (b"\0\0\0",)}
 
 _HEAD = re.compile(rb"RPA-3\.[02] ([0-9a-fA-F]{16}) (?:[0-9a-fA-F]{8} )?([0-9a-fA-F]{8})\s*[\r\n]")
 _HEAD2 = re.compile(rb"RPA-2\.0 ([0-9a-fA-F]{16})\s*[\r\n]")
 _CODE = re.compile(r"(?m)^[ \t]*(?:import |from \w[\w.]* import |def \w+\s*\(|class \w+|\w[\w.]*\s*=|\w[\w.]*\()")
 _RUNS = re.compile(r"\bsubprocess\b|\bos\.(?:system|popen|startfile|exec[lv]\w*|spawn\w*)\b|\bPopen\s*\(|\bctypes\b|\bCreateProcess|\bShellExecute|(?<![.\w])exec\s*\(")
 _OPENS = re.compile(r"\bzipfile\b|\bextractall\s*\(|\burlopen\s*\(|\burllib\b|\brequests\.|\bb64decode\b|\bdecompress\s*\(|\bmarshal\b|\bfromhex\b|\^\s*\w+\s*\[|\bxor\w*\s*\(", re.IGNORECASE)
+_WITH = re.compile(r"\b(?:powershell|pwsh|mshta|certutil|bitsadmin|msiexec|regsvr32|rundll32|curl)\b", re.IGNORECASE)
 
 
 def is_archive(head: bytes) -> bool:
@@ -117,7 +123,7 @@ def code(rpyc: bytes) -> str:
         try:
             for op, arg, _pos in pickletools.genops(raw):
                 if "UNICODE" in op.name and isinstance(arg, str) and len(arg) >= 12 and _CODE.search(arg):
-                    said[arg.strip("\n")] = None
+                    said[textwrap.dedent(arg).strip("\n")] = None        # each block keeps the margin it had in the game
         except Exception:  # noqa: BLE001
             pass
         if said:
@@ -125,9 +131,47 @@ def code(rpyc: bytes) -> str:
     return ""
 
 
+# The updater that the engine puts in every game, in its own file: it downloads and starts zsync. Anything else in it counts.
+_UPDATER = ("class UpdateCancelled(", "class Updater(threading.Thread)", "renpy.")
+_NOT_ITS = re.compile(r"b64decode|\bmarshal\b|\bfromhex\b|\^\s*\w+\s*\[|\bctypes\.windll\b|\bextractall\s*\(\s*os\.environ", re.IGNORECASE)
+
+
+def engine_updater(name: str, text: str) -> bool:
+    return Path(name.replace("\\", "/")).name.lower() == "00updater.rpyc" and all(x in text for x in _UPDATER) and not _WITH.search(text) and not _NOT_ITS.search(text)
+
+
 def loads(text: str) -> bool:
-    """The code opens or downloads something, and runs it."""
-    return bool(_RUNS.search(text) and _OPENS.search(text))
+    """The code opens or downloads something, and runs it: itself, or with the program of Windows it starts."""
+    return bool(_RUNS.search(text) and (_OPENS.search(text) or _WITH.search(text)))
+
+
+def extract(path: Path, out_dir: Path, pw: str | None = None) -> list[dict[str, Any]]:
+    """The files of an archive, for ``unlock``. Its pictures, its music and its fonts, when they are what they say, are only counted."""
+    from .unlock import MAX_FILE, MAX_TOTAL, _safe_name
+    entries: list[dict[str, Any]] = []
+    used: set[str] = set()
+    total = shown = 0
+    with path.open("rb") as f:
+        found = index(f)
+        if not found:
+            raise ValueError("the index of the Ren'Py archive cannot be read")
+        for entry in found[:MAX_FILES]:
+            name, size = entry[0], entry[2]
+            data = member(f, entry, MAX_FILE) if total + size <= MAX_TOTAL else b""
+            if not data:
+                entries.append({"name": name, "size": size, "skipped": "empty, damaged or too large"})
+                continue
+            if data.startswith(_MEDIA.get(Path(name.lower()).suffix, (b"\0no",))):
+                shown += 1
+                continue
+            out_dir.mkdir(parents=True, exist_ok=True)
+            target = out_dir / _safe_name(name, used)
+            target.write_bytes(data)
+            total += len(data)
+            entries.append({"name": name, "size": len(data), "file": str(target), "encrypted": False})
+    if shown:
+        entries.append({"name": f"{shown} pictures, sounds and fonts of the game", "skipped": "only counted"})
+    return entries
 
 
 def scripts(path: Path) -> Iterator[tuple[str, str]]:
@@ -137,14 +181,14 @@ def scripts(path: Path) -> Iterator[tuple[str, str]]:
         if is_script(head):
             f.seek(0)
             text = code(f.read(MAX_SCRIPT))
-            if loads(text):
+            if loads(text) and not engine_updater(re.sub(r"^[0-9a-f]{12,64}_|^\d+_", "", path.name), text):
                 yield path.name, text
         elif is_archive(head):
             wanted = [e for e in index(f) if e[0].lower().endswith((".rpyc", ".rpymc", ".rpy", ".py"))]
             for e in wanted[:MAX_SCRIPTS]:
                 raw = member(f, e)
                 text = raw.decode("utf-8", "replace") if e[0].lower().endswith((".rpy", ".py")) else code(raw)
-                if loads(text):
+                if loads(text) and not engine_updater(e[0], text):
                     yield e[0], text
 
 

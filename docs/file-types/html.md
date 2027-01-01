@@ -54,5 +54,6 @@ in the email's own tabs. Pages downloaded by a network check are not rendered ag
 has its own screenshots), and a case renders at most 12 nested pages.
 
 **Pages that ask a blockchain.** A page that calls a contract (`eth_call`) and uses the answer as the address of a script,
-as code or as content is a high finding (`js_chain_payload`), with the contract in its text. A page that only shows
+as code or as content is a high finding (`js_chain_payload`), with the contract in its text. So is one that reads the
+blockchain with a library or a public service (`js_chain_library`). A page that only shows
 what it reads, or a library that knows how to ask, is not reported. The contract is not asked: nothing leaves the case.
