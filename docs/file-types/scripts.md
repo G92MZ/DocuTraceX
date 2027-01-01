@@ -181,6 +181,8 @@ The languages without an engine of their own are evaluated too (nothing runs):
   **JXA** (JavaScript for Automation, `osascript -l JavaScript`) goes through the JavaScript evaluator:
   `Application(…).doShellScript` / `doScript`, and the `$` Objective-C bridge after `ObjC.import` (`$.NSTask`
   with `/bin/sh -c`, `$.system`, `$.NSData` base64 and `dataWithContentsOfURL`, `writeToFile…`).
+  A script that downloads something and runs it is a high finding (`js_jxa_dropper`), and a **compiled** JXA
+  (`.scpt`) gives its source in Nested, with a note when the code is pushed out of sight with blank lines.
   A **compiled** script (`.scpt`, or any file with the `FasdUAS` header) is read without decompiling
   it: its literals and the commands it sends (event codes such as `syso`/`exec` = `do shell script`)
   are written out as a reconstruction that the same evaluator reads. A **run-only** script (saved

@@ -218,7 +218,8 @@ def sweep(paths: Any, original: Path, tree: list[dict[str, Any]],
     out_dir = paths.extracted_dir / DIRNAME
     found: dict[str, dict[str, Any]] = {}
 
-    def add(label: str, where: str, how: str, payload: bytes, kind: str, severity: str, said: tuple[str, str] | None = None) -> None:
+    def add(label: str, where: str, how: str, payload: bytes, kind: str, severity: str, said: tuple[str, str] | None = None,
+            by: tuple[str, str] = ("donut", "T1620")) -> None:
         sha = hashlib.sha256(payload).hexdigest()
         if sha in allsh or sha in found:
             return
@@ -235,8 +236,8 @@ def sweep(paths: Any, original: Path, tree: list[dict[str, Any]],
                                    "detail": f"{kind.upper()} stored as it is in {where} ({len(payload)} bytes)"
                                              + (" — normal for a signed installer / bootstrapper" if severity == "info" else ""),
                                    "evidence": how, "attack": "T1027.009"} if stored else
-                                  {"tool": "donut", "rule": said[0], "severity": severity, "detail": f"{said[1]} ({len(payload)} bytes)",
-                                   "evidence": how, "attack": "T1620"} if said else
+                                  {"tool": by[0], "rule": said[0], "severity": severity, "detail": f"{said[1]} ({len(payload)} bytes)",
+                                   "evidence": how, "attack": by[1]} if said else
                                   {"tool": "stego", "rule": "stego:payload", "severity": severity,
                                    "detail": f"{kind.upper()} hidden in {where} ({len(payload)} bytes)",
                                    "evidence": how, "attack": "T1027.003"})}
@@ -390,6 +391,50 @@ def sweep(paths: Any, original: Path, tree: list[dict[str, Any]],
             where, how = f"the data of {name}, at {box['offset']:#x}", f"{box['how']} ({box['key']})"
             if not donuts(box["data"], Path(name).stem, where, how) and (got := stego.identify(box["data"])):
                 add(f"{Path(name).stem}.aes{n}", where, how, box["data"][:got[1]], got[0], "high")
+    # 7. the container of HijackLoader, in a picture or in a file of any name
+    from . import idatbox
+    for p in [original, *files]:
+        raw = raw_of(p)
+        for n, box in enumerate(idatbox.find(raw) if idatbox.MAGIC in raw else (), 1):
+            how = f"IDAT blocks with its mark at {box['offset']:#x}, XOR key {box['key']}" + (", LZNT1" if box["data"] else "; its content does not open")
+            named = f"; modules: {', '.join(box['modules'][:12])}" if box["modules"] else ""
+            add(f"{p.stem}.hijackloader{n}", f"the file {p.name}", how, box["data"] or how.encode(), "bin" if box["data"] else "txt", "high",
+                ("stego:hijackloader", f"Container of HijackLoader (IDAT Loader) in the file {p.name}{named}"), ("stego", "T1027.003"))
+            for k, (at, size) in enumerate(padkey.programs(box["data"]), 1):
+                pe = box["data"][at:at + size]
+                add(f"{p.stem}.hijackloader{n}.module{k}", f"the container of HijackLoader in {p.name}", f"{how}, at {at:#x}", pe, "dll" if _is_dll(pe) else "exe", "high")
+            under = padkey.find(box["data"]) if box["data"] else None        # its final program, under a key of its own
+            for k, (at, size) in enumerate(padkey.programs(under[1]) if under else (), 1):
+                pe = under[1][at:at + size]                                  # type: ignore[index]
+                add(f"{p.stem}.hijackloader{n}.payload{k}", f"the container of HijackLoader in {p.name}",
+                    f"{how}, then XOR with a {len(under[0])}-byte key", pe, "dll" if _is_dll(pe) else "exe", "high")      # type: ignore[index]
+    # 8. a Ren'Py game that is a loader: its code, and the file it opens
+    from . import renpy
+    for p in [original, *files]:
+        try:
+            for name, text in renpy.scripts(p):
+                add(f"{Path(name).stem}.renpy", f"{name} of {p.name}" if name != p.name else f"the file {p.name}", "Python code of a compiled Ren'Py script", text.encode(), "py", "high",
+                    ("renpy:loader", f"The game script {Path(name).name} opens or downloads something and runs it: an ordinary game does not"), ("renpy", "T1059.006"))
+            said = renpy.settings(p.read_bytes()) if p.stat().st_size <= renpy.MAX_SETTINGS else None
+            box_file = next((q for q in files if q.name == Path(said["file"].replace("\\", "/")).name and q.stat().st_size <= MAX_SIZE), None) if said else None
+            if box_file and said:
+                got_zip = renpy.payload(said, box_file.read_bytes())
+                if got_zip:
+                    add(f"{box_file.stem}.opened", f"the file {box_file.name}", f"XOR with the key in {p.name} ({said['key'][:64]})", got_zip, "zip", "high",
+                        ("renpy:payload", f"{box_file.name} is a ZIP under a key that {p.name} keeps" + (f"; it runs {said['runs'][:120]}" if said["runs"] else "")), ("renpy", "T1027.013"))
+        except OSError:
+            continue
+    # 9. a compiled JavaScript for Automation (macOS) keeps its source
+    from .parsers import scpt
+    for p in [original, *files]:
+        try:
+            with p.open("rb") as fh:
+                text = scpt.jxa_source(fh.read(MAX_SIZE)) if fh.read(8) == scpt.JXA_MAGIC and fh.seek(0) == 0 else ""
+        except OSError:
+            continue
+        if text:
+            add(f"{p.stem}.source", f"the file {p.name}", "source of a compiled JavaScript for Automation", text.encode(), "js", "medium",
+                ("scpt:jxa", f"{p.name} is compiled JavaScript for Automation (macOS)" + ("; its code is pushed out of sight with blank space" if scpt.pushed_away(text) else "")), ("script", "T1059.007"))
     return list(found.values())
 
 

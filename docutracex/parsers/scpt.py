@@ -39,6 +39,42 @@ def is_compiled(data: bytes) -> bool:
     return data[:7] == MAGIC
 
 
+JXA_MAGIC = b"JsOsaDAS"
+
+
+def jxa_source(data: bytes) -> str:
+    """The source of a JavaScript for Automation saved as ``.scpt``: a binary property list with the text, between a header and a trailer."""
+    if data[:8] != JXA_MAGIC:
+        return ""
+    import plistlib
+    at = data.find(b"bplist00", 8, 64)
+    texts: list[str] = []
+    for end in range(len(data), max(len(data) - 64, at + 40), -1) if at > 0 else ():
+        try:
+            got = plistlib.loads(data[at:end], fmt=plistlib.FMT_BINARY)
+        except Exception:  # noqa: BLE001  (not its end yet)
+            continue
+        texts = [v for v in got.values() if isinstance(v, str)] if isinstance(got, dict) else []
+        break
+    if not texts:                                                          # damaged: its longest run of text
+        texts = [m.group(0).decode("latin-1") for m in re.finditer(rb"[\t\r\n\x20-\x7e]{24,}", data[8:])]
+        texts += [m.group(0).decode("utf-16-be") for m in re.finditer(rb"(?:\x00[\t\r\n\x20-\x7e]){24,}", data[8:])]
+    return max(texts, key=len, default="")
+
+
+def pushed_away(text: str) -> bool:
+    """Code after so many blank lines or spaces that the window of the editor does not show it."""
+    blank = 0
+    for line in text.splitlines():
+        if line.strip():
+            if blank >= 40 or len(line) - len(line.lstrip()) >= 200:
+                return True
+            blank = 0
+        else:
+            blank += 1
+    return re.search(r"(?<![ \t])[ \t]{200}", text) is not None and not text.isspace()
+
+
 def _literals(data: bytes) -> list[str]:
     out: list[str] = []
     taken: list[tuple[int, int]] = []

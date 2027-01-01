@@ -386,7 +386,7 @@ _PLACES: list[tuple[re.Pattern[str], Any, str]] = [                       # what
     (re.compile(r"^(.*/)?(?:\.github/workflows/[^/]+\.ya?ml|\.gitlab-ci\.yml)$"), _workflow, ""),
 ]
 _IS_REPO = re.compile(r"(?:^|/)(?:\.git/HEAD|\.gitignore|\.gitattributes|\.github/[^/]+)")
-_SOURCE = re.compile(r"(?i)\.(?:[cm]?[jt]sx?|vue|svelte|py|rb|php|ps1|sh|bat|cmd)$")
+_SOURCE = re.compile(r"(?i)\.(?:[cm]?[jt]sx?|vue|svelte|py|rb|php|ps1|sh|bat|cmd|go|rs|cs|vb|fs|c|cc|cpp|cxx|h|hpp|java|kt|swift|lua|pl|gradle|(?:cs|vb|fs|vcx)proj|proj|targets|props|sln)$")
 _SKIPPED = re.compile(r"(?:^|/)(?:tests?|__tests__|fixtures|testdata|docs?|examples?)/", re.I)
 
 

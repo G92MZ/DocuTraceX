@@ -10,6 +10,12 @@ script**:
   comments of a GIF, private blocks, the `free` / `uuid` boxes of an MP4, the ID3 tag of an MP3;
 - **between two marks**, anywhere in the file: Base64 or hexadecimal, also backwards or with a
   symbol in place of a letter;
+- **compressed without a header** (raw DEFLATE) in one of those texts or blocks, alone or under XOR, also
+  after the mark and the length that LausivLoader writes. When its key is only in the loader, it opens if the
+  loader is in the same case;
+- **in the container of HijackLoader** (IDAT Loader): `IDAT` blocks with its mark, a key and LZNT1, in a
+  picture or in a file of any name. The case says which of its modules it has, and the programs in it
+  come out. When it does not open, the container is still reported;
 - **in the pixels**: bytes read by rows or columns in every channel order or in one channel alone,
   and the low bits (LSB) — as they are, after a length, Base64, compressed, XOR-ed, or encrypted
   with the keys of the .NET assembly or the script that goes with the image, and with the key

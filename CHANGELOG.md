@@ -1,3 +1,12 @@
+## 1.548.0 — 2027-01-01 (#683)
+
+**Loaders in pictures and games, pages that ask a blockchain, and code pushed out of sight**
+
+- Pictures: programs compressed without a header come out, and the container of HijackLoader is recognised and opened, in a picture or in a file of any name.
+- Ren'Py games used as loaders: the code of the game is read, and the file it opens comes out with the key that goes next to it.
+- A page that asks a contract of a blockchain what to run is a finding, with the contract. So is a Mac script (JavaScript for Automation) that downloads and runs, also when it is compiled.
+- Code after hundreds of spaces is now found in Go, C#, C++, Java, Rust and Visual Studio projects too.
+
 ## 1.547.0 — 2026-12-31 (#682)
 
 **Calendar invitations, device codes in pages, and scripts hidden behind a PDF**
