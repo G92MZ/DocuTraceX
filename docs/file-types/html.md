@@ -52,3 +52,7 @@ email — gets an **HTML** tab: what the victim would see, and where what they t
 The HTML body of an email gets the same preview and QR reading in its HTML tab; its rules stay
 in the email's own tabs. Pages downloaded by a network check are not rendered again (the check
 has its own screenshots), and a case renders at most 12 nested pages.
+
+**Pages that ask a blockchain.** A page that calls a contract (`eth_call`) and uses the answer as the address of a script,
+as code or as content is a high finding (`js_chain_payload`), with the contract in its text. A page that only shows
+what it reads, or a library that knows how to ask, is not reported. The contract is not asked: nothing leaves the case.

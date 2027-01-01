@@ -635,8 +635,12 @@ def analyze(original: Path, extracted_dir: Path, modules: dict[str, Any],
         for rule, hs in by_rule.items():
             if rule in _MEDIUM_ONLY_IS_NOISE and len(by_rule) == 1:
                 continue
-            out_findings.append(_finding(rule, hs[0]["severity"], f"[{it['origin']}] {hs[0]['label']}", loc,
-                                            "\n".join(f"line {h['line_no']}: {h['line']}" for h in hs[:5])))
+            seen = "\n".join(f"line {h['line_no']}: {h['line']}" for h in hs[:5])
+            said = ""
+            if rule == "js_chain_payload":                                     # the contract: what the page depends on, and can be searched for
+                contracts = list(dict.fromkeys(re.findall(r"['\"](0x[0-9a-fA-F]{40})['\"]", code)))[:5]
+                said = f": contract {', '.join(contracts)}" if contracts else ""
+            out_findings.append(_finding(rule, hs[0]["severity"], f"[{it['origin']}] {hs[0]['label']}{said}", loc, seen))
         if mets["obfuscation_score"] >= 4:
             out_findings.append(_finding("js_obfuscated", "medium" if mets["obfuscation_score"] < 6 else "high",
                                             f"[{it['origin']}] Heavily obfuscated script (score {mets['obfuscation_score']})",

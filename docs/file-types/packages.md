@@ -37,7 +37,7 @@ program. The **Package** tab lists it:
 
 - **High** when a command downloads something and runs it, runs a "font" or a picture as a program, or calls a file that is high by the
   list above. The well-known installers (`uv`, `rustup`, `nvm`…) are not reported.
-- Also high: code **after hundreds of spaces**, where an editor does not show it; a workflow that takes **all the secrets** and sends
+- Also high: code **after hundreds of spaces**, where an editor does not show it (also in Go, C#, C++, Java, Rust… and in Visual Studio projects); a workflow that takes **all the secrets** and sends
   them; a script that changes a commit and puts its date back.
 - An ordinary command that starts when the folder is opened is low: it is worth knowing before opening it.
 

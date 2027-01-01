@@ -365,6 +365,54 @@ def marked(b: bytes, keys: list[tuple[str, bytes]]) -> Iterator[tuple[str, bytes
                     yield f"hexadecimal{way}, at {m.start():#x}", hit[1], hit[0]
 
 
+# --- a program compressed without a header -----------------------------------------------------------------------------------------------
+
+_MARK = b"\xff\x89\xad\x4a"                                                # LausivLoader: then a length, and the data
+MAX_KEY_BESIDE = 32
+
+
+def _starts_program(raw: bytes) -> bool:
+    try:
+        return zlib.decompressobj(-15).decompress(raw[:512], 64)[:2] == b"MZ"
+    except zlib.error:
+        return False
+
+
+def deflated(b: bytes, keys: list[tuple[str, bytes]]) -> tuple[str, bytes, str] | None:
+    """(how, program, kind) of a program in raw DEFLATE, alone or under XOR: at the start of the block, or after the mark and its length. The
+    key is one byte, one the case knows, or what goes right before the data. DEFLATE opens almost anything, so only a whole program counts."""
+    from . import stego
+    from .resolve import padkey
+    at = b.find(_MARK)
+    places = [("", b, 0)]
+    if at >= 0:
+        rest = b[at + 4:]
+        places = [(f"after the mark ff 89 ad 4a at {at:#x}, ", rest, 0)]
+        for fmt in ("<I", ">I"):
+            n = struct.unpack_from(fmt, rest)[0] if len(rest) > 8 else 0
+            if 32 <= n <= len(rest) - 4:
+                places = [(f"after the mark ff 89 ad 4a at {at:#x} and its length {n}, ", rest[4:], n), *places]
+    for said, body, size in places:
+        tries: list[tuple[str, bytes, bytes]] = [("", b"", body)]
+        tries += [(f"XOR key {name}, then ", key, body) for name, key in keys if key]
+        tries += [(f"XOR 0x{k:02x}, then ", bytes([k]), body) for k in range(1, 256)]
+        if at >= 0:
+            tries += [(f"XOR with the {n} bytes before it ({body[:n].hex(' ')}), then ", body[:n], body[n:]) for n in range(1, MAX_KEY_BESIDE + 1)]
+        for step, key, data in tries:
+            head = data[:512]
+            if len(data) < 64 or not _starts_program(stego._xor(head, key) if key else head):
+                continue
+            data = data[:size] if size else data
+            try:
+                out = zlib.decompressobj(-15).decompress(padkey.xor(data, key) if key else data, MAX_INFLATED)
+            except zlib.error:
+                continue
+            got = stego.identify(out)
+            if got and got[0] == "exe":
+                return f"{said}{step}raw DEFLATE", out[:got[1]], "exe"
+    return None
+
+
 # --- all of it -------------------------------------------------------------------------------------------------------------------------
 
 def _low_bits(b: bytes) -> bytes:
@@ -397,6 +445,8 @@ def find(b: bytes, strings: list[Any] | None = None) -> tuple[str, bytes, str] |
                 got = stego.identify(out)
                 if got and got[0] != "script":
                     return f"{where}: {how}", out[:got[1]], got[0]
+        if where not in ("the samples", "the box mdat", "the lowest bit of the samples") and (packed := deflated(body, keys)):
+            return f"{where}: {packed[0]}", packed[1], packed[2]
         for spot, payload, ext in _scripts(where, body, whole=len(body) > MAX_SCRIPT * 4 or where in ("the samples", "the box mdat")):
             return spot, payload, ext
         for how, payload, ext in marked(body, keys):

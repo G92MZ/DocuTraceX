@@ -16,14 +16,16 @@ Languages run through their own deobfuscator first: JS cascade (multi-pass decod
 
 <!-- rules:begin (python scripts/rules_doc.py) -->
 
-### JavaScript (37)
+### JavaScript (39)
 
 | Rule | Severity | ATT&CK | Step | Behaviour |
 |---|---|---|---|---|
+| `js_chain_payload` | high | T1102.001 | download | asks a contract of a blockchain for an address or a code, and uses it (EtherHiding) |
 | `js_clickfix` | high | T1204.004 | execution | copies a command to the clipboard for the user to paste (ClickFix) |
 | `js_credential_exfil` | high | T1056.003 | exfiltration | takes what is typed as a password and sends it itself |
 | `js_heap_spray` | high | T1203 | injection | heap-spray / shellcode pattern |
 | `js_html_smuggling` | high | T1027.006 | file drop | builds a file from data inside the page and saves it (HTML smuggling) |
+| `js_jxa_dropper` | high | T1059.007 | execution | downloads something on a Mac and runs it (JavaScript for Automation) |
 | `js_wallet_drain` | high | T1657 | credential theft | asks a crypto wallet to approve transfers |
 | `js_wscript_shell` | high | T1059.007 | execution | runs commands (WScript.Shell / ShellExecute) |
 | `js_wsh_dropper` | high | T1105 | file drop | downloads a file and saves it to the disk |
