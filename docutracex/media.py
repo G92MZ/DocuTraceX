@@ -203,6 +203,8 @@ _HOST = re.compile(r"WScript|ActiveXObject|CreateObject|Shell\.Application|hta:a
 _PAGE = re.compile(r"\beval\s*\(|\batob\s*\(|\bfetch\s*\(|fromCharCode|document\.cookie|location\s*[.=]", re.I)
 _PS = re.compile(r"\b(?:iex|Invoke-Expression|DownloadString|DownloadData|DownloadFile|FromBase64String|Reflection\.Assembly|Start-BitsTransfer)\b", re.I)
 _PS_SHAPE = re.compile(r"\$\w+\s*=|New-Object|\[System\.|\[Convert\]|-join|Net\.WebClient|\|\s*iex", re.I)
+_PY = re.compile(r"(?m)^[ \t]*(?:import|from)[ \t]+\w+")
+_PY_ACTS = re.compile(r"\bexec\s*\(|\bsubprocess\b|os\.(?:system|popen)|\burlopen\s*\(|\bmarshal\.loads")
 _JS = re.compile(r"\beval\b|\bnew Function\b|child_process|WScript\.|ActiveXObject", re.I)
 _JS_SHAPE = re.compile(r"\bfetch\s*\(|\batob\s*\(|\brequire\s*\(|XMLHttpRequest|fromCharCode|\bvar\s+\w+\s*=|=>", re.I)
 
@@ -221,6 +223,8 @@ def script(text: str) -> str:
         return "sh" if "python" not in head[:40] else "py"
     if _PS.search(head) and _PS_SHAPE.search(head):
         return "ps1"
+    if _PY.search(head) and _PY_ACTS.search(head):
+        return "py"
     if lure.judge(head[:lure.MAX_COMMAND])[0] == "high":
         return lure.extension(head).lstrip(".") or "txt"
     return "js" if _JS.search(head) and _JS_SHAPE.search(head) else ""

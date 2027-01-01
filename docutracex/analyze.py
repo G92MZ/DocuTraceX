@@ -286,6 +286,7 @@ def _package(paths: CasePaths, original: Path, files: list[tuple[str, str]], ran
             return set()
         res = run(f"package: {res['label']}: manifest, permissions and what runs by itself", lambda: res) or res
         light = {f for f, n in files if devpkg.light(n, f)}
+        files += [(f, n) for f, n, _origin in devpkg.carry(res, paths.extracted_dir / "package")]
     except Exception as exc:  # noqa: BLE001  (its files are analysed all the same)
         log.warning("package manifest skipped: %s", exc)
         return set()

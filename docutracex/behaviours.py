@@ -69,12 +69,12 @@ _RULES: tuple[tuple[str, re.Pattern[str]], ...] = tuple((b, re.compile(rx)) for 
     ("run", r"vba_macros\w*|vba_deobf_\w+|olevba_(?:autoexec|suspicious|ioc)|mraptor\w*|oleid_(?:vba|xlm)|xlm_(?!anti|self)\w+|dde\w*|\w+_resolved_(?:download|launch|exec)|"
             r"script_(?:attack_chain|exec|eval|download|dll_load|admin_shell)|bat_joins\w*|\w+_dynamic_call|launch\w*|open_action|additional_actions|auto_javascript|"
             r"js|javascript|javascript_extracted|active_content\w*|update_adds\w*|html_script|html_dynamic\w*|pe_exec_imports|dotnet:downloads\w*|ps_hidden|"
-            r"py_hidden_window|py_suspicious_imports|lnk_hidden_window|msi_(?!dll|decoy|not_)\w+|devpkg\w*|npm_\w+|pypi_\w+|vscode_\w+|browser_remote\w*|ppt_program\w*|"
+            r"py_hidden_window|py_suspicious_imports|lnk_hidden_window|msi_(?!dll|decoy|not_)\w+|devpkg\w*|npm_\w+|pypi_\w+|repo_(?:runs|ai_hook|ai_inst|git|build|container)\w*|vscode_\w+|browser_remote\w*|ppt_program\w*|"
             r"wsh_wmi|java_agent|sfx_runs"),
     ("inject", r"\w*shellcode\w*|script_process_injection|\w*dll_side\w*|lief_forwarded\w*|go:memory\w*|dotnet:(?:assembly_load|pinvoke|decrypts)\w*|"
                r"pe_(?:memory_imports|inject|section_wx|memory_only|tls)\w*|java_defineclass|py_ctypes|ps_layered\w*|ps_dynamic_api|pe_dynamic_resolve"),
-    ("evade", r"\w*anti(?:_analysis|vm)|script_(?:amsi|av)\w*|js_devtools|hidden_text|pe_signature_lost|browser_removes\w*|encrypted_default\w*"),
-    ("steal", r"script_(?:keychain|password)\w*|browser_wide\w*|cmd_messenger_api|pe_spy\w*"),
+    ("evade", r"repo_rewrites_history|repo_code_out_of_sight|\w*anti(?:_analysis|vm)|script_(?:amsi|av)\w*|js_devtools|hidden_text|pe_signature_lost|browser_removes\w*|encrypted_default\w*"),
+    ("steal", r"repo_workflow_secrets|repo_ai_traffic|script_(?:keychain|password)\w*|browser_wide\w*|cmd_messenger_api|pe_spy\w*"),
     ("remote", r"rmm\w*|sh_reverse_shell|rdp_shares\w*|native_rust_crates\w*|pe_rust_crates\w*|js_web_request"),
     ("persist", r"macos_launch\w*|browser_\w+"),
     ("hide", r"\w*obfusc\w*|\w*deobf\w*|\w*decoy_code|js_(?:arith|escape|fromchar|iife|xor|payload|unescape|atob|eval|function)\w*|objdata\w*|hidden_sheets?|"

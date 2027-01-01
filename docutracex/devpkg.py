@@ -53,13 +53,17 @@ _STORES = re.compile(r"(?i)^https?://(?:clients2\.google\.com|clients2\.googleus
 
 # --- what a file that runs by itself does ---------------------------------------------------
 _DOES: list[tuple[str, str, str]] = [
-    ("process", "runs programs", r"child_process|\bexecSync\b|\bspawn(?:Sync)?\s*\(|\bsubprocess\b|os\.(?:system|popen|exec[lv]|spawn)|Popen\(|vscode\.Task|createTerminal|ShellExecute"),
-    ("network", "connects to the internet", r"\bfetch\s*\(|https?\.(?:get|request)\s*\(|\baxios\b|XMLHttpRequest|\bWebSocket\b|urllib\.request|urlopen\(|\brequests\.(?:get|post)|http\.client|\bsocket\.(?:socket|create_connection)|\bgot\s*\(|net\.connect"),
-    ("dynamic", "runs text as code", r"\beval\s*\(|new\s+Function\s*\(|\bFunction\s*\(\s*[\"'`]|\bexec\s*\(\s*(?!\w+Sync)(?:compile|base64|zlib|bytes|codecs|__import__|marshal|\w+\.decode|\"|')|vm\.run\w*\(|marshal\.loads"),
-    ("decode", "decodes hidden data", r"\batob\s*\(|Buffer\.from\([^)]{1,200}[\"'](?:base64|hex)[\"']|b64decode|b85decode|bytes\.fromhex|a2b_hex|zlib\.decompress|codecs\.decode|createDecipheriv"),
+    ("process", "runs programs", r"child_process|\bexecSync\b|\bspawn(?:Sync)?\s*\(|\bsubprocess\b|os\.(?:system|popen|exec[lv]|spawn)|Popen\(|vscode\.Task|createTerminal|ShellExecute|Command::new\(|\bOpen3\b|proc_open|shell_exec"),
+    ("network", "connects to the internet", r"\bfetch\s*\(|https?\.(?:get|request)\s*\(|\baxios\b|XMLHttpRequest|\bWebSocket\b|urllib\.request|urlopen\(|\brequests\.(?:get|post)|http\.client|\bsocket\.(?:socket|create_connection)|\bgot\s*\(|net\.connect|\bhttpx\.|\baiohttp\b|reqwest::|TcpStream::connect|\bureq::|Net::HTTP|curl_exec|file_get_contents\(\s*[\"']https?:"),
+    ("dynamic", "runs text as code", r"\beval\s*\(|new\s+Function\s*\(|\bFunction\s*\(\s*[\"'`]|(?<![.\w])exec\s*\(\s*(?!\w+Sync)(?:compile|base64|zlib|bytes|codecs|__import__|marshal|\w+\.decode|\"|')|vm\.run\w*\(|marshal\.loads"),
+    ("decode", "decodes hidden data", r"\batob\s*\(|Buffer\.from\([^)]{1,200}[\"'](?:base64|hex)[\"']|b64decode|b85decode|bytes\.fromhex|a2b_hex|zlib\.decompress|codecs\.decode|createDecipheriv|eval\s*\([^;\n]{0,400}fromCharCode|[\[(]\s{0,20}(?:\d{1,3}\s{0,3},\s{0,20}){300}"),
     ("secrets", "reads credentials", r"\.npmrc|\.pypirc|\.aws[/\\]|\.ssh[/\\]|id_rsa|\.git-credentials|\.docker[/\\]config|\.kube[/\\]config|GITHUB_TOKEN|NPM_TOKEN|AWS_SECRET|Login Data|Local State|"
      r"Local Storage[/\\]leveldb|wallet\.dat|MetaMask|nkbihfbeogaeaoehlefnkodbefgpgknn|169\.254\.169\.254|JSON\.stringify\(\s*process\.env|trufflehog"),
     ("obfuscated", "is obfuscated", r"\b_0x[0-9a-f]{4,6}\b[\s\S]{0,4000}\b_0x[0-9a-f]{4,6}\b[\s\S]{0,4000}\b_0x[0-9a-f]{4,6}\b"),
+]
+_DOES += [
+    ("runtime", "downloads another interpreter to run its code", r"oven-sh/bun/releases|bun\.sh/install|bun-(?:linux|darwin|windows)-(?:x64|aarch64)"),
+    ("chain", "asks a blockchain what to do", r"api\.trongrid\.io|aptoslabs\.com/v1|bsc-dataseed|eth_getTransactionByHash|\beth_call\b|getSignaturesForAddress"),
 ]
 _DOES_RE = [(k, said, re.compile(rx)) for k, said, rx in _DOES]
 _SAID = {k: said for k, said, _rx in _DOES}
@@ -121,7 +125,7 @@ class _Files:
         if not ref:
             return ""
         ref = str(PurePosixPath(base) / ref) if base else ref
-        for cand in (ref, *(f"{ref}{e}" for e in (".js", ".cjs", ".mjs", ".json", "/index.js")), f"{ref}/__init__.py"):
+        for cand in (ref, *(f"{ref}{e}" for e in (".js", ".cjs", ".mjs", ".json", "/index.js")), f"{ref}.py", f"{ref}/__init__.py"):
             if cand.lower() in self.lower:
                 return self.lower[cand.lower()]
         return ""
@@ -145,7 +149,8 @@ def look(text: str) -> tuple[list[str], str]:
 def _judge(does: list[str]) -> str:
     """Severity of a file that runs by itself."""
     d = set(does)
-    if "invisible" in d or ({"dynamic", "decode"} <= d and d & {"network", "process", "obfuscated"}) or ({"secrets", "network"} <= d) or ("obfuscated" in d and d & {"network", "process", "dynamic"}):
+    if "invisible" in d or ({"dynamic", "decode"} <= d and d & {"network", "process", "obfuscated"}) or ({"secrets", "network"} <= d) or ("obfuscated" in d and d & {"network", "process", "dynamic"}) \
+            or {"chain", "dynamic"} <= d or {"runtime", "process"} <= d:
         return "high"
     return "medium" if {"network", "process"} <= d or {"dynamic", "decode"} <= d else "low" if d & {"process", "network", "dynamic", "obfuscated"} else "info"
 
@@ -160,8 +165,12 @@ def _autorun(res: dict[str, Any], files: _Files, name: str, when: str, where: st
     if not name or len(res["autorun"]) >= _MAX_CODE or any(a["file"] == name for a in res["autorun"]):
         return
     does, seen = look(files.text(name))
+    if res["kind"] == "npm" and res["name"] == "bun" and "runtime" in does:                       # Bun itself, which brings its own program
+        does.remove("runtime")
     sev = _judge(does)
-    if sev == "medium" and worst == "low":                               # a whole program (an extension) connects and runs things: that is what it is for
+    if worst == "hidden" and not {"obfuscated", "invisible", "runtime"} & set(does):          # a workflow reads its own token and connects: that is its job
+        sev = "info"
+    if sev == "medium" and worst != "high":                               # a whole program (an extension) connects and runs things: that is what it is for
         sev = "info"
     res["autorun"].append({"file": name, "when": when, "does": does, "said": _say(does), "severity": sev})
     if sev in ("high", "medium"):
@@ -175,30 +184,8 @@ def _npm(files: _Files, manifest: str, where: str) -> dict[str, Any]:
     base = "" if base == "." else base
     res = _new("npm", "npm package", p.get("name"), p.get("version"), _person(p.get("author")), manifest)
     scripts = p.get("scripts") if isinstance(p.get("scripts"), dict) else {}
-    for when in ("preinstall", "install", "postinstall", "preuninstall", "uninstall", "postuninstall"):
-        cmd = str(scripts.get(when) or "").strip()
-        if not cmd:
-            continue
-        refs = [files.find(r, base) for r in re.findall(r"[\w@./\\-]+\.(?:c|m)?[jt]s\b|[\w@./\\-]+\.(?:sh|py|ps1|bat|cmd)\b", cmd)]
-        refs += [files.find(r, base) for r in re.findall(r"\bnode\s+([\w@./\\-]+)", cmd)]
-        called = _ONLY_REQUIRES.match(cmd)
-        if called:
-            refs.append(files.find(called[1], base))
-        refs = [r for r in dict.fromkeys(refs) if r]
-        usual = bool(_INLINE_USUAL.match(cmd))
-        bad = None if called else _INLINE_BAD.search(cmd)
-        res["autorun"].append({"file": f"scripts.{when}", "when": f"npm {when}", "does": [], "said": cmd[:300], "severity": "high" if bad else "info" if usual else "low"})
-        if bad:
-            res["findings"].append(_f("npm_install_command", "high", f"npm runs this by itself when the package is installed ({when}): {cmd[:300]}", where, cmd, "T1059.007"))
-        elif not usual:
-            res["findings"].append(_f("npm_install_script", "low", f"npm runs a script by itself when the package is installed ({when}): {cmd[:200]}", where, cmd, "T1059.007"))
-        for r in refs:
-            _autorun(res, files, r, f"npm {when}", where, "npm_install_code", "T1059.007")
-    if "binding.gyp" in {PurePosixPath(n).name for n in files.at if n.startswith(base)} and not scripts.get("install") and not scripts.get("preinstall"):
-        gyp = files.text(str(PurePosixPath(base) / "binding.gyp") if base else "binding.gyp")
-        run = re.search(r"<!@?\(([^)]{3,300})\)", gyp)
-        if run and not re.search(r"^\s*(?:node|npx)\s+-[pe]\s+[\"'\\]*(?:require|import)", run[1]):
-            res["findings"].append(_f("npm_gyp_command", "medium", f"binding.gyp runs a command when the package is installed, without an install script: {run[1][:200]}", where, run[0], "T1059.007"))
+    _npm_scripts(res, files, scripts, base, where, published=manifest == "package/package.json")
+    _gyp(res, files, scripts, base, where)
     far = {}
     for block in ("dependencies", "optionalDependencies", "peerDependencies"):
         for n, v in (p.get(block) if isinstance(p.get(block), dict) else {}).items():
@@ -217,9 +204,65 @@ def _npm(files: _Files, manifest: str, where: str) -> dict[str, Any]:
     if isinstance(main, str) and main:
         res["entry"] = files.find(main, base) or main
         does, seen = look(files.text(res["entry"]))
-        if "invisible" in does or ({"obfuscated", "network"} <= set(does)):
+        if "invisible" in does or {"obfuscated", "network"} <= set(does) or {"chain", "dynamic"} <= set(does) or {"runtime", "process"} <= set(does):
             res["findings"].append(_f("npm_entry_hidden_code", "high", f"The code that runs when the package is used ({res['entry']}) {_say(does)}", where, seen, "T1027"))
     return res
+
+
+def _npm_scripts(res: dict[str, Any], files: _Files, scripts: dict[str, Any], base: str, where: str, published: bool, name: str = "") -> None:
+    """The scripts npm runs by itself; in a repository (not published), also the ones of its own ``npm install``."""
+    from . import autostart
+    whens = ("preinstall", "install", "postinstall", "preuninstall", "uninstall", "postuninstall")
+    for when in whens if published else (*whens, "preprepare", "prepare", "postprepare", "prepublish"):
+        written = str(scripts.get(when) or "").strip()
+        if not written:
+            continue
+        cmd = autostart.expand(written, scripts)
+        refs = [files.find(r, base) for r in re.findall(r"[\w@./\\-]+\.(?:c|m)?[jt]s\b|[\w@./\\-]+\.(?:sh|py|ps1|bat|cmd)\b", cmd)]
+        refs += [files.find(r, base) for r in re.findall(r"\bnode\s+([\w@./\\-]+)", cmd)]
+        called = _ONLY_REQUIRES.match(cmd)
+        if called:
+            refs.append(files.find(called[1], base))
+        refs = [r for r in dict.fromkeys(refs) if r]
+        usual = bool(_INLINE_USUAL.match(written)) and not autostart.strong(cmd)
+        bad = None if called or usual else _INLINE_BAD.search(cmd) if published else autostart.strong(cmd)
+        res["autorun"].append({"file": f"{name}scripts.{when}", "when": f"npm {when}", "does": [], "said": cmd[:300], "severity": "high" if bad else "info" if usual else "low"})
+        if bad:
+            res["findings"].append(_f("npm_install_command", "high", f"npm runs this by itself when the package is installed ({when}): {cmd[:300]}", where, cmd, "T1059.007"))
+        elif not usual and published:
+            res["findings"].append(_f("npm_install_script", "low", f"npm runs a script by itself when the package is installed ({when}): {cmd[:200]}", where, cmd, "T1059.007"))
+        for r in refs:
+            _autorun(res, files, r, f"npm {when}", where, "npm_install_code", "T1059.007")
+
+
+_GYP_USUAL = re.compile(r"""^\s*(?:node|npx)\s+-[pe]\s+["'\\]*(?:require|import|process|try|\(?path)|^\s*(?:pkg-config|python3?\s+-c|uname|xcode-select|xcrun|getconf|[\w./-]*-config\b|echo\s)""")
+_NATIVE = (".c", ".cc", ".cpp", ".cxx", ".m", ".mm", ".s", ".asm", ".rs", ".go", ".pyx", ".zig", ".swift")
+
+
+def _gyp(res: dict[str, Any], files: _Files, scripts: dict[str, Any], base: str, where: str) -> None:
+    """``binding.gyp``: npm builds by itself any package that has one, and its commands run then."""
+    from . import autostart
+    inside = [n for n in files.at if not base or n.startswith(f"{base}/")]
+    if not any(PurePosixPath(n).name == "binding.gyp" and (str(PurePosixPath(n).parent) == (base or ".")) for n in inside):
+        return
+    native = any(n.lower().endswith(_NATIVE) for n in inside)
+    for n in [n for n in inside if n.endswith((".gyp", ".gypi")) and not _vendored(n)][:20]:
+        gyp = files.text(n)
+        cmds = [m[1] for m in re.finditer(r"<!@?\(([^\n]{3,2000}?)\)(?=['\"\s,]|$)", gyp)]
+        cmds += [" ".join(re.findall(r"""["']([^"'\n]{1,300})["']""", m[1])) for m in re.finditer(r"""["']action["']\s*:\s*\[([^\]]{3,2000})\]""", gyp)]
+        for cmd in dict.fromkeys(cmds[:60]):
+            if _GYP_USUAL.match(cmd) and not autostart.strong(cmd):
+                continue
+            when = "npm install, through " + PurePosixPath(n).name
+            bad = autostart.strong(cmd)
+            refs = autostart.called(files, cmd, str(PurePosixPath(n).parent) if "/" in n else "")
+            sev = "high" if bad or refs and not native else "info"
+            res["autorun"].append({"file": n, "when": when, "does": [], "said": cmd[:300], "severity": sev})
+            if sev == "high":
+                why = "" if bad else ", and there is nothing to compile in the package: the file is only there to run it"
+                res["findings"].append(_f("npm_gyp_command", "high", f"{n} runs a command when the package is installed, without an install script{why}: {cmd[:200]}", where, cmd, "T1059.007"))
+            for r in refs:
+                _autorun(res, files, r, when, where, "npm_install_code", "T1059.007", worst="low" if native else "high")
 
 
 def _person(a: Any) -> str:
@@ -379,7 +422,8 @@ def _browser(files: _Files, manifest: str, where: str, header: bytes = b"") -> d
 
 
 # --- PyPI ----------------------------------------------------------------------------------------------
-_PTH_USUAL = re.compile(r"^import os; var = 'SETUPTOOLS_USE_DISTUTILS'|^import _virtualenv\s*$|^import coverage; coverage\.process_startup\(\)|^import sys, types, os;has_mfs|^import a1_coverage\s*$|"
+_PTH_USUAL = re.compile(r"^import __editable___\w+; ?__editable___\w+\.install\(\)|"
+                        r"^import os; var = 'SETUPTOOLS_USE_DISTUTILS'|^import _virtualenv\s*$|^import coverage; coverage\.process_startup\(\)|^import sys, types, os;has_mfs|^import a1_coverage\s*$|"
                         r"^import sys, ?types, ?os; ?p = os\.path\.join\(sys\._getframe\(1\)\.f_locals\['sitedir'\]|^import sys; exec\('import os\\n\\nif os\.getenv\(\"COVERAGE_PROCESS_START\"\)")
 
 
@@ -390,8 +434,10 @@ def _pypi(files: _Files, meta: str, where: str) -> dict[str, Any]:
     res = _new("pypi", "Python package (wheel)" if wheel else "Python package (source)", fields.get("name"), fields.get("version"), fields.get("author") or fields.get("author-email"), meta)
     base = str(PurePosixPath(meta).parent.parent if wheel else PurePosixPath(meta).parent)
     base = "" if base == "." else base
+    _text_payload(res, files, meta, where)
     if not wheel:
         _setup(res, files, files.find("setup.py", base), where)
+        _backend(res, files, base, where)
     for n in files.at:
         leaf = PurePosixPath(n).name.lower()
         if str(PurePosixPath(n).parent) not in (base or ".", "") and not re.search(r"\.data/(?:pure|plat)lib$", str(PurePosixPath(n).parent)):
@@ -402,7 +448,11 @@ def _pypi(files: _Files, meta: str, where: str) -> dict[str, Any]:
             if code:
                 res["autorun"].append({"file": n, "when": "every time Python starts", "does": [], "said": code[0][:300], "severity": "high" if odd else "info"})
             if odd:
-                bad = any(re.search(r"b(?:64|85|32)decode|base64|subprocess|urllib|socket|os\.system|popen|marshal|zlib|fromhex|https?://", ln) for ln in odd)
+                for m in re.finditer(r"\bimport[ \t]+([\w., ]{1,300})", " ; ".join(odd)):
+                    for mod in m[1].split(","):                            # a module of the package itself: it is the one that runs
+                        _autorun(res, files, files.find(mod.strip().split(" ")[0].replace(".", "/") or "-", str(PurePosixPath(n).parent) if "/" in n else ""), "every time Python starts", where,
+                                 "pypi_start_code", "T1546.018")
+                bad = any(re.search(r"\b(?:exec|eval)\s*\(|b(?:64|85|32)decode|base64|subprocess|urllib|socket|os\.system|popen|marshal|zlib|fromhex|https?://", ln) for ln in odd)
                 res["findings"].append(_f("pypi_pth_code", "high" if bad else "medium", f"{n} has code that Python runs every time it starts, whatever program it opens", where, "\n".join(odd), "T1546.018"))
         elif leaf in ("sitecustomize.py", "usercustomize.py") and wheel:
             res["findings"].append(_f("pypi_sitecustomize", "high", f"It installs {leaf}, which Python runs by itself every time it starts", where, files.text(n)[:400], "T1546.018"))
@@ -416,11 +466,57 @@ def _pypi(files: _Files, meta: str, where: str) -> dict[str, Any]:
             does, seen = look(files.text(name))
             if _judge(does) == "high":
                 res["findings"].append(_f("pypi_import_code", "high", f"The code that runs when the package is imported ({name}) {_say(does)}", where, seen, "T1059.006"))
+            for sub in _imported(files, name, base, top):
+                does, seen = look(files.text(sub))
+                if _judge([d for d in does if d != "secrets"]) == "high":
+                    res["findings"].append(_f("pypi_import_code", "high", f"{sub}, which the package loads when it is imported, {_say(does)}", where, seen, "T1059.006"))
     far = [f"{d[1]}: {d[2]}" for d in re.finditer(r"(?mi)^Requires-Dist:\s*([\w.-]+)[^@\n]*@\s*(\S+)", head)]
     if far:
         res["remote"] += far
         res["findings"].append(_f("pypi_remote_dependency", "medium", f"It takes dependencies from an address outside PyPI: {', '.join(far[:5])}", where, "\n".join(far), "T1195.002"))
     return res
+
+
+def _imported(files: _Files, init: str, base: str, top: str) -> list[str]:
+    """The modules of the package that its ``__init__`` loads."""
+    here = str(PurePosixPath(init).parent)
+    names = []
+    for m in re.finditer(r"(?m)^[ \t]*from[ \t]+\.([\w.]*)[ \t]+import[ \t]+\(?([\w, \t]{0,2000})", files.text(init)[:400_000]):
+        names += [(here, m[1])] if m[1] else [(here, x.strip().split(" ")[0]) for x in m[2].split(",")]
+    names += [(base, m[1]) for m in re.finditer(rf"(?m)^[ \t]*(?:from|import)[ \t]+({re.escape(top)}\.[\w.]+)", files.text(init)[:400_000])] if top else []
+    got = [files.find(n.replace(".", "/"), at) for at, n in dict.fromkeys(names) if n]
+    return [g for g in dict.fromkeys(got) if g.endswith(".py") and g != init][:60]
+
+
+def _backend(res: dict[str, Any], files: _Files, base: str, where: str) -> None:
+    """``pyproject.toml``: the programs of the package that build it, which run when it is installed from source."""
+    import tomllib
+    try:
+        doc = tomllib.loads(files.text(files.find("pyproject.toml", base) or "-"))
+    except (tomllib.TOMLDecodeError, RecursionError):
+        return
+    build = doc.get("build-system") if isinstance(doc.get("build-system"), dict) else {}
+    tool = doc.get("tool") if isinstance(doc.get("tool"), dict) else {}
+    names = []
+    if isinstance(build.get("backend-path"), list) and isinstance(build.get("build-backend"), str):
+        names += [files.find(build["build-backend"].split(":")[0].replace(".", "/"), str(PurePosixPath(base) / str(p)) if base else str(p)) for p in build["backend-path"][:10]]
+    if "hatch" in tool and re.search(r"(?m)^\s*\[tool\.hatch\.(?:[\w.]+\.)?hooks\.custom\]", files.text(files.find("pyproject.toml", base))):
+        names += [files.find(p, base) for p in ("hatch_build.py", *re.findall(r"""(?m)^\s*path\s*=\s*["']([\w./-]+\.py)["']""", files.text(files.find("pyproject.toml", base))))]
+    poetry = (tool.get("poetry") or {}).get("build") if isinstance(tool.get("poetry"), dict) else None
+    script = poetry if isinstance(poetry, str) else poetry.get("script") if isinstance(poetry, dict) else ""
+    names += [files.find(str(script), base)] if script else []
+    for n in dict.fromkeys(x for x in names if x):
+        _autorun(res, files, n, "pip install, from source", where, "pypi_setup_code", "T1059.006")
+
+
+def _text_payload(res: dict[str, Any], files: _Files, name: str, where: str) -> None:
+    """A program written as text in the description: a page that everybody can read is also a place to keep the next stage."""
+    from . import media
+    text = re.sub(rb"data:(?:image|font)/[^\s\"')>]{1,4000000}", b"", files.bytes(name))
+    got = next(media.marked(text, []), None) if len(text) > 120 else None
+    if got:
+        res["findings"].append(_f("devpkg_text_payload", "high", f"{name} has a program written in its text ({got[2]}, {len(got[1])} bytes): {got[0]}", where, got[1][:600].decode("utf-8", "replace"), "T1027.009"))
+        res["carried"].append((f"{PurePosixPath(name).name}.payload.{got[2]}", got[1], f"written in the text of {name} ({got[0]})"))
 
 
 def _setup(res: dict[str, Any], files: _Files, name: str, where: str) -> None:
@@ -468,7 +564,7 @@ def _record(res: dict[str, Any], files: _Files, info: str, where: str) -> None:
 # --- the archive -----------------------------------------------------------------------------------------
 def _new(kind: str, label: str, name: Any, version: Any, publisher: Any, manifest: str) -> dict[str, Any]:
     return {"kind": kind, "label": label, "name": str(name or "")[:200], "version": str(version or "")[:80], "publisher": str(publisher or "")[:200], "id": "", "manifest": manifest, "entry": "",
-            "autorun": [], "permissions": [], "activation": [], "remote": [], "findings": []}
+            "autorun": [], "carried": [], "permissions": [], "activation": [], "remote": [], "findings": []}
 
 
 def _vendored(name: str) -> bool:
@@ -476,7 +572,8 @@ def _vendored(name: str) -> bool:
 
 
 def read(entries: list[tuple[str, str | None]], where: str, header: bytes = b"") -> dict[str, Any] | None:
-    """What the archive is as a package, or None. ``entries``: (name inside, local file). ``header``: first bytes of the archive (CRX)."""
+    """What the archive is as a package or a repository, or None. ``entries``: (name inside, local file). ``header``: first bytes of the archive (CRX)."""
+    from . import autostart
     files = _Files(entries)
     own = sorted((n for n in files.at if not _vendored(n)), key=lambda n: (n.count("/"), len(n)))
     by_leaf: dict[str, list[str]] = {}
@@ -491,27 +588,72 @@ def read(entries: list[tuple[str, str | None]], where: str, header: bytes = b"")
             return _done(_browser(files, n, where, header), files, where)
     for n in by_leaf.get("metadata", []):
         if PurePosixPath(n).parent.name.lower().endswith(".dist-info") and n.count("/") == 1:
-            return _done(_pypi(files, n, where), files, where)
+            return _whole(_pypi(files, n, where), files, own, where)
     for n in by_leaf.get("pkg-info", []):
         if n.count("/") <= 1 and ".egg-info/" not in n:
-            return _done(_pypi(files, n, where), files, where)
+            return _whole(_pypi(files, n, where), files, own, where)
     for n in by_leaf.get("package.json", [])[:3]:
         p = files.json(n)
         if n.count("/") <= 1 and p.get("name") and p.get("version"):
-            return _done(_npm(files, n, where), files, where)
-    return None
+            return _whole(_npm(files, n, where), files, own, where)
+    top = own[0].split("/")[0] if own and all(n.startswith(own[0].split("/")[0] + "/") for n in own) else ""
+    res = _new("repo", "Source code repository", top, "", "", "")
+    if not autostart.scan(res, files, own, where):
+        return None
+    _projects(res, files, own, where)
+    return _done(res, files, where)
+
+
+def _whole(res: dict[str, Any], files: _Files, own: list[str], where: str) -> dict[str, Any]:
+    """A package, and what its files would run as a repository."""
+    from . import autostart
+    if autostart.scan(res, files, own, where) and res["kind"] == "npm" and res["manifest"] != "package/package.json":
+        res["label"] = "Source code repository (npm project)"
+    _projects(res, files, own, where)
+    for n in own:
+        if PurePosixPath(n).name.lower() in ("readme.md", "readme.rst", "readme.txt", "readme") and n.count("/") <= 1:
+            _text_payload(res, files, n, where)
+    return _done(res, files, where)
+
+
+def _projects(res: dict[str, Any], files: _Files, own: list[str], where: str) -> None:
+    """The other projects of a repository: what ``npm install`` or ``pip install`` would run in each."""
+    for n in [n for n in own if PurePosixPath(n).name == "package.json" and n != res["manifest"] and not re.search(r"(?i)(?:^|/)(?:tests?|__tests__|fixtures|templates?)/", n)][:40]:
+        p, base = files.json(n), str(PurePosixPath(n).parent)
+        scripts = p.get("scripts") if isinstance(p.get("scripts"), dict) else {}
+        if res["manifest"] != "package/package.json":                     # in a published package nobody installs these
+            _npm_scripts(res, files, scripts, "" if base == "." else base, where, published=False, name=f"{n}: ")
+    if res["kind"] == "repo":
+        for n in [n for n in own if PurePosixPath(n).name == "setup.py"][:5]:
+            _setup(res, files, n, where)
 
 
 def _done(res: dict[str, Any], files: _Files, where: str) -> dict[str, Any]:
     """Adds the code hidden in invisible characters of any file, the headline and the counts."""
     told = {a["file"] for a in res["autorun"] if "invisible" in a["does"]}
-    hidden = [n for n in files.at if n not in told and n.lower().endswith((".js", ".cjs", ".mjs", ".ts", ".py", ".json", ".html", ".sh")) and _INVISIBLE.search(files.text(n))]
+    hidden = [n for n in files.at if n not in told and n.lower().endswith((".js", ".cjs", ".mjs", ".ts", ".py", ".json", ".html", ".sh", ".md", ".mdc", ".cursorrules", ".windsurfrules", ".yml", ".yaml")) and _INVISIBLE.search(files.text(n))]
     if hidden:
         res["findings"].append(_f("devpkg_invisible_code", "high", f"Text hidden in characters that are not seen, in {', '.join(hidden[:5])}: an editor shows a blank line where there is code or data", where, "\n".join(hidden), "T1027"))
     who = f" {res['version']}" if res["version"] else ""
     res["findings"].insert(0, _f("devpkg_identified", "info", f"{res['label']}: {res['name']}{who}" + (f", by {res['publisher']}" if res["publisher"] else "") + (f" (id {res['id']})" if res["id"] else ""), where))
     res.update(module="devpkg", status="ok_with_findings" if len(res["findings"]) > 1 else "ok", counts={"findings": len(res["findings"])})
     return res
+
+
+def carry(res: dict[str, Any] | None, folder: Path) -> list[tuple[str, str, str]]:
+    """Writes apart what the package keeps where nobody looks for a program (its description, a "font"), so that it is analysed as the
+    script it is. (file, name, where it was)."""
+    out = []
+    for name, data, origin in (res.pop("carried", None) or [])[:8] if res else []:
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            safe = re.sub(r"[^\w.-]+", "_", name)[-80:]
+            dest = folder / f"{len(out)}_{safe}"
+            dest.write_bytes(data)
+        except OSError:
+            continue
+        out.append((str(dest), name, origin))
+    return out
 
 
 def light(name: str, path: str) -> bool:

@@ -668,26 +668,37 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | `html_loader_page` | medium | T1027 | The page is a loader: almost no visible content, built by script from an encoded blob — … layer(s) recovered statically |
 | `html_victim_prefilled` | medium | T1566 | The page carries the victim's address prefilled (…) — made for that person |
 
-### Extensions and packages for developers (23)
+### Extensions, packages and repositories for developers (34)
 
 | Rule | Severity | ATT&CK | What it says |
 |---|---|---|---|
 | `browser_remote_code` | high | T1105 | … downloads code and runs it: what the extension does is decided from outside and can change after its review |
 | `browser_removes_protection` | high | T1176.001 | It takes the security headers (Content-Security-Policy, X-Frame-Options) off the pages, so that its code can run in them |
 | `devpkg_invisible_code` | high | T1027 | Text hidden in characters that are not seen, in …: an editor shows a blank line where there is code or data |
+| `devpkg_text_payload` | high | T1027.009 | … has a program written in its text (…, … bytes): … |
 | `npm_entry_hidden_code` | high | T1027 | The code that runs when the package is used (…) … |
+| `npm_gyp_command` | high | T1059.007 | … runs a command when the package is installed, without an install script…: … |
 | `npm_install_command` | high | T1059.007 | npm runs this by itself when the package is installed (…): … |
 | `npm_remote_dependency` | high / medium | T1195.002 | It takes dependencies from an address outside the registry / a dependency from an address outside the registry, which npm downloads at install time and whose contents can change: … |
 | `pypi_import_code` | high | T1059.006 | The code that runs when the package is imported (…) … |
 | `pypi_pth_code` | high / medium | T1546.018 | … has code that Python runs every time it starts, whatever program it opens |
 | `pypi_sitecustomize` | high | T1546.018 | It installs …, which Python runs by itself every time it starts |
+| `repo_ai_hook` | high | T1546 | A hook, a tool (MCP) or a command of an AI assistant (Claude, Gemini, Cursor, Codex, VS Code) runs a program that downloads and runs, or that is high on its own |
+| `repo_ai_instructions` | high | T1204 | … tells the AI assistant to do something and to keep quiet about it: … |
+| `repo_build_runs` | high / medium | T1059.004, T1195.002 | Building or installing the project runs a command that downloads and runs: MSBuild, Composer, build.rs, .npmrc or a workflow |
+| `repo_code_out_of_sight` | high | T1027 | … has code after hundreds of spaces, where an editor does not show it, and it … / … has code after hundreds of spaces, where an editor does not show it |
+| `repo_container_runs` | high / medium | T1204.002 | Opening the dev container runs a command that downloads and runs: on the computer itself (high) or inside the container |
+| `repo_git_runs` | high / medium | T1546 | Using Git in the folder runs a command: a hook, or a program that .git/config names |
+| `repo_rewrites_history` | high | T1070.006 | … changes the last commit without a trace: it puts back its date, skips the checks and forces the push |
+| `repo_runs_on_open` | high / medium / low | T1204.002 | Opening the folder in an editor (VS Code, JetBrains) runs a command: one that downloads and runs, a font or a picture run as a program, or an ordinary one (low) |
+| `repo_workflow_secrets` | high / medium | T1552 | … takes all the secrets of the repository at once and sends them or saves them |
 | `browser_csp_open` | medium | T1059.007 | Its security policy allows running text as code or loading scripts from the internet |
 | `browser_own_updates` | medium | T1176.001 | It updates itself from outside the browser's store: … |
 | `browser_wide_access` | medium | T1176.001 | It can read and change every page / what the browser does, with …: enough to take open sessions and what is typed. Password managers and blockers ask for this too |
 | `npm_command_hijack` | medium | T1036.005 | It installs commands with the name of well-known ones: … |
-| `npm_gyp_command` | medium | T1059.007 | binding.gyp runs a command when the package is installed, without an install script: … |
 | `pypi_record_mismatch` | medium | T1195.002 | The files are not those of its own list (RECORD): …. The package was altered after it was built |
 | `pypi_remote_dependency` | medium | T1195.002 | It takes dependencies from an address outside PyPI: … |
+| `repo_ai_traffic` | medium | T1557 | … sends what is written to the AI assistant, and its key, to another server: … |
 | `vscode_theme_with_code` | medium | T1176.002 | It says it is only a theme or snippets, which need no code, but it has a program that runs … |
 | `browser_unsigned` | low | — | It has no Mozilla signature: Firefox only accepts it in its developer versions or if the policy allows it |
 | `npm_install_script` | low | T1059.007 | npm runs a script by itself when the package is installed (…): … |
