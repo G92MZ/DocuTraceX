@@ -201,7 +201,7 @@ _PHP_ACTS = re.compile(r"\b(?:eval|assert|system|shell_exec|passthru|popen|proc_
 _TAGGED = re.compile(r"<(?:script|hta:application)\b", re.I)
 _HOST = re.compile(r"WScript|ActiveXObject|CreateObject|Shell\.Application|hta:application|\bExecute(?:Global)?\b", re.I)
 _PAGE = re.compile(r"\beval\s*\(|\batob\s*\(|\bfetch\s*\(|fromCharCode|document\.cookie|location\s*[.=]", re.I)
-_PS = re.compile(r"\b(?:iex|Invoke-Expression|DownloadString|DownloadData|DownloadFile|FromBase64String|Reflection\.Assembly|Start-BitsTransfer)\b", re.I)
+_PS = re.compile(r"\b(?:iex|Invoke-Expression|DownloadString|DownloadData|DownloadFile|FromBase64String|iwr|irm|Invoke-(?:WebRequest|RestMethod)|Reflection\.Assembly|Start-BitsTransfer)\b", re.I)
 _PS_SHAPE = re.compile(r"\$\w+\s*=|New-Object|\[System\.|\[Convert\]|-join|Net\.WebClient|\|\s*iex", re.I)
 _PY = re.compile(r"(?m)^[ \t]*(?:import|from)[ \t]+\w+")
 _PY_ACTS = re.compile(r"\bexec\s*\(|\bsubprocess\b|os\.(?:system|popen)|\burlopen\s*\(|\bmarshal\.loads")
@@ -313,6 +313,15 @@ def _b64(text: bytes) -> bytes:
         return b""
 
 
+def _readable(text: bytes, at: int) -> int:
+    """Where the Base64 of a text starts when its mark is written with the same letters (``FACTJHA9…``): the first place that reads as text."""
+    for i in range(at, at + 33):
+        raw = _b64(text[i:i + 64])
+        if len(raw) >= 24 and (all(32 <= c < 127 or c in (9, 10, 13) for c in raw) or not any(raw[1::2]) and all(9 <= c < 127 for c in raw[::2])):
+            return i
+    return at
+
+
 def marked(b: bytes, keys: list[tuple[str, bytes]]) -> Iterator[tuple[str, bytes, str]]:
     """(how, payload, kind) of the files and scripts written as text in it."""
     from . import stego
@@ -329,7 +338,8 @@ def marked(b: bytes, keys: list[tuple[str, bytes]]) -> Iterator[tuple[str, bytes
         for way, text in (("", run), (" written backwards", run[::-1])):
             heads = [x.start() for x in itertools.islice(_HEAD.finditer(text), 4)]
             plain = re.search(rb"[A-Za-z0-9+/]{80,}", text)
-            for at in dict.fromkeys([*heads, *([plain.start()] if plain else [])]):
+            first = _readable(text, plain.start()) if plain else 0
+            for at in dict.fromkeys([*heads, *([plain.start(), first] if plain else [])]):
                 if left <= 0:
                     return
                 left -= 1

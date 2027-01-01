@@ -1,3 +1,11 @@
+## 1.547.0 — 2026-12-31 (#682)
+
+**Calendar invitations, device codes in pages, and scripts hidden behind a PDF**
+
+- Calendar invitations (`.ics`), alone or in a message, are read whole: links cut in several lines, the HTML version, QR codes, attached files and reminders that open a program. Also the ones broken on purpose.
+- A page or an HTML attachment that sends the reader to type a code on the real sign-in page of Microsoft, Google or GitHub is a finding, as it already was in the text of a message.
+- A program or a script after the end of a PDF, or in Base64 behind a mark, is taken out and analysed in Nested.
+
 ## 1.546.0 — 2026-12-31 (#680)
 
 **Packages and repositories: what runs by itself, wherever it is hidden**

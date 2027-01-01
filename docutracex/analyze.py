@@ -184,10 +184,14 @@ def _effective_family(manifest: dict[str, Any], subject: Path, unlock_rec: dict[
             and unlock_rec.get("kind") == "office" and family == "ooxml"):
         return "ole"
     if family is None:
+        from . import invite
         try:
             with subject.open("rb") as fh:
-                if fh.read(4) == b"MDMP":
+                head = fh.read(65536)
+                if head[:4] == b"MDMP":
                     return "memdump"         # Windows process dump (procdump, Task Manager, comsvcs)
+                if invite.is_calendar(head):
+                    return "shortcut"        # a calendar invitation without its extension, or broken on purpose
         except OSError:
             pass
         from . import unlock
@@ -1080,6 +1084,15 @@ def _analyze_case(case_root: Path) -> dict[str, Any]:
 
         sc_res = run("shortcut: parse target/metadata · command → scripting engine",
                      lambda: shortcut.analyze(original, paths.extracted_dir))
+        from . import invite, nested
+        items = [{"path": f, "filename": n} for it in sc_res.get("items") or [] for f, n in invite.carry(it, paths.extracted_dir / "invitation")]
+        if items:                                # what an invitation carries: its HTML, its pictures, its files
+            nested_res = run("nested: what the invitation carries",
+                             lambda: nested.scan_children(items, paths, unlock_ctx={"user": user_pw, "_lure": True}))
+            if nested_res.get("tree"):
+                write_subresult(paths, "nested", nested_res)
+                ran.append("nested")
+                findings_total += nested_res.get("counts", {}).get("findings", 0)
         if sc_res.get("items"):
             write_subresult(paths, "shortcut", sc_res)
             ran.append("shortcut")

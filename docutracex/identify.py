@@ -70,7 +70,8 @@ _EXT_FAMILY: dict[str, str] = {
     # Windows shortcuts: analysed by the shortcut engine (target + metadata,
     # command fed to the scripting engine)
     **{e: "shortcut" for e in (".lnk", ".url", ".website", ".rdp", ".library-ms", ".searchconnector-ms", ".search-ms", ".settingcontent-ms",
-                               ".scf", ".theme", ".appinstaller", ".application", ".iqy")},
+                               ".scf", ".theme", ".appinstaller", ".application", ".iqy",
+                               ".ics", ".vcs", ".ical", ".ifb")},             # a calendar invitation (invite.py)
     # Java archives and class/JSP files: ZIP containers extracted + recursed,
     # with Java-aware analysis (manifest, constant pool, JSP, signing).
     **{e: "java" for e in (".jar", ".war", ".ear", ".class", ".jsp", ".jspx", ".jspf")},

@@ -37,6 +37,8 @@ email — gets an **HTML** tab: what the victim would see, and where what they t
       address or a file written in a hidden element, an attribute, a template or as ordinary words
       comes out, also when several scripts put it together. The page of an `<iframe srcdoc>` or of a
       `data:` address goes to **Nested** and is analysed on its own.
+    - **A code to type on the real sign-in page** for devices (Microsoft, Google, GitHub): there is no false page, and whoever
+      sent it gets into the account. A manual that only explains it is not reported.
     - **An SVG that behaves as a page** — its script goes to another address, or it has a form or a
       page inside (`foreignObject`) — is a finding: a drawing has no need to.
     - **Findings**: the email engine's HTML phishing rules (credential and payment forms, forms

@@ -389,7 +389,7 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 
 <!-- files:begin (python scripts/rules_doc.py) -->
 
-### PDF (37)
+### PDF (38)
 
 | Rule | Severity | ATT&CK | What it says |
 |---|---|---|---|
@@ -399,6 +399,7 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | `hex_obfuscated_name` | high / medium | — | … active name(s) written with escapes so that scanners do not see them: … |
 | `launch_command` | high | — | /Launch runs '…' |
 | `pdf_deceptive_link` | high | — | link with a name before an @: the real site is what follows it |
+| `pdf_hidden_payload` | high | — | It carries a … (…) that a PDF reader does not show, … |
 | `pdf_known_cve` | high | — | JavaScript calls of … known Acrobat exploit(s) |
 | `pdf_opens_link` | high | — | opens a web address by itself, without a click |
 | `pdf_page_is_a_link` | high | — | a link covers …% of page …: wherever the user clicks, it opens |
@@ -523,10 +524,12 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | `onenote_embedded_file` | high / medium / low / info | — | embedded … (… bytes) — OneNote lure payload |
 | `onenote_no_embedded` | info | — | OneNote document with no embedded files carved |
 
-### Shortcuts and the files that act like one (31)
+### Shortcuts and the files that act like one (35)
 
 | Rule | Severity | ATT&CK | What it says |
 |---|---|---|---|
+| `calendar_alarm_program` | high | T1204.002 | its reminder opens a program or a file |
+| `calendar_program` | high | T1566.001 | the invitation carries a program, a script or a document with macros: … |
 | `excel_web_query` | high / low | T1559.002 | Excel asks this address for the cells of the sheet (a SharePoint list) / , which can come with a command (DDE) |
 | `icon_leaks_credentials` | high | T1187 | takes an icon or picture from another computer: opening the folder is enough to send the user's Windows credentials (NTLM hash) |
 | `library_remote_location` | high | T1187 | shows a folder of another computer as if it were local; just seeing the file sends the user's Windows credentials (NTLM hash) |
@@ -550,6 +553,8 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | `url_remote_workdir` | high | T1574 | works from a folder of another computer: the program it opens, even one of Windows, loads its parts from there |
 | `url_unc_icon_ntlm` | high | T1187 | IconFile on a UNC path — forces SMB auth (NTLM hash theft) |
 | `app_installer_remote` | medium | T1204.002 | installs the application '…' from the internet (publisher: …) |
+| `calendar_link` | medium / low | T1566.002 | the invitation has a link that is not the meeting: … / , and its text asks for something else (…) |
+| `calendar_malformed` | medium | T1027 | … lines that are not of a calendar, before or among the real ones: a strict reader gives up and the calendar still opens it |
 | `clickonce_remote` | medium | T1127.002 | installs and starts the application '…' from the internet (ClickOnce) |
 | `lnk_hidden_window` | medium | T1564.003 | runs with a hidden/minimized window |
 | `lnk_padded_arguments` | medium | T1027 | arguments start with … blank characters, which push the command out of view in the shortcut's Properties |

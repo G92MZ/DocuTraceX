@@ -44,7 +44,7 @@ _CLAUSES: tuple[tuple[re.Pattern[str], str], ...] = tuple((re.compile(rx), text)
     (r"html_smuggling", "builds a file inside the browser and saves it"),
     (r"html_credential_form|html_exfil\w*|html_typed\w*|html_victim\w*|html_identity\w*", "shows a page that takes what the reader types"),
     (r"html_payment_form", "asks for the card or a payment"),
-    (r"embedded_(?:pe|program|ole)\w*|payload_malicious\w*|stego:payload|donut:\w+|lnk_appended\w*|package_object", "carries another program or file inside"),
+    (r"embedded_(?:pe|program|ole)\w*|payload_malicious\w*|pdf_hidden_payload|stego:payload|donut:\w+|lnk_appended\w*|package_object", "carries another program or file inside"),
 ))
 # What a program does, by rule, told in this order. It is what it carries or is able to do: nobody has run it.
 _PROGRAM: tuple[tuple[re.Pattern[str], str], ...] = tuple((re.compile(rx), text) for rx, text in (
@@ -79,7 +79,7 @@ _LURES: tuple[tuple[str, str], ...] = (
     ("advance_fee_fraud", "promises an inheritance or a donation"), ("extortion_demand", "threatens the reader and asks for cryptocurrency"),
     ("prize_lure", "says the reader has won something"), ("gambling_crypto_lure", "offers a casino bonus or crypto coins"), ("callback_phishing", "asks to call a phone number"),
     ("device_code_phishing", "asks to type a code on a real sign-in page"), ("html_clickfix", "tells the reader to paste a command and run it"), ("html_filefix", "tells the reader to paste a command in the File Explorer"), ("html_applescript_link", "opens a script ready to run on a Mac"), ("html_consentfix", "asks for the address of a real sign-in, which opens the account"),
-    ("password_protected_attachment", "gives the password of its attachment, so that filters cannot open it"), ("calendar_invite_links", "brings a calendar invitation with links"),
+    ("calendar_alarm_program", "brings a calendar invitation whose reminder opens a program"), ("calendar_program", "brings a calendar invitation with a program"), ("password_protected_attachment", "gives the password of its attachment, so that filters cannot open it"), ("calendar_invite_links", "brings a calendar invitation with links"),
     ("rmm:mention", "offers a remote-access tool"), ("mailto_freemail_in_body", "asks to answer to a free e-mail account"))
 
 

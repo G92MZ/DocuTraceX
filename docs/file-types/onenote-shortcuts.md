@@ -28,3 +28,14 @@ the command: a text field declared longer than the 260 characters Windows reads 
 arguments are behind it), arguments padded with blanks, and data appended after the last block.
 
 ![Shortcut tab of sample_shortcut.pdf.lnk](../assets/shots/shortcuts/shortcut.webp){ .shot }
+
+## Calendar invitations
+
+`.ics` and `.vcs`, also the ones that come inside a message as its invitation, and the ones without their extension. The **Invitation**
+tab shows the title, the organiser, the place, the times and every link, with the lines that the format cuts put together again.
+
+- The **HTML version** that Outlook shows, the **pictures** (with their QR codes) and the **attached files** go to **Nested**.
+- A link that is not the meeting (Teams, Zoom, Meet, Webex…) is low; medium when the text next to it asks to sign in, scan or verify;
+  high when it leads to a program or hides its site.
+- Medium: rubbish before the start or among the lines, which makes a strict reader give up while the calendar still opens it.
+- High: an attached program, a reminder that opens one, or a **code to type** on a real sign-in page.

@@ -267,9 +267,25 @@ def analyze_bait(path: Path, rel: str) -> dict[str, Any]:
     return item
 
 
+def _invitation(path: Path, rel: str) -> bool:
+    from .. import invite
+    if rel.lower().endswith(invite.EXTS):
+        return True
+    if bait_files.handles(rel) or rel.lower().endswith((*_LNK_EXT, *_URL_EXT)):
+        return False
+    try:
+        with path.open("rb") as fh:
+            return invite.is_calendar(fh.read(65536))
+    except OSError:
+        return False
+
+
 def analyze_any(path: Path, rel: str) -> dict[str, Any]:
     if rel.lower().endswith(".lnk"):
         return analyze_lnk(path, rel)
+    if _invitation(path, rel):
+        from .. import invite
+        return invite.analyze(path, rel)
     return analyze_bait(path, rel) if bait_files.handles(rel) else analyze_url(path, rel)
 
 
@@ -283,6 +299,9 @@ def analyze(original: Path, extracted_dir: Path | None = None,
         item = analyze_url(original, original.name)
     elif bait_files.handles(original.name):
         item = analyze_bait(original, original.name)
+    elif _invitation(original, original.name):
+        from .. import invite
+        item = invite.analyze(original, original.name)
     else:
         return res
     res["items"].append(item)
