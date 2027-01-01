@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -276,9 +277,10 @@ def parse(data: bytes) -> dict[str, Any]:
             # initializer): the constants come out by interpreting the CIL, not by its patterns
             confuser = any(o["name"] == "ConfuserEx" for o in out["obfuscators"])
             encoded = _encoded_literals(out["strings"])
+            in_plain = _in_plain(out["resources"])
             # (Reactor's strings alone do not close the case: a large resource still encrypted goes on to be read)
             opened = rx and (rx["assemblies"] or rx["payloads"] or (rx["strings"] and not _resource_payload(t, out["resources"])))
-            if not opened and not c.get("babel") and (
+            if not opened and not in_plain and not c.get("babel") and (
                     (confuser and (c.get("confuser_constants") or {}).get("mode") != "Normal")
                     or encoded >= 5 or _resource_table(t, out["strings"]) or _resource_payload(t, out["resources"])
                     or _string_pool(data, out["strings"])):
@@ -313,7 +315,7 @@ def parse(data: bytes) -> dict[str, Any]:
                     c["confuser_error"] = f"ConfuserEx constants (CIL emulation): {exc}"[:200]
             # a packer's payload compiled in as a static array and decrypted in place by its own code
             # (a program behind .NET Reactor can be a packer itself: its strings alone do not close the case)
-            if not out.get("_confuser_payloads") and not (rx and (rx["payloads"] or rx["assemblies"])) and not c.get("babel"):
+            if not out.get("_confuser_payloads") and not in_plain and not (rx and (rx["payloads"] or rx["assemblies"])) and not c.get("babel"):
                 try:
                     from .cilemu import keyed_arrays, packed_array, unpack_payloads
                     size = packed_array(pe)
@@ -591,8 +593,6 @@ _STATIC: dict[str, list[str]] = {}
 
 def _backwards(raw: bytes) -> tuple[str, bytes, str] | None:
     """(how, plain, ext) of a resource stored from its last byte to its first: ``Reverse()`` and GZip, or the program."""
-    import zlib
-
     from .. import inflate
     flip = raw[::-1]
     if flip[:3] == b"\x1f\x8b\x08":
@@ -605,6 +605,60 @@ def _backwards(raw: bytes) -> tuple[str, bytes, str] | None:
     else:
         return None
     return how, flip, "exe" if flip[:2] == b"MZ" else "bin"
+
+
+MAX_JSON = 96 * 1024 * 1024
+
+
+def _plain_program(raw: bytes, inside: bool = False) -> tuple[str, bytes, str] | None:
+    """(how, program, ext) of a program kept without encryption: as base64 text, backwards, compressed, in a field of a JSON, or several of them."""
+    from .. import inflate
+    if len(raw) < 1024:
+        return None
+    for start, said in ((raw, []), (raw[::-1], ["text in reverse order"])):
+        d = _from_base64(start)
+        if d is None:
+            if said:
+                continue
+            d, steps = raw, []
+        else:
+            steps = [*said, "base64"]
+        for way, name in ((d, []), (d[::-1], ["bytes in reverse order"])):
+            how = [*steps, *name]
+            if way[:3] == b"\x1f\x8b\x08":
+                try:
+                    way, how = inflate.ungzip(way), [*how, "GZip"]
+                except (zlib.error, OSError, EOFError, ValueError):
+                    continue
+            if (how or inside) and way[:2] == b"MZ" and b"PE\0\0" in way[:4096]:
+                return ", ".join(how), way, "dll" if _is_dll(way) else "exe"
+            if not inside and way[:1] == b"{" and len(way) <= MAX_JSON and (got := _json_field(way)):
+                return ", ".join([*how, *got[0]]), *got[1:]
+    return None
+
+
+def _json_field(raw: bytes) -> tuple[list[str], bytes, str] | None:
+    """The program in a field of the settings of a crypter (``{"1": …, "33": "<base64>"}``)."""
+    import json
+    try:
+        rows = json.loads(raw.decode("utf-8-sig"))
+    except (ValueError, RecursionError):
+        return None
+    for name, v in list(rows.items())[:200] if isinstance(rows, dict) else []:
+        if isinstance(v, str) and len(v) >= 1024 and (got := _plain_program(v.encode("utf-8", "replace"), True)):
+            return [f"field {name[:20]!r} of its settings (JSON)", *([got[0]] if got[0] else [])], got[1], got[2]
+    return None
+
+
+def _in_plain(resources: list[dict[str, Any]]) -> bool:
+    """A resource is a program that needs no key (:func:`_plain_program`): there is nothing to run to open it."""
+    for x in resources:
+        raw = x.get("_data") or b""
+        if _plain_program(raw):
+            return True
+        if len(raw) >= 1024 and is_resources(raw) and any(_plain_program(e.get("_data") or b"") for e in parse_resources(raw).get("entries") or []):
+            return True
+    return False
 
 
 def _from_base64(raw: bytes) -> bytes | None:
@@ -792,9 +846,10 @@ def analyze_case(root: Path, original: Path, nested_tree: list[dict[str, Any]]) 
         for x in r.get("resources") or []:
             raw = x.pop("_data", b"")
             text = _from_base64(raw)
-            if meths and (x.get("entropy", 0) >= 7.0 or text is not None) and not is_resources(raw) and not x["name"].lower().startswith("costura."):
+            simple = _plain_program(raw) if not is_resources(raw) else None
+            if simple or meths and (x.get("entropy", 0) >= 7.0 or text is not None) and not is_resources(raw) and not x["name"].lower().startswith("costura."):
                 from .strdec import decrypt_blob
-                got = decrypt_blob(raw, meths) or _backwards(raw) or _keyed(raw, r.get("strings") or [])
+                got = simple or decrypt_blob(raw, meths) or _backwards(raw) or _keyed(raw, r.get("strings") or [])
                 if not got and text is not None:
                     got = decrypt_blob(text, meths) or _keyed(text, r.get("strings") or [])
                     got = got and (f"base64, {got[0]}", *got[1:])
@@ -831,10 +886,11 @@ def analyze_case(root: Path, original: Path, nested_tree: list[dict[str, Any]]) 
                                     child["recipe"] = ["dotnet-resource", x["name"], e["name"], "bitmap pixels: " + how]
                                     e["stego"]["stored_path"] = sub.get("stored_path", "")
                                     res.setdefault("_children", []).append(child)
-                        if blob and meths and not e.get("carved") and blob[:2] != b"MZ" and len(blob) >= 64 \
+                        simple = _plain_program(blob) if blob and not e.get("carved") else None
+                        if simple or blob and meths and not e.get("carved") and blob[:2] != b"MZ" and len(blob) >= 64 \
                                 and _entropy(blob) >= 7.0:
                             from .strdec import decrypt_blob
-                            got = decrypt_blob(blob, meths) or _backwards(blob)
+                            got = simple or decrypt_blob(blob, meths) or _backwards(blob)
                             if got:
                                 how, plain, ext = got
                                 e["decrypted"] = {"how": how, "size": len(plain), "type": ext}

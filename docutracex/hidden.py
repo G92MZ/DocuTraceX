@@ -390,7 +390,7 @@ def sweep(paths: Any, original: Path, tree: list[dict[str, Any]],
         for n, box in enumerate(keybeside.find(data), 1):
             where, how = f"the data of {name}, at {box['offset']:#x}", f"{box['how']} ({box['key']})"
             if not donuts(box["data"], Path(name).stem, where, how) and (got := stego.identify(box["data"])):
-                add(f"{Path(name).stem}.aes{n}", where, how, box["data"][:got[1]], got[0], "high")
+                add(f"{Path(name).stem}.{'rc4' if box['how'].startswith('RC4') else 'aes'}{n}", where, how, box["data"][:got[1]], got[0], "high")
     # 7. the container of HijackLoader, in a picture or in a file of any name
     from . import idatbox
     for p in [original, *files]:

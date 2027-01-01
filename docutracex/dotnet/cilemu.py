@@ -31,6 +31,7 @@ from typing import Any
 
 MAX_STEPS = 30_000_000
 MAX_SECONDS = 45.0
+MAX_STRINGS_SECONDS = 180.0     # the strings of one assembly, all its decoders together
 MAX_DEPTH = 48
 MAX_ARRAY = 32 * 1024 * 1024
 MAX_GETTER_STEPS = 300_000
@@ -2095,7 +2096,7 @@ class Emu:
     def _listed(self, v: Any) -> list[Any] | None:
         """The items of an array, a list or what LINQ gave; None for anything else."""
         if isinstance(v, Arr):
-            return [_load_as(x, v.kind) for x in v.data]
+            return list(v.data) if v.kind == "u1" else [_load_as(x, v.kind) for x in v.data]
         if isinstance(v, Obj) and v.type in ("List", "Enumerator"):
             return list(v.st["items"])
         if isinstance(v, str):
@@ -2129,6 +2130,12 @@ class Emu:
                 kinds = {type(x) for x in items}
                 kind = "i4" if items and kinds == {int} else "ref"
             out = Arr(kind, len(items), name)
+            if kind == "u1" and len(items) > 4096:                          # a whole program, in one go
+                try:
+                    out.data[:] = bytes(items)
+                    return out
+                except (TypeError, ValueError):
+                    pass
             for i, x in enumerate(items):
                 _elem_set(out, i, x)
             return out
@@ -2312,6 +2319,15 @@ class Emu:
             return OPQ
         if short in ("ToUpper", "ToLower", "ToUpperInvariant", "ToLowerInvariant", "Trim") and isinstance(s, str):
             return s.upper() if "Upper" in short else s.lower() if "Lower" in short else s.strip()
+        if short in ("IndexOf", "LastIndexOf", "Contains") and isinstance(s, str) and len(a) > 1 and (isinstance(a[1], int) or isinstance(a[1], str) and a[1]):
+            what = chr(a[1] & 0xFFFF) if isinstance(a[1], int) else a[1]
+            at = _num(a[2]) if len(a) > 2 and not isinstance(a[2], _Boxed) else None
+            if short == "Contains":
+                return int(what in s)
+            if short == "LastIndexOf":
+                return s.rfind(what) if at is None else s.rfind(what, 0, at + 1)
+            # (text, StringComparison) and (text, start): a comparison is a number under 6, like a start
+            return s.find(what, at if at is not None and (isinstance(a[1], int) or len(a) > 3) else 0)
         if short in ("Contains", "StartsWith", "EndsWith", "IndexOf") and isinstance(s, str) and isinstance(a[1], str):
             if short == "IndexOf":
                 return s.find(a[1])
@@ -3302,6 +3318,44 @@ def unpack_payloads(data: bytes, max_seconds: float = MAX_PAYLOAD_SECONDS,
     return out
 
 
+_ASKED = re.compile(r"([\w.\-]{3,80}), PublicKeyToken=(?:null|[0-9a-f]{16})\|")
+MAX_RESOLVER_SECONDS = 90.0
+
+
+def _ask_resolvers(emu: Emu, texts: list[str], stop: float) -> None:
+    """The assemblies that the program brings inside and hands over when Windows asks for them (``AssemblyResolve``): the list of their names is
+    one of its texts, ``name, PublicKeyToken=null|resource|…``. Its handler is asked for each; what it loads stays in ``emu.assemblies``."""
+    names = list(dict.fromkeys(m[0][:-1] for t in texts if "PublicKeyToken=" in t for m in _ASKED.finditer(t[:20_000])))[:8]
+    if not names:
+        return
+    handlers = []
+    for rid, m in enumerate(emu.t.MethodDef or [], 1):
+        try:
+            ret, ps = emu.method_types(bytes(m.Signature.value or b""))
+        except Exception:  # noqa: BLE001  (a signature that cannot be read is not one of them)
+            continue
+        if m.Rva and ret == "System.Reflection.Assembly" and ps == ["System.Object", "System.ResolveEventArgs"]:
+            handlers.append((rid, m.Flags.mdStatic))
+    emu.capture, emu.watch_pe = None, True
+    try:
+        for name in names:
+            for rid, static in handlers[:4]:
+                left = min(MAX_RESOLVER_SECONDS, stop - time.monotonic())
+                if left <= 1:
+                    return
+                before = len(emu.assemblies)
+                emu.frames, emu.steps, emu.limit, emu.t0, emu.max_seconds = [rid], 0, 400_000_000, time.monotonic(), left
+                args = [None, Obj("System.ResolveEventArgs", name=name)]
+                try:
+                    emu.call_def(rid, args if static else [Obj(emu.owners.get(rid, "?").split("::")[0]), *args], 0)
+                except (EmuError, _Stop, Exception):  # noqa: BLE001, S110  (what it gave before is kept)
+                    pass
+                if len(emu.assemblies) > before:
+                    break
+    finally:
+        emu.watch_pe = False
+
+
 def confuser_strings(data: bytes) -> dict[str, Any] | None:
     """Run ``<Module>.cctor``, every constants getter on its call sites, and then each method of the
     assembly, keeping what decoders return on the way (getters reached through proxy methods or
@@ -3319,6 +3373,11 @@ def confuser_strings(data: bytes) -> dict[str, Any] | None:
         if not getattr(pe, "net", None) or not getattr(pe.net, "mdtables", None):
             return None
         emu = Emu(pe)
+        stop = time.monotonic() + MAX_STRINGS_SECONDS
+
+        def late() -> bool:
+            emu.max_seconds = min(MAX_SECONDS, max(0.0, stop - time.monotonic()))
+            return emu.max_seconds <= 0
         cctor = next((rid for rid, nm in emu.owners.items() if nm == "<Module>::.cctor"), None)
         sites = _sites(emu)
         getters = {g: s for g, s in sites.items() if len(s) >= 2}
@@ -3347,7 +3406,7 @@ def confuser_strings(data: bytes) -> dict[str, Any] | None:
             warm = False
             endless = 0                          # calls in a row that used up their steps, the long first one included
             for caller, ident in ss[:MAX_SITES]:
-                if (g, ident) in tried:
+                if (g, ident) in tried or late():
                     continue
                 if endless > MAX_ENDLESS:        # not a decoder: it waits for something that is not here
                     break
@@ -3371,7 +3430,7 @@ def confuser_strings(data: bytes) -> dict[str, Any] | None:
         # a large budget, so the calls that follow find it ready
         for rid, m in enumerate(emu.t.MethodDef or [], 1):
             sig = bytes(m.Signature.value or b"") if getattr(m, "Signature", None) is not None else b""
-            if m.Flags.mdStatic and sig[:2] == b"\x00\x01" and sig[2:4] in (b"\x0e\x08", b"\x0e\x09") and rid not in getters:
+            if m.Flags.mdStatic and sig[:2] == b"\x00\x01" and sig[2:4] in (b"\x0e\x08", b"\x0e\x09") and rid not in getters and not late():
                 emu.steps, emu.limit, emu.t0 = 0, MAX_WARMUP_STEPS, time.monotonic()
                 try:
                     emu.call_def(rid, [0], 0)
@@ -3383,7 +3442,7 @@ def confuser_strings(data: bytes) -> dict[str, Any] | None:
         emu.capture = []
         readers: list[int] = []
         for rid in range(1, len(emu.t.MethodDef or []) + 1):
-            if rid == cctor or rid in getters or time.monotonic() - t0 > MAX_DYN_SECONDS:
+            if rid == cctor or rid in getters or time.monotonic() - t0 > MAX_DYN_SECONDS or late():
                 continue
             try:
                 b = emu.body(rid)
@@ -3418,6 +3477,8 @@ def confuser_strings(data: bytes) -> dict[str, Any] | None:
         found = [x for x in found if repr(x["output"][:40]) not in inputs and _texty(x["output"])]
         n_dyn = max(0, len(found) - n_static)
         payloads = _payloads([x["output"] for x in found])
+        if not emu.assemblies:
+            _ask_resolvers(emu, [x["output"] for x in found], stop + 60)
         if not found and not emu.assemblies:
             return {"strings": [], "assemblies": [], "payloads": [], "how": "", "readers": readers,
                     "error": err or "no getter returned a string"}
