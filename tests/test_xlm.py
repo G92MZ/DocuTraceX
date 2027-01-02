@@ -58,3 +58,22 @@ def test_an_excel_95_macro_sheet_is_reported_even_if_its_formulas_are_not_read(m
         res = xlm.analyze(f)
         assert res["xlm_macros"] is found
         assert any("Excel 5/95" in x["detail"] for x in res["findings"]) is found
+
+
+def test_the_retired_tool_is_not_loaded_even_if_it_is_still_installed() -> None:
+    import subprocess
+    from docutracex import quiet
+    out = subprocess.run(quiet.python_tool_cmd("oletools.olevba", ["--help"]), capture_output=True, text=True, timeout=120)
+    assert "pywin32" not in out.stdout + out.stderr and "sage" in out.stdout
+
+
+def test_oleid_does_not_say_no_about_macros_it_cannot_read(tmp_path: Path) -> None:
+    from docutracex.parsers import oletools_suite
+    f = tmp_path / "factura.xlsx"
+    with zipfile.ZipFile(f, "w") as z:
+        z.writestr("[Content_Types].xml", CT_BASE)
+        z.writestr("xl/workbook.xml", '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>')
+    res: dict = {"tools": {}, "findings": []}
+    oletools_suite._run_oleid(f, res)
+    rows = [r for r in res["tools"]["oleid"].get("indicators", []) if r["id"] == "xlm"]
+    assert all(r["value"] == "not checked here" for r in rows)

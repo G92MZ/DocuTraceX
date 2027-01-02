@@ -1,10 +1,14 @@
 """Silence harmless third-party noise in tool output.
 
+- oletools.olevba loads XLMMacroDeobfuscator when an older installation still
+  has it: it prints a notice about Microsoft Excel and repeats the work of the
+  app's own reader, so it is kept from loading (olevba goes on without it).
 - Recent pyparsing versions emit deprecation warnings for the API oletools uses.
 """
 
 from __future__ import annotations
 
+import sys
 import warnings
 
 # Deprecation notices from libraries (e.g. pyparsing via oletools) are not results.
@@ -16,6 +20,7 @@ def silence() -> None:
     warnings.filterwarnings("ignore", category=DeprecationWarning)
     warnings.filterwarnings("ignore", message=r".*deprecated - use .*")
     # gmzpt
+    sys.modules.setdefault("XLMMacroDeobfuscator", None)  # type: ignore[arg-type]  # "not installed" for whoever imports it
 
 
 # Run a Python tool with the same silencing:
@@ -34,7 +39,5 @@ CLI_WRAPPER = (
 def python_tool_cmd(target: str, args: list[str], script: bool = False) -> list[str]:
     """Command running a Python tool (module name, or script path when
     ``script``) on the current interpreter, silenced."""
-    import sys
-
     head = [sys.executable, "-c", CLI_WRAPPER]
     return head + (["--script", target] if script else [target]) + list(args)

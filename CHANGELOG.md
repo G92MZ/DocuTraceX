@@ -4,7 +4,7 @@
 
 - XLMMacroDeobfuscator is no longer installed or run: on the same samples the app's own reader found everything it found and more, and there is one tool less to wait for.
 - An Excel 5/95 workbook with a macro sheet says that its formulas could not be read, instead of staying silent.
-- In cases analysed before, the macros are still there; the side by side comparison is no longer shown.
+- If your installation still has it, it is not loaded; you can leave it or uninstall it.
 
 ## 1.553.0 — 2027-01-02 (#688)
 
