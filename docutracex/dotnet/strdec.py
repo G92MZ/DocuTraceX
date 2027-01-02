@@ -374,12 +374,16 @@ def decrypt_blob(raw: bytes, methods: list[dict[str, Any]]) -> tuple[str, bytes,
         got = attempt(h, list(m.get("_arrays") or []) + list(m["_all_strings"]), m["method"])
         if got:
             return got
+    classes: dict[str, list[dict[str, Any]]] = {}
+    for o in methods:
+        classes.setdefault(_type_of(o), []).append(o)
     for m, h in crypto:                                   # 2. its class (static fields, .cctor)
-        own = {id(m)}
         mat: list[Any] = []
-        for o in methods:
-            if id(o) not in own and _type_of(o) == _type_of(m):
+        for o in classes[_type_of(m)]:
+            if o is not m and (o.get("_arrays") or o["_all_strings"]):
                 mat += list(o.get("_arrays") or []) + list(o["_all_strings"])
+        if not mat:
+            continue
         got = attempt(h, list(dict.fromkeys(x if isinstance(x, str) else bytes(x) for x in mat)),
                       f"{m['method']}, key from its class")
         if got:
