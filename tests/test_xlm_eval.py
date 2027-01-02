@@ -1,4 +1,4 @@
-"""DocuTraceX's own Excel 4.0 (XLM) reader and evaluator (XLMMacroDeobfuscator replacement, step 1)."""
+"""DocuTraceX's own Excel 4.0 (XLM) reader and evaluator."""
 
 from __future__ import annotations
 
@@ -157,16 +157,8 @@ def test_adapter_runs_own_engine_and_compares(tmp_path: Path) -> None:
     assert res["formulas"][0].startswith("Macro1!A1: =IF(")
     rules = [f["rule"] for f in res["findings"]]
     assert rules.count("xlm_macros") == 1 and "xlm_resolved_download" in rules
-    if res.get("tool_available"):
-        # XLMMacroDeobfuscator 0.2.7 stops early on this workbook (at SET.NAME), so
-        # what the own engine resolves may be shared or own-only, never tool-only.
-        cmp = res["compare"]
-        url = "http://cdn-update.example.net/files/factura_2026-0187.bin"
-        cmd = "rundll32.exe C:\\Users\\Public\\fac.dll,DllRegisterServer"
-        assert url in cmp["urls"]["both"] + cmp["urls"]["only_docutracex"]
-        assert cmd in cmp["exec"]["both"] + cmp["exec"]["only_docutracex"]
-        assert not cmp["urls"]["only_xlmdeobfuscator"]
-        assert not cmp["exec"]["only_xlmdeobfuscator"]
+    assert "http://cdn-update.example.net/files/factura_2026-0187.bin" in res["own"]["urls"]
+    assert "rundll32.exe C:\\Users\\Public\\fac.dll,DllRegisterServer" in res["own"]["exec"]
 
 
 def test_fuzzed_workbooks_never_raise() -> None:

@@ -26,7 +26,7 @@ Where the comparisons come from
 -------------------------------
 * Stored by the modules themselves, as ``{"both": [...], "only_<tool>": [...],
   "only_docutracex": [...]}`` anywhere in a case's JSON (ViperMonkey, webcrack,
-  box-js, peepdf CVEs, pycdc, XLMMacroDeobfuscator…). A new module that stores
+  box-js, peepdf CVEs, pycdc…). A new module that stores
   its comparison with that shape is picked up without touching this script.
 * Shapes of their own: pdfid counts, innoextract / innounp, de4dot, GoReSym
   (``contrast``), Cobalt Strike and .NET RAT configurations (one sub-view per
@@ -79,7 +79,6 @@ class Pair:
 
 PAIRS: list[Pair] = [
     Pair("vipermonkey", "ViperMonkey", "VBA evaluator (resolve/vba_eval.py)"),
-    Pair("xlmdeobfuscator", "XLMMacroDeobfuscator", "XLM evaluator (parsers/xlm_eval.py)"),
     Pair("pyxlsb2", "pyxlsb2", "XLSB reader (parsers/xlm_read.py)"),
     Pair("webcrack", "webcrack", "obfuscator.io unpacker (parsers/js_obfio.py)"),
     Pair("boxjs", "box-js", "WSH / ActiveX model (js_sandbox.py)", aliases=("box-js",)),

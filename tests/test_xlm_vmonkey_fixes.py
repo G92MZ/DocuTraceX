@@ -1,38 +1,14 @@
-"""XLMMacroDeobfuscator without distutils (Python 3.12+), and ViperMonkey runs that end without a result."""
+"""ViperMonkey runs that end without a result."""
 
 from __future__ import annotations
 
 import subprocess
 import sys
-import textwrap
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def test_xlm_imports_without_distutils() -> None:
-    """Hide distutils (as on Python 3.12+ without setuptools' shim) and import the tool through the parser."""
-    pytest.importorskip("XLMMacroDeobfuscator")
-    code = textwrap.dedent('''
-        import sys, importlib.abc
-        class Block(importlib.abc.MetaPathFinder):
-            def find_spec(self, name, path=None, target=None):
-                if name == "distutils" or name.startswith("distutils.") or name == "_distutils_hack":
-                    raise ModuleNotFoundError("No module named 'distutils'")
-                return None
-        for k in [k for k in sys.modules if k.startswith("distutils")]:
-            del sys.modules[k]
-        sys.meta_path.insert(0, Block())
-        from docutracex.parsers import xlm
-        r = xlm.analyze(__import__("pathlib").Path("nonexistent.xlsm"))
-        print("AVAILABLE", r["available"], r.get("error"))
-        from distutils.util import strtobool
-        assert strtobool("yes") == 1 and strtobool("off") == 0
-    ''')
-    r = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=120)
-    assert "AVAILABLE True" in r.stdout, r.stdout + r.stderr
 
 
 def test_vmonkey_no_result_reason() -> None:

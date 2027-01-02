@@ -1,5 +1,4 @@
-"""Excel 4.0 (XLM) macros evaluated by DocuTraceX itself (first step to replace
-XLMMacroDeobfuscator).
+"""Excel 4.0 (XLM) macros evaluated by DocuTraceX itself.
 
 :mod:`xlm_read` turns XLSM / XLS (BIFF8) / XLSB macro sheets into cells with a
 formula AST; this module runs them the way Excel would, without Excel and

@@ -19,7 +19,6 @@ dncil>=1.0
 regipy>=5.0
 signify==0.7.1
 msoffcrypto-tool>=5.1
-XLMMacroDeobfuscator>=0.2.7
 pypdf>=5.0
 pdfminer.six>=20231228
 pcodedmp>=1.2.6

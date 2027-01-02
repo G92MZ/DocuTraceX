@@ -1,5 +1,4 @@
-"""Excel 4.0 (XLM) macro sheets read by DocuTraceX itself (first step to replace
-XLMMacroDeobfuscator's readers).
+"""Excel 4.0 (XLM) macro sheets read by DocuTraceX itself.
 
 Three containers, one model (:class:`Book`):
 
@@ -57,6 +56,9 @@ _BUILTIN_NAMES = {0x00: "Consolidate_Area", 0x01: "Auto_Open", 0x02: "Auto_Close
 
 class FormulaError(Exception):
     pass
+
+
+OLD_EXCEL = "Excel 5/95 workbook (BIFF5): its macro formulas are not read"
 
 
 @dataclass
@@ -1109,6 +1111,20 @@ def _sst(recs: list[bytes]) -> list[str]:
     return out
 
 
+def _old_sheets(stream: bytes, book: Book) -> Book:
+    """Excel 5 / 95 (BIFF5): only the sheets are listed, its formulas have another layout that is not read."""
+    for _, rt, rec in _records(stream):
+        if rt == 0x000A:
+            break
+        if rt == 0x0085 and len(rec) >= 7:
+            book.sheets.append(Sheet(rec[7:7 + rec[6]].decode("cp1252", "replace"),
+                                     {0: "worksheet", 1: "macro", 2: "chart", 6: "vba"}.get(rec[5], "other"),
+                                     {0: "visible", 1: "hidden", 2: "veryHidden"}.get(rec[4] & 3, "visible")))
+    if any(s.kind == "macro" for s in book.sheets):
+        book.notes.append(OLD_EXCEL)
+    return book
+
+
 def read_xls(data: bytes) -> Book:
     book = Book("xls")
     stream = _workbook_stream(data)
@@ -1120,6 +1136,8 @@ def read_xls(data: bytes) -> Book:
         if dec is None:
             return book
         stream = _workbook_stream(dec) or stream
+    if len(stream) >= 6 and stream[:2] == b"\x09\x08" and stream[4:6] == b"\x00\x05":
+        return _old_sheets(stream, book)
     ctx = _PtgContext()
     ptg = _Ptg(ctx, wide=False)
     bound: list[tuple[int, Sheet]] = []

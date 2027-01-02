@@ -3,7 +3,7 @@
 A light structural parser over the CFB container (via olefile, BSD): the stream
 inventory, SummaryInformation metadata, the document kind and VBA presence. The
 heavy lifting is done by the tools wired alongside it in the pipeline —
-oletools (olevba/oleid/mraptor/msodde/oleobj), XLMMacroDeobfuscator (Excel 4.0
+oletools (olevba/oleid/mraptor/msodde/oleobj), the XLM evaluator (Excel 4.0
 macros in hidden BIFF sheets), the shellcode / embedded-file scan and Didier's oledump. Nothing is
 executed.
 """

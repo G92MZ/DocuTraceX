@@ -344,7 +344,7 @@ def analyze(original_path: Path, extracted_dir: Path | None = None) -> dict[str,
         "status": "ok",
     }
     from .. import quiet
-    quiet.silence()  # before oletools.olevba pulls in XLMMacroDeobfuscator
+    quiet.silence()
     try:
         import oletools
         from oletools.olevba import __version__ as olevba_version
