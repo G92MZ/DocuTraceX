@@ -60,10 +60,11 @@ def test_texts_that_garble_encrypts_inside_the_function() -> None:
 def test_half_rebuilt_copies_are_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
     data = ms.go_garble_texts_elf()
     _r, names = _names(data)
+    maker = next((f["start"] for f in names if f["name"] == "runtime.slicebytetostring"), 0)
 
     def emulate(job: dict, _timeout: int) -> tuple[list, dict]:
         call = job["sites"][0][0]
-        return [[call, b"SystemRoot".hex(), 3, 100], [call, b"SOstemRoot".hex(), 1, 100], [call, b"hv_kvp.sys".hex(), 1, 200], [call, b"hv_pci.sys".hex(), 1, 300]], {}
+        return [[call, b"SystemRoot".hex(), 3, 100, maker], [call, b"SOstemRoot".hex(), 1, 100, maker], [call, b"hv_kvp.sys".hex(), 1, 200, maker], [call, b"hv_pci.sys".hex(), 1, 300, maker]], {}
     monkeypatch.setattr(garble, "_emulate", emulate)
     monkeypatch.setattr(garble, "available", lambda: True)
     assert {t["value"] for t in garble.inline(data, binfmt.parse(data), names)} == {"SystemRoot", "hv_kvp.sys", "hv_pci.sys"}
