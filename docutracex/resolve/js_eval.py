@@ -618,7 +618,7 @@ class Interp:  # noqa: PLR0904
         if p.type == "ArrayPattern":
             return [n for e in p.elements for n in self._pattern_names(e)]
         if p.type == "ObjectPattern":
-            return [n for pr in p.properties for n in self._pattern_names(getattr(pr, "value", None) or getattr(pr, "argument", None))]
+            return [n for pr in p.properties for n in self._pattern_names(pr.argument if pr.type == "RestElement" else pr.value)]
         if p.type == "AssignmentPattern":
             return self._pattern_names(p.left)
         if p.type == "RestElement":
@@ -1206,10 +1206,14 @@ class Interp:  # noqa: PLR0904
                     break
                 self.bind(e, items[i] if i < len(items) else (v if isinstance(v, Unk) else UNDEF), scope, declare, line)
         elif t == "ObjectPattern":
+            taken: set[Any] = set()
             for pr in p.properties:
-                if pr.type == "RestElement":
+                if pr.type == "RestElement":                       # what the others did not take
+                    left = JSObj({k: x for k, x in v.items() if k not in taken}) if isinstance(v, dict) else v if isinstance(v, Unk) else JSObj()
+                    self.bind(pr.argument, left, scope, declare, line)
                     continue
                 k = self.prop_key(pr, scope)
+                taken.add(k)
                 self.bind(pr.value, self.get(v, k), scope, declare, line)
         elif t == "MemberExpression":
             o = self.eval(p.object, scope)
@@ -2095,6 +2099,8 @@ class Interp:  # noqa: PLR0904
             f = fn_of(a)
             out = [self.invoke(f, UNDEF, [x, i, arr]) for i, x in enumerate(list(arr))]
             res = JSArr(out)
+            if isinstance(arr, bytearray) and all(isinstance(x, (int, float)) and x == x and abs(x) < 1 << 53 for x in out):
+                res = JSBytes(int(x) & 0xFF for x in out)          # a Buffer gives another Buffer
             op = self.fn_op(f)
             return tag(res, rec(arr) + ((op,) if op and len(arr) >= 16 else ())) if rec(arr) or (op and len(arr) >= 16) else res
 
@@ -2111,7 +2117,8 @@ class Interp:  # noqa: PLR0904
 
         def filter_(arr: list, a: list, n: Any) -> Any:
             f = fn_of(a)
-            return self.keep(arr, JSArr(x for i, x in enumerate(list(arr)) if truthy(self.invoke(f, UNDEF, [x, i, arr]))))
+            kind = JSBytes if isinstance(arr, bytearray) else JSArr
+            return self.keep(arr, kind(x for i, x in enumerate(list(arr)) if truthy(self.invoke(f, UNDEF, [x, i, arr]))))
 
         def reduce_(arr: list, a: list, n: Any, right: bool = False) -> Any:
             f = fn_of(a)

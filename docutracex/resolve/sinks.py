@@ -71,6 +71,12 @@ class Sinks:
     steps: list[dict[str, Any]] = field(default_factory=list)       # the Resolution tab's trace
     depth: int = 0                # set by the evaluator while it runs code the script hands to "execute"
     _seen: set[str] = field(default_factory=set)
+    printed: list[Any] = field(default_factory=list)                # what the script prints, for the command that takes it (``… | sh``)
+
+    def prints(self, v: Any) -> None:
+        """Text that the script prints, or a value that is not known."""
+        if len(self.printed) < 400_000 and (not self.printed or isinstance(self.printed[-1], str)):
+            self.printed.append(v)
 
     # -- reports from the evaluators --------------------------------------------------
     def _add(self, st: Stage) -> None:

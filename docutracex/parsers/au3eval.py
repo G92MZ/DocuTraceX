@@ -27,7 +27,8 @@ from ..resolve import arith
 
 MAX_STEPS = 400_000          # per decoder call
 MAX_DEPTH = 40
-MAX_STR = 1 << 20
+MAX_STR = 1 << 25            # a whole program written as text, added to a variable piece by piece
+BIG_STR, MAX_BIG = 1 << 20, 16   # variables that may hold one longer than that at a time
 MAX_CALLS = 20_000           # decoder calls replaced per script
 MAX_SCRIPT = 16 * 1024 * 1024
 MAX_SECONDS = 90             # the whole script
@@ -861,11 +862,13 @@ class _Run:
                             v = _numv(cur) * _numv(v)
                         elif op == "/=":
                             v = _numv(cur) / _numv(v) if _numv(v) else float("inf")
+                    self.room(target, v)
                     self.assign(target, v, env)
             elif kind == "decl":
                 for name, dims, init in st[1]:
                     if init is not None:
                         env[name] = self.eval(init, env)
+                        self.room(("var", name), env[name])
                     elif dims:
                         n = int(_numv(self.eval(dims[0], env)))
                         if n > 1_000_000:
@@ -890,6 +893,16 @@ class _Run:
                 self._loop(st, env)
             else:
                 raise Unsupported(kind)
+
+    def room(self, target: tuple, v: Any) -> None:
+        """Few variables may hold a very long text at the same time."""
+        if isinstance(v, (str, bytes)) and len(v) > BIG_STR:
+            if len(v) > MAX_STR:
+                raise Unsupported("string too long")
+            big = self.__dict__.setdefault("big", set())
+            big.add(target[1] if target[0] == "var" else len(big))
+            if len(big) > MAX_BIG:
+                raise Unsupported("too many very long strings")
 
     def _switch(self, st: tuple, env: dict[str, Any]) -> None:
         _k, subject, cases = st

@@ -1,3 +1,12 @@
+## 1.553.0 — 2027-01-02 (#688)
+
+**More of what malware hides is read: Go 1.16, whole programs in AutoIt, padded programs and commands that other programs print**
+
+- **Go**: programs built with Go 1.16 and 1.17 show their functions (their table was rejected), the texts that Garble encrypts come out without half-made copies, and a new finding says when one deletes the copies that would let files be restored.
+- **Programs**: one with a few bytes in front of it is opened instead of being called "not a program", and a program written as text in an AutoIt script comes out entire (it was cut at half a megabyte without saying so).
+- **Scripts**: shell commands printed by a loop, Python, Perl, PHP or Ruby are followed; PowerShell scripts that read their own file, and members of members (`$a.b.c`) in arguments; newer JavaScript and Ruby forms.
+- **Packages and repositories**: the commands that run by themselves, and what they decode, are analysed in Nested. New finding for programs that look for their server in the TXT records of a domain.
+
 ## 1.552.0 — 2027-01-01 (#687)
 
 **Loaders that keep the next program beside its key**

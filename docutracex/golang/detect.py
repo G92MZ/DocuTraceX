@@ -181,7 +181,7 @@ def _pcln_header(data: bytes, off: int) -> dict[str, Any] | None:
             nfunc, nfiles, offs = vals[0], None, []
         if not 0 < nfunc < 10_000_000:
             continue
-        if offs and (offs != sorted(offs) or offs[0] < 8 + 8 * ptrsize or offs[-1] >= size_left):
+        if offs and (offs != sorted(offs) or offs[0] < 8 + (8 if "text_start" in h else 7) * ptrsize or offs[-1] >= size_left):
             continue
         h["nfunc"] = nfunc
         if nfiles is not None:

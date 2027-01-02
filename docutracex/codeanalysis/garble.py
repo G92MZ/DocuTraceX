@@ -135,7 +135,11 @@ def inline(data: bytes, binf, names: list[dict[str, Any]], module: str = "", sec
                 return name
         return ""
     made: dict[int, dict[str, list[int]]] = {}                  # instruction → text → [runs that gave it, call]
-    for call, text, runs, at in got or []:
+    makers = {a for a, f in by.items() if f["name"] == "runtime.slicebytetostring"} or None
+    growing = set() if makers else _growing(got or [], where)
+    for call, text, runs, at, target in got or []:
+        if (target not in makers) if makers else (target in growing):
+            continue                                            # a text in the making: the call gives it more room
         one = made.setdefault(at, {}).setdefault(bytes.fromhex(text).decode("ascii", "replace"), [0, call])
         one[0] += runs
     out: dict[tuple[str, str], dict[str, Any]] = {}
@@ -149,6 +153,23 @@ def inline(data: bytes, binf, names: list[dict[str, Any]], module: str = "", sec
             call = texts[value][1]
             out.setdefault((where[call], value), {"function": where[call], "addr": call, "value": value, "calls": given_to(call)})
     return sorted(out.values(), key=lambda t: t["addr"])
+
+
+def _growing(got: list[list[Any]], where: dict[int, str]) -> set[int]:
+    """The functions that are given the same text again and again, each time longer (``growslice``)."""
+    seen: dict[int, dict[str, set[str]]] = {}
+    for call, text, _runs, _at, target in got:
+        seen.setdefault(target, {}).setdefault(where[call], set()).add(text)
+    out = set()
+    for target, fns in seen.items():
+        total = part = 0
+        for texts in fns.values():
+            row = sorted(texts)[:5000]
+            total += len(row)
+            part += sum(len(a) >= 6 and b.startswith(a) for a, b in zip(row, row[1:]))
+        if total >= 20 and part * 3 > total:
+            out.add(target)
+    return out
 
 
 def recover(full: dict[str, Any], data: bytes, binf, names: list[dict[str, Any]], mode: str) -> dict[str, Any]:

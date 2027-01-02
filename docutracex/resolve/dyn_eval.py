@@ -1401,6 +1401,11 @@ class Parser:
                     items = self.args(")")
                     return ("list", items)
                 return self.primary()
+            if p == "php" and wl in ("echo", "print") and self.peek().k not in ("nl", "eof") and not self.isop(";", ")", "}", "=", "->", "::"):
+                said = [self.expr()]                                   # echo $a, $b;
+                while wl == "echo" and self.eat(","):
+                    said.append(self.expr())
+                return ("call", ("name", w), said)
             if p == "perl" and wl in ("print", "printf", "say") and (
                     (self.peek().k == "var" and self.peek(1).k in ("str", "var", "num", "id")) or
                     (self.peek().k == "id" and self.peek().v.isupper() and self.peek(1).k in ("str", "var", "num")) or
@@ -3504,7 +3509,9 @@ def _library(it: Interp) -> dict[str, Any]:  # noqa: C901, PLR0915
             lambda args, e, sc: _ruby_read(it, args, e))
         reg("Net.HTTP.get URI.open open Net.HTTP.get_response OpenURI.open_uri", lambda args, e, sc: it.download(a(args, 0, ""), "Net::HTTP / open-uri"))
         reg("URI URI.parse", lambda args, e, sc: a(args, 0))
-        reg("require require_relative load puts print p sleep raise exit at_exit", lambda args, e, sc: None)
+        reg("require require_relative load p sleep raise exit at_exit", lambda args, e, sc: None)
+        reg("puts", lambda args, e, sc: _prints(it, args, "\n"))
+        reg("print", lambda args, e, sc: _prints(it, args))
         reg("ENV.fetch", lambda args, e, sc: Unk(f"the environment variable {s_(a(args, 0, ''))}"))
     if p == "lua":
         reg("load loadstring dofile_string", lambda args, e, sc: _lua_load(it, args, sc))
@@ -3923,7 +3930,13 @@ def _php_echo(it: Interp, args: list, e: tuple) -> Any:
     name = it.callee_name(e[1]).lower() if e[0] == "call" else ""
     if name in ("die", "exit"):
         raise _Die()
+    _prints(it, args)
     return 1
+
+
+def _prints(it: Interp, args: list, end: str = "") -> None:
+    got = next((x for x in args if isinstance(x, Unk)), None)
+    it.sinks.prints(got if got is not None else "".join("".join(s_(y) for y in x) if isinstance(x, list) else s_(x) for x in args) + end)
 
 
 def _php_include(it: Interp, path: Any, sc: Scope) -> Any:
@@ -4056,6 +4069,8 @@ def _perl_print(it: Interp, e: tuple, args: list, sc: Scope) -> Any:
                 r = next((rec(x) for x in args if rec(x)), ())
                 cur = h.st.get("data") or ""
                 h.st["data"] = tag(s_(cur) + data, rec(cur) or r)
+            return 1
+    _prints(it, args)
     return 1
 
 
@@ -4647,9 +4662,14 @@ def _methods(it: Interp, obj: Any, name: str, args: list, block: Func | None) ->
 
 def _ruby_iter(it: Interp, arr: list, nm: str, block: Func | None, args: list | None = None) -> Any:
     if block is None:
+        if nm == "each_with_index":                                   # each_with_index.map { |x, i| … }
+            out = RList(RList([x, i]) for i, x in enumerate(arr))
+            out.recipe = rec(arr)
+            return out
         return arr
     if nm in ("map", "collect"):
-        out = RList(it.block_value(block, [x]) for x in list(arr))
+        pairs = len(block.params) > 1
+        out = RList(it.block_value(block, list(x) if pairs and isinstance(x, list) else [x]) for x in list(arr))
         lab = it.op_label(block.body, block.params[0][0]) if block.params else ""
         lab = it.resolve_label(lab, block.closure)
         out.recipe = rec(arr) + ((lab,) if lab and lab != "char codes" and len(out) >= 16 else ())

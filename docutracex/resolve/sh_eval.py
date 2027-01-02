@@ -39,6 +39,7 @@ MAX_DEPTH = 12
 MAX_STR = 64 * 1024 * 1024
 MAX_NESTED = 40       # $( ... $( ... ) ... ) inside one another
 MAX_OUT = 64 * 1024 * 1024
+MAX_INNER, MAX_INNER_CODE = 20, 2_000_000
 
 _SHELLS = {"sh", "bash", "dash", "zsh", "ash", "ksh", "busybox"}
 _INTERP = {"python": ".py", "python2": ".py", "python3": ".py", "perl": ".pl", "php": ".php", "ruby": ".rb",
@@ -231,6 +232,7 @@ class Interp:
         self.t0 = time.monotonic()
         self.errors: list[str] = []
         self.depth = 0
+        self.inner = 0                                            # programs of other languages read for what they print
         self.ran: set[str] = set()
         self.line = 0
 
@@ -283,6 +285,11 @@ class Interp:
         compound = re.match(r"(if|for|while|until|case)\b", t)
         if compound and len(_split_ops(t)) == 1:
             k = compound.group(1)
+            end = _compound_end(t)
+            tail = t[end:].strip() if 0 < end < len(t) else ""
+            if tail.startswith("|") and not tail.startswith("||"):                # for … done | bash
+                o = self.list_(t[:end], stdin)
+                return self.pipeline(tail[1:], o)
             return self.if_(t, stdin) if k == "if" else self.case(t, stdin) if k == "case" else self.loop(t, stdin)
         out: list = []
         last_ok = True
@@ -372,7 +379,7 @@ class Interp:
         m = re.match(r"(?s)for\s+(\w+)\s+in\s+(.*?)\s*;?\s*do\b(.*)\bdone\s*$", t) or \
             re.match(r"(?s)for\s+(\w+)\s+in\s+(.*?)\s*;?\s*\{(\s.*)\}\s*;?\s*$", t)
         if m:
-            items = [w.text for w in self.words(m.group(2), split=True) if not w.unk]
+            items = [w.text for w in self.words(m.group(2), split=True, fields=True) if not w.unk]
             out: list = []
             try:
                 for it in items[:MAX_LOOP]:
@@ -482,9 +489,17 @@ class Interp:
         if not words:
             return stdin
         # assignments
-        while words and re.match(r"^[A-Za-z_]\w*=", words[0].text) and not words[0].unk_name:
+        while words and re.match(r"^[A-Za-z_]\w*\+?=", words[0].text) and not words[0].unk_name:
             name, _, val = words[0].text.partition("=")
             w0 = words[0]
+            if name.endswith("+"):                        # o+=text
+                name = name[:-1]
+                before = self.vars.get(name, "")
+                if isinstance(before, str) and len(before) + len(val) <= MAX_STR:
+                    w0.recipe = rec(before) or w0.recipe
+                    val = before + val
+                elif isinstance(before, Unk):
+                    w0.unk = before.why
             self.vars[name] = Unk(w0.unk) if w0.unk else tag(val, w0.recipe) if w0.recipe else val
             words = words[1:]
         if not words:
@@ -660,7 +675,7 @@ class Interp:
                 if i + 1 < len(a):
                     w = args[i + 1]
                     self.stage(Unk(w.unk) if w.unk else _B(w.text.encode("latin-1", "replace"), w.recipe), f"{name} {flag}", ext)
-                    return Unk(f"the output of {name}")
+                    return Unk(f"the output of {name}") if w.unk else self.printed(name, ext, w.text, stdin)
             if name in ("pwsh", "powershell"):
                 commands.launch(self.sinks, cmd, (), self.line, "shell")
                 return Unk(f"the output of {name}")
@@ -756,6 +771,27 @@ class Interp:
         if unk:
             return Unk(unk)
         return Unk(f"the output of {name}")
+
+    def printed(self, name: str, ext: str, code: str, stdin: Any) -> Any:
+        """What a line of Python, Perl, PHP or Ruby prints: the next command of the pipe takes it."""
+        unknown = Unk(f"the output of {name}")
+        if self.inner >= MAX_INNER or len(code) > MAX_INNER_CODE or isinstance(stdin, Unk) or not re.search(r"\b(?:print|puts|echo|say|write|stdout)", code):
+            return unknown
+        self.inner += 1
+        data = bytes(stdin) if isinstance(stdin, bytes) else b""
+        if ext == ".py":
+            from . import py_eval
+            got = py_eval.resolve(code, "", data)
+        elif ext in (".pl", ".php", ".rb"):
+            from . import dyn_eval
+            if data:                                              # they read it in ways of their own
+                return unknown
+            got = dyn_eval.resolve_lang(("<?php " if ext == ".php" and "<?" not in code else "") + code, {".pl": "Perl", ".php": "PHP", ".rb": "Ruby"}[ext], "")
+        else:
+            return unknown
+        if not got.printed or not all(isinstance(x, str) for x in got.printed):
+            return unknown
+        return _B("".join(got.printed)[:MAX_OUT].encode("latin-1", "replace"), (f"what {name} prints",))
 
     def decode(self, stdin: Any, a: list[str], label: str, fn: Any) -> Any:
         files = [x for x in a if not x.startswith("-")]
@@ -956,7 +992,7 @@ class Interp:
             self.sinks.write(Value("bytes", d, tuple(f["recipe"])), f["path"], sink, None)
 
     # -- words ---------------------------------------------------------------------------------------------
-    def words(self, s: str, split: bool = False) -> list[Word]:  # noqa: C901, PLR0912
+    def words(self, s: str, split: bool = False, fields: bool = False) -> list[Word]:  # noqa: C901, PLR0912
         out: list[Word] = []
         i = 0
         n = len(s)
@@ -1041,6 +1077,15 @@ class Interp:
                     continue
                 if u and not cur and not out:
                     unk_name = False
+                if fields and not u and re.search(r"\s", val):          # for x in $list: one word for each of its parts
+                    for part in re.findall(r"\s+|\S+", val)[:MAX_LOOP * 2]:
+                        if part.isspace():
+                            push()
+                        else:
+                            cur.append(part)
+                            has = True
+                    i = k
+                    continue
                 cur.append(val)
                 recipe = recipe or r
                 unk = unk or u
@@ -1134,7 +1179,11 @@ class Interp:
             return (s if s else self.expand_text(d)), r, ""
         if op.startswith((":=", ":+")):
             return (s if op[1] == "=" and s else (self.expand_text(op[2:]) if (op[1] == "+") == bool(s) else s)), r, ""
-        mm = re.match(r"^:(-?\d+)(?::(-?\d+))?$", op)
+        if op.startswith(":") and not re.match(r"^:\s*-?\d+(?::-?\d+)?$", op) and op[1:2] not in ("-", "=", "+", "?"):       # ${s:i:2}
+            at = [self.arith(self.expand_text(x)) for x in op[1:].split(":", 1)]
+            if None not in at:
+                op = ":" + ":".join(map(str, at))
+        mm = re.match(r"^:\s*(-?\d+)(?::(-?\d+))?$", op)
         if mm:
             o = int(mm.group(1))
             if o < 0:
@@ -1187,6 +1236,8 @@ class Interp:
 
     def arith(self, e: str) -> int | None:
         e = e.strip()
+        if "$(" in e or "${" in e or "$'" in e:
+            e = self.expand_text(e)
         m = re.match(r"^([A-Za-z_]\w*)\s*([-+*/%^|&]?=)\s*(.*)$", e)
         if m and m.group(2) != "==":
             val = self.arith(m.group(3))
@@ -1505,9 +1556,9 @@ def _split_ops(s: str) -> list[tuple[str, str]]:
             if c == "}" and kw and kw[-1][0] == "for{" and kw[-1][1] == depth:
                 kw.pop()                                  # for x in …; { …; }
         if not buf or "".join(buf[-1:])[-1:] in " \t;&|(\n":
-            word = re.match(r"(for|while|until|select|if|case|do|done|fi|esac)(?=[\s;]|$)", s[i:i + 7])
+            word = re.match(r"(for|while|until|select|if|case|do|done|fi|esac)(?=[\s;|&)]|$)|for(?=\()", s[i:i + 7])
             if word:
-                k = word.group(1)
+                k = word.group(1) or "for"
                 if k in ("for", "while", "until", "select", "if", "case"):
                     kw.append(("loop" if k in ("for", "while", "until", "select") else k, depth))
                 elif k == "do" and kw and kw[-1][0] == "loop":
@@ -1532,6 +1583,19 @@ def _split_ops(s: str) -> list[tuple[str, str]]:
         i += 1
     out.append(("".join(buf), sep))
     return [(c.strip(), sp) for c, sp in out if c.strip()]
+
+
+_WORD = re.compile(r"(?:^|(?<=[\s;&|(]))(for|while|until|select|if|case|done|fi|esac)(?=[\s;|&)(]|$)")
+
+
+def _compound_end(s: str) -> int:
+    """Where the ``done`` / ``fi`` / ``esac`` of the compound command that ``s`` starts with ends (0: not found)."""
+    depth = 0
+    for m in _WORD.finditer(_mask_quotes(s)):
+        depth += -1 if m[1] in ("done", "fi", "esac") else 1
+        if depth == 0:
+            return m.end()
+    return 0
 
 
 def _split_pipe(s: str) -> list[str]:
