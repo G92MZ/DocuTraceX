@@ -173,12 +173,6 @@ TOOL_DEPS: list[Dependency] = [
         install_hint="run scripts/setup_portable_python.py (installed into the portable)",
     ),
     Dependency(
-        "XLMMacroDeobfuscator", "XLMMacroDeobfuscator",
-        "Excel 4.0 (XLM) macro deobfuscation",
-        required=False,
-        install_hint="run scripts/setup_portable_python.py (installed into the portable)",
-    ),
-    Dependency(
         "pypdf", "pypdf", "PDF structure / embedded-file extraction",
         required=False,
         install_hint="run scripts/setup_portable_python.py (installed into the portable)",

@@ -70,7 +70,7 @@ extracts each one, deobfuscates it and, for VBA, **emulates** it.
 ??? abstract "Tools — every tool's verdict"
 
     The status and detail of each tool that ran on the file: olevba, oleid, mraptor, msodde,
-    oleobj, the XLM evaluator and XLMMacroDeobfuscator, ViperMonkey, msoffcrypto… each with its raw output. The
+    oleobj, the XLM evaluator, ViperMonkey, msoffcrypto… each with its raw output. The
     **Didier** tab adds Didier Stevens' oledump / zipdump with their plugins.
 
     ![Tools tab of sample.docm](../assets/shots/office/tools.webp){ .shot }

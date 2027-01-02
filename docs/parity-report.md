@@ -1,7 +1,7 @@
 # Parity report: before retiring a third-party tool
 
 DocuTraceX is replacing several third-party tools with its own code (ViperMonkey,
-XLMMacroDeobfuscator, peepdf, de4dot,
+peepdf, de4dot,
 box-js…). Until a replacement is proven, **both run side by side** and every
 analysis keeps what each one found. `scripts/parity_report.py` gathers those
 comparisons over a whole set of samples and says, tool by tool, whether the
@@ -39,7 +39,7 @@ python scripts/parity_report.py --corpus D:/corpus --password infected --out par
 python scripts/parity_report.py --cases cases/ --out parity-cases
 
 # narrow it down
-python scripts/parity_report.py --corpus D:/corpus --only "*.xlsb" --tool pyxlsb2 --tool xlmdeobfuscator
+python scripts/parity_report.py --corpus D:/corpus --only "*.xlsb" --tool pyxlsb2
 ```
 
 Run it with the portable Python that `install.py` provisioned (the one the app
@@ -64,7 +64,7 @@ saw is one of:
 | Own only | only DocuTraceX found it (never blocks a retirement) |
 
 What is compared depends on the tool: URLs and commands (ViperMonkey,
-XLMMacroDeobfuscator, box-js), CVEs, triggers, actions and JavaScript
+box-js), CVEs, triggers, actions and JavaScript
 objects (peepdf, pdf-parser), keyword counts (pdfid), macro
 formulas, sheets and names (pyxlsb2), setup header fields and compiled `[Code]`
 (innoextract / innounp), obfuscated names left (de4dot), Go metadata (GoReSym),

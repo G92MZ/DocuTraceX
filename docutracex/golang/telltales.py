@@ -23,6 +23,9 @@ _SIGNS: tuple[tuple[str, str, str, str, str, int], ...] = (
      r"^(?=[\^(\\]|bc1|addr1|0x\[).*(?:a-fA-F0-9\]\{40\}|a-km-zA-HJ-NP-Z1-9|bitcoincash|bc1\[?|addr1\[|\[LM3\]|T\[1-9A-HJ|G\[0-9a-zA-Z\]\{55\}|ltc1)", 3),
     ("go:hidden_desktop", "high", "T1564.003", "controls the computer from a desktop that its user does not see (hVNC)",
      r"(?i)\bhvnc\b|hidden ?desktop", 1),
+    ("go:ransomware", "high", "T1490", "deletes the copies that would let the files be restored, as ransomware does",
+     r"(?i)vssadmin(?:\.exe)? +delete +shadows|shadowcopy +delete|recoveryenabled +no\b|bootstatuspolicy +ignoreallfailures|wbadmin(?:\.exe)? +delete|wevtutil(?:\.exe)? +cl +\w+|"
+     r"install Tor Browser|your files (?:have been|are|were) encrypted", 2),
     ("go:detects_sandbox", "medium", "T1497.001", "looks for virtual machines and sandboxes before doing anything",
      r"(?i)VBox(?:Guest|Mouse|SF|Video|Service|Tray)\b|vmware(?:tray|user|service)|vmtoolsd|vmhgfs|vmmouse|qemu-ga|prl_(?:cc|tools)|xenservice|SbieDll|cuckoo|joebox(?:server|control)|"
      r"[\\/]{2,}\.[\\/]+(?:vmci|HGFS)|(?:KVM|QEMU|VirtualBox|VMware|Hyper-?V|VM|Sandbox) detected", 3),

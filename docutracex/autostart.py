@@ -90,6 +90,7 @@ def command(res: dict[str, Any], files: _Files, cmd: str, when: str, who: str, b
             res["carried"].append((PurePosixPath(name).name + ext, files.bytes(name), f"{name}, which {who} runs as a program"))
     elif bad:
         res["findings"].append(_f(rule, top, f"{who} has a command that runs by itself {when}: {cmd[:300]}", where, cmd, attack))
+        carry_command(res, cmd, who, when)
     for name in called(files, cmd, base):
         devpkg._autorun(res, files, name, when, where, rule, attack, worst="low")
         if name.lower().endswith((".sh", ".bat", ".cmd", ".ps1")) or "." not in PurePosixPath(name).name:
@@ -99,6 +100,17 @@ def command(res: dict[str, Any], files: _Files, cmd: str, when: str, who: str, b
                 res["findings"].append(_f(rule, top, f"{name} runs by itself {when}: {line.strip()[:300]}", where, line, attack))
                 sev = top
     return sev
+
+
+_WINDOWS = re.compile(r"(?i)\b(?:powershell|pwsh|cmd(?:\.exe)?\s+/|certutil|bitsadmin|mshta|rundll32|regsvr32|wscript|cscript)\b|%\w+%")
+
+
+def carry_command(res: dict[str, Any], cmd: str, who: str, when: str) -> None:
+    """A command as a script of its own, so that what it decodes is read like any other."""
+    ext = ".bat" if _WINDOWS.search(cmd) else ".sh"
+    label = f"{PurePosixPath(who).name}.command{ext}"
+    if not any(c[1] == cmd.encode() for c in res["carried"]) and sum(c[0].endswith((".command.bat", ".command.sh")) for c in res["carried"]) < 20:
+        res["carried"].append((label, cmd.encode(), f"the command that {who} runs {when}"))
 
 
 def expand(cmd: str, scripts: dict[str, Any]) -> str:
@@ -337,7 +349,9 @@ def _workflow(res: dict[str, Any], files: _Files, name: str, base: str, where: s
                                          out[0] if out else "toJSON(secrets)", "T1552"))
     hidden = re.search(rf"base64\s+(?:-d|--decode)[^\n|]{{0,80}}\|\s*{_SHELL}", text)
     if hidden:
-        res["findings"].append(_f("repo_build_runs", "high", f"{name} decodes a hidden command and runs it in the workflow", where, hidden[0], "T1059.004"))
+        line = text[text.rfind("\n", 0, hidden.start()) + 1:(text.find("\n", hidden.end()) + 1 or len(text) + 1) - 1]
+        res["findings"].append(_f("repo_build_runs", "high", f"{name} decodes a hidden command and runs it in the workflow", where, line.strip() if len(line) < 4000 else hidden[0], "T1059.004"))
+        carry_command(res, re.sub(r"^\s*(?:-\s+)?(?:run:\s*)?", "", line[:200_000]).strip(), name, "in the workflow")
     for m in list(re.finditer(r"\b(?:node|bun(?:\s+run)?|python3?|bash|sh)\s+((?:\./)?\.github/[^\s\"'|;&]{1,200})", text))[:20]:
         devpkg._autorun(res, files, files.find(m[1], base), "in the workflow " + PurePosixPath(name).name, where, "repo_build_runs", "T1195.002", worst="hidden")
 

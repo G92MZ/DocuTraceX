@@ -42,6 +42,6 @@ def test_notes_only_explain_what_did_not_run(tmp_path: Path, monkeypatch: pytest
 
 
 def test_unavailable_tool_gives_its_own_reason() -> None:
-    assert analyze._short_reason({"available": False, "error": "XLMMacroDeobfuscator unavailable: No module named "
-                                                                "'XLMMacroDeobfuscator'"}).endswith("'XLMMacroDeobfuscator'")
+    assert analyze._short_reason({"available": False, "error": "peepdf unavailable: No module named "
+                                                                "'peepdf'"}).endswith("'peepdf'")
     assert analyze._short_reason({"available": False}) == ""                     # → the caller's fallback

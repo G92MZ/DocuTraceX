@@ -219,6 +219,9 @@ def _run_oleid(path: Path, result: dict[str, Any]) -> None:
             name = getattr(ind, "name", getattr(ind, "id", ""))
             value = getattr(ind, "value", "")
             desc = str(getattr(ind, "description", "") or "")
+            if str(getattr(ind, "id", "")) == "xlm" and risk == "none":
+                # oleid alone does not read these sheets in most workbooks: its "No" proves nothing
+                value, desc = "not checked here", "The XLM evaluator of the app reads Excel 4.0 macros (Content tab)."
             recs.append({"id": str(getattr(ind, "id", "")), "name": name, "value": str(value),
                          "risk": risk, "description": desc})
             if str(getattr(ind, "id", "")) == "ext_rels" and risk in ("medium", "high"):
@@ -344,7 +347,7 @@ def analyze(original_path: Path, extracted_dir: Path | None = None) -> dict[str,
         "status": "ok",
     }
     from .. import quiet
-    quiet.silence()  # before oletools.olevba pulls in XLMMacroDeobfuscator
+    quiet.silence()
     try:
         import oletools
         from oletools.olevba import __version__ as olevba_version

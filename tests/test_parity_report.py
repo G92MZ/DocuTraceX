@@ -26,9 +26,9 @@ def _case(tmp_path: Path, modules: dict, extra: dict | None = None, name: str = 
 def test_stored_comparisons_any_module_and_unknown_tools(tmp_path: Path) -> None:
     url = "http://cdn-update.example.net/files/factura_2026-0187.bin"
     case = _case(tmp_path, {
-        "xlmdeobf": {"compare": {"urls": {"both": [url], "only_docutracex": [], "only_xlmdeobfuscator": []},
-                                 "exec": {"both": [], "only_docutracex": ["rundll32.exe C:\\Users\\Public\\fac.dll"],
-                                          "only_xlmdeobfuscator": ["cmd /c whoami"]}}},
+        "pdf": {"compare": {"urls": {"both": [url], "only_docutracex": [], "only_boxjs": []},
+                            "exec": {"both": [], "only_docutracex": ["rundll32.exe C:\\Users\\Public\\fac.dll"],
+                                     "only_boxjs": ["cmd /c whoami"]}}},
         "python": {"script": {"pycdc_compare": {"calls_both": 7, "only_pycdc": [], "only_docutracex": ["exec("]}}},
         # a future module storing its comparison the same way is picked up as is
         "java": {"compare": {"only_cfr": ["Runtime.exec("], "only_docutracex": [], "both": []}},
@@ -36,19 +36,19 @@ def test_stored_comparisons_any_module_and_unknown_tools(tmp_path: Path) -> None
     assert case.name == "factura.xlsm"
     cmps = pr.stored_comparisons(case)
     by = {(c.pair, c.category): c for c in cmps}
-    assert by[("xlmdeobfuscator", "URLs")].both == [url]
-    assert by[("xlmdeobfuscator", "commands run")].only_original == ["cmd /c whoami"]
+    assert by[("boxjs", "URLs")].both == [url]
+    assert by[("boxjs", "commands run")].only_original == ["cmd /c whoami"]
     assert by[("pycdc", "calls")].n_both() == 7
     assert by[("cfr", "java")].only_original == ["Runtime.exec("]
     rep = pr.build_report({"factura.xlsm": cmps}, {}, "test")
     verdicts = {t["id"]: t["verdict"] for t in rep["tools"]}
-    assert verdicts["xlmdeobfuscator"].startswith("keep")          # something only the original saw
+    assert verdicts["boxjs"].startswith("keep")          # something only the original saw
     assert verdicts["pycdc"] == "ready to retire"
     assert verdicts["vipermonkey"] == "no data"
     assert verdicts["pcodedmp"] == "no data"
     assert verdicts["nuitka-extractor"] == "no data"
     md = pr.to_markdown(rep)
-    assert "| XLMMacroDeobfuscator |" in md and "`cmd /c whoami`" in md
+    assert "| box-js |" in md and "`cmd /c whoami`" in md
 
 
 def test_own_only_never_blocks_and_one_original_only_anywhere_does() -> None:
@@ -100,7 +100,7 @@ def test_end_to_end_on_inert_samples(tmp_path: Path, monkeypatch) -> None:
     tools = {t["id"]: t for t in rep["tools"]}
     # the own XLSB reader reads every macro formula pyxlsb2 reads
     assert tools["pyxlsb2"]["samples_compared"] == 1 and tools["pyxlsb2"]["only_original"] == 0
-    for tid in ("xlmdeobfuscator", "zipdump", "emldump"):
+    for tid in ("zipdump", "emldump"):
         assert tools[tid]["only_original"] == 0, tools[tid]
     # --cases: cases the app already analysed are read back, nothing re-run
     from docutracex.config import settings
