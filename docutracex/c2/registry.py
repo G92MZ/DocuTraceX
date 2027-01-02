@@ -75,9 +75,9 @@ EXTRACTORS: dict[str, dict[str, Any]] = {
                   "(typed by the victim, downloaded later) is not in the file",
     },
     "go": {
-        "name": "Go implants", "families": ["Sliver", "Merlin", "Mythic (Go agent)", "Go implant"], "version": "1.1",
+        "name": "Go implants", "families": ["Sliver", "Merlin", "Mythic (Go agent)", "Go implant", "Aurora Stealer", "Titan Stealer", "eCh0raix"], "version": "1.2",
         "formats": ["Go PE / ELF / Mach-O"],
-        "engines": ["own Go parser (BuildInfo, pclntab)", "Go module: code strings per function, go:embed, crypto, Garble"],
+        "engines": ["own Go parser (BuildInfo, pclntab)", "texts of the author's own functions (x86, x64, ARM, ARM64)", "Go module: code strings per function, go:embed, crypto, Garble"],
         "dependencies": ["the Go module's results when it ran (optional)"],
         "fields": ["C2 (with provenance)", "framework", "Go version", "module", "network functions", "crypto"],
         "output": "configuration, or indicators (framework without endpoints)",

@@ -796,15 +796,23 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | `dotnet:identified` | info | — | .NET assembly … (runtime …, … types) |
 | `dotnet:merged_libraries` | info | — | libraries put inside the program with … |
 
-### Go programs (6)
+### Go programs (14)
 
 | Rule | Severity | ATT&CK | What it says |
 |---|---|---|---|
+| `go:hidden_desktop` | high | T1564.003 | controls the computer from a desktop that its user does not see (hVNC) |
 | `go:memory_loader` | high | T1620 | its own code loads a program in memory by hand (reserves memory, writes it, applies relocations): a loader |
+| `go:swaps_wallets` | high | T1565.002 | knows the address of each cryptocurrency: it swaps the one that is copied for its own |
+| `go:takes_browser_data` | high | T1555.003 | takes the passwords, cookies or cards that the browsers keep |
+| `go:takes_messengers` | high | T1528 | takes the sessions of Discord, Telegram or Steam |
+| `go:takes_wallets` | high | T1005 | takes cryptocurrency wallets |
+| `go:detects_analysis` | medium | T1518.001 | looks for the tools of an analyst |
+| `go:detects_sandbox` | medium | T1497.001 | looks for virtual machines and sandboxes before doing anything |
 | `go:garble` | medium | — | … |
 | `go:random_names` | medium | T1027 | … of the … functions its author wrote have random names: a crypter or an obfuscated build |
 | `go:metadata_altered` | low | — | Go metadata incomplete or altered: … |
 | `go:build_paths` | info | — | Go binary built without -trimpath: it keeps the developer's source paths (account(s): …) |
+| `go:hidden_texts` | info | T1027.013 | … texts that Garble had encrypted, rebuilt without running the program |
 | `go:identified` | info | — | … |
 
 ### Network checks (only when you ask for one) (17)

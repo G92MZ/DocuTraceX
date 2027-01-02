@@ -1,3 +1,12 @@
+## 1.551.0 — 2027-01-01 (#686)
+
+**Go malware: the texts that Garble encrypts, and the servers of Aurora, Titan and eCh0raix**
+
+- Programs built with **recent versions of Garble** are read without running them: the function table is found although its mark was replaced, and the texts encrypted inside each function are rebuilt and listed in the Go tab with the function that uses them.
+- New findings say what a Go program takes or does: browser data, wallets, Discord / Telegram / Steam sessions, swapped wallet addresses, a hidden desktop, checks for virtual machines and analysis tools.
+- The C2 tab names **Aurora Stealer, Titan Stealer and eCh0raix** and gives their server (and the settings of Titan, and the proxy of eCh0raix), for Intel and ARM.
+- Function names of programs built with old versions of Go (before 1.16) are read too.
+
 ## 1.550.0 — 2027-01-01 (#685)
 
 **Excel 4.0 macros: the command is followed, and macros that load their own DLL**

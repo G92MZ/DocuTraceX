@@ -36,6 +36,14 @@ FRAMEWORKS: tuple[tuple[str, str], ...] = (
     ("Havoc/cmd/server.", "Havoc (teamserver)"),
     ("github.com/hashicorp/yamux", ""),              # multiplexing: context only, never a family on its own
 )
+# malware that keeps the names of its functions: what it is called, the names (how many are needed), where it keeps its server
+NAMED: tuple[tuple[str, frozenset[str], int], ...] = (
+    ("Aurora Stealer", frozenset({"ConnectToServer", "xDecrypt", "getMasterKey", "Grab", "GetInfoUser", "PS_SH", "SetUsermame", "CaptureRect",
+                                  "RandStringBytes", "sysTotalMemory"}), 6),
+    ("Titan Stealer", frozenset({"SendLog", "GrabSteam", "ChromiumBrowser", "GeckoBrowser", "GrabTelegram", "FileGrabber", "GetUsername",
+                                 "TakeScreenshot"}), 3),
+    ("eCh0raix", frozenset({"getInfo", "checkReadmeExists", "writemessage", "removeCron", "encrypt", "randSeq", "chDir"}), 5),
+)
 # the operator's side, not an implant: the addresses in it are not a C2 it reports to
 SERVERS = {"Havoc (teamserver)"}
 # Sliver's messages (sliverpb): Garble renames packages and functions, but protobuf needs these names at run time
@@ -60,6 +68,69 @@ _URL = re.compile(r"\b(?:https?|wss?)://[A-Za-z0-9.\-]+(?::\d{2,5})?(?:/[\x21-\x
 _HOSTPORT = re.compile(r"\b(?:(?:\d{1,3}\.){3}\d{1,3}|[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+\.[A-Za-z]{2,24}):\d{2,5}\b")
 _IP = re.compile(r"^(?:\d{1,3}\.){3}\d{1,3}$")
 MAX_C2 = 30
+
+
+# an address with no name: what an ordinary program does not carry in its own code
+_BARE = re.compile(r"(?:(?:https?|wss?|tcp|socks5h?)://)?(?:(?:\d{1,3}\.){3}\d{1,3}|[a-z2-7]{16}(?:[a-z2-7]{40})?\.onion)(?::\d{2,5})?(?:/[\x21-\x7e]{0,120})?")
+_NOT_THERE = re.compile(r"^(?:0\.|127\.|169\.254\.|255\.|22[4-9]\.|23\d\.|24\d\.|25\d\.|1\.1\.1\.1$|1\.0\.0\.1$|8\.8\.|9\.9\.9\.9$|208\.67\.22)")
+_TALKS = ("net.Dial", "net.(*Dialer)", "net/http.", "crypto/tls.Dial", "golang.org/x/net/proxy.")
+
+
+def named(names: list[str]) -> tuple[str, list[str]]:
+    """(family, its functions) of the malware that keeps the names of its functions."""
+    own = {n[5:] for n in names if n.startswith("main.")}
+    for family, known, least in NAMED:
+        hits = sorted(own & known)
+        if len(hits) >= least:
+            return family, hits
+    return "", []
+
+
+def _in_code(data: bytes, functions: list[dict[str, Any]], ident: dict[str, Any], known: bool) -> list[dict[str, Any]]:
+    """[{value, source, confidence, role}] of the addresses that the author's own functions use."""
+    from ..golang import uses
+    out = []
+    for t in uses.texts(data, functions, _BARE, uses.module_of(ident)):
+        v = t["text"]
+        host = v.split("://")[-1].split("/")[0].rsplit(":", 1)[0]
+        ip = bool(_IP.match(host))
+        if ip and (_NOT_THERE.match(host) or any(int(x) > 255 for x in host.split(".")) or host.count(".0") > 1):
+            continue
+        if ip and known and ":" not in v and (port := _port_beside(data, ident, t["address"], len(v))):
+            v += f":{port}"
+        private = ip and bool(re.match(r"10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.", host))
+        talks = sorted({c for c in t["calls"] if c.startswith(_TALKS)})
+        if private and not known:
+            continue
+        if not known and ip and not talks:
+            continue                                                 # an option's default, an example: only what the function itself connects to
+        out.append({"value": v, "proxy": v.startswith("socks5"), "confidence": "high",
+                    "source": f"used by {t['function']}" + (f", which calls {', '.join(talks[:2])}" if talks else "")})
+    return out
+
+
+def _port_beside(data: bytes, ident: dict[str, Any], address: int, length: int) -> int:
+    """The port that an x86 function gives after the text of the host: ``mov [esp+n], port`` right after its length."""
+    from ..golang import binfmt
+    off = binfmt.parse(data).va_to_off(address)
+    code = data[off:off + 40] if off is not None else b""
+    for m in re.finditer(rb"\xc7\x44\x24.(..)\x00\x00", code, re.S):
+        v = int.from_bytes(m[1], "little")
+        if v >= 80 and v != length:
+            return v
+    return 0
+
+
+def _titan(data: bytes, functions: list[dict[str, Any]]) -> dict[str, Any]:
+    """What the builder of Titan writes over its template: texts of a fixed width, padded with ``$``."""
+    from ..golang import uses
+    rows = uses.texts(data, functions, re.compile(r"[ -~]{2,398}\$\$"), "", re.compile(r"^main\.init"))
+    vals = [r["text"].rstrip("$").strip() for r in rows]
+    out: dict[str, Any] = {}
+    for label, v in zip(("Panel user", "Build", "Files it takes", "Sites it looks for"), vals):
+        if v:
+            out[label] = v[:300]
+    return out
 
 
 def prefilter(data: bytes) -> bool:
@@ -89,6 +160,18 @@ def _go_context(path: Path, sha256: str) -> dict[str, Any] | None:
         return code_case.load(root, sha256, "go") or {}
     except Exception:  # noqa: BLE001
         return {}
+
+
+def _rebuilt(path: Path, sha256: str) -> list[dict[str, Any]]:
+    """The texts that Garble had encrypted, if the Go module rebuilt them."""
+    root = _case_root(path)
+    if root is None:
+        return []
+    try:
+        g = json.loads((root / "results" / "golang.json").read_text(encoding="utf-8"))
+        return next((o["hidden_texts"] for o in g.get("objects") or [] if o.get("sha256") == sha256 and o.get("hidden_texts")), [])
+    except (OSError, ValueError):
+        return []
 
 
 def _norm(v: str) -> str:
@@ -126,7 +209,7 @@ def _plausible(v: str) -> bool:
         return False
     if _IP.match(host):
         return all(0 <= int(x) <= 255 for x in host.split("."))
-    return not host.endswith((".go", ".s", ".c", ".h")) and not host.startswith(("golang.org", "go.dev", "github.com"))
+    return not host.endswith((".go", ".s", ".c", ".h")) and not host.startswith(("golang.org", "go.dev", "github.com", "www.w3.org"))
 
 
 def extract(path: Path, data: bytes) -> list[dict[str, Any]]:
@@ -138,7 +221,8 @@ def extract(path: Path, data: bytes) -> list[dict[str, Any]]:
     if ident.get("state") not in ("Confirmed", "Likely") and not pb:
         return []
     from ..codeanalysis import case as code_case
-    names = [f["name"] for f in code_case.go_names(data, ident)]
+    functions = code_case.go_names(data, ident)
+    names = [f["name"] for f in functions]
     if not names and ident.get("_pcln"):              # names without ranges are enough to name a framework
         try:
             names = detect._func_names(data, ident["_pcln"])
@@ -157,6 +241,10 @@ def extract(path: Path, data: bytes) -> list[dict[str, Any]]:
     if garbled:
         framework = "Sliver"
         why.append(f"Sliver: {len(pb)} of its message names, which Garble cannot rename ({', '.join(pb[:4])}…)")
+    family, its = named(names) if not framework else ("", [])
+    if family:
+        framework = family
+        why.append(f"{family}: its own functions main.{', main.'.join(its)}")
     sha = hashlib.sha256(data).hexdigest()
     ctx = _go_context(path, sha)
     found: dict[str, dict[str, Any]] = {}             # endpoint → {source, confidence}
@@ -169,6 +257,20 @@ def extract(path: Path, data: bytes) -> list[dict[str, Any]]:
         cur = found.get(v)
         if cur is None or rank[conf] > rank[cur["confidence"]]:
             found[v] = {"source": source, "confidence": conf}
+    proxies: list[str] = []
+    try:
+        for x in _in_code(data, functions, ident, bool(family)):
+            if x["proxy"]:
+                proxies.append(x["value"])
+            else:
+                add(x["value"], x["source"], x["confidence"])
+                found.setdefault(_norm(x["value"]), {"source": x["source"], "confidence": x["confidence"]})      # an address without a port
+    except Exception as exc:  # noqa: BLE001  (a damaged program)
+        log.debug("Go: texts of its functions: %s", exc)
+    for h in _rebuilt(path, sha):
+        if _BARE.fullmatch(h["value"]) and not _NOT_THERE.match(h["value"].split("://")[-1]):
+            add(h["value"], f"used by {h['function']} (Garble had encrypted it)" + (f", given to {h['calls']}" if h.get("calls") else ""),
+                "high" if str(h.get("calls")).startswith(_TALKS) else "medium")
     net_fns: list[str] = []
     crypto: list[str] = []
     if ctx:
@@ -212,6 +314,10 @@ def extract(path: Path, data: bytes) -> list[dict[str, Any]]:
     # (go:embed configuration, decrypted, used by a function that calls the network)
     if not framework and not any(rank[x["confidence"]] >= 2 for x in found.values()):
         return []
+    if family or any(x["source"].startswith("used by") for x in found.values()):      # the rest are addresses of the libraries
+        found = {v: x for v, x in found.items() if rank[x["confidence"]] >= (3 if family else 2)}
+        if not found and not framework:
+            return []
     if garbled:                                         # its addresses are encrypted literals: a plain one is a library's
         found = {v: x for v, x in found.items() if rank[x["confidence"]] >= 2}
     if framework in SERVERS:
@@ -227,6 +333,10 @@ def extract(path: Path, data: bytes) -> list[dict[str, Any]]:
                            "analysis rebuilds the ones it can reach; the rest need a dynamic analysis")
     if framework in SERVERS:
         summary["Note"] = "the server the operator runs, not an implant: it holds no C2 address to extract"
+    if family == "Titan Stealer":
+        summary.update(_titan(data, functions))
+    if proxies:
+        summary["Reaches it through"] = list(dict.fromkeys(proxies))[:5]
     if c2:
         summary["C2"] = c2
         summary["Where from"] = [f"{v} — {found[v]['source']} ({found[v]['confidence']})" for v in c2[:10]]

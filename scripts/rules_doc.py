@@ -23,7 +23,7 @@ FILES = [("PDF", ["pdf", "pdf_tools", "pdf_rules"]), ("Office documents", ["offi
          ("Shortcuts and the files that act like one", ["shortcut", "bait_files", "../invite"]), ("Installers (MSI)", ["msi"]),
          ("Windows programs", ["pe", "pe_rules"]), ("Structure of programs (PE, ELF, Mach-O) with LIEF", ["lief_info"]),
          ("Web pages", ["../htmlpage"]), ("Extensions, packages and repositories for developers", ["../devpkg", "../autostart"]), ("E-mail and the HTML it brings", ["mail", "mail_rules"]),
-         (".NET programs", ["../dotnet/__init__"]), ("Go programs", ["../golang/__init__"]), ("Network checks (only when you ask for one)", ["../netcheck/page", "../netcheck/domain", "../netcheck/ipinfo", "../netcheck/__init__"])]
+         (".NET programs", ["../dotnet/__init__"]), ("Go programs", ["../golang/__init__", "../golang/telltales"]), ("Network checks (only when you ask for one)", ["../netcheck/page", "../netcheck/domain", "../netcheck/ipinfo", "../netcheck/__init__"])]
 _SEVERITIES = ("high", "medium", "low", "info")
 
 
@@ -92,7 +92,7 @@ def written_in(module: str) -> list[tuple[str, str, str, str]]:
             out[rid] = (found, attack, _words(rec["detail"]))
     for node in ast.walk(tree):
         args = node.args if isinstance(node, ast.Call) else node.elts if isinstance(node, ast.Tuple) else []
-        if len(args) < 3 or not (isinstance(args[0], ast.Constant) and isinstance(args[0].value, str) and re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+", args[0].value)):
+        if len(args) < 3 or not (isinstance(args[0], ast.Constant) and isinstance(args[0].value, str) and re.fullmatch(r"[a-z][a-z0-9]*(?:[_:][a-z0-9]+)+", args[0].value)):
             continue
         found = {n.value for n in ast.walk(args[1]) if isinstance(n, ast.Constant) and n.value in _SEVERITIES} if not isinstance(args[1], ast.Compare) else set()
         if not found and not isinstance(args[1], (ast.Name, ast.Subscript)):
