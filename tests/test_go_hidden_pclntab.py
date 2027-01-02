@@ -20,6 +20,6 @@ def test_few_messages_are_not_go() -> None:
 
 def test_normal_go_unchanged() -> None:
     for k, v in ms.go_samples().items():
-        if k not in ("go/sample_go_hidden_pclntab", "go/sample_go_garble_texts"):
+        if k not in ("go/sample_go_hidden_pclntab", "go/sample_go_garble_texts", "go/sample_go_ransomware_116"):
             r = detect.identify(v)
             assert r["state"] == "Confirmed" and "runtime_messages" not in {e["kind"] for e in r["evidence"]}, k

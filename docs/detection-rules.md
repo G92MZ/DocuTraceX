@@ -221,7 +221,7 @@ Languages run through their own deobfuscator first: JS cascade (multi-pass decod
 | `java_objectinput` | low | T1190 | — | reads serialised objects |
 | `java_reflection` | low | T1620 | — | reflection (Class.forName / setAccessible) |
 
-### Windows commands (73)
+### Windows commands (74)
 
 Looked for in every script language that can start a command, in the scripts of other languages and in the strings of programs.
 
@@ -276,6 +276,7 @@ Looked for in every script language that can start a command, in the scripts of 
 | `cmd_attrib_hide` | medium | T1564.001 | defence evasion | hides files (attrib +h / +s, alternate streams) |
 | `cmd_browser_control` | medium | T1185 | credential theft | starts a browser hidden, under remote control or with an added extension |
 | `cmd_compile` | medium | T1027.004 | execution | compiles code on the computer (csc, jsc, vbc, msbuild with a project) |
+| `cmd_dns_note` | medium | T1102.001 | download | reads the text records (TXT) of a domain through a web service, where some malware keeps the address of its server |
 | `cmd_domain_query` | medium | T1482 | discovery | asks about the domain, its trusts or its service accounts |
 | `cmd_download` | medium | T1105 | download | downloads a file (curl / wget / scp) |
 | `cmd_driver` | medium | T1543.003 | defence evasion | installs a kernel driver (a vulnerable one turns off security products) |
@@ -796,12 +797,13 @@ A rule with two severities chooses by what it finds. The installers' custom acti
 | `dotnet:identified` | info | — | .NET assembly … (runtime …, … types) |
 | `dotnet:merged_libraries` | info | — | libraries put inside the program with … |
 
-### Go programs (14)
+### Go programs (15)
 
 | Rule | Severity | ATT&CK | What it says |
 |---|---|---|---|
 | `go:hidden_desktop` | high | T1564.003 | controls the computer from a desktop that its user does not see (hVNC) |
 | `go:memory_loader` | high | T1620 | its own code loads a program in memory by hand (reserves memory, writes it, applies relocations): a loader |
+| `go:ransomware` | high | T1490 | deletes the copies that would let the files be restored, as ransomware does |
 | `go:swaps_wallets` | high | T1565.002 | knows the address of each cryptocurrency: it swaps the one that is copied for its own |
 | `go:takes_browser_data` | high | T1555.003 | takes the passwords, cookies or cards that the browsers keep |
 | `go:takes_messengers` | high | T1528 | takes the sessions of Discord, Telegram or Steam |

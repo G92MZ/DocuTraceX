@@ -220,6 +220,8 @@ RULES: list[tuple[str, str, str, str, str, str]] = [
      r"\brclone(?:\.exe)?\s+(?:copy|sync|move|config)\b|\bftp(?:\.exe)?\s+[^\n]{0,20}-s:|\bmegacmd\b|\bmega-put\b"),
     ("cmd_messenger_api", "high", "T1567.004", "exfil", "talks to a Telegram bot or a Discord webhook",
      r"api\.telegram\.org/bot|\bdiscord(?:app)?\.com/api/webhooks/"),
+    ("cmd_dns_note", "medium", "T1102.001", "fetch", "reads the text records (TXT) of a domain through a web service, where some malware keeps the address of its server",
+     r"\bdns_records\?type=TXT\b(?![^\n]{0,80}_acme)|\b(?:dns\.google/resolve|cloudflare-dns\.com/dns-query|1\.1\.1\.1/dns-query|dns\.quad9\.net\S{0,20}/dns-query)\?[^\s\"']{0,200}type=(?:TXT|16)\b"),
     ("cmd_paste_site", "medium", "T1102", "fetch", "takes data from a paste or raw-code site",
      r"\b(?:pastebin\.com/raw|paste\.ee/r|hastebin\.\w+/raw|rentry\.co/\S+/raw|ghostbin\.\w+|textbin\.net/raw|pastefy\.\w+/\S+/raw|"
      r"controlc\.com|transfer\.sh|file\.io|temp\.sh|catbox\.moe|0x0\.st|gofile\.io)\b"),

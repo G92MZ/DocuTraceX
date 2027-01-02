@@ -454,6 +454,8 @@ def _pypi(files: _Files, meta: str, where: str) -> dict[str, Any]:
                                  "pypi_start_code", "T1546.018")
                 bad = any(re.search(r"\b(?:exec|eval)\s*\(|b(?:64|85|32)decode|base64|subprocess|urllib|socket|os\.system|popen|marshal|zlib|fromhex|https?://", ln) for ln in odd)
                 res["findings"].append(_f("pypi_pth_code", "high" if bad else "medium", f"{n} has code that Python runs every time it starts, whatever program it opens", where, "\n".join(odd), "T1546.018"))
+                if bad:
+                    res["carried"].append((PurePosixPath(n).name + ".py", "\n".join(odd).encode(), f"what {n} runs every time Python starts"))
         elif leaf in ("sitecustomize.py", "usercustomize.py") and wheel:
             res["findings"].append(_f("pypi_sitecustomize", "high", f"It installs {leaf}, which Python runs by itself every time it starts", where, files.text(n)[:400], "T1546.018"))
             _autorun(res, files, n, "every time Python starts", where, "pypi_start_code", "T1546.018")

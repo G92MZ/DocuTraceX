@@ -17,8 +17,8 @@ those the input has ``"sites": [[call, [start, …]]]`` and ``"text": [low, top]
 (the addresses of the code): it runs from each start up to the call, and every
 call on the way is skipped as if it had given a piece of fresh memory. One that
 receives a piece of memory and its length, all of it text, is the one that makes
-the string. Output JSON: [[call, hex, runs, at]]: the call the run was for, how many
-of its runs gave that text and the instruction that made it.
+the string. Output JSON: [[call, hex, runs, at, target]]: the call the run was for, how many
+of its runs gave that text, the instruction that made it and the function it calls.
 """
 
 from __future__ import annotations
@@ -124,11 +124,13 @@ _OURS = re.compile(rb"1363394\d{8}|0{12}")            # the address of a piece w
 _TEXT = frozenset(range(32, 127)) | {9, 10, 13}
 
 
-def _stops(va: int, data: bytes, low: int, top: int) -> bytes:
+def _stops(va: int, data: bytes, low: int, top: int, targets: dict[int, int]) -> bytes:
     """The code with every call to another function of the program turned into a stop."""
     out, at = bytearray(data), data.find(b"\xe8")
     while 0 <= at <= len(data) - 5:
-        if low <= va + at < top and low <= va + at + 5 + int.from_bytes(data[at + 1:at + 5], "little", signed=True) < top:
+        target = va + at + 5 + int.from_bytes(data[at + 1:at + 5], "little", signed=True)
+        if low <= va + at < top and low <= target < top:
+            targets[va + at] = target
             out[at:at + 5] = b"\xcc\x90\x90\x90\x90"
             at += 4
         at = data.find(b"\xe8", at + 1)
@@ -147,8 +149,9 @@ def _inline(sections: list[tuple[int, bytes]], sites: list, text: list[int], max
             spans.append([lo, hi])
     for lo, hi in spans:
         mu.mem_map(lo, hi - lo)
+    targets: dict[int, int] = {}
     for va, data in sections:
-        mu.mem_write(va, _stops(va, data, *text))
+        mu.mem_write(va, _stops(va, data, *text, targets))
     mu.mem_map(STACK, 0x40000)
     mu.mem_map(GPTR, PAGE)
     mu.mem_map(HEAP, HEAP_SIZE)
@@ -211,7 +214,7 @@ def _inline(sections: list[tuple[int, bytes]], sites: list, text: list[int], max
             for one in dict.fromkeys(found):
                 if one[1]:
                     votes[one] = votes.get(one, 0) + 1
-        out += [[call, raw.hex(), n, at] for (at, raw), n in votes.items()]
+        out += [[call, raw.hex(), n, at, targets.get(at, targets.get(at - 1, 0))] for (at, raw), n in votes.items()]
     return out
 
 

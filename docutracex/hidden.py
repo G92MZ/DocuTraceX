@@ -202,6 +202,26 @@ def _try(data: bytes, keys: list[Any]) -> tuple[str, bytes, str] | None:
     return None
 
 
+MAX_PADDING = 64
+
+
+def padded_program(raw: bytes) -> tuple[int, bytes] | None:
+    """(where it starts, the program) of a PE that fills the file but for its first bytes."""
+    import pefile
+    at = raw.find(b"MZ", 1, MAX_PADDING + 2)
+    while at > 0:
+        try:
+            if at + 0x40 <= len(raw) and (e := int.from_bytes(raw[at + 0x3C:at + 0x40], "little")) < 0x1000 and raw[at + e:at + e + 4] == b"PE\0\0":
+                pe = pefile.PE(data=raw[at:], fast_load=True)
+                size = max((s.PointerToRawData + s.SizeOfRawData for s in pe.sections), default=0)
+                if 0.9 * (len(raw) - at) <= size <= (len(raw) - at) + 0x200:
+                    return at, raw[at:]
+        except Exception:  # noqa: BLE001  (not one)
+            pass
+        at = raw.find(b"MZ", at + 1, MAX_PADDING + 2)
+    return None
+
+
 def sweep(paths: Any, original: Path, tree: list[dict[str, Any]],
           pending: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Children ({path, filename, origin, recipe, source, finding}) for the files
@@ -242,6 +262,15 @@ def sweep(paths: Any, original: Path, tree: list[dict[str, Any]],
                                    "detail": f"{kind.upper()} hidden in {where} ({len(payload)} bytes)",
                                    "evidence": how, "attack": "T1027.003"})}
 
+    def behind(name: str, stem: str, raw: bytes) -> None:
+        """A program with a few bytes in front of it: Windows does not open it, its loader takes them off."""
+        got = padded_program(raw)
+        if got:
+            at, pe = got
+            kind = "dll" if _is_dll(pe) else "exe"
+            add(f"{stem}.program", f"the file {name}", f"a whole program behind {at} bytes of padding", pe, kind, "high",
+                ("pe_behind_padding", f"{name} is a program with {at} bytes in front of it, so that it is not taken for one: what loads it takes them off"), ("pe", "T1027.001"))
+
     # 1. every image the case extracted (not only the ones analysed as children)
     files = []
     if paths.extracted_dir.is_dir():
@@ -256,7 +285,9 @@ def sweep(paths: Any, original: Path, tree: list[dict[str, Any]],
         od = original.read_bytes()
         if od[:2] == b"MZ":
             pes.append((original.name, od))
-        elif stego.is_carrier(od) and hashlib.sha256(od).hexdigest() not in done:
+        else:
+            behind(original.name, original.stem, od)
+        if od[:2] != b"MZ" and stego.is_carrier(od) and hashlib.sha256(od).hexdigest() not in done:
             carriers.append((original.stem, original.name, od))
             got = stego.extract(od, keys)
             if got:
@@ -268,7 +299,9 @@ def sweep(paths: Any, original: Path, tree: list[dict[str, Any]],
             if p.stat().st_size > MAX_SIZE:
                 continue
             with p.open("rb") as fh:
-                head = fh.read(16)
+                head = fh.read(MAX_PADDING + 2)
+            if head[:2] != b"MZ" and b"MZ" in head:
+                behind(p.name, p.stem, p.read_bytes())
             if head[:2] == b"MZ" and len(pes) < MAX_PES:
                 pes.append((p.name, p.read_bytes()))
                 continue

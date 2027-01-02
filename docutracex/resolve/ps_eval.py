@@ -95,6 +95,9 @@ def _shift(x: int, y: int, op: str) -> int:
 _ZERO = {"int[]": 0, "char[]": "\x00"}             # what a new .NET array holds: zeros, not $null
 
 
+SELF = "C:\\Users\\Public\\script.ps1"          # where the script is, for one that reads its own file
+
+
 def _parent_text(path: str) -> str | None:
     from . import argv
     return argv.text_of(path)
@@ -384,6 +387,8 @@ class Interp(Objects):
         self.source = source
         self.scopes: list[dict[str, Any]] = [dict(AUTOMATIC)]
         self.scopes[0].update({"true": True, "false": False, "null": None})
+        self.scopes[0].update({"pscommandpath": SELF, "psscriptroot": SELF.rsplit("\\", 1)[0], "myinvocation": {"mycommand": {
+            "path": SELF, "definition": SELF, "source": SELF, "name": SELF.rsplit("\\", 1)[1]}, "pscommandpath": SELF}})
         from . import argv
         if argv.PARENTS.get():         # analysed as a stage: $args name the sample above it (resolve.argv)
             self.scopes[0]["args"] = PSList([argv.path_of(i) for i in range(len(argv.PARENTS.get()))])
@@ -1859,7 +1864,7 @@ class Interp(Objects):
                                  path, f"[IO.File]::{name}", line)
                 return None
             if n in ("readallbytes", "readalltext", "readalllines", "openread"):
-                parent = _parent_text(path)
+                parent = self.file_text(path)
                 if parent is not None and n != "openread":
                     return _parent_as(parent, n)
                 return Unk(f"the content of the file {path} on the victim's machine")
@@ -2790,6 +2795,10 @@ class Interp(Objects):
                 cur = self.eval(part)
         return cur
 
+    def file_text(self, path: str) -> str | None:
+        """The text of a file that is at hand: the script itself (data after its code, in a comment) or the sample that started it."""
+        return self.source if path.strip("'\" ").lower() in (SELF.lower(), ".\\" + SELF.rsplit("\\", 1)[1]) else _parent_text(path)
+
     def resolve_command_value(self, v: Any, node: Any) -> Any:
         if isinstance(v, Unk):
             return v
@@ -3117,7 +3126,7 @@ class Interp(Objects):
                 if low in ("get-item", "get-childitem", "get-content") and (drive := re.match(r"(?i)variable:[\\/]?(.+)", what)):
                     held = self.invoke_command("get-variable", [("pos", drive[1])], line, node)
                     return held["value"] if low == "get-content" else held
-                parent = _parent_text(what) if low == "get-content" else None
+                parent = self.file_text(what) if low == "get-content" else None
                 if parent is not None:
                     return _parent_as(parent, "readalltext" if "raw" in named else "readalllines")
                 why = {"get-content": f"the content of the file {what} on the victim's machine",

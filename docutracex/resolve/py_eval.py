@@ -182,6 +182,7 @@ class Interp(O.Objects):
         self.depth = 0
         self.call_depth = 0
         self.errors: list[str] = []
+        self.stdin: bytes | None = None
         self.ran: set[str] = set()
         self.tracked: dict[str, Any] = {}
         self.builtins = self._builtins()
@@ -893,6 +894,11 @@ class Interp(O.Objects):
             return "\\".join(str(x) for x in args)
         if n in ("os.path.exists", "os.path.isfile", "os.path.isdir"):
             return Unk(f"whether {a0} exists on the victim's machine")
+        if self.stdin is not None and n in ("sys.stdin.read", "sys.stdin.buffer.read", "sys.stdin.readline", "input"):
+            return RBytes(self.stdin) if "buffer" in n else self.stdin.decode("latin-1").rstrip("\n" if n != "sys.stdin.read" else "")
+        if n in ("sys.stdout.write", "sys.stdout.buffer.write"):
+            self.sinks.prints(a0 if isinstance(a0, Unk) else a0.decode("latin-1") if isinstance(a0, (bytes, bytearray)) else str(a0))
+            return None
         if n in ("os.getcwd", "tempfile.gettempdir", "os.path.expanduser", "platform.node", "socket.gethostname", "getpass.getuser"):
             return Unk(f"{name}() on the victim's machine")
         if n in ("time.sleep", "random.seed", "sys.exit", "os._exit", "atexit.register", "print"):
@@ -1080,6 +1086,8 @@ class Interp(O.Objects):
             return Obj("file", path=str(path) if not isinstance(path, Unk) else f"<{path.why}>", mode=mode)
 
         def _print(*a: Any, **k: Any) -> None:
+            self.sinks.prints(next((x for x in a if isinstance(x, Unk)), None) or str(k.get("sep", " ")).join(
+                x.decode("latin-1") if isinstance(x, (bytes, bytearray)) else str(x) for x in a) + str(k.get("end", "\n")))
             self.sinks.step(None, "print " + " ".join(str(x) for x in a)[:200], Value.of(""))
 
         def _bytes_fromhex(s: str) -> Any:
@@ -1234,10 +1242,11 @@ class Interp(O.Objects):
                 self.sinks.load(Value("bytes", raw, r), f"value of {name} (computed, not run here)")
 
 
-def resolve(code: str, location: str = "python") -> Sinks:
-    """Evaluate a Python script statically; its stages, downloads, unresolved calls and trace."""
+def resolve(code: str, location: str = "python", stdin: bytes | None = None) -> Sinks:
+    """Evaluate a Python script statically; its stages, downloads, unresolved calls and trace. ``stdin``: what a pipe gives it."""
     s = Sinks("python")
     it = Interp(s, code.lstrip("\ufeff"))
+    it.stdin = stdin
     try:
         it.run(code.lstrip("\ufeff"))
     except RecursionError:

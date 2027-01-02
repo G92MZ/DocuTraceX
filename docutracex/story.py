@@ -62,7 +62,7 @@ _PROGRAM: tuple[tuple[re.Pattern[str], str], ...] = tuple((re.compile(rx), text)
     (r"dotnet:(?:assembly_load|decrypts_and_runs)|java_defineclass|go:memory_loader", "loads code in memory"),
     (r"go:takes_browser_data", "takes what the browsers keep: passwords, cookies, cards"), (r"go:takes_wallets", "takes cryptocurrency wallets"),
     (r"go:takes_messengers", "takes the sessions of Discord, Telegram or Steam"), (r"go:swaps_wallets", "swaps the cryptocurrency address that is copied"),
-    (r"go:hidden_desktop", "can use the computer from a desktop that nobody sees"), (r"go:detects_(?:sandbox|analysis)", "checks whether it is being analysed"),
+    (r"go:ransomware", "deletes the copies that would let files be restored, as ransomware does"), (r"go:hidden_desktop", "can use the computer from a desktop that nobody sees"), (r"go:detects_(?:sandbox|analysis)", "checks whether it is being analysed"),
     (r"pe_inject_imports|dotnet:pinvoke_injection", "can put code in other programs"),
     (r"java_webshell", "runs the commands that arrive in a web request"), (r"java_exec|java_resolved_exec|java_script_engine|ifps_execute|msi_custom_action", "can run commands"),
     (r"pe_spy_imports", "can record the keyboard"), (r"lief_manifest_autoelevate", "asks for administrator rights without a warning")))
